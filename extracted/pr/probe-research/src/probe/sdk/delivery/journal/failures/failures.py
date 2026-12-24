@@ -260,7 +260,7 @@ class FailuresMixin:
 
     def retry_failed(
         self, op_id: str | None = None, *, run_ref: str | None = None, waits_for_run: str | None = None,
-        should_restart_clock: bool,
+        should_restart_clock: bool, keep_reason: str | None = None,
     ) -> int:
         """Requeue dead letters (one op, one run's, those waiting for a run that has landed, or all). Files keep their
         names, so a retried op re-enters at its original FIFO position. A letter set aside because it may already be
@@ -268,18 +268,20 @@ class FailuresMixin:
 
         ``should_restart_clock``: whether its 7 days of automatic retries (`FIRST_REFUSED_KEY`, D8) start again. Only a
         person's requeue restarts them (`probe outbox retry`, `probe sync --project`, its run landing, which removes
-        what it was refused for); a resend no person asked for (a slug lookup, a resumed delivery) keeps them."""
+        what it was refused for); a resend no person asked for (a slug lookup, a resumed delivery) keeps them.
+        ``keep_reason``: these writes now keep their text (`probe outbox retry --keep-secrets`)."""
         children_moved = sum(
-            child.retry_failed(op_id, run_ref=run_ref, waits_for_run=waits_for_run, should_restart_clock=should_restart_clock)
+            child.retry_failed(op_id, run_ref=run_ref, waits_for_run=waits_for_run,
+                               should_restart_clock=should_restart_clock, keep_reason=keep_reason)
             for child in self.namespaces()[1:]
         )
         with file_lock(self.append_lock):
             moved = self._retry_failed_locked(op_id, run_ref=run_ref, waits_for_run=waits_for_run,
-                                              should_restart_clock=should_restart_clock)
+                                              should_restart_clock=should_restart_clock, keep_reason=keep_reason)
         return moved + children_moved
 
     def _retry_failed_locked(self, op_id: str | None, *, run_ref: str | None, waits_for_run: str | None,
-                             should_restart_clock: bool) -> int:
+                             should_restart_clock: bool, keep_reason: str | None = None) -> int:
         """`retry_failed` for this queue alone, under its append lock (held by the caller)."""
         moved = 0
         if waits_for_run is not None and op_id is None and run_ref is None:
@@ -298,7 +300,7 @@ class FailuresMixin:
             if ("first_failed_at" in op or AUTO_RETRY_KEY in op or NOTE_REFUSAL_KEY in op or KEY_EXPIRED_KEY in op
                     or SETTING_REFUSAL_KEY in op or PAGE_REFUSAL_KEY in op or WAITS_FOR_RUN_KEY in op
                     or CREATE_DISCARDED_KEY in op or SHAPE_REFUSAL_KEY in op or FIRST_REFUSED_KEY in op
-                    or RENAME_PENDING_KEY in op):
+                    or RENAME_PENDING_KEY in op or keep_reason is not None):
                 # Another try: the transient budget's clock restarts, or an op dead-lettered by the budget would
                 # be dead-lettered again by its first failure. Its automatic retries' count starts again too (their
                 # 7 days only for a person, `should_restart_clock`), and a note change's refusal is forgotten (a failure
@@ -316,6 +318,8 @@ class FailuresMixin:
                 if op.pop(KEY_EXPIRED_KEY, None):
                     # A person resends a write past its key life: their decision, so its clock restarts.
                     op.pop(FIRST_SENT_KEY, None)
+                if keep_reason is not None:
+                    keep_text_on_retry(op, keep_reason)
                 write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
             os.replace(path, self.ops_dir / path.name)
             moved += 1
@@ -439,7 +443,7 @@ def _set_first_refusal_kept(op: dict, should_restart_clock: bool) -> None:
         op[KEEPS_FIRST_REFUSAL_KEY] = True
 
 
-from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, FIRST_SENT_KEY, KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_REFUSAL_KEY, PAGE_REFUSAL_KEY, RENAME_PENDING_KEY, SETTING_REFUSAL_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY, SentWrite, get_set_aside_text, op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, FIRST_SENT_KEY, KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_REFUSAL_KEY, PAGE_REFUSAL_KEY, RENAME_PENDING_KEY, SETTING_REFUSAL_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY, SentWrite, get_set_aside_text, keep_text_on_retry, op_meta  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.auto_retries import AUTO_RETRY_KEY, COUNTED_AT_GIVE_UP_KEY, FIRST_REFUSED_KEY, KEEPS_FIRST_REFUSAL_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import errors, routes  # noqa: E402 -- pieces need each other; the front door loads this one first

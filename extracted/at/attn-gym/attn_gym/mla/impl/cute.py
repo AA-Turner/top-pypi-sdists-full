@@ -22,6 +22,7 @@ Constraints
 
 from __future__ import annotations
 
+import functools
 import inspect
 import math
 import statistics
@@ -46,9 +47,7 @@ def _validate_inputs(q_latent: torch.Tensor, q_rope: torch.Tensor) -> None:
             f"got {q_latent.shape[-1]} and {q_rope.shape[-1]}."
         )
     if q_latent.shape[1] > 128:
-        raise ValueError(
-            f"CuTe paged MLA decode supports at most 128 query heads, got {q_latent.shape[1]}."
-        )
+        raise ValueError(f"CuTe paged MLA decode supports at most 128 query heads, got {q_latent.shape[1]}.")
 
 
 def _fa4_forward(*_static_args: Any) -> Any:
@@ -141,9 +140,7 @@ class PagedMLADecodeFA4:
             if len(alive) <= 3 and repeats >= 16:
                 break
             if len(alive) > 3:
-                alive = sorted(
-                    set(sorted(alive, key=medians.__getitem__)[: (len(alive) + 1) // 2]) | {0}
-                )
+                alive = sorted(set(sorted(alive, key=medians.__getitem__)[: (len(alive) + 1) // 2]) | {0})
             # Closer races need more samples; discard the previous round's.
             repeats *= 2
             samples = [[] for _ in graphs]
@@ -190,9 +187,7 @@ class PagedMLADecodeFA4:
         # Split-KV allocates FP32 partial outputs of splits * tokens * heads * 512 * 4 bytes.
         # Skip split counts over 1 GiB for the bucket's largest token count, so one candidate
         # cannot OOM the sweep; every benchmarked winner used under 40 MiB.
-        max_tokens = (1 << (args.cu_seqlens_q.shape[0] - 2).bit_length()) * (
-            1 << (args.max_seqlen_q - 1).bit_length()
-        )
+        max_tokens = (1 << (args.cu_seqlens_q.shape[0] - 2).bit_length()) * (1 << (args.max_seqlen_q - 1).bit_length())
         candidates: list[Any] = [
             "auto",
             MlaFwdConfig("2cta", 128, 128, q_stage, 1, True, True, False),
@@ -225,9 +220,7 @@ class PagedMLADecodeFA4:
         return (config,)
 
     @staticmethod
-    def launch(
-        flash_attn_fwd: Any, config: Any, args: Args
-    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+    def launch(flash_attn_fwd: Any, config: Any, args: Args) -> tuple[torch.Tensor, torch.Tensor | None]:
         out, lse, *_ = flash_attn_fwd(
             args.q_rope,
             args.rope_cache.unsqueeze(2),
@@ -240,11 +233,29 @@ class PagedMLADecodeFA4:
             softmax_scale=args.scale,
             causal=True,
             pack_gqa=True,
-            num_splits=0,
+            num_splits=0,  # Only used for "auto"; an explicit config owns the split count.
             return_lse=args.return_lse,
             config=None if config == "auto" else config,
         )
         return out, lse
+
+
+@functools.cache
+def _batch_invariant_config() -> Any:
+    from flash_attn.cute.config import MlaFwdConfig
+
+    # Pin the full config: even with one split, FA4 can change the kernel and
+    # key tile with batch size and max_seqlen_q. The 128-key path serves all heads.
+    return MlaFwdConfig(
+        kernel="1cta",
+        tile_m=128,
+        tile_n=128,
+        q_stage=1,
+        num_splits=1,
+        pack_gqa=True,
+        use_clc_scheduler=False,
+        s_ahead=False,
+    )
 
 
 def paged_mla_decode(
@@ -260,6 +271,7 @@ def paged_mla_decode(
     scale: float,
     return_lse: bool,
     autotune: bool,
+    batch_invariant: bool = False,
     max_seqlen_k: int | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Run FA4's absorbed MLA forward over the paged latent cache."""
@@ -277,11 +289,13 @@ def paged_mla_decode(
         scale,
         return_lse,
     )
+    config = _batch_invariant_config() if batch_invariant else None
     return run_tunable(
         PagedMLADecodeFA4,
         args,
+        config=config,
         # Empty inputs have nothing to time, and their winner would claim a real bucket.
-        autotune=autotune and q_latent.shape[0] > 0 and block_table.shape[1] > 0,
+        autotune=autotune and config is None and q_latent.shape[0] > 0 and block_table.shape[1] > 0,
     )[0]
 
 

@@ -100,3 +100,60 @@ def test_awkward_ListOffsetArray_toRegularArray_10():
 	assert size == pytest_size
 
 
+def test_awkward_ListOffsetArray_toRegularArray_11():
+	size = [123]
+	fromoffsets = [4, 3, 2]
+	offsetslength = 3
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_toRegularArray')
+	with pytest.raises(Exception):
+		funcPy(size = size,fromoffsets = fromoffsets,offsetslength = offsetslength)
+
+
+def test_awkward_ListOffsetArray_toRegularArray_12():
+	size = [123]
+	fromoffsets = [0, 2, 5, 4]
+	offsetslength = 4
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_toRegularArray')
+	with pytest.raises(Exception):
+		funcPy(size = size,fromoffsets = fromoffsets,offsetslength = offsetslength)
+
+
+def test_awkward_ListOffsetArray_toRegularArray_13():
+	size = [123]
+	fromoffsets = [3, 5, 4]
+	offsetslength = 3
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_toRegularArray')
+	with pytest.raises(Exception):
+		funcPy(size = size,fromoffsets = fromoffsets,offsetslength = offsetslength)
+
+
+def test_awkward_ListOffsetArray_toRegularArray_14():
+	size = [123]
+	fromoffsets = [0, 0, 0]
+	offsetslength = 3
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_toRegularArray')
+	funcPy(size = size,fromoffsets = fromoffsets,offsetslength = offsetslength)
+	pytest_size = [0]
+	assert size == pytest_size
+
+
+def test_awkward_ListOffsetArray_toRegularArray_15():
+	size = [123]
+	fromoffsets = [2147483648, 2147483650, 2147483652]
+	offsetslength = 3
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_toRegularArray')
+	funcPy(size = size,fromoffsets = fromoffsets,offsetslength = offsetslength)
+	pytest_size = [2]
+	assert size == pytest_size
+
+
+def test_awkward_ListOffsetArray_toRegularArray_16():
+	size = [123]
+	fromoffsets = [0, 2, 4, 6]
+	offsetslength = 4
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_toRegularArray')
+	funcPy(size = size,fromoffsets = fromoffsets,offsetslength = offsetslength)
+	pytest_size = [2]
+	assert size == pytest_size
+
+

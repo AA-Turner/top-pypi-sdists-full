@@ -28,7 +28,7 @@ class AopBatchRunIn(UniversalBaseModel):
 
     user_inputs: typing.Optional[typing.Dict[str, typing.Optional[str]]] = pydantic.Field(default=None)
     """
-    Optional user inputs to append to the AOP's prompt as key-value pairs
+    Optional user inputs to append to the AOP's prompt as key-value pairs. An asset-selector input takes an asset id, or a file read where it is: a Databricks volume path (`/Volumes/<catalog>/<schema>/<volume>/<file>`, or `https://<workspace-host>/Volumes/...` to name the workspace) or an Azure Blob URL (`https://<account>.blob.core.windows.net/<container>/<blob>`). It is read through the caller's own Databricks or Azure Blob connection in the AOP's workspace; a SAS token on the URL is ignored and never stored. A path or URL no connection of the caller's matches is refused before the run starts, as an invalid input is.
     """
 
     if IS_PYDANTIC_V2:

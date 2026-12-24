@@ -13,6 +13,9 @@ import torch
 
 pytest.importorskip("cutlass.cute")
 
+import cutlass
+
+from attn_gym.testing.compile_cache import FakeCompiled, assert_runtime_keys_consistent
 from attn_gym.warpdrive import (
     AtomicPersistent,
     ClusterLaunchControl,
@@ -21,8 +24,9 @@ from attn_gym.warpdrive import (
     RoleConfig,
     SingleCta,
 )
-from attn_gym.warpdrive.cache import CacheInfo, CompileTarget, compile_many, get_compile_target
+from attn_gym.warpdrive.cache import CacheInfo, CompileTarget, compile_many, get_compile_target, jit_cache
 from attn_gym.warpdrive.cache import _key as cute_key
+from attn_gym.warpdrive.cache.jit import fast_key
 from attn_gym.warpdrive.cache.target import compile_target_scope
 from attn_gym.warpdrive.examples.gemm import Gemm, compile_gemm, gemm
 from attn_gym.warpdrive.examples.persistent_gemm import (
@@ -143,9 +147,7 @@ def test_pickled_kernel_keeps_its_key():
 def test_kernel_is_fixed_once_constructed():
     """Every attribute, setting and work-stream field is fixed once construction returns, so
     the constructor call stays the compile key; with_settings builds a changed kernel."""
-    op = PersistentGemm(
-        schedule=AtomicPersistent(stages=3), cluster=CtaPair(), trace_protocol=True
-    )
+    op = PersistentGemm(schedule=AtomicPersistent(stages=3), cluster=CtaPair(), trace_protocol=True)
     for name, value in (
         ("cluster", SingleCta()),
         ("work", PersistentGemm().work),
@@ -168,8 +170,6 @@ def test_kernel_is_fixed_once_constructed():
 def test_runtime_key_tells_constructor_calls_classes_and_settings_apart():
     """The in-process key holds the constructor call, the class and the late settings, so two
     kernels share a build only when every compile-time choice matches; it collects no roles."""
-    from attn_gym.warpdrive.cache.jit import fast_key
-
     op = Gemm()
     assert fast_key(op) == fast_key(Gemm())
     assert op._ws_roles is None  # keying a launch collects nothing
@@ -177,9 +177,7 @@ def test_runtime_key_tells_constructor_calls_classes_and_settings_apart():
     assert len({fast_key(k) for k in (op, Gemm(ab_stages=4), ReorderedGemm(), strict)}) == 4
 
 
-def test_cached_launch_of_a_fresh_kernel_restores_without_collecting(
-    requires_blackwell, monkeypatch
-):
+def test_cached_launch_of_a_fresh_kernel_restores_without_collecting(requires_blackwell, monkeypatch):
     """A fresh instance served from the in-process cache takes the build's trace record without
     collecting its roles (the launch costs a dict lookup, not a role walk); describe() collects
     on demand and matches the traced instance."""
@@ -193,7 +191,8 @@ def test_cached_launch_of_a_fresh_kernel_restores_without_collecting(
     fresh = Gemm()
     compile_gemm(fresh)
     assert compile_gemm.cache_info().hits == before.hits + 1
-    assert fresh._ws_roles is None and fresh._ws_traced
+    assert fresh._ws_roles is None
+    assert fresh.__cute_trace_record__() is not None
     assert fresh.describe() == traced.describe()
 
 
@@ -205,9 +204,7 @@ def test_reused_kernel_is_served_from_its_memo(requires_blackwell, monkeypatch):
 
     keys = []
     runtime_key = WarpSpecialized.__cute_runtime_key__
-    monkeypatch.setattr(
-        Gemm, "__cute_runtime_key__", lambda op: keys.append(op) or runtime_key(op)
-    )
+    monkeypatch.setattr(Gemm, "__cute_runtime_key__", lambda op: keys.append(op) or runtime_key(op))
     op = Gemm()
     fn = compile_gemm(op)
     assert len(keys) == 1
@@ -225,6 +222,50 @@ def test_reused_kernel_is_served_from_its_memo(requires_blackwell, monkeypatch):
     with compile_target_scope(target):
         assert compile_gemm(op) is other_fn
     assert compile_gemm(op) is fn and len(keys) == 5
+
+
+@dataclasses.dataclass(frozen=True)
+class Setting:
+    value: object = dataclasses.field(compare=False)
+
+
+def test_cutlass_numeric_classes_take_typed_keys():
+    assert_runtime_keys_consistent([cutlass.Float32, cutlass.BFloat16, cutlass.Float16, cutlass.Int32])
+
+
+def test_positional_tuples_cannot_alias_keyword_arguments():
+    class ConfiguredGemm(Gemm):
+        def __init__(self, shape, options):
+            super().__init__()
+
+    positional = ConfiguredGemm.get_or_build((1,), (("options", 2),))
+    assert ConfiguredGemm.get_or_build(1, options=2) is not positional
+
+
+class SettingGemm(Gemm):
+    def __init__(self, setting):
+        self.setting = setting
+        super().__init__()
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [(1, True), (Setting(1), Setting(True)), ([1], [True])],
+    ids=["bool_int", "frozen_bool_int", "list_bool_int"],
+)
+def test_constructor_values_equal_across_types_build_and_compile_apart(isolated_cache, first, second):
+    """1 and True or 0.0 and -0.0 are different constructor calls, through get_or_build and
+    the compile cache, whether typed keys or canonicalization key them."""
+
+    @jit_cache
+    def compile_setting(op: SettingGemm) -> FakeCompiled:
+        return FakeCompiled(repr(op.setting))
+
+    kernels = [SettingGemm.get_or_build(value) for value in (first, second)]
+    assert kernels[0] is not kernels[1]
+    for value in (first, second, first, second):
+        assert compile_setting(SettingGemm.get_or_build(value))() == repr(value)
+    assert compile_setting.cache_info() == CacheInfo(hits=2, misses=2, currsize=2)
 
 
 def test_get_or_build_reuses_one_kernel_per_constructor_call():
@@ -315,9 +356,7 @@ def compile_fill(op):
 """
 
 
-def test_editing_the_kernel_module_recompiles(
-    requires_blackwell, isolated_cache, tmp_path_factory
-):
+def test_editing_the_kernel_module_recompiles(requires_blackwell, isolated_cache, tmp_path_factory):
     """A warm process loads the kernel from disk; editing its module compiles a new entry, and
     restoring the source finds the old one again."""
     directory = tmp_path_factory.mktemp("kernels")
@@ -367,8 +406,6 @@ HOST_ONLY = (
     "schedule_html.py",
     "trace_session.py",
     "examples/schedule_views.py",
-    "examples/qwen_megakernel/viz.py",
-    "examples/qwen_megakernel/trace.py",
     "examples/qwen_megakernel/schedule.py",
     "examples/qwen_megakernel/runner.py",
 )

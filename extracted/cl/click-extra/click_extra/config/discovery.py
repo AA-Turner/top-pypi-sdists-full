@@ -278,8 +278,8 @@ class ConfigDiscovery:
 
         A local file whose name matches no file format pattern is never read. It is
         returned with an empty placeholder as its content when the file is empty,
-        and skipped otherwise. A file that does not decode as UTF-8 is skipped, like
-        a file that no format parses.
+        and skipped otherwise. A file or a stream that cannot be read, or does not
+        decode as UTF-8, is skipped, like a file that no format parses.
 
         Also includes lookups into parents directories if `self.search_parents` is
         `True`.
@@ -344,7 +344,14 @@ class ConfigDiscovery:
             if stat.S_ISCHR(mode) or stat.S_ISFIFO(mode):
                 stream = Path(pattern)
                 logger.debug(f"Read {stream} as a stream.")
-                yield stream, stream.read_text(encoding="UTF-8"), None
+                # A stream that cannot be read, or is not UTF-8, is skipped like a
+                # file below.
+                try:
+                    content = stream.read_text(encoding="UTF-8")
+                except (OSError, UnicodeDecodeError) as ex:
+                    logger.debug(f"Cannot read {stream}: {ex}")
+                    return
+                yield stream, content, None
                 return
 
             # No file matches below a folder that does not exist. Testing for it
@@ -388,12 +395,13 @@ class ConfigDiscovery:
                     if no_format or format_from_path(file_path, _PATH_READ_FORMATS):
                         yield file_path, "", None
                         continue
-                    # A file that is not UTF-8 is skipped like a file that no
-                    # format parses.
+                    # A file that cannot be read, or is not UTF-8, is skipped like a
+                    # file that no format parses. `OSError` also covers a file that
+                    # vanished or became a folder since the glob found it.
                     try:
                         content = file_path.read_text(encoding="UTF-8")
-                    except UnicodeDecodeError as ex:
-                        logger.debug(f"Cannot read {file_path} as UTF-8: {ex}")
+                    except (OSError, UnicodeDecodeError) as ex:
+                        logger.debug(f"Cannot read {file_path}: {ex}")
                         continue
                     yield file_path, content, None
 
@@ -411,7 +419,8 @@ class ConfigDiscovery:
 
         A `pyproject.toml` without a `[tool.<cli_name>]` section is
         skipped so unrelated project configs (like a dotfiles repo's
-        `[tool.ruff]`) do not shadow the user's app-dir config.
+        `[tool.ruff]`) do not shadow the user's app-dir config. So is one that
+        cannot be read, or is not UTF-8, as {meth}`search_and_read_file` skips it.
 
         Only runs when `ConfigFormat.PYPROJECT_TOML` is in
         `file_format_patterns`. Yields nothing when no valid
@@ -434,7 +443,7 @@ class ConfigDiscovery:
             logger.debug(f"Found {candidate}, parsing as pyproject.toml.")
             try:
                 content = candidate.read_text(encoding="UTF-8")
-            except OSError as ex:
+            except (OSError, UnicodeDecodeError) as ex:
                 logger.debug(f"Cannot read {candidate}: {ex}")
                 continue
 

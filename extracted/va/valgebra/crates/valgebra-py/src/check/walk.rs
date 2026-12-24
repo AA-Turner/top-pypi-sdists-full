@@ -31,7 +31,7 @@
 //! [`member`] call returns at once) and the entry point re-raises it, so an
 //! interrupted check stops instead of being silently reported as a non-member.
 
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::mem::ManuallyDrop;
 use std::ops::ControlFlow;
 
@@ -41,13 +41,13 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyDict, PyFrozenSet, PyList, PySet, PyString, PyTuple, PyType};
 use valgebra_core::{
-    ClassIx, CollKind, ConstIx, DefIx, Field, MapClause, OperandIx, PathSegment, PredIx, Schema,
-    Violation,
+    ClassIx, CollKind, ConstIx, Constraint, DefIx, Field, MapClause, OperandIx, PathSegment,
+    PredIx, Schema, Violation,
 };
 
 use crate::build::declares_of_kind;
 use crate::check::ctx::{Ctx, Entered, MAX_RECURSION_DEPTH, MAX_WALK_DEPTH, WalkMode};
-use crate::check::index::{Tagged, TaggedPlan};
+use crate::check::index::{Tagged, TaggedPlan, in_its_records, pinned_to};
 use crate::check::memo::{Answer, Room};
 use crate::check::violation::{class_label_in, summarize_in, summarize_value, type_mismatch};
 use crate::codes::{
@@ -573,7 +573,7 @@ fn operand_at<'a, 'py>(
     pool_slot(ctx, index.get(), py)
 }
 
-/// The callable behind a [`Constraint::Predicate`](valgebra_core::Constraint::Predicate).
+/// The callable behind a [`Constraint::Predicate`].
 fn predicate_at<'a, 'py>(
     ctx: Ctx<'a>,
     index: PredIx,
@@ -971,19 +971,47 @@ fn walk_declined(code: &str) -> bool {
 /// at a level the union's branches could open, or `None` for the scan.
 #[inline(never)]
 fn parsed_union_decides(members: &[Schema], json: &JsonValue<'_>, ctx: Ctx<'_>) -> Option<bool> {
-    if !ctx.room_to_descend() {
+    let plan = ctx.index.unions.get(&(members.as_ptr() as usize))?;
+    if !ctx.room_for(plan.levels) {
         return None;
     }
-    let decided = ctx
-        .index
-        .unions
-        .get(&(members.as_ptr() as usize))?
-        .decide_parsed(json);
+    let decided = plan.decide_parsed(json);
     #[cfg(test)]
     if decided.is_some() {
         taken::note(taken::Reading::ParsedLiteral);
     }
     decided
+}
+
+/// [`check_union`]'s table answer for a union of patterns listing their words, where
+/// the levels its branches open are free, or `None` for the scan: a union holding a literal
+/// begins with one, which [`check_union`] reads itself.
+#[inline(never)]
+fn listed_union_decides(members: &[Schema], value: &Value<'_, '_>, ctx: Ctx<'_>) -> Option<bool> {
+    let object = match value {
+        Value::Json(_, json) => return parsed_union_decides(members, json, ctx),
+        Value::Py(object) => object,
+    };
+    let plan = ctx.index.unions.get(&(members.as_ptr() as usize))?;
+    if !ctx.room_for(plan.levels) {
+        return None;
+    }
+    let decided = plan.decide_object(object);
+    #[cfg(test)]
+    if decided.is_some() {
+        taken::note(taken::Reading::ListedUnion);
+    }
+    decided
+}
+
+/// Whether a union of `members` may hold a table of its constants
+/// ([`UnionPlan`](crate::check::index::UnionPlan)): it begins with a literal, or
+/// with a pattern where it holds none.
+fn may_hold_a_table(members: &[Schema]) -> bool {
+    matches!(
+        members.first(),
+        Some(Schema::Literal(_) | Schema::Refine { .. })
+    )
 }
 
 /// Whether `value` is a member of some branch, the union clause of the
@@ -1006,15 +1034,15 @@ fn check_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_, 
     // one source of truth for behavior. A plan is built only for a union whose
     // every member is a literal, so a union whose first member is not one has
     // none, and is not looked up. It answers for the branch walks, so it needs
-    // the level a branch would open: at the walk's bound the scan below reports
+    // the levels a branch would open: at the walk's bound the scan below reports
     // the bound, as the explaining walk does. A parsed value's lookup is a call
     // of its own: made where an object's is, it is a call the table's pointer
     // lives across, and a list of Python records with a literal field reads
     // three instructions a record more where the walk keeps it on the stack.
     if matches!(members.first(), Some(Schema::Literal(_))) {
         if let Value::Py(object) = value {
-            if ctx.room_to_descend()
-                && let Some(plan) = ctx.index.unions.get(&(members.as_ptr() as usize))
+            if let Some(plan) = ctx.index.unions.get(&(members.as_ptr() as usize))
+                && ctx.room_for(plan.levels)
                 && let Some(decided) = plan.decide_object(object)
             {
                 return decided;
@@ -1024,15 +1052,17 @@ fn check_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_, 
         {
             return decided;
         }
-    }
-    // A union of records one key tags is read at that key, and the one record
-    // it names is walked ([`TaggedPlan`]): one lookup where the scan makes one
-    // a record. Two tests here, and the reading out of line, since this scan
-    // is inlined into every walk and what it carries costs the walks that
-    // never meet a tagged union.
-    if matches!(members.first(), Some(Schema::KeyedMap { .. }))
-        && !ctx.index.tagged.is_empty()
-        && let Some(admitted) = tagged_member(members, value, frame)
+    // Any other union a table answers begins with a record, with a rule or a meet that
+    // may narrow one ([`in_its_records`]), or with a pattern. The validator is asked
+    // first whether it holds such a table, and the reading is out of line
+    // ([`tabled_member`]), since this scan is inlined into every walk and what it
+    // carries costs the walks that never meet one.
+    } else if ctx.index.tables_past_literals
+        && matches!(
+            members.first(),
+            Some(Schema::KeyedMap { .. } | Schema::Refine { .. } | Schema::Intersection(_))
+        )
+        && let Some(admitted) = tabled_member(members, value, frame)
     {
         return admitted;
     }
@@ -1060,6 +1090,23 @@ fn check_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_, 
             None if ctx.state.memo.entered() == entered => member(m, value, frame),
             None => member_again(members.as_ptr() as usize, m, value, frame),
         })
+}
+
+/// [`check_union`] of a union that begins with no literal, read by its table: of the
+/// words its patterns list ([`listed_union_decides`]), or of its records' tags
+/// ([`tagged_member`]), one lookup where the scan makes one a branch.
+#[inline(never)]
+fn tabled_member(
+    members: &[Schema],
+    value: &Value<'_, '_>,
+    frame: &mut Frame<'_, '_>,
+) -> Option<bool> {
+    if matches!(members.first(), Some(Schema::Refine { .. }))
+        && let Some(decided) = listed_union_decides(members, value, frame.ctx)
+    {
+        return Some(decided);
+    }
+    tagged_member(members, value, frame)
 }
 
 /// [`check_union`] read by the union's [`TaggedPlan`], or `None` where it has
@@ -1268,19 +1315,24 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
     if ctx.state.signals.fatal_seen.get() {
         return false;
     }
-    let chosen = match named_record(members, value, ctx) {
-        // A record past the probe was decided and not kept, so it is explained
-        // from its first field.
-        Some(at) => {
-            if at >= CLOSEST_BRANCH_PROBE_LIMIT
-                && let Some(Schema::KeyedMap { fields, defaults }) = members.get(at)
-            {
-                refused.push((at, Refused::Record(fields, defaults, Decided::default())));
-            }
-            Some(at)
-        }
-        None => chosen_record(&refused),
-    };
+    let named = named_record(members, value, ctx);
+    // A branch past the probe, or one a class beside its record refused, was
+    // decided and not kept, so it is explained from its first field.
+    if let Some(at) = named
+        && !refused.iter().any(|(kept, _)| *kept == at)
+        && let Some(branch) = members.get(at)
+    {
+        refused.push((
+            at,
+            match branch {
+                Schema::KeyedMap { fields, defaults } => {
+                    Refused::Record(fields, defaults, Decided::default())
+                }
+                _ => Refused::Pending(branch),
+            },
+        ));
+    }
+    let chosen = named.or_else(|| chosen_record(&refused));
     // The branch whose first failure lies furthest past the union's location,
     // in levels of the value. A path longer than the location's goes at least
     // one level past it, since a key's mark, which is no level, follows its
@@ -1292,7 +1344,7 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
         branch
             .first()
             .and_then(|v| v.path.get(base_depth..))
-            .map_or(0, PathSegment::steps)
+            .map_or(1, |past| PathSegment::steps(past).max(1))
     };
     // The first branch the walk could not answer for at the union's own
     // location, kept aside. A branch that ran out of levels, found the value
@@ -1306,6 +1358,12 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
     let entered = ctx.state.memo.entered();
     for (at, walked) in refused {
         let branch = match walked {
+            // A record behind a rule or a meet that the tag does not name.
+            Refused::Pending(branch_schema)
+                if named.is_some_and(|named| named != at) && holds_a_record(branch_schema) =>
+            {
+                continue;
+            }
             Refused::Pending(branch_schema) => {
                 let mut branch = Vec::new();
                 let matched = {
@@ -1332,28 +1390,26 @@ fn explain_union(members: &[Schema], value: &Value<'_, '_>, frame: &mut Frame<'_
         let Some(first) = branch.first() else {
             continue;
         };
-        if first.path.len() <= base_depth {
+        // A rule over the record the tag names refuses at the union's own
+        // location, having got as far as the tag.
+        if first.path.len() <= base_depth && named != Some(at) {
             if declined.is_none() && walk_declined(first.code) {
                 declined = Some(branch);
             }
             continue;
         }
-        // Strictly greater replaces, which keeps the earliest branch on a tie.
+        // The furthest is kept, and on a tie the branch the tag names, or the
+        // earliest.
         best = match best {
-            Some(held) if progress(&held) >= progress(&branch) => Some(held),
-            _ => Some(branch),
+            Some(held) => match progress(&held).cmp(&progress(&branch)) {
+                Ordering::Equal if named == Some(at) => Some(branch),
+                Ordering::Less => Some(branch),
+                Ordering::Equal | Ordering::Greater => Some(held),
+            },
+            None => Some(branch),
         };
     }
-    if let Some(branch) = declined.filter(|_| best.is_none()) {
-        let reported = if ctx.mode.stops_at_first() {
-            1
-        } else {
-            branch.len()
-        };
-        frame.out.extend(branch.into_iter().take(reported));
-        return false;
-    }
-    match best {
+    match best.or(declined) {
         // A fail-fast walk recorded one violation, the one the full walk leads
         // with; a full walk recorded every one, and all are reported.
         Some(branch) => {
@@ -1416,10 +1472,14 @@ fn refused_branches<'s>(
     let entered = ctx.state.memo.entered();
     // The record a tagged union's tag names is decided first, and one that
     // admits the value answers for the union, as the deciding walk reads it.
-    // Two tests here, as in [`check_union`], and the reading out of line.
+    // The table is asked first whether it holds any, as in [`check_union`], and the
+    // reading is out of line.
     let mut named = None;
-    if matches!(members.first(), Some(Schema::KeyedMap { .. }))
-        && !ctx.index.tagged.is_empty()
+    if !ctx.index.tagged.is_empty()
+        && matches!(
+            members.first(),
+            Some(Schema::KeyedMap { .. } | Schema::Refine { .. } | Schema::Intersection(_))
+        )
         && let Some(plan) = ctx.index.tagged.get(&node)
     {
         match named_record_decided(plan, members, value, node, entered, ctx) {
@@ -1472,7 +1532,8 @@ fn refused_branches<'s>(
             && let Some(_level) = ctx.descend()
         {
             // The record the tag named was decided first, and is not again.
-            let decided = if let Some((_, kept)) = named.take_if(|(at, _)| *at == position) {
+            let kept = named.take_if(|(at, _)| *at == position);
+            let decided = if let Some((_, Some(kept))) = kept {
                 kept
             } else {
                 let mut decided = Decided::default();
@@ -1492,9 +1553,12 @@ fn refused_branches<'s>(
             refused.push((position, Refused::Record(fields, defaults, decided)));
             continue;
         }
-        if again(node, entered, ctx, || {
-            member(branch_schema, value, &mut Unwritten::default().frame(ctx))
-        }) {
+        // So was the branch it named where a rule or a meet narrows its record.
+        if named.take_if(|(at, _)| *at == position).is_none()
+            && again(node, entered, ctx, || {
+                member(branch_schema, value, &mut Unwritten::default().frame(ctx))
+            })
+        {
             return None;
         }
         refused.push((position, Refused::Pending(branch_schema)));
@@ -1509,7 +1573,8 @@ fn refused_branches<'s>(
 /// and where its pass stopped, which the union keeps in that record's place
 /// rather than deciding it again; and nothing where the tag names no record,
 /// the plan cannot say, or no level is free, which leaves every branch to the
-/// scan.
+/// scan. A rule or a meet narrowing the record is walked whole, and has no place
+/// to keep.
 ///
 /// Only the tag's *yes* is taken. Every branch but one refuses a dict the tag
 /// names that one for, since the plan is built where no two records share a
@@ -1527,12 +1592,20 @@ fn named_record_decided(
     node: usize,
     entered: usize,
     ctx: Ctx<'_>,
-) -> ControlFlow<(), Option<(usize, Decided)>> {
+) -> ControlFlow<(), Option<(usize, Option<Decided>)>> {
     let Some(Tagged::Branch(position)) = tagged_branch(plan, value, ctx) else {
         return ControlFlow::Continue(None);
     };
-    let Some(Schema::KeyedMap { fields, defaults }) = members.get(position) else {
+    let Some(branch) = members.get(position) else {
         return ControlFlow::Continue(None);
+    };
+    let Schema::KeyedMap { fields, defaults } = branch else {
+        if again(node, entered, ctx, || {
+            member(branch, value, &mut Unwritten::default().frame(ctx))
+        }) {
+            return ControlFlow::Break(());
+        }
+        return ControlFlow::Continue(Some((position, None)));
     };
     // The level the record's own walk opens, held for its deciding pass, as
     // the scan holds it; with none free the scan walks the record and reports
@@ -1554,13 +1627,14 @@ fn named_record_decided(
     }) {
         return ControlFlow::Break(());
     }
-    ControlFlow::Continue(Some((position, decided)))
+    ControlFlow::Continue(Some((position, Some(decided))))
 }
 
 /// The record branch a refused value's tag names, as its position in the union:
 /// where every record branch pins one key to constants, the one whose constants
 /// hold the value's entry there, or `None` where no such key tells one branch
-/// from the rest.
+/// from the rest. A rule or a meet over a record is a record branch, whose
+/// values are the record's ([`in_its_records`]).
 ///
 /// Every other record refuses that entry whatever the rest of the value holds,
 /// so this one is the only record the value can be made a member of, and its
@@ -1585,10 +1659,7 @@ fn named_record(members: &[Schema], value: &Value<'_, '_>, ctx: Ctx<'_>) -> Opti
         members
             .iter()
             .enumerate()
-            .filter_map(|(at, member)| match member {
-                Schema::KeyedMap { fields, .. } => Some((at, fields)),
-                _ => None,
-            })
+            .filter(|(_, member)| holds_a_record(member))
     };
     let (_, first) = records().next()?;
     // A lone record is the one explained whatever its tag says.
@@ -1596,41 +1667,58 @@ fn named_record(members: &[Schema], value: &Value<'_, '_>, ctx: Ctx<'_>) -> Opti
     // The level the record's own walk opens, as its deciding pass held it.
     let _level = ctx.descend()?;
     let room = ctx.room_to_descend();
-    first
-        .iter()
-        .filter(|field| pinned(&field.schema))
-        .find_map(|key| {
-            let tag = entry_at(dict, &key.name, ctx)?;
-            let mut named = None;
-            for (at, fields) in records() {
-                let field = fields
-                    .iter()
-                    .find(|field| field.name == key.name && pinned(&field.schema))?;
-                let mut unwritten = Unwritten::default();
-                if field_holds(
-                    &field.schema,
-                    &Value::Py(&tag),
-                    room,
-                    &mut unwritten.frame(ctx),
-                ) && named.replace(at).is_some()
-                {
-                    return None;
+    in_its_records(first, &mut |first| {
+        first
+            .iter()
+            .filter(|field| pinned(&field.schema, ctx).is_some())
+            .find_map(|key| {
+                let tag = entry_at(dict, &key.name, ctx)?;
+                let mut named = None;
+                for (at, record) in records() {
+                    let constants = in_its_records(record, &mut |fields| {
+                        fields
+                            .iter()
+                            .filter(|field| field.name == key.name)
+                            .find_map(|field| pinned(&field.schema, ctx))
+                    })?;
+                    let is_named = constants.iter().any(|constant| {
+                        field_holds(
+                            constant,
+                            &Value::Py(&tag),
+                            room,
+                            &mut Unwritten::default().frame(ctx),
+                        )
+                    });
+                    if is_named && named.replace(at).is_some() {
+                        return None;
+                    }
                 }
-            }
-            named
-        })
+                named
+            })
+    })
 }
 
-/// Whether a field's schema is constants and nothing else: one literal, or a
-/// union of them.
-fn pinned(schema: &Schema) -> bool {
-    match schema {
+/// Whether every value of `branch` is one of a record's: it is a record, or a
+/// rule or a meet over one.
+fn holds_a_record(branch: &Schema) -> bool {
+    in_its_records(branch, &mut |_| Some(())).is_some()
+}
+
+/// The constants a field's value is one of, where its schema pins it to some:
+/// literals, and `str`s under a pattern that lists its words ([`pinned_to`]).
+fn pinned<'s>(schema: &'s Schema, ctx: Ctx<'_>) -> Option<&'s [Schema]> {
+    pinned_to(schema, &|one| match one {
         Schema::Literal(_) => true,
-        Schema::Union(members) => members
-            .iter()
-            .all(|member| matches!(member, Schema::Literal(_))),
+        Schema::Refine { base, constraints } => match (base.as_ref(), &constraints[..]) {
+            (Schema::Str, [Constraint::Regex(pattern)]) => ctx
+                .index
+                .regexes
+                .get(&(pattern.as_ptr() as usize))
+                .is_some_and(|program| program.holds_its_words()),
+            _ => false,
+        },
         _ => false,
-    }
+    })
 }
 
 /// The entry `dict` holds at `key`, or `None` where it holds none or the lookup

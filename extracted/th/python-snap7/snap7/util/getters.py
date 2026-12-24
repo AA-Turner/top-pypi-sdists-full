@@ -260,7 +260,7 @@ def get_string(bytearray_: Buffer, byte_index: int, encoding: str = "latin-1") -
         logger.error("The string is too big for the size encountered in specification")
         logger.error("WRONG SIZED STRING ENCOUNTERED")
         raise TypeError(
-            "String contains {str_length} chars, but max. {max_string_size} chars are expected or is "
+            f"String contains {str_length} chars, but max. {max_string_size} chars are expected or is "
             "larger than 254. Bytearray doesn't seem to be a valid string."
         )
     if byte_index + 2 + str_length > len(bytearray_):
@@ -772,7 +772,7 @@ def get_dtl(bytearray_: Buffer, byte_index: int) -> datetime:
         second=int(bytearray_[byte_index + 7]),
         microsecond=microsecond,
     )
-    if time_to_datetime > datetime(2554, 12, 31, 23, 59, 59):
+    if time_to_datetime >= datetime(2555, 1, 1):
         raise ValueError("date_val is higher than specification allows.")
     return time_to_datetime
 

@@ -13,6 +13,7 @@ from cayu._validation import (
     canonical_durable_json_bytes,
     require_durable_clean_nonblank,
 )
+from cayu.tasks.retry_budgets import TaskRetryBudget
 from cayu.tasks.types import (
     TaskTypeSpec,
     apply_creation_defaults,
@@ -59,6 +60,12 @@ def task_replay_source(task: Task) -> TaskReplaySource:
         session_id=task.session_id,
         session_instance_id=task.session_instance_id,
     )
+
+
+#: The task metadata key with the operation id a declared task, or a graph's task, was
+#: created with, so ``cayu task list --operation-id ID`` (and ``GET /api/tasks?metadata=``)
+#: finds it whoever created it: the task's own id also depends on the actor.
+OPERATION_ID_METADATA_KEY = "cayu_operation_id"
 
 
 class TaskCreationOperation(BaseModel):
@@ -142,7 +149,11 @@ def prepare_creation_operation(
     from cayu.tasks.creation import copy_task_create
 
     prepared = copy_task_create(request)
+    creation = operation.declaration.creation
     if operation.replay_source is not None:
+        if creation is not None and creation.retry_key is not None:
+            # Also for a source read before the type declared its key.
+            raise TaskCreationConflict("A task type that declares a retry_key can't be replayed.")
         if source is not None and (
             (source.session_id is None) != (source.session_instance_id is None)
         ):
@@ -160,9 +171,15 @@ def prepare_creation_operation(
         prepared.labels = replay_labels(source, prepared.labels)
         prepared = copy_task_create(prepared)
     require_declared_task_input(operation.declaration, prepared.input)
+    # Recorded here and not in the request, whose digest a retry is compared by.
+    prepared.metadata = {**prepared.metadata, OPERATION_ID_METADATA_KEY: operation.operation_id}
     # The caller can't set these fields (``creation_operation_digest``); only the
     # declaration, which the digest covers, can. A replay's key comes from its source's input.
-    return apply_creation_defaults(prepared, operation.declaration)
+    created = apply_creation_defaults(prepared, operation.declaration)
+    if created.retry_key is not None:
+        # As ``create_task_once`` queues it, so it doesn't matter which came first.
+        created.retry_budget = TaskRetryBudget(max_attempts=1, max_elapsed_seconds=None)
+    return created
 
 
 def replay_labels(source: Task, labels: dict[str, str]) -> dict[str, str]:

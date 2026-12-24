@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import math
 import sys
 from collections.abc import Iterable, Mapping
 from numbers import Real
@@ -11,8 +12,15 @@ from typing import Any, Literal
 import torch
 
 from attn_gym._backends.arch import cuda_runs_sm100_kernels
-from attn_gym._cu_seqlens import validate_cu_seqlens
-from attn_gym.linear._delta_rule.paged_state import PagedState, validate_has_initial_state
+from attn_gym._cu_seqlens import validate_cu_seqlens, validate_packed_offsets
+from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE as _CHUNK_SIZE
+from attn_gym.linear._delta_rule.paged_state import (
+    PagedState,
+    validate_has_initial_state,
+    validate_state_indices,
+    validate_state_pool,
+)
+from attn_gym.linear.types import ReplayState, StateCheckpoints
 from attn_gym.types import KernelOptionSpec, validate_kernel_options
 
 SUPPORTED_ACTIVATION_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
@@ -33,13 +41,33 @@ def validate_delta_rule_inputs(
     gate_name: str,
     vector_gate: bool,
     allow_grouped_heads: bool,
+    warpdrive_operator: bool = False,
 ) -> None:
-    """Validate structural invariants shared by scalar- and vector-gated delta rules."""
+    """Validate structural invariants shared by scalar- and vector-gated delta rules.
+
+    With ``warpdrive_operator``, the call reaches a registered warpdrive forward operator, which
+    checks the packed operands itself (``check_packed_forward``). Only what the implementation reads
+    before it is checked here: nonempty operands of the right ranks, and that a dense batch's
+    operands share q's ``[B, T]``, which packing them into one row would hide.
+    """
     if q.ndim != 4:
         raise ValueError(f"q must have shape [B, T, H, K], got {tuple(q.shape)}")
     batch, tokens, key_heads, key_dim = q.shape
     if batch == 0 or tokens == 0 or key_heads == 0 or key_dim == 0:
         raise ValueError(f"q must have nonempty dimensions, got {tuple(q.shape)}")
+    if warpdrive_operator:
+        for name, tensor, rank in (
+            ("k", k, 4),
+            ("v", v, 4),
+            (gate_name, gate, 4 if vector_gate else 3),
+            ("beta", beta, 3),
+        ):
+            shape = tensor.shape
+            if len(shape) != rank or 0 in shape or (cu_seqlens is None and shape[:2] != (batch, tokens)):
+                raise ValueError(f"{name} must have shape [{batch}, {tokens}, ...] of rank {rank}, got {tuple(shape)}")
+        if initial_state is not None and initial_state.ndim != 4:
+            raise ValueError(f"initial_state must have shape [N, H, V, K], got {tuple(initial_state.shape)}")
+        return
     if k.shape != q.shape:
         raise ValueError(f"k must have shape {tuple(q.shape)}, got {tuple(k.shape)}")
     if v.ndim != 4 or v.shape[:2] != (batch, tokens) or v.shape[-1] < 1:
@@ -50,8 +78,7 @@ def validate_delta_rule_inputs(
     if grouped_heads and not (allow_grouped_heads and heads != 0 and heads % key_heads == 0):
         relation = "be a positive multiple of" if allow_grouped_heads else "match"
         raise ValueError(
-            f"v heads must {relation} q heads for {op_name}, "
-            f"got {heads} value heads for {key_heads} query heads"
+            f"v heads must {relation} q heads for {op_name}, got {heads} value heads for {key_heads} query heads"
         )
 
     gate_shape = (batch, tokens, heads, key_dim) if vector_gate else (batch, tokens, heads)
@@ -66,9 +93,7 @@ def validate_delta_rule_inputs(
     state_batch = batch if cu_seqlens is None else cu_seqlens.shape[0] - 1
     expected_state = (state_batch, heads, v.shape[-1], key_dim)
     if initial_state is not None and initial_state.shape != expected_state:
-        raise ValueError(
-            f"initial_state must have shape {expected_state}, got {tuple(initial_state.shape)}"
-        )
+        raise ValueError(f"initial_state must have shape {expected_state}, got {tuple(initial_state.shape)}")
 
     tensors = (q, k, v, gate, beta) + (() if initial_state is None else (initial_state,))
     if any(tensor.device != q.device for tensor in tensors[1:]):
@@ -77,9 +102,7 @@ def validate_delta_rule_inputs(
 
 def tracks_grad(tensors: Iterable[torch.Tensor | None]) -> bool:
     """Whether autograd would record an operation on any given tensor."""
-    return torch.is_grad_enabled() and any(
-        tensor is not None and tensor.requires_grad for tensor in tensors
-    )
+    return torch.is_grad_enabled() and any(tensor is not None and tensor.requires_grad for tensor in tensors)
 
 
 def require_inference_only(tensors: Iterable[torch.Tensor | None], message: str) -> None:
@@ -88,52 +111,47 @@ def require_inference_only(tensors: Iterable[torch.Tensor | None], message: str)
         raise RuntimeError(message)
 
 
-def validate_packed_offsets_tensor(cu_seqlens: torch.Tensor, device) -> None:
-    """Check that packed offsets are an int32 ``[N + 1]`` vector on ``device``. Their values (a
-    zero start, nondecreasing, an end within the tokens) are checked on the device by the first
-    kernel that reads them (the warpdrive prologues, ``invalid packed cu_seqlens``)."""
-    if (
-        cu_seqlens.ndim != 1
-        or cu_seqlens.shape[0] < 2
-        or cu_seqlens.dtype != torch.int32
-        or not cu_seqlens.is_cuda
-        or cu_seqlens.device != device
-    ):
-        raise TypeError("cu_seqlens must be a contiguous int32 vector on q.device")
-
-
 def resolve_chunk_kernel_options(
     kernel_options: Mapping[str, object] | None,
     spec: KernelOptionSpec,
     *,
     op_name: str,
-    tape_backend: str | None = None,
+    tape: tuple[str, bool] | None = None,
 ) -> dict[str, Any]:
     """Resolve chunk options using ``SPLIT_OPTION_SPEC`` or an extension of it.
 
-    ``"cudnn"``, the backend's former name, resolves to ``"warpdrive"`` here, so every later
-    check sees one spelling. Split schedules and ``batch_invariant`` require an explicit
-    ``backend="warpdrive"`` and exclude each other: the split work tables follow the stream's
-    shape.
+    Split schedules and ``device_plan`` require explicit warpdrive. Batch invariance
+    pins Triton tiles and excludes split schedules, whose work tables follow the stream's shape.
+    ``device_plan`` excludes ``batch_invariant``, since its pick depends on the neighbors' lengths,
+    and ``split_forward``, which replaces the plans it picks between.
 
     A staged backward inherits its saved forward's backend when the caller omits the backend
-    or requests ``"auto"``. An explicit backend must match the saved one.
+    or requests ``"auto"``. An explicit backend must match the saved one. The tape also
+    records whether the forward was invariant; a backward cannot change that plan.
     """
     options = validate_kernel_options(kernel_options, spec, op_name=op_name)
-    if options["backend"] == "cudnn":
-        options["backend"] = "warpdrive"
-    if tape_backend is not None:
+    if tape is not None:
+        tape_backend, invariant = tape
         if options["backend"] not in ("auto", tape_backend):
             raise ValueError(
-                f"kernel_options['backend']={options['backend']!r} does not match the saved "
-                f"{tape_backend!r} tape"
+                f"kernel_options['backend']={options['backend']!r} does not match the saved {tape_backend!r} tape"
             )
         options["backend"] = tape_backend
-    for name in ("split_backward", "split_forward", "batch_invariant"):
+        if options["batch_invariant"] and not invariant:
+            raise ValueError(
+                "kernel_options['batch_invariant']=True does not match the saved tape, whose forward ran without it"
+            )
+        options["batch_invariant"] = invariant
+    for name in ("split_backward", "split_forward", "device_plan"):
         if options.get(name) and options["backend"] != "warpdrive":
             raise ValueError(f"{name} requires kernel_options['backend']='warpdrive'")
-    if options["batch_invariant"] and (options["split_backward"] or options["split_forward"]):
-        raise ValueError("batch_invariant excludes the split schedules")
+    if options["batch_invariant"]:
+        if options["split_backward"] or options["split_forward"]:
+            raise ValueError("batch_invariant excludes the split schedules")
+        options["autotune"] = False
+    for name in ("batch_invariant", "split_forward"):
+        if options.get("device_plan") and options[name]:
+            raise ValueError(f"device_plan excludes {name}")
     return options
 
 
@@ -177,49 +195,68 @@ def validate_decode_inputs(
     has_initial_state: torch.Tensor | None,
     *,
     op_name: str,
+    cu_seqlens: torch.Tensor | None = None,
+    checkpoint_slots: torch.Tensor | None = None,
 ) -> tuple[int, int, int, int]:
     """Validate the family-independent fused-decode contract.
 
     Family-specific checks (packed channel layout, gate/beta/dt_bias shapes) stay with the
-    caller. Returns ``(batch, heads, value_dim, key_dim)`` from the pool and buffer.
+    caller. ``cu_seqlens`` and ``checkpoint_slots`` (supplied together) select speculative
+    decode: ``packed_qkv`` holds ``N = len(cu_seqlens) - 1`` ragged rows and ``state_indices``
+    one read slot per row. Returns ``(tokens, heads, value_dim, key_dim)`` from the pool and
+    buffer; ``tokens`` is the batch size for ordinary decode.
     """
     if packed_qkv.ndim != 2 or packed_qkv.shape[0] < 1 or packed_qkv.stride(1) != 1:
         raise ValueError("packed_qkv must have shape [B, C] and be contiguous within each token")
     if state_cache.ndim != 4:
         raise ValueError("state_cache must have shape [num_slots, H, V, K]")
     num_slots, heads, value_dim, key_dim = state_cache.shape
-    batch = packed_qkv.shape[0]
+    tokens = batch = packed_qkv.shape[0]
+    spec_metadata: tuple[torch.Tensor, ...] = ()
+    if (cu_seqlens is None) != (checkpoint_slots is None):
+        raise ValueError("cu_seqlens and checkpoint_slots must be supplied together")
+    if cu_seqlens is not None:
+        assert checkpoint_slots is not None
+        if has_initial_state is not None:
+            raise ValueError(f"{op_name} does not support has_initial_state in speculative decode")
+        validate_packed_offsets(cu_seqlens, packed_qkv.device)
+        batch = cu_seqlens.shape[0] - 1
+        # The launcher passes both table strides, so the table may be strided.
+        if (
+            checkpoint_slots.ndim != 2
+            or checkpoint_slots.shape[0] != batch
+            or checkpoint_slots.shape[1] < 1
+            or checkpoint_slots.dtype != torch.int32
+        ):
+            raise ValueError(f"checkpoint_slots must be int32 with shape ({batch}, num_speculative_tokens + 1)")
+        spec_metadata = (cu_seqlens, checkpoint_slots)
     if num_slots < 1 or heads < 1 or key_dim < 1 or value_dim < 1:
-        raise ValueError(
-            f"state_cache must have nonempty dimensions, got {tuple(state_cache.shape)}"
-        )
+        raise ValueError(f"state_cache must have nonempty dimensions, got {tuple(state_cache.shape)}")
     if A_log.shape != (heads,) or A_log.dtype != torch.float32 or not A_log.is_contiguous():
         raise ValueError(f"A_log must be contiguous float32 with shape ({heads},)")
+    # Inline rather than ``validate_state_pool``: through the helpers, a 16-sequence decode call took
+    # about 2 us (3%) more eager host time on GB300.
     if state_cache.dtype not in (torch.float32, torch.bfloat16):
         raise TypeError("state_cache must use float32 or bfloat16")
     if state_cache.stride()[1:] != (value_dim * key_dim, key_dim, 1):
         raise TypeError("state_cache must be contiguous within each [H, V, K] slot")
     if state_cache.stride(0) < heads * key_dim * value_dim:
         raise ValueError("state_cache slots must not overlap")
-    if (
-        state_indices.shape != (batch,)
-        or state_indices.dtype != torch.int32
-        or not state_indices.is_contiguous()
-    ):
+    if state_indices.shape != (batch,) or state_indices.dtype != torch.int32 or not state_indices.is_contiguous():
         raise ValueError(f"state_indices must be contiguous int32 with shape ({batch},)")
     validate_has_initial_state(has_initial_state, batch, packed_qkv.device)
     if key_dim > 256:
         raise ValueError(f"{op_name} requires K in [1, 256], got {key_dim}")
 
     device = packed_qkv.device
-    all_tensors = (raw_gate, raw_beta, A_log, dt_bias, state_cache, state_indices)
+    all_tensors = (raw_gate, raw_beta, A_log, dt_bias, state_cache, state_indices, *spec_metadata)
     if any(tensor.device != device for tensor in all_tensors):
         raise ValueError(f"all {op_name} inputs must be on the same device")
     activation_tensors = (packed_qkv, raw_gate, raw_beta)
     if any(tensor.dtype not in SUPPORTED_ACTIVATION_DTYPES for tensor in activation_tensors):
         supported = ", ".join(str(dtype) for dtype in SUPPORTED_ACTIVATION_DTYPES)
         raise TypeError(f"decode activation inputs must use one of {supported}")
-    return batch, heads, value_dim, key_dim
+    return tokens, heads, value_dim, key_dim
 
 
 def resolve_decode_out(
@@ -248,34 +285,107 @@ def validate_paged_state(
     cu_seqlens: torch.Tensor | None,
     state_indices: torch.Tensor,
     has_initial_state: torch.Tensor | None = None,
+    checkpoints: StateCheckpoints | None = None,
+    *,
+    commit_boundary: bool = False,
 ) -> PagedState:
-    """Validate and package the shared mutable ``[slots, H, V, K]`` state contract.
+    """Validate the shared mutable ``[slots, H, V, K]`` pool, its routes and mask, and return them
+    with ``checkpoints`` (validated by the caller) as a ``PagedState``.
 
     The pool carries one state per value head, so grouped-head callers size ``H`` from ``v``.
     """
     num_sequences = q.shape[0] if cu_seqlens is None else cu_seqlens.shape[0] - 1
-    return PagedState.validate(
-        state_cache,
-        state_indices,
-        has_initial_state,
-        num_sequences=num_sequences,
-        heads=v.shape[2],
-        value_dim=v.shape[-1],
-        key_dim=q.shape[3],
-        device=q.device,
+    device = q.device
+    validate_state_pool(state_cache, heads=v.shape[2], value_dim=v.shape[-1], key_dim=q.shape[3], device=device)
+    validate_state_indices(state_indices, num_sequences, device)
+    validate_has_initial_state(has_initial_state, num_sequences, device)
+    return PagedState(state_cache, state_indices, has_initial_state, checkpoints, commit_boundary)
+
+
+def replay_pack_capacity(tokens: int, sequences: int) -> int:
+    """Bound new tokens plus up to one unfinished chunk per sequence for int32 routing."""
+    capacity = tokens + (_CHUNK_SIZE - 1) * sequences
+    if capacity >= 2**31:
+        raise ValueError("replay pack token count must fit int32 packed offsets")
+    return capacity
+
+
+def has_dense_token_rows(tensor: torch.Tensor) -> bool:
+    """Whether each `[slot, token]` row of a `[slots, tokens, ...]` tensor is one dense run."""
+    if tensor.is_contiguous():
+        return True
+    expected_stride = 1
+    for size, stride in reversed(tuple(zip(tensor.shape[2:], tensor.stride()[2:]))):
+        if size != 1 and stride != expected_stride:
+            return False
+        expected_stride *= size
+    return tensor.shape[1] == 1 or tensor.stride(1) == expected_stride
+
+
+def validate_replay_state(
+    replay_state: ReplayState,
+    q: torch.Tensor,
+    v: torch.Tensor,
+    num_slots: int,
+    *,
+    scalar_gate: bool = False,
+) -> None:
+    """Check replay cache shapes, dtypes and disjoint slot strides without reading device data.
+
+    ``q`` supplies key heads and width, ``v`` supplies value heads and width, and
+    ``scalar_gate=True`` selects the ``(64, H)`` scalar gate cache used by GDN.
+    """
+    layout = ReplayState.slot_layout(
+        v.shape[2],
+        q.shape[3],
+        value_dim=v.shape[3],
+        key_heads=q.shape[2],
+        scalar_gate=scalar_gate,
     )
+    for name, tensor, (slot_shape, expected_dtype) in zip(
+        ReplayState._fields[:-1], replay_state[:-1], layout[:-1], strict=True
+    ):
+        expected_shape = (num_slots, *slot_shape)
+        if tensor.shape != expected_shape:
+            raise ValueError(f"replay_state {name} tensor must have shape {expected_shape}, got {tuple(tensor.shape)}")
+        if tensor.dtype != expected_dtype or tensor.device != q.device:
+            raise TypeError(f"replay_state {name} tensor must use {expected_dtype} on the input device")
+        if not has_dense_token_rows(tensor):
+            raise ValueError(f"replay_state {name} tensor must have dense per-token rows")
+        if num_slots > 1 and tensor.stride(0) < _CHUNK_SIZE * math.prod(tensor.shape[2:]):
+            raise ValueError(f"replay_state {name} tensor slots must not overlap")
+    count_shape, count_dtype = layout[-1]
+    if replay_state.count.shape not in ((num_slots,), (num_slots, *count_shape)):
+        raise ValueError(
+            f"replay_state count tensor must have shape ({num_slots},) or "
+            f"({num_slots}, 1), got {tuple(replay_state.count.shape)}"
+        )
+    if replay_state.count.dtype != count_dtype or replay_state.count.device != q.device:
+        raise TypeError("replay_state count tensor must be int32 on the input device")
+    if num_slots > 1 and replay_state.count.stride(0) == 0:
+        raise ValueError("replay_state count tensor slots must not overlap")
+    # Invariant: callers initialize counts to zero, and replay kernels keep them in [0, 63].
+
+
+def validate_chunk_grid_y(chunks: int, op: str) -> None:
+    """Reject a static launch with more chunks than CUDA's grid Y holds, before any mutation."""
+    if chunks > 65535:
+        raise ValueError(f"fused {op} exceeds CUDA's grid-y limit of 65,535 chunks: {chunks}")
 
 
 __all__ = [
     "SUPPORTED_ACTIVATION_DTYPES",
+    "has_dense_token_rows",
+    "replay_pack_capacity",
     "require_inference_only",
     "resolve_chunk_backend",
     "resolve_chunk_kernel_options",
     "resolve_decode_out",
     "resolve_scale",
+    "validate_chunk_grid_y",
     "validate_decode_inputs",
     "validate_delta_rule_inputs",
     "validate_has_initial_state",
-    "validate_packed_offsets_tensor",
     "validate_paged_state",
+    "validate_replay_state",
 ]

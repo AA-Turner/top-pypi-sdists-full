@@ -374,13 +374,13 @@ class LinkedinJobsInput(TypedDict, total=False):
     employmentType: NotRequired[
         Literal["full-time", "part-time", "contract", "internship", "temporary"]
     ]
-    """Filter by employment type."""
+    """Filter by employment type. LinkedIn no longer offers temporary: no source applies it. For the others, from December 27, 2026, 12:00 UTC, a source that applies this filter serves the request, at $0.0312 a call instead of $0.0195. Until then results can include jobs outside it."""
     experienceLevel: NotRequired[
         Literal[
             "internship", "entry", "associate", "mid-senior", "director", "executive"
         ]
     ]
-    """Filter by required seniority/experience level."""
+    """Filter by required seniority/experience level. LinkedIn no longer offers internship, associate and mid-senior: no source applies them. For the others, from December 27, 2026, 12:00 UTC, a source that applies this filter serves the request, at $0.0312 a call instead of $0.0195. Until then results can include jobs outside it."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     limit: NotRequired[int]
@@ -410,7 +410,7 @@ class LinkedinJobsInput(TypedDict, total=False):
     under10Applicants: NotRequired[bool]
     """When true, only return jobs with fewer than 10 applicants (lower competition)."""
     workplaceType: NotRequired[Literal["remote", "hybrid", "onsite"]]
-    """Filter by workplace type (remote, hybrid, or onsite)."""
+    """Filter by workplace type (remote, hybrid, or onsite). From December 27, 2026, 12:00 UTC, a source that applies this filter serves the request, at $0.0312 a call instead of $0.0195. Until then results can include jobs outside it."""
 
 
 class LinkedinJobsThinInput(TypedDict, total=False):
@@ -593,10 +593,14 @@ class LinkedinProfileCommentsInput(TypedDict, total=False):
 
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Pagination cursor from a previous response's nextCursor. Send it with the same url and postedLimit to get the next page; omit it for the first page."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     limit: NotRequired[int]
-    """Maximum number of comments to return. Range: 1 to 100. Default: 100."""
+    """Page size to ask for (1-100, default 100). Some sources ignore it: each call then returns one full page of up to 50 comments, never trimmed. A page can hold fewer than asked for even when more follow, so go by nextCursor, not by the count. Range: 1 to 100. Default: 100."""
+    pages: NotRequired[int]
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     postedLimit: NotRequired[Literal["any", "24h", "week", "month"]]
     """Only return comments posted within this window (default any)."""
     preferLatencyUnderMs: NotRequired[int]
@@ -678,10 +682,14 @@ class LinkedinProfileReactionsInput(TypedDict, total=False):
 
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
+    cursor: NotRequired[str]
+    """Pagination cursor from a previous response's nextCursor. Send it with the same url to get the next page; omit it for the first page."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     limit: NotRequired[int]
-    """Maximum number of reactions to return. One upstream page holds 100. Range: 1 to 100. Default: 100."""
+    """Page size to ask for (1-100, default 100). Some sources ignore it: each call then returns one full page of up to 50 reactions, never trimmed. A page can hold fewer than asked for even when more follow, so go by nextCursor, not by the count. Range: 1 to 100. Default: 100."""
+    pages: NotRequired[int]
+    """Omit for one page at the standard per-page price with nextCursor when available. Send pages: 1 for one final page without nextCursor. This unlocks first-page-only sources, full failover, more capacity and any lower single-page price. Send pages: 2 through 10 with a wallet balance to fetch up to that many pages in one final call without nextCursor. The call stops when results end. You pay only for billable pages returned, at the applicable per-page price including any multi-page discount. Note: pages cannot be combined with cursor, paginationToken, page > 1, requireCursor: true or requireFields containing nextCursor. To continue from a nextCursor, omit pages. Range: 1 to 10."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
@@ -4148,7 +4156,7 @@ class LinkedinPostData(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     author: str = Field(
-        description="Name of the post author. Populated whenever the provider has data for the entity."
+        description="Name of the post author. For a link to a repost without added text, this is either the account that reposted it or the author of the original post, depending on the source. Populated whenever the provider has data for the entity."
     )
     author_image: str | None = Field(
         default=None,
@@ -4156,12 +4164,14 @@ class LinkedinPostData(BaseModel):
         description="Author avatar or company logo image URL, or null when the serving source does not carry one. The query string is a signed token, so keep the URL intact.",
     )
     author_url: str | None = Field(
-        default=None, alias="authorUrl", description="LinkedIn URL of the post author."
+        default=None,
+        alias="authorUrl",
+        description="LinkedIn URL of the account named in author.",
     )
     comments: int = Field(description="Number of comments on the post.")
     created_utc: float = Field(
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity.",
+        description="When the post behind the link you asked for was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. For a repost this is when it was reposted, also where author names the author of the original post. Populated whenever the provider has data for the entity.",
     )
     image: str | None = Field(
         default=None,
@@ -4211,7 +4221,7 @@ class LinkedinPostCommentsItem(BaseModel):
     )
     url: str | None = Field(
         default=None,
-        description="Canonical permalink URL of the comment. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="LinkedIn's permalink of the comment. Its dashCommentUrn parameter holds this comment's own id and the post LinkedIn keeps the comment under, which can be a different id from the one in the post's own link (a ugcPost instead of an activity). Pass the link unchanged as the url of linkedin.comment_replies or linkedin.comment_reactions. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
 
 
@@ -4773,8 +4783,15 @@ class LinkedinProfileSkill(BaseModel):
 
 
 class LinkedinProfileCommentsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     items: list[LinkedinProfileCommentsItem] = Field(
         description="Comments this member left on other people's posts, newest first, each with the post it was left on. Populated whenever the provider has data for the entity."
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Opaque cursor for the next page of comments. Pass it back as cursor to continue. The list has ended when it is null, or when a page comes back with found false and data null. LinkedIn does not mark the last page, so a walk usually ends with one such empty page, which is charged like any other page.",
     )
 
 
@@ -5570,8 +5587,15 @@ class LinkedinProfilePostsThinImage(BaseModel):
 
 
 class LinkedinProfileReactionsData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     items: list[LinkedinProfileReactionsItem] = Field(
         description="Posts the member has reacted to, newest first. One record per reaction, carrying both the reaction itself and the post it was made on. Populated whenever the provider has data for the entity."
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        alias="nextCursor",
+        description="Opaque cursor for the next page of reactions. Pass it back as cursor to continue. The list has ended when it is null, or when a page comes back with found false and data null. LinkedIn does not mark the last page, so a walk usually ends with one such empty page, which is charged like any other page.",
     )
 
 
@@ -7370,6 +7394,29 @@ class LinkedinNamespace:
         )
         return parse_run_result(raw, LinkedinProfileCommentsData)
 
+    def iter_profile_comments(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[LinkedinProfileCommentsInput],
+    ) -> Paginator[LinkedinProfileCommentsItem, LinkedinProfileCommentsData]:
+        """Iterate LinkedIn Profile Comments results, following pagination cursors.
+
+        Yields validated `LinkedinProfileCommentsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "linkedin.profile_comments",
+            dict(input),
+            "items",
+            item_model=LinkedinProfileCommentsItem,
+            data_model=LinkedinProfileCommentsData,
+            bare=False,
+            options=options,
+        )
+
     def profile_posts_full(
         self,
         *,
@@ -7472,6 +7519,29 @@ class LinkedinNamespace:
             "linkedin.profile_reactions", dict(input), options
         )
         return parse_run_result(raw, LinkedinProfileReactionsData)
+
+    def iter_profile_reactions(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[LinkedinProfileReactionsInput],
+    ) -> Paginator[LinkedinProfileReactionsItem, LinkedinProfileReactionsData]:
+        """Iterate LinkedIn Profile Reactions results, following pagination cursors.
+
+        Yields validated `LinkedinProfileReactionsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return paginate(
+            self._client,
+            "linkedin.profile_reactions",
+            dict(input),
+            "items",
+            item_model=LinkedinProfileReactionsItem,
+            data_model=LinkedinProfileReactionsData,
+            bare=False,
+            options=options,
+        )
 
     def profile_thin(
         self,
@@ -8346,6 +8416,29 @@ class AsyncLinkedinNamespace:
         )
         return parse_run_result(raw, LinkedinProfileCommentsData)
 
+    def iter_profile_comments(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[LinkedinProfileCommentsInput],
+    ) -> AsyncPaginator[LinkedinProfileCommentsItem, LinkedinProfileCommentsData]:
+        """Iterate LinkedIn Profile Comments results, following pagination cursors.
+
+        Yields validated `LinkedinProfileCommentsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "linkedin.profile_comments",
+            dict(input),
+            "items",
+            item_model=LinkedinProfileCommentsItem,
+            data_model=LinkedinProfileCommentsData,
+            bare=False,
+            options=options,
+        )
+
     async def profile_posts_full(
         self,
         *,
@@ -8448,6 +8541,29 @@ class AsyncLinkedinNamespace:
             "linkedin.profile_reactions", dict(input), options
         )
         return parse_run_result(raw, LinkedinProfileReactionsData)
+
+    def iter_profile_reactions(
+        self,
+        *,
+        options: RequestOptions | None = None,
+        **input: Unpack[LinkedinProfileReactionsInput],
+    ) -> AsyncPaginator[LinkedinProfileReactionsItem, LinkedinProfileReactionsData]:
+        """Iterate LinkedIn Profile Reactions results, following pagination cursors.
+
+        Yields validated `LinkedinProfileReactionsItem` items from the `items` field of
+        each page. Use `.pages()` on the returned paginator to walk whole
+        `RunResult` pages.
+        """
+        return apaginate(
+            self._client,
+            "linkedin.profile_reactions",
+            dict(input),
+            "items",
+            item_model=LinkedinProfileReactionsItem,
+            data_model=LinkedinProfileReactionsData,
+            bare=False,
+            options=options,
+        )
 
     async def profile_thin(
         self,

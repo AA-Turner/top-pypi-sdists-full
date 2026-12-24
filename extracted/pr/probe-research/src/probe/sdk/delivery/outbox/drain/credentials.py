@@ -9,6 +9,9 @@ from .... import errors
 from ....session_marker import SIGN_IN_HINT
 from probe.sdk.delivery.status_fields import StatusField
 
+#: What sends a write where no login is stored: a computer signed out, or one that only ever had a token (a pod).
+NO_LOGIN_HINT = f"{SIGN_IN_HINT}, or send it with the job's own key: `PROBE_TOKEN=<its key> probe outbox drain`"
+
 
 def _settings_for(context: dict | None, env: dict | None = None):
     from ....settings.settings import (
@@ -54,7 +57,7 @@ def _settings_for(context: dict | None, env: dict | None = None):
         # indistinguishable from a dead ephemeral test port.
         raise errors.AuthError(
             f"no stored credential for pinned endpoint {pinned} "
-            f"(context {name or '<default>'}); {SIGN_IN_HINT}"
+            f"(context {name or '<default>'}); {NO_LOGIN_HINT}"
         )
     if pinned:
         settings.base_url = pinned.rstrip("/")

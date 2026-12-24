@@ -52,3 +52,33 @@ def test_awkward_RegularArray_reduce_local_nextparents_64_5():
 	assert nextparents == pytest_nextparents
 
 
+def test_awkward_RegularArray_reduce_local_nextparents_64_6():
+	nextparents = []
+	size = 0
+	length = 4
+	funcPy = getattr(kernels, 'awkward_RegularArray_reduce_local_nextparents_64')
+	funcPy(nextparents = nextparents,size = size,length = length)
+	pytest_nextparents = []
+	assert nextparents == pytest_nextparents
+
+
+def test_awkward_RegularArray_reduce_local_nextparents_64_7():
+	nextparents = []
+	size = 3
+	length = 0
+	funcPy = getattr(kernels, 'awkward_RegularArray_reduce_local_nextparents_64')
+	funcPy(nextparents = nextparents,size = size,length = length)
+	pytest_nextparents = []
+	assert nextparents == pytest_nextparents
+
+
+def test_awkward_RegularArray_reduce_local_nextparents_64_8():
+	nextparents = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
+	size = 5
+	length = 3
+	funcPy = getattr(kernels, 'awkward_RegularArray_reduce_local_nextparents_64')
+	funcPy(nextparents = nextparents,size = size,length = length)
+	pytest_nextparents = [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2]
+	assert nextparents == pytest_nextparents
+
+

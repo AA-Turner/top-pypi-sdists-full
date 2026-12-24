@@ -9,6 +9,15 @@ if typing.TYPE_CHECKING:
     from .activity_clock_range_in import ActivityClockRangeIn
     from .activity_delta_out import ActivityDeltaOut
     from .activity_item_out import ActivityItemOut
+    from .agent_config_response_out import AgentConfigResponseOut
+    from .agent_config_state_out import AgentConfigStateOut
+    from .agent_config_unpublished_change_out import AgentConfigUnpublishedChangeOut
+    from .agent_phone_line_out import AgentPhoneLineOut
+    from .agent_phone_line_out_state import AgentPhoneLineOutState
+    from .agent_voice_channel_out import AgentVoiceChannelOut
+    from .agent_voice_channel_out_source import AgentVoiceChannelOutSource
+    from .agent_voice_channel_out_surface import AgentVoiceChannelOutSurface
+    from .agent_voice_model_choice_out import AgentVoiceModelChoiceOut
     from .aop_async_execute_response_out import AopAsyncExecuteResponseOut
     from .aop_batch_execute_response_out import AopBatchExecuteResponseOut
     from .aop_batch_run_in import AopBatchRunIn
@@ -21,7 +30,15 @@ if typing.TYPE_CHECKING:
     from .aop_create_response_out import AopCreateResponseOut
     from .aop_execute_request_in import AopExecuteRequestIn
     from .aop_execute_response_out import AopExecuteResponseOut
+    from .app_preference_in import AppPreferenceIn
+    from .app_preference_out import AppPreferenceOut
+    from .app_preferences_response_out import AppPreferencesResponseOut
+    from .approval_decide_response_out import ApprovalDecideResponseOut
+    from .approval_decision_out import ApprovalDecisionOut
+    from .approval_delivery_out import ApprovalDeliveryOut
     from .approval_mode import ApprovalMode
+    from .approval_option_out import ApprovalOptionOut
+    from .approval_out import ApprovalOut
     from .archive_asset_response_out import ArchiveAssetResponseOut
     from .asset_access_out import AssetAccessOut
     from .asset_access_out_level import AssetAccessOutLevel
@@ -40,9 +57,38 @@ if typing.TYPE_CHECKING:
     from .asset_read_response_out import AssetReadResponseOut
     from .asset_read_result import AssetReadResult
     from .asset_screenshot_response_out import AssetScreenshotResponseOut
+    from .automation_create_response_out import AutomationCreateResponseOut
+    from .automation_current_version_out import AutomationCurrentVersionOut
+    from .automation_definition_update_response_out import AutomationDefinitionUpdateResponseOut
+    from .automation_draft_out import AutomationDraftOut
+    from .automation_draft_out_source import AutomationDraftOutSource
+    from .automation_from_blueprint_request_in import AutomationFromBlueprintRequestIn
+    from .automation_list_item_out import AutomationListItemOut
+    from .automation_publish_response_out import AutomationPublishResponseOut
+    from .automation_publish_trigger_row_out import AutomationPublishTriggerRowOut
+    from .automation_response_out import AutomationResponseOut
+    from .automation_run_asset_out import AutomationRunAssetOut
+    from .automation_run_assets_response_out import AutomationRunAssetsResponseOut
+    from .automation_run_detail_response_out import AutomationRunDetailResponseOut
+    from .automation_run_out import AutomationRunOut
+    from .automation_run_out_mode import AutomationRunOutMode
+    from .automation_run_out_outcome import AutomationRunOutOutcome
+    from .automation_run_request_in import AutomationRunRequestIn
+    from .automation_run_start_response_out import AutomationRunStartResponseOut
+    from .automation_run_start_response_out_mode import AutomationRunStartResponseOutMode
+    from .automation_run_step_out import AutomationRunStepOut
+    from .automation_trigger_row_out import AutomationTriggerRowOut
+    from .automation_trigger_row_out_row_type import AutomationTriggerRowOutRowType
+    from .automation_triggers_pause_request_in import AutomationTriggersPauseRequestIn
+    from .automation_version_out import AutomationVersionOut
     from .border_model import BorderModel
     from .border_style import BorderStyle
     from .borders_model import BordersModel
+    from .bundle_descriptor_member_out import BundleDescriptorMemberOut
+    from .bundle_descriptor_out import BundleDescriptorOut
+    from .bundle_descriptor_slot_out import BundleDescriptorSlotOut
+    from .bundle_member_out import BundleMemberOut
+    from .bundle_member_revision_out import BundleMemberRevisionOut
     from .calendar_attendee_out import CalendarAttendeeOut
     from .calendar_event_out import CalendarEventOut
     from .calendar_events_response_out import CalendarEventsResponseOut
@@ -55,6 +101,9 @@ if typing.TYPE_CHECKING:
     from .chunk_content_item import ChunkContentItem, ChunkContentItem_ImageUrl, ChunkContentItem_Text
     from .chunk_result import ChunkResult
     from .chunk_result_chunk_id import ChunkResultChunkId
+    from .claim_next_task_out import ClaimNextTaskOut
+    from .claim_next_task_out_result import ClaimNextTaskOutResult
+    from .claim_task_request_in import ClaimTaskRequestIn
     from .collab_agent_pending_action_out import CollabAgentPendingActionOut
     from .collab_agent_send_message_response_out import CollabAgentSendMessageResponseOut
     from .collab_token_response import CollabTokenResponse
@@ -65,6 +114,9 @@ if typing.TYPE_CHECKING:
     from .computer_status_response_out import ComputerStatusResponseOut
     from .computer_status_response_out_explicit_stop import ComputerStatusResponseOutExplicitStop
     from .computer_status_response_out_not_ready_reason import ComputerStatusResponseOutNotReadyReason
+    from .connector_item_out import ConnectorItemOut
+    from .connector_item_out_type import ConnectorItemOutType
+    from .connector_items_response_out import ConnectorItemsResponseOut
     from .conversation_asset_info import ConversationAssetInfo
     from .conversation_message import ConversationMessage
     from .conversation_message_content import ConversationMessageContent
@@ -73,6 +125,7 @@ if typing.TYPE_CHECKING:
     from .convert_to_user_interface_response_out import ConvertToUserInterfaceResponseOut
     from .creatable_asset_type import CreatableAssetType
     from .create_asset_response_out import CreateAssetResponseOut
+    from .create_capabilities_response_out import CreateCapabilitiesResponseOut
     from .create_new_sheet_tab_response import CreateNewSheetTabResponse
     from .create_project_response_out import CreateProjectResponseOut
     from .data_frame_request_out import DataFrameRequestOut
@@ -118,6 +171,7 @@ if typing.TYPE_CHECKING:
     from .get_table_response import GetTableResponse
     from .grid_range import GridRange
     from .image_url_content import ImageUrlContent
+    from .import_connector_item_response_out import ImportConnectorItemResponseOut
     from .initialization_phase import InitializationPhase
     from .initialization_recipe_stage import InitializationRecipeStage
     from .initialization_state import InitializationState
@@ -132,6 +186,8 @@ if typing.TYPE_CHECKING:
         InputMessageContentOneItem_ToolResult,
         InputMessageContentOneItem_ToolUse,
     )
+    from .lakehouse_namespace_sql_column_out import LakehouseNamespaceSqlColumnOut
+    from .lakehouse_namespace_sql_response_out import LakehouseNamespaceSqlResponseOut
     from .me_email_preferences_response_out import MeEmailPreferencesResponseOut
     from .me_share_point_provisioning_out import MeSharePointProvisioningOut
     from .me_sources_response_out import MeSourcesResponseOut
@@ -143,13 +199,24 @@ if typing.TYPE_CHECKING:
     from .move_asset_response_out import MoveAssetResponseOut
     from .number_format_model import NumberFormatModel
     from .number_format_type import NumberFormatType
+    from .paginated_approvals_out import PaginatedApprovalsOut
     from .paginated_assets_out import PaginatedAssetsOut
+    from .paginated_automation_runs_out import PaginatedAutomationRunsOut
+    from .paginated_automations_out import PaginatedAutomationsOut
     from .paginated_meetings_out import PaginatedMeetingsOut
     from .paginated_sessions_out import PaginatedSessionsOut
     from .presence_asset_out import PresenceAssetOut
     from .presence_member_out import PresenceMemberOut
     from .presence_project_out import PresenceProjectOut
     from .presence_resolve_response_out import PresenceResolveResponseOut
+    from .presence_roster_agent_initiator_out import PresenceRosterAgentInitiatorOut
+    from .presence_roster_context_out import PresenceRosterContextOut
+    from .presence_roster_context_out_type import PresenceRosterContextOutType
+    from .presence_roster_person_out import PresenceRosterPersonOut
+    from .presence_roster_person_out_kind import PresenceRosterPersonOutKind
+    from .presence_roster_person_out_state import PresenceRosterPersonOutState
+    from .presence_roster_request_in import PresenceRosterRequestIn
+    from .presence_roster_response_out import PresenceRosterResponseOut
     from .presence_session_out import PresenceSessionOut
     from .presence_token_response_out import PresenceTokenResponseOut
     from .presence_token_response_out_access_type import PresenceTokenResponseOutAccessType
@@ -165,6 +232,8 @@ if typing.TYPE_CHECKING:
     from .public_session_setup_step_in import PublicSessionSetupStepIn
     from .public_skill_config_in import PublicSkillConfigIn
     from .publish_asset_response_out import PublishAssetResponseOut
+    from .publish_issue_out import PublishIssueOut
+    from .publish_issue_out_severity import PublishIssueOutSeverity
     from .read_capabilities_out import ReadCapabilitiesOut
     from .redacted_thinking_content import RedactedThinkingContent
     from .rename_asset_response_out import RenameAssetResponseOut
@@ -191,6 +260,7 @@ if typing.TYPE_CHECKING:
     from .ssh_access_token_out import SshAccessTokenOut
     from .ssh_key_list_response_out import SshKeyListResponseOut
     from .ssh_key_out import SshKeyOut
+    from .standing_grant_in import StandingGrantIn
     from .structured_data_extractor_response import StructuredDataExtractorResponse
     from .studio_token_request_in import StudioTokenRequestIn
     from .studio_token_request_in_access import StudioTokenRequestInAccess
@@ -199,6 +269,30 @@ if typing.TYPE_CHECKING:
     from .studio_token_response_out_access_type import StudioTokenResponseOutAccessType
     from .studio_token_response_out_audience import StudioTokenResponseOutAudience
     from .table_row_data import TableRowData
+    from .task_assignee_out import TaskAssigneeOut
+    from .task_assignee_out_kind import TaskAssigneeOutKind
+    from .task_claim_out import TaskClaimOut
+    from .task_external_ref_out import TaskExternalRefOut
+    from .task_hold_out import TaskHoldOut
+    from .task_label_in import TaskLabelIn
+    from .task_label_out import TaskLabelOut
+    from .task_link_in import TaskLinkIn
+    from .task_link_in_referenced import TaskLinkInReferenced
+    from .task_link_out import TaskLinkOut
+    from .task_list_out import TaskListOut
+    from .task_out import TaskOut
+    from .task_out_completion_reason import TaskOutCompletionReason
+    from .task_out_priority import TaskOutPriority
+    from .task_out_status import TaskOutStatus
+    from .task_parent_out import TaskParentOut
+    from .task_parent_out_status import TaskParentOutStatus
+    from .task_plan_item_in import TaskPlanItemIn
+    from .task_plan_item_in_priority import TaskPlanItemInPriority
+    from .task_plan_out import TaskPlanOut
+    from .task_plan_out_result import TaskPlanOutResult
+    from .task_plan_task_out import TaskPlanTaskOut
+    from .task_queue_counts_out import TaskQueueCountsOut
+    from .task_subtask_progress_out import TaskSubtaskProgressOut
     from .text_content import TextContent
     from .text_format_model import TextFormatModel
     from .text_format_model_baseline_offset import TextFormatModelBaselineOffset
@@ -217,6 +311,8 @@ if typing.TYPE_CHECKING:
     from .update_asset_config_response_out import UpdateAssetConfigResponseOut
     from .update_workspace_disclaimer_in import UpdateWorkspaceDisclaimerIn
     from .update_workspace_tool_registry_tool_in import UpdateWorkspaceToolRegistryToolIn
+    from .upload_link_response_out import UploadLinkResponseOut
+    from .upload_link_response_out_method import UploadLinkResponseOutMethod
     from .user_info_out import UserInfoOut
     from .workspace_access_response_out import WorkspaceAccessResponseOut
     from .workspace_configuration_response_out import WorkspaceConfigurationResponseOut
@@ -231,6 +327,8 @@ if typing.TYPE_CHECKING:
     from .workspace_tool_registry_tool_out import WorkspaceToolRegistryToolOut
     from .workspace_usage_computer_out import WorkspaceUsageComputerOut
     from .workspace_usage_day_out import WorkspaceUsageDayOut
+    from .workspace_usage_gateway_attribution_out import WorkspaceUsageGatewayAttributionOut
+    from .workspace_usage_gateway_attribution_out_status import WorkspaceUsageGatewayAttributionOutStatus
     from .workspace_usage_response_out import WorkspaceUsageResponseOut
     from .workspace_usage_session_row_out import WorkspaceUsageSessionRowOut
     from .workspace_usage_sessions_response_out import WorkspaceUsageSessionsResponseOut
@@ -242,6 +340,15 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ActivityClockRangeIn": ".activity_clock_range_in",
     "ActivityDeltaOut": ".activity_delta_out",
     "ActivityItemOut": ".activity_item_out",
+    "AgentConfigResponseOut": ".agent_config_response_out",
+    "AgentConfigStateOut": ".agent_config_state_out",
+    "AgentConfigUnpublishedChangeOut": ".agent_config_unpublished_change_out",
+    "AgentPhoneLineOut": ".agent_phone_line_out",
+    "AgentPhoneLineOutState": ".agent_phone_line_out_state",
+    "AgentVoiceChannelOut": ".agent_voice_channel_out",
+    "AgentVoiceChannelOutSource": ".agent_voice_channel_out_source",
+    "AgentVoiceChannelOutSurface": ".agent_voice_channel_out_surface",
+    "AgentVoiceModelChoiceOut": ".agent_voice_model_choice_out",
     "AopAsyncExecuteResponseOut": ".aop_async_execute_response_out",
     "AopBatchExecuteResponseOut": ".aop_batch_execute_response_out",
     "AopBatchRunIn": ".aop_batch_run_in",
@@ -254,7 +361,15 @@ _dynamic_imports: typing.Dict[str, str] = {
     "AopCreateResponseOut": ".aop_create_response_out",
     "AopExecuteRequestIn": ".aop_execute_request_in",
     "AopExecuteResponseOut": ".aop_execute_response_out",
+    "AppPreferenceIn": ".app_preference_in",
+    "AppPreferenceOut": ".app_preference_out",
+    "AppPreferencesResponseOut": ".app_preferences_response_out",
+    "ApprovalDecideResponseOut": ".approval_decide_response_out",
+    "ApprovalDecisionOut": ".approval_decision_out",
+    "ApprovalDeliveryOut": ".approval_delivery_out",
     "ApprovalMode": ".approval_mode",
+    "ApprovalOptionOut": ".approval_option_out",
+    "ApprovalOut": ".approval_out",
     "ArchiveAssetResponseOut": ".archive_asset_response_out",
     "AssetAccessOut": ".asset_access_out",
     "AssetAccessOutLevel": ".asset_access_out_level",
@@ -273,9 +388,38 @@ _dynamic_imports: typing.Dict[str, str] = {
     "AssetReadResponseOut": ".asset_read_response_out",
     "AssetReadResult": ".asset_read_result",
     "AssetScreenshotResponseOut": ".asset_screenshot_response_out",
+    "AutomationCreateResponseOut": ".automation_create_response_out",
+    "AutomationCurrentVersionOut": ".automation_current_version_out",
+    "AutomationDefinitionUpdateResponseOut": ".automation_definition_update_response_out",
+    "AutomationDraftOut": ".automation_draft_out",
+    "AutomationDraftOutSource": ".automation_draft_out_source",
+    "AutomationFromBlueprintRequestIn": ".automation_from_blueprint_request_in",
+    "AutomationListItemOut": ".automation_list_item_out",
+    "AutomationPublishResponseOut": ".automation_publish_response_out",
+    "AutomationPublishTriggerRowOut": ".automation_publish_trigger_row_out",
+    "AutomationResponseOut": ".automation_response_out",
+    "AutomationRunAssetOut": ".automation_run_asset_out",
+    "AutomationRunAssetsResponseOut": ".automation_run_assets_response_out",
+    "AutomationRunDetailResponseOut": ".automation_run_detail_response_out",
+    "AutomationRunOut": ".automation_run_out",
+    "AutomationRunOutMode": ".automation_run_out_mode",
+    "AutomationRunOutOutcome": ".automation_run_out_outcome",
+    "AutomationRunRequestIn": ".automation_run_request_in",
+    "AutomationRunStartResponseOut": ".automation_run_start_response_out",
+    "AutomationRunStartResponseOutMode": ".automation_run_start_response_out_mode",
+    "AutomationRunStepOut": ".automation_run_step_out",
+    "AutomationTriggerRowOut": ".automation_trigger_row_out",
+    "AutomationTriggerRowOutRowType": ".automation_trigger_row_out_row_type",
+    "AutomationTriggersPauseRequestIn": ".automation_triggers_pause_request_in",
+    "AutomationVersionOut": ".automation_version_out",
     "BorderModel": ".border_model",
     "BorderStyle": ".border_style",
     "BordersModel": ".borders_model",
+    "BundleDescriptorMemberOut": ".bundle_descriptor_member_out",
+    "BundleDescriptorOut": ".bundle_descriptor_out",
+    "BundleDescriptorSlotOut": ".bundle_descriptor_slot_out",
+    "BundleMemberOut": ".bundle_member_out",
+    "BundleMemberRevisionOut": ".bundle_member_revision_out",
     "CalendarAttendeeOut": ".calendar_attendee_out",
     "CalendarEventOut": ".calendar_event_out",
     "CalendarEventsResponseOut": ".calendar_events_response_out",
@@ -290,6 +434,9 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ChunkContentItem_Text": ".chunk_content_item",
     "ChunkResult": ".chunk_result",
     "ChunkResultChunkId": ".chunk_result_chunk_id",
+    "ClaimNextTaskOut": ".claim_next_task_out",
+    "ClaimNextTaskOutResult": ".claim_next_task_out_result",
+    "ClaimTaskRequestIn": ".claim_task_request_in",
     "CollabAgentPendingActionOut": ".collab_agent_pending_action_out",
     "CollabAgentSendMessageResponseOut": ".collab_agent_send_message_response_out",
     "CollabTokenResponse": ".collab_token_response",
@@ -300,6 +447,9 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ComputerStatusResponseOut": ".computer_status_response_out",
     "ComputerStatusResponseOutExplicitStop": ".computer_status_response_out_explicit_stop",
     "ComputerStatusResponseOutNotReadyReason": ".computer_status_response_out_not_ready_reason",
+    "ConnectorItemOut": ".connector_item_out",
+    "ConnectorItemOutType": ".connector_item_out_type",
+    "ConnectorItemsResponseOut": ".connector_items_response_out",
     "ConversationAssetInfo": ".conversation_asset_info",
     "ConversationMessage": ".conversation_message",
     "ConversationMessageContent": ".conversation_message_content",
@@ -308,6 +458,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ConvertToUserInterfaceResponseOut": ".convert_to_user_interface_response_out",
     "CreatableAssetType": ".creatable_asset_type",
     "CreateAssetResponseOut": ".create_asset_response_out",
+    "CreateCapabilitiesResponseOut": ".create_capabilities_response_out",
     "CreateNewSheetTabResponse": ".create_new_sheet_tab_response",
     "CreateProjectResponseOut": ".create_project_response_out",
     "DataFrameRequestOut": ".data_frame_request_out",
@@ -353,6 +504,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GetTableResponse": ".get_table_response",
     "GridRange": ".grid_range",
     "ImageUrlContent": ".image_url_content",
+    "ImportConnectorItemResponseOut": ".import_connector_item_response_out",
     "InitializationPhase": ".initialization_phase",
     "InitializationRecipeStage": ".initialization_recipe_stage",
     "InitializationState": ".initialization_state",
@@ -365,6 +517,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "InputMessageContentOneItem_Thinking": ".input_message_content_one_item",
     "InputMessageContentOneItem_ToolResult": ".input_message_content_one_item",
     "InputMessageContentOneItem_ToolUse": ".input_message_content_one_item",
+    "LakehouseNamespaceSqlColumnOut": ".lakehouse_namespace_sql_column_out",
+    "LakehouseNamespaceSqlResponseOut": ".lakehouse_namespace_sql_response_out",
     "MeEmailPreferencesResponseOut": ".me_email_preferences_response_out",
     "MeSharePointProvisioningOut": ".me_share_point_provisioning_out",
     "MeSourcesResponseOut": ".me_sources_response_out",
@@ -376,13 +530,24 @@ _dynamic_imports: typing.Dict[str, str] = {
     "MoveAssetResponseOut": ".move_asset_response_out",
     "NumberFormatModel": ".number_format_model",
     "NumberFormatType": ".number_format_type",
+    "PaginatedApprovalsOut": ".paginated_approvals_out",
     "PaginatedAssetsOut": ".paginated_assets_out",
+    "PaginatedAutomationRunsOut": ".paginated_automation_runs_out",
+    "PaginatedAutomationsOut": ".paginated_automations_out",
     "PaginatedMeetingsOut": ".paginated_meetings_out",
     "PaginatedSessionsOut": ".paginated_sessions_out",
     "PresenceAssetOut": ".presence_asset_out",
     "PresenceMemberOut": ".presence_member_out",
     "PresenceProjectOut": ".presence_project_out",
     "PresenceResolveResponseOut": ".presence_resolve_response_out",
+    "PresenceRosterAgentInitiatorOut": ".presence_roster_agent_initiator_out",
+    "PresenceRosterContextOut": ".presence_roster_context_out",
+    "PresenceRosterContextOutType": ".presence_roster_context_out_type",
+    "PresenceRosterPersonOut": ".presence_roster_person_out",
+    "PresenceRosterPersonOutKind": ".presence_roster_person_out_kind",
+    "PresenceRosterPersonOutState": ".presence_roster_person_out_state",
+    "PresenceRosterRequestIn": ".presence_roster_request_in",
+    "PresenceRosterResponseOut": ".presence_roster_response_out",
     "PresenceSessionOut": ".presence_session_out",
     "PresenceTokenResponseOut": ".presence_token_response_out",
     "PresenceTokenResponseOutAccessType": ".presence_token_response_out_access_type",
@@ -398,6 +563,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "PublicSessionSetupStepIn": ".public_session_setup_step_in",
     "PublicSkillConfigIn": ".public_skill_config_in",
     "PublishAssetResponseOut": ".publish_asset_response_out",
+    "PublishIssueOut": ".publish_issue_out",
+    "PublishIssueOutSeverity": ".publish_issue_out_severity",
     "ReadCapabilitiesOut": ".read_capabilities_out",
     "RedactedThinkingContent": ".redacted_thinking_content",
     "RenameAssetResponseOut": ".rename_asset_response_out",
@@ -424,6 +591,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "SshAccessTokenOut": ".ssh_access_token_out",
     "SshKeyListResponseOut": ".ssh_key_list_response_out",
     "SshKeyOut": ".ssh_key_out",
+    "StandingGrantIn": ".standing_grant_in",
     "StructuredDataExtractorResponse": ".structured_data_extractor_response",
     "StudioTokenRequestIn": ".studio_token_request_in",
     "StudioTokenRequestInAccess": ".studio_token_request_in_access",
@@ -432,6 +600,30 @@ _dynamic_imports: typing.Dict[str, str] = {
     "StudioTokenResponseOutAccessType": ".studio_token_response_out_access_type",
     "StudioTokenResponseOutAudience": ".studio_token_response_out_audience",
     "TableRowData": ".table_row_data",
+    "TaskAssigneeOut": ".task_assignee_out",
+    "TaskAssigneeOutKind": ".task_assignee_out_kind",
+    "TaskClaimOut": ".task_claim_out",
+    "TaskExternalRefOut": ".task_external_ref_out",
+    "TaskHoldOut": ".task_hold_out",
+    "TaskLabelIn": ".task_label_in",
+    "TaskLabelOut": ".task_label_out",
+    "TaskLinkIn": ".task_link_in",
+    "TaskLinkInReferenced": ".task_link_in_referenced",
+    "TaskLinkOut": ".task_link_out",
+    "TaskListOut": ".task_list_out",
+    "TaskOut": ".task_out",
+    "TaskOutCompletionReason": ".task_out_completion_reason",
+    "TaskOutPriority": ".task_out_priority",
+    "TaskOutStatus": ".task_out_status",
+    "TaskParentOut": ".task_parent_out",
+    "TaskParentOutStatus": ".task_parent_out_status",
+    "TaskPlanItemIn": ".task_plan_item_in",
+    "TaskPlanItemInPriority": ".task_plan_item_in_priority",
+    "TaskPlanOut": ".task_plan_out",
+    "TaskPlanOutResult": ".task_plan_out_result",
+    "TaskPlanTaskOut": ".task_plan_task_out",
+    "TaskQueueCountsOut": ".task_queue_counts_out",
+    "TaskSubtaskProgressOut": ".task_subtask_progress_out",
     "TextContent": ".text_content",
     "TextFormatModel": ".text_format_model",
     "TextFormatModelBaselineOffset": ".text_format_model_baseline_offset",
@@ -450,6 +642,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "UpdateAssetConfigResponseOut": ".update_asset_config_response_out",
     "UpdateWorkspaceDisclaimerIn": ".update_workspace_disclaimer_in",
     "UpdateWorkspaceToolRegistryToolIn": ".update_workspace_tool_registry_tool_in",
+    "UploadLinkResponseOut": ".upload_link_response_out",
+    "UploadLinkResponseOutMethod": ".upload_link_response_out_method",
     "UserInfoOut": ".user_info_out",
     "WorkspaceAccessResponseOut": ".workspace_access_response_out",
     "WorkspaceConfigurationResponseOut": ".workspace_configuration_response_out",
@@ -464,6 +658,8 @@ _dynamic_imports: typing.Dict[str, str] = {
     "WorkspaceToolRegistryToolOut": ".workspace_tool_registry_tool_out",
     "WorkspaceUsageComputerOut": ".workspace_usage_computer_out",
     "WorkspaceUsageDayOut": ".workspace_usage_day_out",
+    "WorkspaceUsageGatewayAttributionOut": ".workspace_usage_gateway_attribution_out",
+    "WorkspaceUsageGatewayAttributionOutStatus": ".workspace_usage_gateway_attribution_out_status",
     "WorkspaceUsageResponseOut": ".workspace_usage_response_out",
     "WorkspaceUsageSessionRowOut": ".workspace_usage_session_row_out",
     "WorkspaceUsageSessionsResponseOut": ".workspace_usage_sessions_response_out",
@@ -499,6 +695,15 @@ __all__ = [
     "ActivityClockRangeIn",
     "ActivityDeltaOut",
     "ActivityItemOut",
+    "AgentConfigResponseOut",
+    "AgentConfigStateOut",
+    "AgentConfigUnpublishedChangeOut",
+    "AgentPhoneLineOut",
+    "AgentPhoneLineOutState",
+    "AgentVoiceChannelOut",
+    "AgentVoiceChannelOutSource",
+    "AgentVoiceChannelOutSurface",
+    "AgentVoiceModelChoiceOut",
     "AopAsyncExecuteResponseOut",
     "AopBatchExecuteResponseOut",
     "AopBatchRunIn",
@@ -511,7 +716,15 @@ __all__ = [
     "AopCreateResponseOut",
     "AopExecuteRequestIn",
     "AopExecuteResponseOut",
+    "AppPreferenceIn",
+    "AppPreferenceOut",
+    "AppPreferencesResponseOut",
+    "ApprovalDecideResponseOut",
+    "ApprovalDecisionOut",
+    "ApprovalDeliveryOut",
     "ApprovalMode",
+    "ApprovalOptionOut",
+    "ApprovalOut",
     "ArchiveAssetResponseOut",
     "AssetAccessOut",
     "AssetAccessOutLevel",
@@ -530,9 +743,38 @@ __all__ = [
     "AssetReadResponseOut",
     "AssetReadResult",
     "AssetScreenshotResponseOut",
+    "AutomationCreateResponseOut",
+    "AutomationCurrentVersionOut",
+    "AutomationDefinitionUpdateResponseOut",
+    "AutomationDraftOut",
+    "AutomationDraftOutSource",
+    "AutomationFromBlueprintRequestIn",
+    "AutomationListItemOut",
+    "AutomationPublishResponseOut",
+    "AutomationPublishTriggerRowOut",
+    "AutomationResponseOut",
+    "AutomationRunAssetOut",
+    "AutomationRunAssetsResponseOut",
+    "AutomationRunDetailResponseOut",
+    "AutomationRunOut",
+    "AutomationRunOutMode",
+    "AutomationRunOutOutcome",
+    "AutomationRunRequestIn",
+    "AutomationRunStartResponseOut",
+    "AutomationRunStartResponseOutMode",
+    "AutomationRunStepOut",
+    "AutomationTriggerRowOut",
+    "AutomationTriggerRowOutRowType",
+    "AutomationTriggersPauseRequestIn",
+    "AutomationVersionOut",
     "BorderModel",
     "BorderStyle",
     "BordersModel",
+    "BundleDescriptorMemberOut",
+    "BundleDescriptorOut",
+    "BundleDescriptorSlotOut",
+    "BundleMemberOut",
+    "BundleMemberRevisionOut",
     "CalendarAttendeeOut",
     "CalendarEventOut",
     "CalendarEventsResponseOut",
@@ -547,6 +789,9 @@ __all__ = [
     "ChunkContentItem_Text",
     "ChunkResult",
     "ChunkResultChunkId",
+    "ClaimNextTaskOut",
+    "ClaimNextTaskOutResult",
+    "ClaimTaskRequestIn",
     "CollabAgentPendingActionOut",
     "CollabAgentSendMessageResponseOut",
     "CollabTokenResponse",
@@ -557,6 +802,9 @@ __all__ = [
     "ComputerStatusResponseOut",
     "ComputerStatusResponseOutExplicitStop",
     "ComputerStatusResponseOutNotReadyReason",
+    "ConnectorItemOut",
+    "ConnectorItemOutType",
+    "ConnectorItemsResponseOut",
     "ConversationAssetInfo",
     "ConversationMessage",
     "ConversationMessageContent",
@@ -565,6 +813,7 @@ __all__ = [
     "ConvertToUserInterfaceResponseOut",
     "CreatableAssetType",
     "CreateAssetResponseOut",
+    "CreateCapabilitiesResponseOut",
     "CreateNewSheetTabResponse",
     "CreateProjectResponseOut",
     "DataFrameRequestOut",
@@ -610,6 +859,7 @@ __all__ = [
     "GetTableResponse",
     "GridRange",
     "ImageUrlContent",
+    "ImportConnectorItemResponseOut",
     "InitializationPhase",
     "InitializationRecipeStage",
     "InitializationState",
@@ -622,6 +872,8 @@ __all__ = [
     "InputMessageContentOneItem_Thinking",
     "InputMessageContentOneItem_ToolResult",
     "InputMessageContentOneItem_ToolUse",
+    "LakehouseNamespaceSqlColumnOut",
+    "LakehouseNamespaceSqlResponseOut",
     "MeEmailPreferencesResponseOut",
     "MeSharePointProvisioningOut",
     "MeSourcesResponseOut",
@@ -633,13 +885,24 @@ __all__ = [
     "MoveAssetResponseOut",
     "NumberFormatModel",
     "NumberFormatType",
+    "PaginatedApprovalsOut",
     "PaginatedAssetsOut",
+    "PaginatedAutomationRunsOut",
+    "PaginatedAutomationsOut",
     "PaginatedMeetingsOut",
     "PaginatedSessionsOut",
     "PresenceAssetOut",
     "PresenceMemberOut",
     "PresenceProjectOut",
     "PresenceResolveResponseOut",
+    "PresenceRosterAgentInitiatorOut",
+    "PresenceRosterContextOut",
+    "PresenceRosterContextOutType",
+    "PresenceRosterPersonOut",
+    "PresenceRosterPersonOutKind",
+    "PresenceRosterPersonOutState",
+    "PresenceRosterRequestIn",
+    "PresenceRosterResponseOut",
     "PresenceSessionOut",
     "PresenceTokenResponseOut",
     "PresenceTokenResponseOutAccessType",
@@ -655,6 +918,8 @@ __all__ = [
     "PublicSessionSetupStepIn",
     "PublicSkillConfigIn",
     "PublishAssetResponseOut",
+    "PublishIssueOut",
+    "PublishIssueOutSeverity",
     "ReadCapabilitiesOut",
     "RedactedThinkingContent",
     "RenameAssetResponseOut",
@@ -681,6 +946,7 @@ __all__ = [
     "SshAccessTokenOut",
     "SshKeyListResponseOut",
     "SshKeyOut",
+    "StandingGrantIn",
     "StructuredDataExtractorResponse",
     "StudioTokenRequestIn",
     "StudioTokenRequestInAccess",
@@ -689,6 +955,30 @@ __all__ = [
     "StudioTokenResponseOutAccessType",
     "StudioTokenResponseOutAudience",
     "TableRowData",
+    "TaskAssigneeOut",
+    "TaskAssigneeOutKind",
+    "TaskClaimOut",
+    "TaskExternalRefOut",
+    "TaskHoldOut",
+    "TaskLabelIn",
+    "TaskLabelOut",
+    "TaskLinkIn",
+    "TaskLinkInReferenced",
+    "TaskLinkOut",
+    "TaskListOut",
+    "TaskOut",
+    "TaskOutCompletionReason",
+    "TaskOutPriority",
+    "TaskOutStatus",
+    "TaskParentOut",
+    "TaskParentOutStatus",
+    "TaskPlanItemIn",
+    "TaskPlanItemInPriority",
+    "TaskPlanOut",
+    "TaskPlanOutResult",
+    "TaskPlanTaskOut",
+    "TaskQueueCountsOut",
+    "TaskSubtaskProgressOut",
     "TextContent",
     "TextFormatModel",
     "TextFormatModelBaselineOffset",
@@ -707,6 +997,8 @@ __all__ = [
     "UpdateAssetConfigResponseOut",
     "UpdateWorkspaceDisclaimerIn",
     "UpdateWorkspaceToolRegistryToolIn",
+    "UploadLinkResponseOut",
+    "UploadLinkResponseOutMethod",
     "UserInfoOut",
     "WorkspaceAccessResponseOut",
     "WorkspaceConfigurationResponseOut",
@@ -721,6 +1013,8 @@ __all__ = [
     "WorkspaceToolRegistryToolOut",
     "WorkspaceUsageComputerOut",
     "WorkspaceUsageDayOut",
+    "WorkspaceUsageGatewayAttributionOut",
+    "WorkspaceUsageGatewayAttributionOutStatus",
     "WorkspaceUsageResponseOut",
     "WorkspaceUsageSessionRowOut",
     "WorkspaceUsageSessionsResponseOut",

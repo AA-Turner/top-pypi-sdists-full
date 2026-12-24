@@ -9,23 +9,25 @@ Declare buffers once and bind them to channels::
 
 Layouts bind at ``begin_roles(work=bound, layouts={"A": a_layout, ...})`` because they
 usually depend on the entry point's tiled MMA. Buffers allocate in declaration order,
-after the layer's barriers and payloads. ``self.buffer("A")`` returns the whole tensor;
+after the layer's barriers and TMEM bookkeeping. ``self.buffer("A")`` returns the whole tensor;
 ``h.data`` selects the handle's stage. Register partitions with
 ``end.views(A=StageView(tAsA, axis=1))`` and select them with ``h.view("A")``.
 Both use ``h.index``; there is no separate cursor.
 
 ``overlaps=`` reuses another buffer's bytes without adding to SMEM accounting. Several
 channels may bind one buffer. Each CTA owns a copy at the same offset, including in a
-CTA pair where 2-CTA MMA reads the peer's operands. Buffer bindings add no fences or
-DSMEM publication; the channel's ``remote_scope`` and fences still govern ordering.
+CTA pair where 2-CTA MMA reads the peer's operands. Buffered Threads/Warps-to-UMMA
+handoffs default to a proxy fence and cluster-scope ordering so the pair's MMA issuer
+sees both CTAs' writes. Binding does not supply peer addressing.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from cutlass import Boolean, cute
+from cutlass import Boolean, Uint8, cute
 
+from attn_gym.warpdrive.compat import TENSOR_CLASS
 from attn_gym.warpdrive.protocol import ProtocolError
 
 
@@ -60,7 +62,7 @@ class SmemPlan:
         *,
         align: int = 16,
         stage_axis: int = -1,
-        overlaps: SmemBuffer | str | None = None,
+        overlaps: SmemBuffer | None = None,
     ) -> SmemBuffer:
         """Declare a buffer, optionally sharing another buffer's bytes.
 
@@ -72,24 +74,23 @@ class SmemPlan:
         if name in self.buffers:
             raise ValueError(f"SMEM buffer {name!r} is already declared")
         if type(align) is not int or align <= 0 or align & (align - 1):
-            raise ValueError(
-                f"SMEM buffer {name}: align must be a power-of-two int, got {align!r}"
-            )
+            raise ValueError(f"SMEM buffer {name}: align must be a power-of-two int, got {align!r}")
         if type(stage_axis) is not int:
             raise ValueError(f"SMEM buffer {name}: stage_axis must be an int, got {stage_axis!r}")
-        if isinstance(overlaps, str):
-            if overlaps not in self.buffers:
-                raise ProtocolError(f"SMEM buffer {name} overlaps unknown buffer {overlaps!r}")
-            overlaps = self.buffers[overlaps]
         if overlaps is not None:
+            if not isinstance(overlaps, SmemBuffer):
+                raise TypeError(f"SMEM buffer {name}: overlaps must be a SmemBuffer, got {type(overlaps).__name__}")
             if self.buffers.get(overlaps.name) is not overlaps:
-                raise ProtocolError(
-                    f"SMEM buffer {name} overlaps {overlaps.name!r}, which is not in this plan"
-                )
-            if overlaps.root.align % align:
+                raise ProtocolError(f"SMEM buffer {name} overlaps {overlaps.name!r}, which is not in this plan")
+            # SmemAllocator raises owned allocations to natural alignment. Recasting
+            # a pointer for an alias does not, even if its element type is wider.
+            root = overlaps.root
+            available = max(root.align, root.dtype.width // 8)
+            required = max(align, dtype.width // 8)
+            if root.align % align or available % required:
                 raise ValueError(
-                    f"SMEM buffer {name} needs {align}-byte alignment, but it overlaps "
-                    f"{overlaps.root.name} ({overlaps.root.align}-byte aligned)"
+                    f"SMEM buffer {name} needs {required}-byte alignment, but it overlaps "
+                    f"{root.name} (declared align={root.align})"
                 )
         buf = SmemBuffer(name, dtype, align, stage_axis, overlaps)
         self.buffers[name] = buf
@@ -118,18 +119,21 @@ class ResolvedBuffer:
     """A buffer's tensor and byte layout after ``begin_roles``.
 
     ``nbytes`` and ``stage_span`` are ``None`` when their layout facts are not static.
-    ``stage_span(s)`` is a half-open byte range relative to the root buffer.
+    ``stage_span(s)`` is a half-open byte range relative to the root buffer,
+    or ``None`` for a stage outside the layout.
     """
 
-    buffer: SmemBuffer
     tensor: object
     nbytes: int | None
     stages: int | None
     stage_stride: int | None = None  # bytes between consecutive stages
     stage_bytes: int | None = None
     channels: list = field(default_factory=list)  # channel names binding this buffer
+    base_ptr: object = None  # byte-0 pointer of the root allocation (unshifted when root has offset)
 
     def stage_span(self, stage: int) -> tuple[int, int] | None:
+        if self.stages is None or not 0 <= stage < self.stages:
+            return None
         if self.stage_stride is None or self.stage_bytes is None:
             return None
         start = stage * self.stage_stride
@@ -137,66 +141,148 @@ class ResolvedBuffer:
 
 
 def split_layout(layout):
-    """Return ``(outer, swizzle)`` for a plain or composed layout."""
+    """Return ``(outer, inner, offset)`` for a plain or composed layout."""
     if isinstance(layout, cute.ComposedLayout):
-        return layout.outer, layout.inner
-    return layout, None
+        return layout.outer, layout.inner, layout.offset
+    return layout, None, 0
+
+
+def _swizzle_block_bytes(swizzle) -> int | None:
+    """Byte alignment/granularity of a pointer swizzle (``None`` when unprovable)."""
+    if swizzle is None:
+        return 1
+    if not isinstance(swizzle, cute.Swizzle):
+        return None
+    if not swizzle.num_bits:
+        return 1
+    # Sw<B,M,S> on a pointer (PDSL) XORs B byte-address bits starting at M (M-S for negative S).
+    # It cannot move a byte across a 2**(M + max(0, -S) + B) boundary.
+    return 1 << (swizzle.num_base + max(0, -swizzle.num_shift) + swizzle.num_bits)
+
+
+def _swizzle_preserves_alignment(swizzle, block: int, elem: int, align: int, origin: int, modes: tuple) -> bool:
+    if block == 1 or swizzle.num_shift <= 0:
+        return True
+    # The source bits XORed into the byte lane of an element must stay zero:
+    # every byte address modulo period must be below limit.
+    limit = 1 << (swizzle.num_base + swizzle.num_shift)
+    period = min(block, elem) << swizzle.num_shift
+    if limit >= period or elem >= period:
+        return True
+    if align % period:
+        return False
+    # The safe interval spans at most half a period, so any two safe neighbors
+    # differ by the signed residue of their stride. Bound the resulting linear
+    # layout at its two extreme corners, including carries between modes.
+    lo = hi = origin * elem % period
+    half = period // 2
+    for n, stride in modes:
+        if not isinstance(n, int) or not isinstance(stride, int):
+            return False
+        step = (stride * elem + half) % period - half
+        lo += (n - 1) * min(0, step)
+        hi += (n - 1) * max(0, step)
+    return 0 <= lo and hi < limit
 
 
 def allocate(smem, buf: SmemBuffer, layout, resolved: dict) -> ResolvedBuffer:
     """Allocate or alias one buffer and record its byte layout."""
-    outer, swizzle = split_layout(layout)
-    if buf.overlaps is None:
-        tensor = smem.allocate_tensor(buf.dtype, outer, buf.align, swizzle)
-    else:
-        parent = resolved[buf.overlaps.name]
-        dtype = None if buf.dtype is parent.buffer.dtype else buf.dtype
-        tensor = cute.make_tensor(cute.recast_ptr(parent.tensor.iterator, swizzle, dtype), outer)
+    outer, inner, offset = split_layout(layout)
+    is_composed = isinstance(layout, cute.ComposedLayout)
+    if is_composed and (not isinstance(offset, int) or offset < 0):
+        raise ProtocolError(f"SMEM buffer {buf.name}: composed layout offset must be a static int >= 0, got {offset!r}")
     width = 8 if buf.dtype is Boolean else buf.dtype.width  # Boolean occupies one byte in SMEM.
+    if offset and (offset * width) % 8 != 0:
+        raise ProtocolError(
+            f"SMEM buffer {buf.name}: composed layout offset {offset} ({offset * width} bits) is not byte-aligned"
+        )
+    offset_bytes = (offset * width) // 8
+    # cosize counts the distance spanned by negative strides, but does not move
+    # the origin. Only a composed offset can put those coordinates inside the root.
+    modes = tuple(zip(cute.flatten((outer.shape,)), cute.flatten((outer.stride,))))
+    before = sum((n - 1) * -d for n, d in modes if isinstance(n, int) and isinstance(d, int) and d < 0)
+    if before > offset:
+        raise ProtocolError(f"SMEM buffer {buf.name}: layout reaches {before - offset} elements before the allocation")
     cosize = cute.cosize(outer)
-    nbytes = cosize * width // 8 if isinstance(cosize, int) else None
+    span_elems = (offset + cosize) if isinstance(cosize, int) else None
+    nbits = span_elems * width if span_elems is not None else None
+    # Ceiling to whole bytes so sub-byte layouts (e.g. 17 FP4 elements = 68 bits -> 9 B)
+    # cannot silently round down and write past a smaller root allocation.
+    nbytes = (nbits + 7) // 8 if nbits is not None else None
+
+    swizzle = inner if is_composed else None
+    block = _swizzle_block_bytes(swizzle)
+    if block is None:
+        raise ProtocolError(
+            f"SMEM buffer {buf.name}: cannot bound physical footprint of composed inner layout {swizzle!r}"
+        )
+    if not _swizzle_preserves_alignment(swizzle, block, width // 8, buf.root.align, offset, modes):
+        raise ProtocolError(f"SMEM buffer {buf.name}: swizzle {swizzle} can misalign {width // 8}-byte elements")
+    phys_bytes = ((nbytes + block - 1) // block) * block if nbytes is not None else None
+
+    if buf.overlaps is None:
+        if buf.align % block != 0:
+            raise ProtocolError(
+                f"SMEM buffer {buf.name}: swizzle {swizzle} requires {block}-byte alignment, got align={buf.align}"
+            )
+        if phys_bytes is not None and nbytes is not None and phys_bytes > nbytes:
+            raise ProtocolError(
+                f"SMEM buffer {buf.name}: swizzle {swizzle} spans {phys_bytes} B, exceeding layout size {nbytes} B"
+            )
+        if offset == 0:
+            tensor = smem.allocate_tensor(buf.dtype, outer, buf.align, swizzle)
+            base_ptr = tensor.iterator
+        else:
+            if nbytes is None:
+                raise ProtocolError(f"SMEM buffer {buf.name}: dynamic composed layout is not supported")
+            raw_ptr = smem.allocate(max(nbytes, 1), max(buf.align, width // 8 if width >= 8 else 1))
+            base_u8 = cute.recast_ptr(raw_ptr, None, dtype=Uint8)
+            ptr = cute.recast_ptr(base_u8 + offset_bytes, swizzle, dtype=buf.dtype)
+            tensor = TENSOR_CLASS(cute.make_tensor(ptr, outer), dtype=buf.dtype)
+            base_ptr = base_u8
+    else:
+        root = resolved[buf.root.name]
+        if buf.root.align % block != 0:
+            raise ProtocolError(
+                f"SMEM buffer {buf.name}: swizzle {swizzle} requires {block}-byte root alignment, "
+                f"but {buf.root.name} has align={buf.root.align}"
+            )
+        if phys_bytes is not None and root.nbytes is not None and phys_bytes > root.nbytes:
+            raise ProtocolError(
+                f"SMEM buffer {buf.name} ({phys_bytes} B) overlaps {buf.root.name}, which has only {root.nbytes} B"
+            )
+        base_ptr = root.base_ptr
+        if offset == 0:
+            dtype = None if buf.dtype is base_ptr.dtype else buf.dtype
+            ptr = cute.recast_ptr(base_ptr, swizzle, dtype)
+        else:
+            base_u8 = cute.recast_ptr(base_ptr, None, dtype=Uint8)
+            ptr = cute.recast_ptr(base_u8 + offset_bytes, swizzle, dtype=buf.dtype)
+        tensor = cute.make_tensor(ptr, outer)
+        if buf.dtype is Boolean:
+            tensor = TENSOR_CLASS(tensor, dtype=Boolean)
+
     rank = cute.rank(outer)
     axis = buf.stage_axis + rank if buf.stage_axis < 0 else buf.stage_axis
     if not 0 <= axis < rank:
-        raise ProtocolError(
-            f"SMEM buffer {buf.name}: stage_axis {buf.stage_axis} is outside its rank-{rank} layout"
-        )
+        raise ProtocolError(f"SMEM buffer {buf.name}: stage_axis {buf.stage_axis} is outside its rank-{rank} layout")
     stages = cute.size(outer, mode=[axis])
-    stride = _stage_stride(outer.shape[axis], outer.stride[axis])
-    out = ResolvedBuffer(buf, tensor, nbytes, stages if isinstance(stages, int) else None)
-    if isinstance(stages, int) and stride is not None and nbytes is not None:
+    stage_mode = cute.get(outer, mode=[axis])  # rank-1 layouts have int shape/stride, not tuples
+    stride = _stage_stride(stage_mode.shape, stage_mode.stride)
+    out = ResolvedBuffer(tensor, nbytes, stages if isinstance(stages, int) else None, base_ptr=base_ptr)
+    if isinstance(stages, int) and stride is not None and nbytes is not None and offset == 0:
         stride_bits = stride * width
         stage_stride = stride_bits // 8
         stage_bytes = nbytes - (stages - 1) * stage_stride
         if (
             stride_bits % 8 == 0
-            and cosize * width % 8 == 0
+            and nbits % 8 == 0
             and 0 < stage_bytes <= stage_stride
-            and _preserves_stages(swizzle, buf.root.align, stage_stride, stage_bytes)
+            and stage_stride % block == 0
+            and stage_bytes % block == 0
         ):
             out.stage_stride, out.stage_bytes = stage_stride, stage_bytes
-    if buf.overlaps is not None:
-        root = resolved[buf.root.name]
-        if nbytes is not None and root.nbytes is not None and nbytes > root.nbytes:
-            raise ProtocolError(
-                f"SMEM buffer {buf.name} ({nbytes} B) overlaps {root.buffer.name}, which has only "
-                f"{root.nbytes} B"
-            )
     return out
-
-
-def _preserves_stages(swizzle, align: int, stride: int, size: int) -> bool:
-    """Whether pointer swizzling keeps a stage inside its outer layout's byte interval."""
-    if swizzle is None:
-        return True
-    if not isinstance(swizzle, cute.Swizzle):
-        return False
-    if not swizzle.num_bits:
-        return True
-    # Sw<B,M,S> XORs B address bits starting at M (M-S for a negative shift). It cannot
-    # move a byte across a block boundary above those bits. Check both ends of every stage.
-    block = 1 << (swizzle.num_base + max(0, -swizzle.num_shift) + swizzle.num_bits)
-    return all(n % block == 0 for n in (align, stride, size))
 
 
 def _stage_stride(shape, stride) -> int | None:
@@ -213,6 +299,11 @@ def _stage_stride(shape, stride) -> int | None:
 def stage_extent(tensor, axis: int, what: str) -> int:
     """Return the static stage extent; reject an invalid axis or dynamic extent."""
     rank = cute.rank(tensor)
+    if rank == 1:
+        raise ProtocolError(
+            f"{what}: a rank-1 layout is all stage mode, so each stage would be one element; "
+            "add a per-stage mode, e.g. (1, n)"
+        )
     norm = axis + rank if axis < 0 else axis
     if not 0 <= norm < rank:
         raise ProtocolError(f"{what}: stage axis {axis} is outside a rank-{rank} tensor")
@@ -231,7 +322,5 @@ def project(tensor, axis: int, index, coord: tuple = ()):
     norm = axis + rank if axis < 0 else axis
     rest = list(coord) if coord else [None] * (rank - 1)
     if len(rest) != rank - 1:
-        raise ProtocolError(
-            f"a stage view of a rank-{rank} tensor takes {rank - 1} coordinates, got {len(rest)}"
-        )
+        raise ProtocolError(f"a stage view of a rank-{rank} tensor takes {rank - 1} coordinates, got {len(rest)}")
     return tensor[(*rest[:norm], index, *rest[norm:])]

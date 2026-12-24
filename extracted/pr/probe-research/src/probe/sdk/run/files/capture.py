@@ -13,6 +13,7 @@ from ...recording_rules import recording_rules as _ignore
 from ...capture.logs import early as _early
 from ...capture.logs import stream as _logstream
 from ...capture import outputs as _outputs
+from ....generated.held_outputs import MISSING_OUTPUTS, PENDING_OUTPUTS
 
 #: The capture check's reads at a close (`_warn_if_capture_incomplete`) end this long after they start: a warning is
 #: never worth more of a close than `log()` may block (PROBE_OUTBOX_LOCK_TIMEOUT_SEC's default). Its few small reads
@@ -171,7 +172,7 @@ class CaptureMixin:
             except Exception:  # noqa: BLE001 -- bookkeeping never touches a write
                 pass
 
-    def _finalize_capture(self, budget: float | None = None) -> dict | None:
+    def _finalize_capture(self, budget: float | None = None, *, should_keep_record: bool = False) -> dict | None:
         """Queue this run's log, then sweep and queue its outputs, within
         ``budget`` seconds. Before the barrier drain, so the close makes one
         attempt at delivering them -- but they are non-blocking ops, and an
@@ -179,7 +180,7 @@ class CaptureMixin:
         detached drainer. The console tee is handed back here (this machine's own); the rest on the home's helper
         (`sink.run_on_home`): a home that stopped answering skips it after one hand-back, never holding the close
         for ``budget``; an output folder that does not answer still gets its log queued, its outputs said
-        uncaptured (S6b)."""
+        uncaptured (S6b). ``should_keep_record``: `_end_capture` ends the window, once this close has sent it."""
         capture = self._capture
         if capture is None:
             return None
@@ -192,10 +193,24 @@ class CaptureMixin:
             # An output folder that does not answer would hold the close in its sweep: the log goes, the sweep is skipped.
             should_sweep = root is None or run_on_home(lambda: is_answering(root), False, root)
             bound = _outputs.close_budget() if budget is None else budget
-            return run_on_home(lambda: capture.finalize(budget=budget, should_sweep=should_sweep), None,
-                               get_state_folder(), bound=bound)
+            return run_on_home(
+                lambda: capture.finalize(budget=budget, should_sweep=should_sweep, should_keep_record=should_keep_record),
+                None, get_state_folder(), bound=bound,
+            )
         except Exception:  # noqa: BLE001 -- finalize warns itself; never block a close
             return None
+
+    def _end_capture(self) -> None:
+        """The close is over: what `_finalize_capture` queued is sent, or left to the outbox. Never raises."""
+        capture = self._capture
+        if capture is None or not getattr(capture, "is_record_kept", False):
+            return
+        try:
+            from ...delivery.sink import get_state_folder, run_on_home
+
+            run_on_home(capture.end_window, None, get_state_folder())
+        except Exception:  # noqa: BLE001 -- the helper recovers a record left behind, and finds nothing to send
+            pass
 
     def _warn_if_capture_incomplete(self, by: float) -> None:
         """Completion warning, never a gate (maintainer decision 2026-08-06):
@@ -231,7 +246,14 @@ class CaptureMixin:
         except BaseException:  # noqa: BLE001
             return
         if state == "incomplete":
-            missing = _diagnostics.join(result.get("missing"))
+            # Not the outputs: this very close may be sending them, and its own warnings say what it could not store.
+            # What a killed part of a resumed run lacks is `run check`'s to say, not this close's.
+            missing = result.get("missing")
+            if isinstance(missing, list):
+                missing = [item for item in missing if item not in (PENDING_OUTPUTS, MISSING_OUTPUTS)]
+                if not missing:
+                    return
+            missing = _diagnostics.join(missing)
             _diagnostics.warn(
                 "run may not be reproducible -- capture incomplete: "
                 f"{missing}. See `probe run check {self.id}` for the full audit.",

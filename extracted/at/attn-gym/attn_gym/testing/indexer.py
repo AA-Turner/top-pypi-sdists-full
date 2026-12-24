@@ -5,8 +5,10 @@ from typing import NamedTuple
 
 import torch
 
+from attn_gym._backends.arch import SM100_KERNELS_REQUIREMENT, cuda_runs_sm100_kernels
 from attn_gym.sparse.indexer import BlockScales
 from attn_gym.sparse.indexer.impl.reference import score_rows
+from attn_gym.testing import cumulative_sequence_offsets
 
 # Bound each [B, H, query_tile, S] FP64 temporary, not the logical test shape.
 _SCORE_TILE_BYTES = 64 * 1024 * 1024
@@ -24,13 +26,16 @@ def make_paged_indexer_test_inputs(
     device="cuda",
     tail=0,
     seed=77,
+    permuted: bool = False,
 ):
-    """Paged operands with shuffled physical pages and unused page-table entries."""
+    """Paged operands with shuffled physical pages and unused page-table entries.
+
+    Permuted inputs have strided queries, keys, weights and page tables; packed offsets
+    and lengths stay contiguous as required by the public API.
+    """
     generator = torch.Generator(device=device).manual_seed(seed)
     sequences = len(query_lengths)
-    pages_per_sequence = max(
-        1, (max(key_lengths, default=0) // compress_ratio + page_size - 1) // page_size
-    )
+    pages_per_sequence = max(1, (max(key_lengths, default=0) // compress_ratio + page_size - 1) // page_size)
     pages = sequences * pages_per_sequence
     tokens = sum(query_lengths) + tail
     q = torch.randn(tokens, heads, head_dim, device=device, dtype=dtype, generator=generator)
@@ -40,15 +45,15 @@ def make_paged_indexer_test_inputs(
     for sequence, length in enumerate(key_lengths):
         used = (length // compress_ratio + page_size - 1) // page_size
         table[sequence, used:] = -1
-    cu = torch.tensor([0, *query_lengths], dtype=torch.int32, device=device).cumsum(0).int()
+    if permuted:
+        q, k, w, table = (x.transpose(0, -1).contiguous().transpose(0, -1) for x in (q, k, w, table))
+    cu = cumulative_sequence_offsets(query_lengths, device=device)
     lengths = torch.tensor(key_lengths, dtype=torch.int32, device=device)
     return q, k, w, table, cu, lengths
 
 
 @torch.no_grad()
-def indexer_reference_scores(
-    q: torch.Tensor, k: torch.Tensor, weights: torch.Tensor
-) -> torch.Tensor:
+def indexer_reference_scores(q: torch.Tensor, k: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
     """Compute input-dtype reference scores with bounded query-tile intermediates.
 
     The returned [B, T, S] matrix is still quadratic; query tiling avoids retaining
@@ -79,9 +84,7 @@ def make_indexer_test_inputs(
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Generate reproducible quantized operands with both signs of head weights."""
     generator = torch.Generator(device=device).manual_seed(seed)
-    q = torch.randn(
-        batch, tokens, heads, head_dim, device=device, dtype=dtype, generator=generator
-    )
+    q = torch.randn(batch, tokens, heads, head_dim, device=device, dtype=dtype, generator=generator)
     candidates = tokens // compress_ratio
     k = torch.randn(batch, candidates, head_dim, device=device, dtype=dtype, generator=generator)
     weights = torch.randn(batch, tokens, heads, device=device, dtype=dtype, generator=generator)
@@ -89,6 +92,22 @@ def make_indexer_test_inputs(
     if heads > 1:
         weights[..., 1] = -weights[..., 1].abs() - 0.25
     return q, k, weights
+
+
+def require_mxfp8_cuda() -> None:
+    """Skip native MXFP8 cases without skipping CPU reference cases in the same module."""
+    import pytest
+
+    if not cuda_runs_sm100_kernels():
+        pytest.skip(f"native MXFP8 indexing requires {SM100_KERNELS_REQUIREMENT}")
+    pytest.importorskip("cutlass.cute")
+
+
+def random_block_scales(payload: torch.Tensor, rng: torch.Generator, *, low: int = -4, high: int = 5) -> torch.Tensor:
+    """Generate one positive E8M0 scale per 32 channels, with exponents in [low, high)."""
+    shape = (*payload.shape[:-1], payload.shape[-1] // 32)
+    exponents = torch.randint(low, high, shape, generator=rng, device=payload.device)
+    return exponents.float().exp2().to(torch.float8_e8m0fnu)
 
 
 class ScaledIndexerInputs(NamedTuple):
@@ -131,23 +150,13 @@ def make_indexer_mxfp8_test_inputs(
     )
     generator = torch.Generator(device=device).manual_seed(seed + 1)
     if weights_dtype == torch.float32:
-        weights = torch.randn(
-            weights.shape, device=device, dtype=weights_dtype, generator=generator
-        )
-    q_exponents = torch.randint(
-        -3, 3, (*q.shape[:-1], head_dim // 32), device=device, generator=generator
-    )
-    k_exponents = torch.randint(
-        -3, 3, (*k.shape[:-1], head_dim // 32), device=device, generator=generator
-    )
-    q_scale = torch.pow(2.0, q_exponents).to(torch.float8_e8m0fnu)
-    k_scale = torch.pow(2.0, k_exponents).to(torch.float8_e8m0fnu)
+        weights = torch.randn(weights.shape, device=device, dtype=weights_dtype, generator=generator)
+    q_scale = random_block_scales(q, generator, low=-3, high=3)
+    k_scale = random_block_scales(k, generator, low=-3, high=3)
     # MX scales have no zero encoding; zero data groups retain positive scales.
     q[:, 0, :, :32] = 0
     k[:, :1, :32] = 0
-    return ScaledIndexerInputs(
-        q.to(torch.float8_e4m3fn), k.to(torch.float8_e4m3fn), weights, q_scale, k_scale
-    )
+    return ScaledIndexerInputs(q.to(torch.float8_e4m3fn), k.to(torch.float8_e4m3fn), weights, q_scale, k_scale)
 
 
 def assert_mxfp8_score_row(
@@ -168,9 +177,7 @@ def assert_mxfp8_score_row(
     abs_dot = q64.abs() @ k64.abs().T
     abs_weighted = abs_dot * w64.abs()
     magnitude = abs_weighted.sum(0) / norm
-    eager = score_rows(q[None].float(), k.float(), weights[None].float(), q_scale[None], k_scale)[
-        0
-    ]
+    eager = score_rows(q[None].float(), k.float(), weights[None].float(), q_scale[None], k_scale)[0]
     assert torch.isfinite(eager).all(), "nonfinite FP32 score baseline"
     assert torch.isfinite(actual).all() and torch.isfinite(expected).all()
     error = (actual.double() - expected).abs()
@@ -256,9 +263,7 @@ def _selection_errors(
 
     # Compare eager and fused rounding errors against the independent FP64 scores above.
     accum_dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
-    eager_scores = score_rows(
-        q.to(accum_dtype), k.to(accum_dtype), weights.to(accum_dtype), q_scale, k_scale
-    )
+    eager_scores = score_rows(q.to(accum_dtype), k.to(accum_dtype), weights.to(accum_dtype), q_scale, k_scale)
     if causal:
         future = torch.arange(k.shape[1], device=q.device).view(1, 1, -1) >= visible
         scores.masked_fill_(future, -torch.inf)
@@ -284,6 +289,37 @@ def _selection_errors(
     return actual_error, eager_error, magnitude.amax(-1, keepdim=True)
 
 
+def assert_indexer_indices(
+    actual: torch.Tensor,
+    q: torch.Tensor,
+    k: torch.Tensor,
+    topk: int,
+    causal: bool,
+    compress_ratio: int = 1,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Check the dense ID contract and return the valid slots and causal prefix sizes."""
+    batch, tokens = q.shape[:2]
+    candidates = k.shape[1]
+    assert candidates == tokens // compress_ratio
+    assert actual.shape == (batch, tokens, topk)
+    assert actual.dtype == torch.int32
+    assert actual.device == q.device
+    assert actual.is_contiguous()
+    assert not actual.requires_grad
+    valid = actual >= 0
+    assert not ((actual < -1) | (actual >= candidates)).any()
+    row = torch.arange(tokens, device=q.device).view(1, tokens, 1)
+    visible = (row + 1) // compress_ratio
+    width = min(topk, candidates)
+    counts = visible.clamp_max(width) if causal else torch.full_like(row, width)
+    assert torch.equal(valid.sum(-1, keepdim=True), counts.expand(batch, -1, -1))
+    if causal:
+        assert not (valid & (actual >= visible)).any()
+    ordered = actual.sort(-1).values
+    assert not ((ordered[..., 1:] == ordered[..., :-1]) & (ordered[..., 1:] >= 0)).any()
+    return valid, visible
+
+
 @torch.no_grad()
 def assert_indexer_selection(
     actual: torch.Tensor,
@@ -303,25 +339,10 @@ def assert_indexer_selection(
     errors without cancellation shrinking the budget. Twice that score error
     bounds a selection boundary swap; scores have no FP16/BF16 output rounding.
     """
+    valid, visible = assert_indexer_indices(actual, q, k, topk, causal, compress_ratio)
     batch, tokens, heads, dim = q.shape
     candidates = k.shape[1]
-    assert candidates == tokens // compress_ratio
-    assert actual.shape == (batch, tokens, topk)
-    assert actual.dtype == torch.int32
-    assert actual.device == q.device
-    assert actual.is_contiguous()
-    assert not actual.requires_grad
-    valid = actual >= 0
-    assert not ((actual < -1) | (actual >= candidates)).any()
-    row = torch.arange(tokens, device=q.device).view(1, tokens, 1)
-    visible = (row + 1) // compress_ratio
     width = min(topk, candidates)
-    counts = visible.clamp_max(width) if causal else torch.full_like(row, width)
-    assert torch.equal(valid.sum(-1, keepdim=True), counts.expand(batch, -1, -1))
-    if causal:
-        assert not (valid & (actual >= visible)).any()
-    ordered = actual.sort(-1).values
-    assert not ((ordered[..., 1:] == ordered[..., :-1]) & (ordered[..., 1:] >= 0)).any()
     if width == 0:
         return
 
@@ -364,9 +385,7 @@ def assert_paged_indexer_selection(args, actual, topk, ratio=4, positions=None):
     for sequence, length in enumerate(lengths.tolist()):
         begin, end = cu[sequence : sequence + 2].tolist()
         for row in range(begin, end):
-            position = (
-                length - (end - begin) + row - begin if positions is None else int(positions[row])
-            )
+            position = length - (end - begin) + row - begin if positions is None else int(positions[row])
             count = min(max(0, (position + 1) // ratio), length // ratio)
             selected = actual[row]
             valid = selected >= 0
@@ -377,9 +396,7 @@ def assert_paged_indexer_selection(args, actual, topk, ratio=4, positions=None):
             if count == 0 or topk == 0:
                 continue
             logical = torch.arange(count, device=q.device)
-            keys = cache[
-                table[sequence, logical // cache.shape[1]].long(), logical % cache.shape[1]
-            ]
+            keys = cache[table[sequence, logical // cache.shape[1]].long(), logical % cache.shape[1]]
             dots = q[row].double() @ keys.double().T
             scores = (dots.relu() * w[row].double()[:, None]).sum(0)
             best = scores.topk(min(topk, count)).values

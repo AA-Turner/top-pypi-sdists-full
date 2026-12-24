@@ -7,7 +7,6 @@ variant runs for correctness.
 
 import math
 import re
-import warnings
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +16,7 @@ pytest.importorskip("cutlass.cute")
 
 import cutlass
 from cutlass import cute
+from protocol_probe import compile_quietly
 from test_warpdrive_tokens import PreviewOverlap, compile_toy
 
 from attn_gym.testing.warpdrive import alias_section, raises_protocol, status
@@ -37,19 +37,21 @@ from attn_gym.warpdrive import (
 )
 
 
-def compile_quietly(op, compile_fn):
-    """Compile, returning the alias diagnostic's warnings (other warnings pass through)."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        fn = compile_fn(op)
-    alias = [str(w.message) for w in caught if "alias diagnostic" in str(w.message)]
-    return fn, alias
-
-
 class AliasRing(PreviewOverlap):
-    def __init__(self, annotated: bool = True):
-        super().__init__(Umma)
+    """A TMA load writes Q, but the producer publishes it by a Threads signal, not the TMA
+    transaction count: a potential hazard against the consumer's preview read of P."""
+
+    def __init__(self, annotated: bool = True, consumer=Threads, p_first: bool = True):
+        super().__init__(consumer, p_first)
         self.annotated = annotated
+
+    @role(warps=0)
+    @cute.jit
+    def prod(self, ctx, *, c: Producer):
+        for _ in cutlass.range(ctx.n, unroll=1):
+            with c.produce() as h:
+                h.access("Q", write=True, by="tma")
+        return c
 
     @role(warps=1)
     @cute.jit
@@ -75,7 +77,7 @@ def test_alias_warning_restores_from_disk(tmp_path, monkeypatch):
     _, cold_alias = compile_quietly(cold, compile_alias_ring)
     assert len(cold_alias) == 1 and "Q~P" in cold_alias[0]
     assert status(cold, "Q ~ P") == "potential hazard"
-    assert "cons read P by threads" in alias_section(cold)
+    assert "prod write Q by tma" in alias_section(cold)
 
     compile_toy.cache_clear()
     warm = AliasRing()
@@ -99,6 +101,14 @@ def test_alias_strict_off_and_unannotated():
     _, alias = compile_quietly(off, compile_alias_ring)
     assert alias == [] and "Alias diagnostic" not in off.describe()
     assert off.checks().aliases == {}
+
+
+@pytest.mark.parametrize("p_first", [True, False])
+def test_alias_strict_raises_on_a_hazard_beside_an_unverified_access(p_first):
+    """An Umma consumer's preview read is only unverified, but the producer's TMA write still
+    races it: strict mode raises whichever overlapping buffer is declared first."""
+    op = AliasRing(consumer=Umma, p_first=p_first, alias_check="strict")
+    raises_protocol(r"prod write Q by tma", lambda: compile_toy(op, op.label))
 
 
 @pytest.fixture(scope="module")
@@ -146,10 +156,7 @@ def fa4():
             tO = [cute.make_tensor(tmem.ptr("O", j), params.o_layout) for j in range(Q_STAGE)]
             tOrP0 = thr_pv.make_fragment_A(cute.make_tensor(tmem.base, params.p_layout.outer))
             tOrP0 = tOrP0[None, None, None, 0]
-            tOrP = [
-                cute.make_tensor(tOrP0.iterator + tmem.cols("P", j) * 2, tOrP0.layout)
-                for j in range(Q_STAGE)
-            ]
+            tOrP = [cute.make_tensor(tOrP0.iterator + tmem.cols("P", j) * 2, tOrP0.layout) for j in range(Q_STAGE)]
             while work.valid:
                 k0 = kv.wait()
                 qh = []
@@ -233,9 +240,7 @@ def fa4():
 
         @role(warps=13, regs=48)
         @cute.jit
-        def epilogue(
-            self, params: Fa4Params, *, epi: Consumer, q_free: Producer, work: WorkCursor
-        ):
+        def epilogue(self, params: Fa4Params, *, epi: Consumer, q_free: Producer, work: WorkCursor):
             rank = self.cluster.rank()
             while work.valid:
                 epi = self.epilogue_item(params, epi, rank, work.item)
@@ -348,9 +353,7 @@ def test_strict_mode_raises_and_off_or_unannotated_opts_out(fa4):
     unannotated = fa4.QkBeforePv(annotated=False)
     _, alias = fa4.compile_quietly(unannotated)
     assert alias == []
-    assert "potential hazard" not in unannotated.checks().aliases.values(), alias_section(
-        unannotated
-    )
+    assert "potential hazard" not in unannotated.checks().aliases.values(), alias_section(unannotated)
 
     off = fa4.QkBeforePv(alias_check="off")
     _, alias = fa4.compile_quietly(off)
@@ -382,9 +385,7 @@ def test_overlapping_o_and_q_needs_the_epilogue_to_load_edge(fa4):
 
 def test_ordered_overlap_runs_correctly(fa4, requires_blackwell):
     b, h, sq, sk = 2, 3, 640, 512
-    q, k, v = (
-        torch.randn(b, s, h, 128, device="cuda", dtype=torch.bfloat16) for s in (sq, sk, sk)
-    )
+    q, k, v = (torch.randn(b, s, h, 128, device="cuda", dtype=torch.bfloat16) for s in (sq, sk, sk))
     op = fa4.PersistentOverlapOQ(ordered=True)
     fn, _ = fa4.compile_quietly(op)
     out, lse = torch.empty_like(q), torch.empty(b, h, sq, device="cuda", dtype=torch.float32)
@@ -405,7 +406,5 @@ def test_raw_tmem_access_is_unverified(fa4):
     _, alias = fa4.compile_quietly(op)
     text = alias_section(op)
     assert status(op, "P ~ S") == "unverified", text
-    assert re.search(
-        r"softmax\[0\] acquires S without annotating its accesses @ fa4_fwd\.py", text
-    )
+    assert re.search(r"softmax\[0\] acquires S without annotating its accesses @ fa4_fwd\.py", text)
     assert alias == []  # nothing positively conflicting was seen

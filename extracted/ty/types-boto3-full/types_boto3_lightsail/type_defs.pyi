@@ -1766,6 +1766,7 @@ class DiskSnapshotTypeDef(TypedDict):
     fromInstanceName: NotRequired[str]
     fromInstanceArn: NotRequired[str]
     isFromAutoSnapshot: NotRequired[bool]
+    fullSnapshotSizeInBytes: NotRequired[int]
 
 class DiskTypeDef(TypedDict):
     name: NotRequired[str]
@@ -2844,6 +2845,7 @@ class InstanceSnapshotTypeDef(TypedDict):
     fromBundleId: NotRequired[str]
     isFromAutoSnapshot: NotRequired[bool]
     sizeInGb: NotRequired[int]
+    fullSnapshotSizeInBytes: NotRequired[int]
 
 class CreateKeyPairResultTypeDef(TypedDict):
     keyPair: KeyPairTypeDef

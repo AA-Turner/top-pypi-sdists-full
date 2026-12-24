@@ -231,13 +231,19 @@ class AstGrepWrapperBackend(ComputeBackend):
         temp_dir = Path(context.name)
         rule_file = temp_dir / "inline_rule.yml"
         lang_value = lang or "python"
+        encoded_pattern = (
+            json
+            .dumps(pattern, ensure_ascii=False)
+            .replace("\x85", "\\u0085")
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        )
         rule_file.write_text(
             "\n".join([
                 "id: inline-rule",
                 f"language: {lang_value}",
                 "rule:",
-                "  pattern: |",
-                *[f"    {line}" for line in pattern.splitlines()],
+                f"  pattern: {encoded_pattern}",
                 "",
             ]),
             encoding="utf-8",
@@ -391,6 +397,11 @@ class AstGrepWrapperBackend(ComputeBackend):
             )
 
         for item in data_list:
+            if not isinstance(item, dict):
+                raise BackendExecutionError(
+                    "ast-grep returned an unexpected item shape on stdout (exit 0): "
+                    f"expected an object, got {type(item).__name__}"
+                )
             file_path = str(item.get("file") or fallback_file or "")
             text = item.get("text", "")
             match_range = item.get("range")
@@ -405,7 +416,13 @@ class AstGrepWrapperBackend(ComputeBackend):
             end = match_range.get("end", {}) if match_range is not None else {}
             if not isinstance(end, dict):
                 end = {}
-            line_num = int(start.get("line", 0)) + 1  # 0-indexed to 1-indexed
+            raw_line = start.get("line", 0)
+            if isinstance(raw_line, bool) or not isinstance(raw_line, int) or raw_line < 0:
+                raise BackendExecutionError(
+                    "ast-grep returned an unexpected range.start.line value on stdout (exit 0): "
+                    f"expected a non-negative integer, got {raw_line!r}"
+                )
+            line_num = raw_line + 1  # 0-indexed to 1-indexed
             # M16 F1: ast-grep's REAL JSON wire carries the node's byte span
             # under `range.byteOffset.start/end` (verified against ast-grep
             # 0.42.1: `"range": {"byteOffset": {"start": 0, "end": 5},
@@ -416,11 +433,27 @@ class AstGrepWrapperBackend(ComputeBackend):
             byte_offset = match_range.get("byteOffset") if match_range is not None else None
             if not isinstance(byte_offset, dict):
                 byte_offset = None
-            start_byte = byte_offset.get("start") if byte_offset is not None else None
-            end_byte = byte_offset.get("end") if byte_offset is not None else None
-            if not isinstance(start_byte, int) or not isinstance(end_byte, int):
-                start_byte = None
-                end_byte = None
+            start_byte: int | None = None
+            end_byte: int | None = None
+            if byte_offset is not None:
+                raw_start_byte = byte_offset.get("start")
+                raw_end_byte = byte_offset.get("end")
+                if (
+                    isinstance(raw_start_byte, bool)
+                    or not isinstance(raw_start_byte, int)
+                    or isinstance(raw_end_byte, bool)
+                    or not isinstance(raw_end_byte, int)
+                    or raw_start_byte < 0
+                    or raw_end_byte < 0
+                    or raw_end_byte < raw_start_byte
+                ):
+                    raise BackendExecutionError(
+                        "ast-grep returned an unexpected range.byteOffset value on stdout "
+                        f"(exit 0): expected non-negative integers with end >= start, got "
+                        f"({raw_start_byte!r}, {raw_end_byte!r})"
+                    )
+                start_byte = raw_start_byte
+                end_byte = raw_end_byte
 
             matches.append(
                 MatchLine(
@@ -650,8 +683,17 @@ class AstGrepWrapperBackend(ComputeBackend):
                 "search; use plain `tg search` for inverted or whole-word matching."
             )
 
+        stdin_enabled = bool(config.ast_stdin) if config else False
+        if not file_paths and not stdin_enabled:
+            return SearchResult(
+                matches=[],
+                total_files=0,
+                total_matches=0,
+                routing_backend="AstGrepWrapperBackend",
+                routing_reason="ast_grep_empty_paths",
+            )
+
         try:
-            stdin_enabled = bool(config.ast_stdin) if config else False
             if stdin_enabled:
                 cmd, context = self._build_command(pattern, file_paths, config=config)
                 with context:
@@ -666,10 +708,10 @@ class AstGrepWrapperBackend(ComputeBackend):
                     )
 
             base_cmd, context = self._build_command(pattern, [], config=config)
-            batches = _batch_file_paths(base_cmd, file_paths)
-            if len(batches) == 1:
-                cmd = [*base_cmd, *batches[0]]
-                with context:
+            with context:
+                batches = _batch_file_paths(base_cmd, file_paths)
+                if len(batches) == 1:
+                    cmd = [*base_cmd, *batches[0]]
                     result = self._run_ast_grep_command(cmd, input_text=None)
                     self._record_pattern_problem(pattern, result, self._effective_lang(config))
                     partial = self._raise_for_nonzero(result)
@@ -677,15 +719,14 @@ class AstGrepWrapperBackend(ComputeBackend):
                         self._parse_result(result.stdout, partial=partial), config
                     )
 
-            batch_results: list[SearchResult] = []
-            with context:
+                batch_results: list[SearchResult] = []
                 for batch in batches:
                     cmd = [*base_cmd, *batch]
                     result = self._run_ast_grep_command(cmd, input_text=None)
                     self._record_pattern_problem(pattern, result, self._effective_lang(config))
                     partial = self._raise_for_nonzero(result)
                     batch_results.append(self._parse_result(result.stdout, partial=partial))
-            return self._cap_to_max_count(self._merge_results(batch_results), config)
+                return self._cap_to_max_count(self._merge_results(batch_results), config)
         except BackendExecutionError:
             raise
         except Exception as e:

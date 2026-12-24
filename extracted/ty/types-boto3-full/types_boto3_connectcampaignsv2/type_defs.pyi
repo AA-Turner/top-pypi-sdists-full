@@ -38,6 +38,7 @@ from .literals import (
     LocalTimeZoneDetectionScopeType,
     LocalTimeZoneDetectionTypeType,
     ProfileOutboundRequestFailureCodeType,
+    ReferenceTypeType,
 )
 
 if sys.version_info >= (3, 12):
@@ -155,6 +156,7 @@ __all__ = (
     "ScheduleOutputTypeDef",
     "ScheduleTypeDef",
     "ScheduleUnionTypeDef",
+    "SegmentAttributeValueTypeDef",
     "SmsChannelSubtypeConfigOutputTypeDef",
     "SmsChannelSubtypeConfigTypeDef",
     "SmsChannelSubtypeParametersTypeDef",
@@ -170,6 +172,13 @@ __all__ = (
     "SuccessfulProfileOutboundRequestTypeDef",
     "SuccessfulRequestTypeDef",
     "TagResourceRequestTypeDef",
+    "TaskChannelSubtypeConfigOutputTypeDef",
+    "TaskChannelSubtypeConfigTypeDef",
+    "TaskChannelSubtypeParametersTypeDef",
+    "TaskOutboundConfigTypeDef",
+    "TaskOutboundModeOutputTypeDef",
+    "TaskOutboundModeTypeDef",
+    "TaskReferenceTypeDef",
     "TelephonyChannelSubtypeConfigOutputTypeDef",
     "TelephonyChannelSubtypeConfigTypeDef",
     "TelephonyChannelSubtypeParametersTypeDef",
@@ -473,6 +482,11 @@ ResumeCampaignRequestTypeDef = TypedDict(
     },
 )
 
+class SegmentAttributeValueTypeDef(TypedDict):
+    valueString: NotRequired[str]
+    valueInteger: NotRequired[int]
+    valueMap: NotRequired[Mapping[str, Mapping[str, Any]]]
+
 class SmsOutboundConfigTypeDef(TypedDict):
     connectSourcePhoneNumberArn: str
     wisdomTemplateArn: str
@@ -499,6 +513,24 @@ StopCampaignRequestTypeDef = TypedDict(
 class TagResourceRequestTypeDef(TypedDict):
     arn: str
     tags: Mapping[str, str]
+
+class TaskOutboundConfigTypeDef(TypedDict):
+    contactFlowId: NotRequired[str]
+    taskTemplateId: NotRequired[str]
+
+class TaskOutboundModeOutputTypeDef(TypedDict):
+    agentless: NotRequired[dict[str, Any]]
+
+class TaskOutboundModeTypeDef(TypedDict):
+    agentless: NotRequired[Mapping[str, Any]]
+
+TaskReferenceTypeDef = TypedDict(
+    "TaskReferenceTypeDef",
+    {
+        "value": str,
+        "type": ReferenceTypeType,
+    },
+)
 
 class UntagResourceRequestTypeDef(TypedDict):
     arn: str
@@ -713,6 +745,31 @@ class SmsChannelSubtypeConfigTypeDef(TypedDict):
     defaultOutboundConfig: SmsOutboundConfigTypeDef
     capacity: NotRequired[float]
 
+class TaskChannelSubtypeConfigOutputTypeDef(TypedDict):
+    outboundMode: TaskOutboundModeOutputTypeDef
+    defaultOutboundConfig: TaskOutboundConfigTypeDef
+    capacity: NotRequired[float]
+    connectQueueId: NotRequired[str]
+
+class TaskChannelSubtypeConfigTypeDef(TypedDict):
+    outboundMode: TaskOutboundModeTypeDef
+    defaultOutboundConfig: TaskOutboundConfigTypeDef
+    capacity: NotRequired[float]
+    connectQueueId: NotRequired[str]
+
+class TaskChannelSubtypeParametersTypeDef(TypedDict):
+    taskName: str
+    taskDescription: NotRequired[str]
+    contactFlowId: NotRequired[str]
+    quickConnectId: NotRequired[str]
+    taskTemplateId: NotRequired[str]
+    attributes: NotRequired[Mapping[str, str]]
+    references: NotRequired[Mapping[str, TaskReferenceTypeDef]]
+    scheduledTime: NotRequired[TimestampTypeDef]
+    previousContactId: NotRequired[str]
+    relatedContactId: NotRequired[str]
+    segmentAttributes: NotRequired[Mapping[str, SegmentAttributeValueTypeDef]]
+
 class WhatsAppChannelSubtypeConfigOutputTypeDef(TypedDict):
     outboundMode: WhatsAppOutboundModeOutputTypeDef
     defaultOutboundConfig: WhatsAppOutboundConfigTypeDef
@@ -730,12 +787,6 @@ class PredictiveConfigOutputTypeDef(TypedDict):
 class PredictiveConfigTypeDef(TypedDict):
     bandwidthAllocation: float
     pacingStrategies: NotRequired[Sequence[PacingStrategyTypeDef]]
-
-class ChannelSubtypeParametersTypeDef(TypedDict):
-    telephony: NotRequired[TelephonyChannelSubtypeParametersTypeDef]
-    sms: NotRequired[SmsChannelSubtypeParametersTypeDef]
-    email: NotRequired[EmailChannelSubtypeParametersTypeDef]
-    whatsApp: NotRequired[WhatsAppChannelSubtypeParametersTypeDef]
 
 class ListCampaignsRequestPaginateTypeDef(TypedDict):
     filters: NotRequired[CampaignFiltersTypeDef]
@@ -804,6 +855,13 @@ class TimeWindowTypeDef(TypedDict):
     openHours: OpenHoursTypeDef
     restrictedPeriods: NotRequired[RestrictedPeriodsTypeDef]
 
+class ChannelSubtypeParametersTypeDef(TypedDict):
+    telephony: NotRequired[TelephonyChannelSubtypeParametersTypeDef]
+    sms: NotRequired[SmsChannelSubtypeParametersTypeDef]
+    email: NotRequired[EmailChannelSubtypeParametersTypeDef]
+    whatsApp: NotRequired[WhatsAppChannelSubtypeParametersTypeDef]
+    task: NotRequired[TaskChannelSubtypeParametersTypeDef]
+
 class TelephonyOutboundModeOutputTypeDef(TypedDict):
     progressive: NotRequired[ProgressiveConfigTypeDef]
     predictive: NotRequired[PredictiveConfigOutputTypeDef]
@@ -815,11 +873,6 @@ class TelephonyOutboundModeTypeDef(TypedDict):
     predictive: NotRequired[PredictiveConfigTypeDef]
     agentless: NotRequired[Mapping[str, Any]]
     preview: NotRequired[PreviewConfigTypeDef]
-
-class OutboundRequestTypeDef(TypedDict):
-    clientToken: str
-    expirationTime: TimestampTypeDef
-    channelSubtypeParameters: ChannelSubtypeParametersTypeDef
 
 class ProfileOutboundRequestTypeDef(TypedDict):
     clientToken: str
@@ -859,6 +912,11 @@ class CommunicationTimeConfigTypeDef(TypedDict):
     email: NotRequired[TimeWindowTypeDef]
     whatsApp: NotRequired[TimeWindowTypeDef]
 
+class OutboundRequestTypeDef(TypedDict):
+    clientToken: str
+    expirationTime: TimestampTypeDef
+    channelSubtypeParameters: ChannelSubtypeParametersTypeDef
+
 class TelephonyChannelSubtypeConfigOutputTypeDef(TypedDict):
     outboundMode: TelephonyOutboundModeOutputTypeDef
     defaultOutboundConfig: TelephonyOutboundConfigTypeDef
@@ -871,13 +929,6 @@ class TelephonyChannelSubtypeConfigTypeDef(TypedDict):
     capacity: NotRequired[float]
     connectQueueId: NotRequired[str]
 
-PutOutboundRequestBatchRequestTypeDef = TypedDict(
-    "PutOutboundRequestBatchRequestTypeDef",
-    {
-        "id": str,
-        "outboundRequests": Sequence[OutboundRequestTypeDef],
-    },
-)
 PutProfileOutboundRequestBatchRequestTypeDef = TypedDict(
     "PutProfileOutboundRequestBatchRequestTypeDef",
     {
@@ -900,18 +951,27 @@ class PutInstanceCommunicationLimitsRequestTypeDef(TypedDict):
 CommunicationTimeConfigUnionTypeDef = Union[
     CommunicationTimeConfigTypeDef, CommunicationTimeConfigOutputTypeDef
 ]
+PutOutboundRequestBatchRequestTypeDef = TypedDict(
+    "PutOutboundRequestBatchRequestTypeDef",
+    {
+        "id": str,
+        "outboundRequests": Sequence[OutboundRequestTypeDef],
+    },
+)
 
 class ChannelSubtypeConfigOutputTypeDef(TypedDict):
     telephony: NotRequired[TelephonyChannelSubtypeConfigOutputTypeDef]
     sms: NotRequired[SmsChannelSubtypeConfigOutputTypeDef]
     email: NotRequired[EmailChannelSubtypeConfigOutputTypeDef]
     whatsApp: NotRequired[WhatsAppChannelSubtypeConfigOutputTypeDef]
+    task: NotRequired[TaskChannelSubtypeConfigOutputTypeDef]
 
 class ChannelSubtypeConfigTypeDef(TypedDict):
     telephony: NotRequired[TelephonyChannelSubtypeConfigTypeDef]
     sms: NotRequired[SmsChannelSubtypeConfigTypeDef]
     email: NotRequired[EmailChannelSubtypeConfigTypeDef]
     whatsApp: NotRequired[WhatsAppChannelSubtypeConfigTypeDef]
+    task: NotRequired[TaskChannelSubtypeConfigTypeDef]
 
 UpdateCampaignCommunicationTimeRequestTypeDef = TypedDict(
     "UpdateCampaignCommunicationTimeRequestTypeDef",

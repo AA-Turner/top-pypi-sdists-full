@@ -15,6 +15,7 @@ from cuda.bindings import driver as cuda
 from cutlass import Float8E8M0FNU, Float32, Uint8, Uint32, cute
 from cutlass.cute.nvgpu import cpasync, tcgen05
 
+from attn_gym._backends.cute.utils import cute_dtype
 from attn_gym.warpdrive import (
     Consumer,
     Local,
@@ -41,6 +42,7 @@ from attn_gym.warpdrive.cache import (
 from .cute_kernel_base import ScoreParams
 from .cute_score import IndexerScoreKernel
 from .cute_score_inputs import fake_score_operands
+from .mxfp8_mma import SCALE_GROUP, scale_layouts, scale_tensor, score_tile
 from .mxfp8_scale_copy import copy_scales
 
 
@@ -123,23 +125,19 @@ class IndexerMXFP8ScoreKernel(IndexerScoreKernel):
         return f"{name}_qs{int(self.contiguous_q_scales)}_ks{int(self.contiguous_k_scales)}"
 
     @cute.jit
-    def pack_scales(
-        self,
-        src: cute.Tensor,
-        dst: cute.Tensor,
-        first,
-        extent,
-        lane,
-        is_query: cutlass.Constexpr,
-        packed: cutlass.Constexpr,
+    def load_scales(
+        self, src: cute.Tensor, first, extent, lane, is_query: cutlass.Constexpr, packed: cutlass.Constexpr
     ):
-        """Fill the four group bytes at ``lane * 16 + row_group * 4`` of one native SF stage."""
+        """Read the four group bytes of this lane's rows ``lane + 32 * row_group`` of one SF stage.
+
+        Returns (4,) words when ``packed``, else (group, row_group) bytes; ``store_scales`` writes them.
+        """
         if cutlass.const_expr(packed):
             values = cute.recast_tensor(src, Uint32)
-            native = cute.make_tensor(cute.recast_ptr(dst.iterator, dtype=Uint32), (4, 32))
+            fragment = cute.make_rmem_tensor((4,), Uint32)
         else:
             values = cute.recast_tensor(src, Uint8)
-            native = cute.make_tensor(cute.recast_ptr(dst.iterator, dtype=Uint8), (4, 4, 32))
+            fragment = cute.make_rmem_tensor((4, 4), Uint8)
         for row_group in cutlass.range_constexpr(4):
             row = lane + 32 * row_group
             if cutlass.const_expr(is_query):
@@ -154,42 +152,69 @@ class IndexerMXFP8ScoreKernel(IndexerScoreKernel):
                 value = Uint32(0x7F7F7F7F)
                 if valid:
                     value = values[(*coord, 0)]
-                native[row_group, lane] = value
+                fragment[row_group] = value
             else:
                 for group in cutlass.range_constexpr(4):
                     value = Uint8(127)
                     if valid:
                         value = values[(*coord, group)]
-                    native[group, row_group, lane] = value
+                    fragment[group, row_group] = value
+        return fragment
+
+    @cute.jit
+    def store_scales(self, fragment: cute.Tensor, dst: cute.Tensor, lane, packed: cutlass.Constexpr):
+        """Write ``load_scales``'s bytes at ``lane * 16 + row_group * 4`` of one native SF stage."""
+        if cutlass.const_expr(packed):
+            native = cute.make_tensor(cute.recast_ptr(dst.iterator, dtype=Uint32), (4, 32))
+            for row_group in cutlass.range_constexpr(4):
+                native[row_group, lane] = fragment[row_group]
+        else:
+            native = cute.make_tensor(cute.recast_ptr(dst.iterator, dtype=Uint8), (4, 4, 32))
+            for row_group in cutlass.range_constexpr(4):
+                for group in cutlass.range_constexpr(4):
+                    native[group, row_group, lane] = fragment[group, row_group]
 
     @role(warps=10)
     @cute.jit
-    def scales(
-        self, params: MXScoreParams, *, qsf: Producer, ksf: Producer, work: WorkCursor, me: Local
-    ):
+    def scales(self, params: MXScoreParams, *, qsf: Producer, ksf: Producer, work: WorkCursor, me: Local):
+        """Pack Q's scales once per item, then each K tile's scales.
+
+        Storing each tile's scales right after loading them would expose one global-load round
+        trip per tile on this single warp. Tile t + 1's scales are loaded into registers before
+        tile t's are stored, so that latency overlaps the stage handoff. The last look-ahead
+        reads only rows below the candidate extent and is discarded.
+        """
+        k_extent = params.scores.shape[2]
         while work.valid:
             batch, _, query0, first, end, _ = self.pair_work(params, work.item[0])
+            k_scale = params.k_scale[batch, None, None]
+            q_scales = self.load_scales(
+                params.q_scale[batch, None, None, None],
+                query0,
+                params.weights.shape[1],
+                me.lane,
+                True,
+                self.contiguous_q_scales,
+            )
+            k_scales = self.load_scales(
+                k_scale, first * self.tile_candidates, k_extent, me.lane, False, self.contiguous_k_scales
+            )
             with qsf.produce() as h:
-                self.pack_scales(
-                    params.q_scale[batch, None, None, None],
-                    h.view("Qsf", write=True, by="threads"),
-                    query0,
-                    params.weights.shape[1],
-                    me.lane,
-                    True,
-                    self.contiguous_q_scales,
-                )
+                self.store_scales(q_scales, h.view("Qsf", write=True, by="threads"), me.lane, self.contiguous_q_scales)
             for tile in cutlass.range(first, end, unroll=0):
+                upcoming = self.load_scales(
+                    k_scale,
+                    (self.upcast_offset(tile) + 1) * self.tile_candidates,
+                    k_extent,
+                    me.lane,
+                    False,
+                    self.contiguous_k_scales,
+                )
                 with ksf.produce() as h:
-                    self.pack_scales(
-                        params.k_scale[batch, None, None],
-                        h.view("Ksf", write=True, by="threads"),
-                        self.upcast_offset(tile) * self.tile_candidates,
-                        params.scores.shape[2],
-                        me.lane,
-                        False,
-                        self.contiguous_k_scales,
+                    self.store_scales(
+                        k_scales, h.view("Ksf", write=True, by="threads"), me.lane, self.contiguous_k_scales
                     )
+                k_scales.store(upcoming.load())
             work.advance()
         return qsf, ksf, work
 
@@ -212,15 +237,9 @@ class IndexerMXFP8ScoreKernel(IndexerScoreKernel):
         fragment_k = tiled_mma.make_fragment_A(params.sK)
         k = k.views(K=StageView(fragment_k, axis=3))
         q = q.views(Q=StageView(tiled_mma.make_fragment_B(params.sQ), axis=3))
-        k_layout = blockscaled_utils.make_tmem_layout_sfa(
-            tiled_mma, self.mma_tile, 32, params.sKsf[(None, None, None, 0)].layout
-        )
-        q_layout = blockscaled_utils.make_tmem_layout_sfb(
-            tiled_mma, self.mma_tile, 32, params.sQsf[(None, None, None, 0)].layout
-        )
+        k_layout, q_layout = scale_layouts(tiled_mma, self.mma_tile, params.sKsf, params.sQsf)
         ksf_base = tmem.ptr("Ksf")
-        tQsf = cute.make_tensor(cute.recast_ptr(tmem.ptr("Qsf"), dtype=Float8E8M0FNU), q_layout)
-        assert tcgen05.find_tmem_tensor_col_offset(tQsf) == self.sf_cols
+        tQsf = scale_tensor(tmem.ptr("Qsf"), q_layout, self.sf_cols)
         while work.valid:
             _, _, _, first, end, _ = self.pair_work(params, work.item[0])
             q_full = q.wait()
@@ -231,29 +250,19 @@ class IndexerMXFP8ScoreKernel(IndexerScoreKernel):
             for _tile in cutlass.range(first, end, unroll=0):
                 acc_empty = acc.acquire()
                 k_full = k.wait()
-                tKsf = cute.make_tensor(
-                    cute.recast_ptr(
-                        ksf_base + acc_empty.index * self.sf_cols, dtype=Float8E8M0FNU
-                    ),
-                    k_layout,
-                )
-                assert tcgen05.find_tmem_tensor_col_offset(tKsf) == self.sf_cols
+                tKsf = scale_tensor(ksf_base + acc_empty.index * self.sf_cols, k_layout, self.sf_cols)
                 with ksf.consume() as scale:
                     copy_scales(scale.view("Ksf", read=True, by="umma"), tKsf)
                 tmem.access("acc", write=True, by="umma")
-                for d in cutlass.range_constexpr(cute.size(fragment_k, mode=[2])):
-                    issue = tiled_mma.with_()
-                    issue.set(tcgen05.Field.ACCUMULATE, d != 0)
-                    issue.set(tcgen05.Field.SFA, tKsf[(None, None, d)].iterator)
-                    issue.set(tcgen05.Field.SFB, tQsf[(None, None, d)].iterator)
-                    dest = accumulator[(None, None, None, acc_empty.index)]
-                    cute.gemm(
-                        issue,
-                        dest,
-                        k_full.view("K", None, None, d, read=True, by="umma"),
-                        q_full.view("Q", None, None, d, read=True, by="umma"),
-                        dest,
-                    )
+                score_tile(
+                    tiled_mma,
+                    k_full,
+                    q_full,
+                    cute.size(fragment_k, mode=[2]),
+                    tKsf,
+                    tQsf,
+                    accumulator[(None, None, None, acc_empty.index)],
+                )
                 acc_empty.commit()
                 k_full.release()
             q_full.release()
@@ -278,9 +287,7 @@ class IndexerMXFP8ScoreKernel(IndexerScoreKernel):
 
     @role(warps=range(8))
     @cute.jit
-    def epilogue(
-        self, params: MXScoreParams, *, acc: Consumer, work: WorkCursor, tmem: Tmem, me: Local
-    ):
+    def epilogue(self, params: MXScoreParams, *, acc: Consumer, work: WorkCursor, tmem: Tmem, me: Local):
         if cutlass.const_expr(me.warps != 8):
             raise ProtocolError(f"epilogue: two M128 query halves need 8 warps, got {me.warps}")
         qi = me.warp // 4
@@ -288,23 +295,15 @@ class IndexerMXFP8ScoreKernel(IndexerScoreKernel):
         accumulator = cute.make_tensor(tmem.ptr("acc"), params.acc_layout)
         halves = cute.logical_divide(accumulator, ((None, self.heads), None, None, None))
         acc_tile = cute.group_modes(halves[((None, (None, 0)), None, None, 0)], 0, 2)
-        tmem_atom = cute.make_copy_atom(
-            tcgen05.copy.Ld32x32bOp(tcgen05.copy.Repetition(self.heads // 4)), Float32
-        )
+        tmem_atom = cute.make_copy_atom(tcgen05.copy.Ld32x32bOp(tcgen05.copy.Repetition(self.heads // 4)), Float32)
         tmem_copy = tcgen05.make_tmem_copy(tmem_atom, acc_tile)
         thread = tmem_copy.get_slice(tidx)
         coord_halves = cute.logical_divide(
-            params.tiled_mma.get_slice(tidx).partition_C(
-                cute.make_identity_tensor(self.mma_tile[:2])
-            ),
+            params.tiled_mma.get_slice(tidx).partition_C(cute.make_identity_tensor(self.mma_tile[:2])),
             ((None, self.heads), None, None),
         )
-        candidate_lane = thread.partition_D(
-            cute.group_modes(coord_halves[((None, (None, 0)), None, None)], 0, 2)
-        )[0][0]
-        logits = cute.make_rmem_tensor(
-            thread.partition_D(cute.make_identity_tensor(acc_tile.shape)).shape, Float32
-        )
+        candidate_lane = thread.partition_D(cute.group_modes(coord_halves[((None, (None, 0)), None, None)], 0, 2))[0][0]
+        logits = cute.make_rmem_tensor(thread.partition_D(cute.make_identity_tensor(acc_tile.shape)).shape, Float32)
         assert cute.size(logits) == self.heads
         rW = cute.make_rmem_tensor((self.heads,), Float32)
         while work.valid:
@@ -322,18 +321,14 @@ class IndexerMXFP8ScoreKernel(IndexerScoreKernel):
             for tile in cutlass.range(first, end, unroll=0):
                 with acc.consume() as h:
                     tmem.access("acc", read=True)
-                    source = cute.group_modes(
-                        halves[((None, (None, qi)), None, None, h.index)], 0, 2
-                    )
+                    source = cute.group_modes(halves[((None, (None, qi)), None, None, h.index)], 0, 2)
                     cute.copy(tmem_copy, thread.partition_S(source), logits)
                 candidate = self.upcast_offset(tile) * self.tile_candidates + candidate_lane
                 valid = query < params.weights.shape[1] and candidate < params.scores.shape[2]
                 if cutlass.const_expr(self.causal):
                     valid = valid and candidate < self.visible_candidates(query)
                 if valid:
-                    params.scores[pair, qi, candidate] = (
-                        self.reduce_heads(logits, rW) * params.score_scale
-                    )
+                    params.scores[pair, qi, candidate] = self.reduce_heads(logits, rW) * params.score_scale
             work.advance()
         return acc, work
 
@@ -360,12 +355,8 @@ class IndexerMXFP8ScoreKernel(IndexerScoreKernel):
             layouts={
                 "K": k_layout,
                 "Q": q_layout,
-                "Ksf": blockscaled_utils.make_smem_layout_sfa(
-                    tiled_mma, self.mma_tile, 32, self.k_stages
-                ),
-                "Qsf": blockscaled_utils.make_smem_layout_sfb(
-                    tiled_mma, self.mma_tile, 32, self.q_stages
-                ),
+                "Ksf": blockscaled_utils.make_smem_layout_sfa(tiled_mma, self.mma_tile, SCALE_GROUP, self.k_stages),
+                "Qsf": blockscaled_utils.make_smem_layout_sfb(tiled_mma, self.mma_tile, SCALE_GROUP, self.q_stages),
             },
         )
         self.run_roles(
@@ -414,19 +405,15 @@ class IndexerMXFP8ScoreKernel(IndexerScoreKernel):
             tcgen05.MmaMXF8F6F4Op(
                 self.dtype,
                 self.dtype,
-                (*self.mma_tile[:2], 32),
+                (*self.mma_tile[:2], SCALE_GROUP),
                 tcgen05.CtaGroup.ONE,
                 tcgen05.OperandSource.SMEM,
                 cute.nvgpu.OperandMajorMode.K,
                 cute.nvgpu.OperandMajorMode.K,
             )
         )
-        k_layout = sm100_utils.make_smem_layout_a(
-            tiled_mma, self.mma_tile, self.dtype, self.k_stages
-        )
-        q_layout = sm100_utils.make_smem_layout_b(
-            tiled_mma, self.mma_tile, self.dtype, self.q_stages
-        )
+        k_layout = sm100_utils.make_smem_layout_a(tiled_mma, self.mma_tile, self.dtype, self.k_stages)
+        q_layout = sm100_utils.make_smem_layout_b(tiled_mma, self.mma_tile, self.dtype, self.q_stages)
         tma_load = cpasync.CopyBulkTensorTileG2SOp(tcgen05.CtaGroup.ONE)
         k_sdb = cute.make_tensor(k.iterator, cute.select(k.layout, mode=[1, 2, 0]))
         tma_atom_k, k_tma = cute.nvgpu.make_tiled_tma_atom_A(
@@ -440,9 +427,7 @@ class IndexerMXFP8ScoreKernel(IndexerScoreKernel):
             tiled_mma,
         )
         pair_start = self.upcast_offset(pair_start)
-        total_pairs = self.upcast_offset(weights.shape[0]) * cute.ceil_div(
-            self.upcast_offset(weights.shape[1]), 2
-        )
+        total_pairs = self.upcast_offset(weights.shape[0]) * cute.ceil_div(self.upcast_offset(weights.shape[1]), 2)
         pairs = cutlass.min(self.upcast_offset(scores.shape[0]), total_pairs - pair_start)
         bound = self.work.bind(self.work_space(cutlass.Int32(pairs)))
         self.kernel.set_name_prefix(f"{self.get_name()}_w{weights.element_type.__name__.lower()}")
@@ -475,7 +460,6 @@ def _compile_mxfp8_scores(
     contiguous_k_scales: bool,
 ) -> Callable[..., None]:
     """Compile MXFP8 storage with logical E8M0 scales for 32-element groups."""
-    weight_type = cutlass.BFloat16 if weights_dtype == torch.bfloat16 else cutlass.Float32
     operation = IndexerMXFP8ScoreKernel.get_or_build(
         heads,
         head_dim,
@@ -484,7 +468,7 @@ def _compile_mxfp8_scores(
         compress_ratio=compress_ratio,
         contiguous_q_scales=contiguous_q_scales,
         contiguous_k_scales=contiguous_k_scales,
-        weight_dtype=weight_type,
+        weight_dtype=cute_dtype(weights_dtype).cute_type,
     )
     return _compile_mxfp8_kernel(operation)
 
@@ -503,14 +487,14 @@ def _compile_mxfp8_kernel(operation: IndexerMXFP8ScoreKernel) -> Callable[..., N
     )
     q_scale = make_fake_strided_tensor(
         cutlass.Float8E8M0FNU,
-        (*q.shape[:-1], operation.head_dim // 32),
+        (*q.shape[:-1], operation.head_dim // SCALE_GROUP),
         contiguous_dim=-1 if operation.contiguous_q_scales else None,
         stride_divisibility=4 if operation.contiguous_q_scales else 1,
         use_int64_strides=use_int64_offsets,
     )
     k_scale = make_fake_strided_tensor(
         cutlass.Float8E8M0FNU,
-        (*k.shape[:-1], operation.head_dim // 32),
+        (*k.shape[:-1], operation.head_dim // SCALE_GROUP),
         contiguous_dim=-1 if operation.contiguous_k_scales else None,
         stride_divisibility=4 if operation.contiguous_k_scales else 1,
         use_int64_strides=use_int64_offsets,

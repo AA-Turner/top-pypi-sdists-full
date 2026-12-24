@@ -32,6 +32,21 @@ from tensor_grep.cli import bootstrap as _b
 # defaulted-scope note on quiet alone), so it is not a quiet flag.
 _QUIET_NAMES = frozenset({"-q", "--quiet"})
 _PATTERN_ONLY_NAMES = frozenset({"-e", "--regexp"})
+RUST_FIRST_UNSAFE_FLAGS = {
+    "-e",
+    "--regexp",
+    "-f",
+    "--file",
+    "--multiline",
+    "-U",
+    "--multiline-dotall",
+}
+
+
+def rust_first_native_safe(search_args: Sequence[str]) -> bool:
+    return not flag_present(search_args, RUST_FIRST_UNSAFE_FLAGS)
+
+
 # Last-wins negations. They are not in bootstrap.py, so they are pinned here by name.
 _NEGATED_BY = {
     "-F": "--no-fixed-strings",
@@ -40,6 +55,7 @@ _NEGATED_BY = {
     "--pcre2": "--no-pcre2",
     "-.": "--no-hidden",
     "--hidden": "--no-hidden",
+    "--ignore-file-case-insensitive": "--no-ignore-file-case-insensitive",
     "-v": "--no-invert-match",
     "--invert-match": "--no-invert-match",
 }
@@ -184,13 +200,16 @@ def search_paths_include_generated_root(
     return False
 
 
-def _cancelled_by(name: str) -> str | None:
-    """The flag that switches ``name`` back off (rg's last-wins pairs): ``-F`` and
-    ``--fixed-strings`` by ``--no-fixed-strings``, and every ``--no-X`` by ``--X`` (so
-    ``--no-ignore`` by ``--ignore``, ``--no-ignore-vcs`` by ``--ignore-vcs``)."""
+def _cancelled_by(name: str) -> tuple[str, ...]:
+    """The flag(s) that switch ``name`` back off (rg's last-wins pairs): ``-F`` and
+    ``--fixed-strings`` by ``--no-fixed-strings``, ``--no-hidden`` by ``-.``/``--hidden``, and
+    every other ``--no-X`` by ``--X`` (so ``--no-ignore`` by ``--ignore``, ``--no-ignore-vcs`` by
+    ``--ignore-vcs``)."""
     if name in _NEGATED_BY:
-        return _NEGATED_BY[name]
-    return "--" + name[5:] if name.startswith("--no-") else None
+        return (_NEGATED_BY[name],)
+    if name == "--no-hidden":
+        return ("-.", "--hidden")
+    return ("--" + name[5:],) if name.startswith("--no-") else ()
 
 
 def flag_present(search_args: Sequence[str], names: AbstractSet[str]) -> bool:
@@ -201,9 +220,9 @@ def flag_present(search_args: Sequence[str], names: AbstractSet[str]) -> bool:
     ``--no-ignore --ignore`` is off, while ``--no-ignore --ignore-dot`` leaves ``--no-ignore`` on."""
     cancels: dict[str, list[str]] = {}
     for name in names:
-        off = _cancelled_by(name)
-        if off is not None and off not in names:
-            cancels.setdefault(off, []).append(name)
+        for off in _cancelled_by(name):
+            if off not in names:
+                cancels.setdefault(off, []).append(name)
     state = dict.fromkeys(names, False)
     for spelling, _ in _flags(search_args):
         if spelling in names:
@@ -377,11 +396,21 @@ def obviously_invalid_regex(search_args: Sequence[str]) -> bool:
 
 
 def explicit_rg_format(search_args: Sequence[str]) -> bool:
-    """The FIRST ``--format`` in option position says ``rg`` (``--format rg`` / ``--format=rg``)."""
+    """The LAST ``--format`` in option position says ``rg`` (``--format rg`` / ``--format=rg``)."""
+    last: str | None = None
     for spelling, value in _flags(search_args):
         if spelling == "--format":
-            return value == "rg"
-    return False
+            last = value
+    return last == "rg"
+
+
+def explicit_json_format(search_args: Sequence[str]) -> bool:
+    """The LAST ``--format`` in option position says ``json`` (``--format json`` / ``--format=json``)."""
+    last: str | None = None
+    for spelling, value in _flags(search_args):
+        if spelling == "--format":
+            last = value
+    return last == "json"
 
 
 def strip_noop_rg_format(search_args: Sequence[str]) -> list[str] | None:

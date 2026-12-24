@@ -15,6 +15,7 @@ from muxtower.nodes.media import node_stat as media_stat
 from muxtower.nodes.processes import NodeProcesses
 from muxtower.nodes.shared import node_read, node_stat
 from muxtower.nodes.source import NodeSource
+from muxtower.runtimes.box import BoxState
 from muxtower.sessions.directory import SessionDirectory, Shown, at_prompt, shown_is_dialog
 from muxtower.sessions.images import ImageFile
 from muxtower.sessions.media import MediaInfo
@@ -23,7 +24,7 @@ from muxtower.sessions.models import Conversation, Session, UpdateSession
 from muxtower.sessions.names import NameSeen
 from muxtower.sessions.titles import Titles
 from muxtower.shared.models import SharedFile
-from muxtower.terminal.models import Resize, Screen, SendInput
+from muxtower.terminal.models import Resize, Screen, Sender, SendInput
 
 T = TypeVar("T")
 
@@ -86,16 +87,19 @@ class HubDirectory(SessionDirectory):
         else:
             super().watch_screen(session_id, history, watching)
 
-    def send_input(self, session_id: str, body: SendInput, *, fresh_start: bool = False, push: bool = False) -> None:
+    def send_input(
+        self, session_id: str, body: SendInput, *, fresh_start: bool = False, sender: Sender = Sender.OWNER,
+        into_dialog: bool = False,
+    ) -> None:  # fmt: skip
         if not self._on_node(session_id):
-            return super().send_input(session_id, body, fresh_start=fresh_start, push=push)
+            return super().send_input(session_id, body, fresh_start=fresh_start, sender=sender, into_dialog=into_dialog)
         session = self.get(session_id)
         keys = session.capabilities.keys
         if session.offline or session.archived_at:
             raise Conflict(f"{session.node} is offline" if session.offline else "this session is archived")
         if body.key is not None and keys and body.key not in keys:
             raise Conflict(f"this session takes only these keys: {', '.join(keys)}")
-        self.nodes.send_input(session_id, body)  # whole: typed into its terminal or sent as a message there
+        self.nodes.send_input(session_id, body, sender)  # whole: typed into its terminal or sent as a message there
 
     def send_or_hold(self, session_id: str, body: SendInput) -> bool:
         if not self._on_node(session_id):
@@ -130,14 +134,23 @@ class HubDirectory(SessionDirectory):
         session = self.get(session_id)
         if session.needs_attention or (self._dialog_runtime(session) and at_prompt(session)):
             return False
-        self.send_input(session_id, body)
+        self.send_input(session_id, body, sender=Sender.TEAM)
         return True
 
-    def resolve_held(self, session_id: str, input_id: str, *, type_now: bool) -> None:
+    def resolve_held(self, session_id: str, input_id: str, *, type_now: bool, box_unseen_ok: bool = False) -> None:
         if self._on_node(session_id):
-            self.nodes.resolve_held_input(session_id, input_id, type_now=type_now)
+            self.nodes.resolve_held_input(session_id, input_id, type_now=type_now, box_unseen_ok=box_unseen_ok)
         else:
-            super().resolve_held(session_id, input_id, type_now=type_now)
+            super().resolve_held(session_id, input_id, type_now=type_now, box_unseen_ok=box_unseen_ok)
+
+    def box_state(self, session_id: str) -> BoxState:
+        return self.nodes.box_state(session_id) if self._on_node(session_id) else super().box_state(session_id)
+
+    def send_held(self, session_id: str, input_id: str, *, box_unseen_ok: bool = False) -> None:
+        if self._on_node(session_id):
+            self.nodes.send_held_input(session_id, input_id, box_unseen_ok)
+        else:
+            super().send_held(session_id, input_id, box_unseen_ok=box_unseen_ok)
 
     def upload(self, session_id: str, name: str, media_type: str) -> Upload:
         if not self._on_node(session_id):

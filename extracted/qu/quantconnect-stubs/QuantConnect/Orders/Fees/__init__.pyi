@@ -183,13 +183,13 @@ class OrderFeeParameters(System.Object):
 
 
 class IFeeModel(metaclass=abc.ABCMeta):
-    """Represents a model the simulates order fees"""
+    """Represents a model that simulates order fees"""
 
     def get_order_fee(self, parameters: QuantConnect.Orders.Fees.OrderFeeParameters) -> QuantConnect.Orders.Fees.OrderFee:
         """
         Gets the order fee associated with the specified order.
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in a CashAmount instance.
         """
@@ -203,7 +203,7 @@ class FeeModel(System.Object, QuantConnect.Orders.Fees.IFeeModel):
         """
         Gets the order fee associated with the specified order.
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in a CashAmount instance.
         """
@@ -217,7 +217,7 @@ class TDAmeritradeFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Get the fee for this order in quote currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in quote currency.
         """
@@ -240,7 +240,7 @@ class WebullFeeModel(QuantConnect.Orders.Fees.FeeModel):
 
 class ModifiedFillQuantityOrderFee(QuantConnect.Orders.Fees.OrderFee):
     """
-    An order fee where the fee quantity has already been subtracted from the filled quantity so instead we subtracted
+    An order fee where the fee quantity has already been subtracted from the filled quantity so instead we subtract it
     from the quote currency when applied to the portfolio
     """
 
@@ -281,7 +281,7 @@ class BinanceFeeModel(QuantConnect.Orders.Fees.FeeModel):
 
     def __init__(self, m_fee: float = ..., t_fee: float = ...) -> None:
         """
-        Creates Binance fee model setting fees values
+        Creates Binance fee model setting fee values
         
         :param m_fee: Maker fee value
         :param t_fee: Taker fee value
@@ -316,7 +316,7 @@ class BinanceFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Get the fee for this order in quote currency
         
-        :param parameters: A OrderFeeParameters object containing the security and order
+        :param parameters: An OrderFeeParameters object containing the security and order
         :returns: The cost of the order in quote currency.
         """
         ...
@@ -426,7 +426,7 @@ class IndiaFeeModel(System.Object, QuantConnect.Orders.Fees.IFeeModel):
     @property
     def is_stamp_charges_from_order_value(self) -> bool:
         """
-        Checks if Stamp Charges is calculated from order valur or turnover
+        Checks if Stamp Charges are calculated from order value or turnover
         
         
         This Property is protected.
@@ -441,7 +441,7 @@ class IndiaFeeModel(System.Object, QuantConnect.Orders.Fees.IFeeModel):
         """
         Gets the order fee associated with the specified order.
         
-        :param parameters: A OrderFeeParameters object containing the security and order
+        :param parameters: An OrderFeeParameters object containing the security and order
         """
         ...
 
@@ -522,7 +522,7 @@ class ZerodhaFeeModel(QuantConnect.Orders.Fees.IndiaFeeModel):
     @property
     def is_stamp_charges_from_order_value(self) -> bool:
         """
-        Checks if Stamp Charges is calculated from order valur or turnover
+        Checks if Stamp Charges are calculated from order value or turnover
         
         
         This Property is protected.
@@ -550,7 +550,7 @@ class FTXFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Get the fee for this order in quote currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in quote currency.
         """
@@ -579,7 +579,7 @@ class dYdXFeeModel(QuantConnect.Orders.Fees.FeeModel):
 
     def __init__(self, m_fee: float = ..., t_fee: float = ...) -> None:
         """
-        Creates Binance fee model setting fees values
+        Creates Binance fee model setting fee values
         
         :param m_fee: Maker fee value
         :param t_fee: Taker fee value
@@ -602,7 +602,7 @@ class dYdXFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Gets the order fee associated with the specified order.
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in a CashAmount instance.
         """
@@ -626,7 +626,7 @@ class BinanceCoinFuturesFeeModel(QuantConnect.Orders.Fees.BinanceFeeModel):
 
     def __init__(self, m_fee: float = ..., t_fee: float = ...) -> None:
         """
-        Creates Binance Coin Futures fee model setting fees values
+        Creates Binance Coin Futures fee model setting fee values
         
         :param m_fee: Maker fee value
         :param t_fee: Taker fee value
@@ -651,7 +651,7 @@ class BybitFeeModel(QuantConnect.Orders.Fees.FeeModel):
 
     def __init__(self, m_fee: float = ..., t_fee: float = ...) -> None:
         """
-        Creates Binance fee model setting fees values
+        Creates Binance fee model setting fee values
         
         :param m_fee: Maker fee value
         :param t_fee: Taker fee value
@@ -674,7 +674,7 @@ class BybitFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Gets the order fee associated with the specified order.
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in a CashAmount instance.
         """
@@ -763,7 +763,7 @@ class PublicFeeModel(QuantConnect.Orders.Fees.FeeModel):
         Gets the order fee for a given security and order.
         
         :param parameters: The parameters including the security and order details.
-        :returns: A OrderFee in USD for the order.
+        :returns: An OrderFee in USD for the order.
         """
         ...
 
@@ -797,7 +797,7 @@ class BinanceFuturesFeeModel(QuantConnect.Orders.Fees.BinanceFeeModel):
 
     def __init__(self, m_usdt_fee: float = ..., t_usdt_fee: float = ..., m_busd_fee: float = ..., t_busd_fee: float = ...) -> None:
         """
-        Creates Binance Futures fee model setting fees values
+        Creates Binance Futures fee model setting fee values
         
         :param m_usdt_fee: Maker fee value for USDT pair contracts
         :param t_usdt_fee: Taker fee value for USDT pair contracts
@@ -816,6 +816,19 @@ class BinanceFuturesFeeModel(QuantConnect.Orders.Fees.BinanceFeeModel):
         ...
 
 
+class ClearStreetFeeModel(QuantConnect.Orders.Fees.FeeModel):
+    """Represents a fee model specific to Clear Street."""
+
+    def get_order_fee(self, parameters: QuantConnect.Orders.Fees.OrderFeeParameters) -> QuantConnect.Orders.Fees.OrderFee:
+        """
+        Gets the order fee for a given security and order.
+        
+        :param parameters: The parameters including the security and order details.
+        :returns: A OrderFee in USD for the order.
+        """
+        ...
+
+
 class AlphaStreamsFeeModel(QuantConnect.Orders.Fees.FeeModel):
     """Provides an implementation of FeeModel that models order fees that alpha stream clients pay/receive"""
 
@@ -824,7 +837,7 @@ class AlphaStreamsFeeModel(QuantConnect.Orders.Fees.FeeModel):
         Gets the order fee associated with the specified order. This returns the cost
         of the transaction in the account currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in units of the account currency.
         """
@@ -883,7 +896,7 @@ class TastytradeFeeModel(QuantConnect.Orders.Fees.FeeModel):
         Gets the order fee for a given security and order.
         
         :param parameters: The parameters including the security and order details.
-        :returns: A OrderFee instance representing the total fee for the order,
+        :returns: An OrderFee instance representing the total fee for the order,
         or OrderFee.ZERO if no fee is applicable.
         """
         ...
@@ -949,7 +962,7 @@ class CoinbaseFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Get the fee for this order in quote currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in quote currency.
         """
@@ -979,7 +992,7 @@ class KrakenFeeModel(QuantConnect.Orders.Fees.FeeModel):
 
     @property
     def fx_stablecoin_list(self) -> typing.List[str]:
-        """Fiats and stablecoins list that have own fee."""
+        """Fiats and stablecoins list that have their own fee."""
         ...
 
     def get_order_fee(self, parameters: QuantConnect.Orders.Fees.OrderFeeParameters) -> QuantConnect.Orders.Fees.OrderFee:
@@ -989,7 +1002,7 @@ class KrakenFeeModel(QuantConnect.Orders.Fees.FeeModel):
         If buy - fees in quote currency
         It can be defined manually in KrakenOrderProperties
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The fee of the order.
         """
@@ -1011,7 +1024,7 @@ class FxcmFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Get the fee for this order in units of the account currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in units of the account currency.
         """
@@ -1026,7 +1039,7 @@ class EtoroFeeModel(QuantConnect.Orders.Fees.FeeModel):
         Gets the order fee for a given security and order.
         
         :param parameters: The parameters including the security and order details.
-        :returns: A OrderFee in the quote currency of the security.
+        :returns: An OrderFee in the quote currency of the security.
         """
         ...
 
@@ -1047,7 +1060,7 @@ class ConstantFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Returns the constant fee for the model in units of the account currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in units of the account currency.
         """
@@ -1073,8 +1086,8 @@ class BybitFuturesFeeModel(QuantConnect.Orders.Fees.BybitFeeModel):
         """
         Initializes a new instance of the BybitFuturesFeeModel class
         
-        :param maker_fee: The accounts maker fee
-        :param taker_fee: The accounts taker fee
+        :param maker_fee: The account's maker fee
+        :param taker_fee: The account's taker fee
         """
         ...
 
@@ -1096,7 +1109,7 @@ class InteractiveBrokersFeeModel(QuantConnect.Orders.Fees.FeeModel):
         Gets the order fee associated with the specified order. This returns the cost
         of the transaction in the account currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in units of the account currency.
         """
@@ -1128,7 +1141,7 @@ class AxosFeeModel(System.Object, QuantConnect.Orders.Fees.IFeeModel):
         """
         Get the fee for this order in quote currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in quote currency.
         """
@@ -1150,7 +1163,7 @@ class WolverineFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Get the fee for this order in quote currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in quote currency.
         """
@@ -1170,7 +1183,7 @@ class AlpacaFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Gets the order fee associated with the specified order.
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in a CashAmount instance.
         """
@@ -1199,7 +1212,7 @@ class BitfinexFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Get the fee for this order in quote currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in quote currency.
         """
@@ -1254,7 +1267,7 @@ class RBIFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Get the fee for this order in quote currency
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in quote currency.
         """
@@ -1286,7 +1299,7 @@ class ExanteFeeModel(QuantConnect.Orders.Fees.FeeModel):
         """
         Gets the order fee associated with the specified order.
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in a CashAmount instance.
         """

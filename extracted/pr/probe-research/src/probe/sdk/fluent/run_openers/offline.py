@@ -37,6 +37,7 @@ def _init_offline(
     from ...settings.settings import env_run_id
     from ...delivery.offline.offline import LOCAL_PREFIX
 
+    kw.pop("keep_secrets", None)  # on already (`init`)
     capture = dict(capture or {})
     for name in ("capture_reads", "capture_outputs", "ignore"):
         if name in kw:

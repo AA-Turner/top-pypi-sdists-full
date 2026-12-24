@@ -7,7 +7,8 @@ from __future__ import annotations
 import torch
 
 from attn_gym._backends.cute import tensor_supports_contiguous_dim, tensor_supports_tma
-from attn_gym._backends.cute.utils import initialized_cuda_device
+from attn_gym._backends.device import initialized_cuda_device
+from attn_gym._cu_seqlens import validate_packed_offsets
 from attn_gym.linear._delta_rule.validation import resolve_scale
 
 from ..drivers.kda import kda_backward
@@ -74,23 +75,13 @@ def chunk_delta_rule_bwd_warpdrive_packed(
             raise TypeError("q, k, value, gate, and d_output require a TMA-compatible inner mode")
         if not tensor_supports_contiguous_dim(beta, alignment_bytes=4):
             raise TypeError("beta requires a contiguous, element-aligned inner mode")
-        if q.dtype not in _SUPPORTED_IO_DTYPES or any(
-            tensor.dtype != q.dtype for tensor in (k, value, d_output)
-        ):
+        if q.dtype not in _SUPPORTED_IO_DTYPES or any(tensor.dtype != q.dtype for tensor in (k, value, d_output)):
             raise TypeError("q, k, value, and d_output must share dtype float16 or bfloat16")
         if gate.dtype != torch.float32 or beta.dtype != torch.float32:
             raise TypeError("gate and beta must be float32")
 
         _, _, heads, dim = q.shape
-        if (
-            cu_seqlens.ndim != 1
-            or cu_seqlens.shape[0] < 2
-            or cu_seqlens.dtype != torch.int32
-            or not cu_seqlens.is_contiguous()
-            or cu_seqlens.device != q.device
-            or cu_seqlens.data_ptr() % 8
-        ):
-            raise TypeError("cu_seqlens must be aligned contiguous int32 on q.device")
+        validate_packed_offsets(cu_seqlens, q.device, alignment_bytes=8)
         num_sequences = cu_seqlens.shape[0] - 1
         state_shape = (num_sequences, heads, value.shape[-1], dim)
         for name, state in (("initial_state", initial_state), ("d_final_state", d_final_state)):
@@ -103,12 +94,12 @@ def chunk_delta_rule_bwd_warpdrive_packed(
             if not tensor_supports_tma(state):
                 raise TypeError(f"{name} requires a TMA-compatible inner mode")
         *gradients, d_initial_state = kda_backward(
-            q[0],
-            k[0],
-            value[0],
-            gate[0],
-            beta[0],
-            d_output[0],
+            q.select(0, 0),
+            k.select(0, 0),
+            value.select(0, 0),
+            gate.select(0, 0),
+            beta.select(0, 0),
+            d_output.select(0, 0),
             cu_seqlens,
             scale=scale,
             split=split,

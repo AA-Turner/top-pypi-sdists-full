@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import io
 import pickle
 import struct
@@ -37,6 +38,16 @@ _EXT_NUMPY = 1
 _EXT_OBJECT = 2
 
 
+def _dtype_text(np: Any, dtype: Any) -> str:
+    return str(dtype) if dtype.fields is None else repr(np.lib.format.dtype_to_descr(dtype))
+
+
+def _dtype_from_text(np: Any, text: str) -> Any:
+    if text.startswith("["):  # a structured dtype: its field list
+        return np.lib.format.descr_to_dtype(ast.literal_eval(text))
+    return np.dtype(text)
+
+
 def _encode_numpy(obj: Any) -> Any:
     """msgspec form of a numpy array or scalar, or None if ``obj`` is neither."""
     try:
@@ -46,9 +57,11 @@ def _encode_numpy(obj: Any) -> Any:
     import msgspec.msgpack
 
     if isinstance(obj, np.ndarray):
+        if obj.dtype.hasobject or obj.dtype.kind == "T":  # tobytes() would store pointers
+            raise TypeError(f"Cannot serialize an array of dtype {obj.dtype}: its items are Python objects")
         order = "F" if obj.flags["F_CONTIGUOUS"] else "C"
         header = msgspec.msgpack.encode({
-            "dtype": str(obj.dtype),
+            "dtype": _dtype_text(np, obj.dtype),
             "shape": list(obj.shape),
             "order": order,
         })
@@ -69,8 +82,8 @@ def _decode_numpy(data: memoryview) -> Any:
 
     header_len = int.from_bytes(data[:4], "little")
     header = msgspec.msgpack.decode(data[4:4 + header_len])
-    buf = bytes(data[4 + header_len:])
-    return np.frombuffer(buf, dtype=np.dtype(header["dtype"])).reshape(
+    buf = bytearray(data[4 + header_len:])  # not bytes: the array must be writable
+    return np.frombuffer(buf, dtype=_dtype_from_text(np, header["dtype"])).reshape(
         header["shape"], order=header.get("order", "C")
     )
 
@@ -187,8 +200,8 @@ class PickleOOBSerializer:
 
     Layout: MAGIC | u32 count | u64 header size | count x (u8 codec, u64 stored
     size, u64 raw size) | header pickle | buffers. With `compress` (default),
-    each buffer is tried with blosc2 (lz4 + shuffle, all cores) and kept
-    compressed only if that makes it `min_ratio` times smaller: time axes
+    each 16 MiB piece of a buffer is tried with blosc2 (lz4 + shuffle, all cores)
+    and kept compressed only if that makes it `min_ratio` times smaller: time axes
     shrink ~15x, noisy float values stay raw after a cheap sample test. Reads
     decode any buffer whatever `compress` is set to. Writes hand the header and the
     array buffers to the store as separate chunks, and loads fill fresh numpy
@@ -213,13 +226,15 @@ class PickleOOBSerializer:
         self.compress = compress
         self.min_ratio = min_ratio
 
-    def _stored(self, buffer: pickle.PickleBuffer) -> tuple[int, Any, int]:
+    def _stored(self, buffer: pickle.PickleBuffer) -> tuple[int, list[Any], int]:
         raw = buffer.raw()
         if self.compress and raw.nbytes >= self.MIN_COMPRESS_BUFFER:
-            compressed = compress_buffer(raw, memoryview(buffer).itemsize, self.min_ratio)
-            if compressed is not None:
-                return _CODEC_BLOSC2, compressed, raw.nbytes
-        return _CODEC_RAW, raw, raw.nbytes
+            parts = compress_buffer(raw, memoryview(buffer).itemsize, self.min_ratio)
+            if parts is not None:
+                # PyPy's raw() keeps the item format, but the parts are in bytes.
+                as_bytes = raw.cast("B")
+                return _CODEC_BLOSC2, [as_bytes[slice(*p)] if isinstance(p, tuple) else p for p in parts], raw.nbytes
+        return _CODEC_RAW, [raw], raw.nbytes
 
     def dumps_chunks(self, value: Any) -> bytes | list[Any]:
         """bytes, or a list of buffers whose concatenation is dumps(value)."""
@@ -237,10 +252,10 @@ class PickleOOBSerializer:
         if not buffers:
             return header
         stored = [self._stored(b) for b in buffers]
-        # nbytes, not len(): PyPy's raw() keeps the item format, so len() counts items.
-        entries = b"".join(_ENTRY.pack(codec, memoryview(data).nbytes, size) for codec, data, size in stored)
+        entries = b"".join(_ENTRY.pack(codec, sum(memoryview(p).nbytes for p in parts), size)
+                           for codec, parts, size in stored)
         prefix = b"".join([self.MAGIC, _PREAMBLE.pack(len(stored), len(header)), entries, header])
-        return [prefix, *(data for _, data, _ in stored)]
+        return [prefix, *(part for _, parts, _ in stored for part in parts)]
 
     def dumps(self, value: Any) -> bytes:
         chunks = self.dumps_chunks(value)

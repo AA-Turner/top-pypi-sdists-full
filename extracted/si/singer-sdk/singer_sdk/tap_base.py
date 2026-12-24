@@ -2,11 +2,32 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "click",
+    "collections.abc",
+    "contextlib",
+    "pathlib",
+    "singer_sdk.configuration._dict_config",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers",
+    "singer_sdk.helpers._compat",
+    "singer_sdk.helpers._state",
+    "singer_sdk.helpers._util",
+    "singer_sdk.mapper",
+    "singer_sdk.singerlib",
+    "singer_sdk.singerlib.catalog",
+    "singer_sdk.singerlib.encoding.base",
+    "singer_sdk.streams",
+    "types",
+    "warnings",
+}
+
 import abc
-import collections.abc
 import contextlib
+import sys
 import typing as t
 import warnings
+from collections.abc import Mapping
 from enum import Enum
 
 import click
@@ -16,19 +37,26 @@ from singer_sdk.exceptions import (
     AbortedSyncFailedException,
     AbortedSyncPausedException,
     ConfigValidationError,
+    DiscoveryError,
 )
 from singer_sdk.helpers import _state
 from singer_sdk.helpers._compat import SingerSDKDeprecationWarning
 from singer_sdk.helpers._state import StateWriter, write_stream_state
 from singer_sdk.helpers._util import dump_json, load_json, read_json_file
 from singer_sdk.helpers.capabilities import (
-    BATCH_CONFIG,
     PluginCapabilities,
     TapCapabilities,
+    tap_config_for_capabilities,
 )
 from singer_sdk.io_base import SingerWriter
 from singer_sdk.plugin_base import BaseSingerWriter, PluginBase, _ConfigInput
 from singer_sdk.singerlib import Catalog
+from singer_sdk.singerlib.catalog import REPLICATION_FULL_TABLE
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 if t.TYPE_CHECKING:
     from pathlib import PurePath
@@ -66,12 +94,13 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
     """The message writer class to use for writing messages."""
 
     #: A list of capabilities supported by this tap.
-    capabilities: t.ClassVar[list[CapabilitiesEnum]] = [
+    capabilities: t.ClassVar[t.Sequence[CapabilitiesEnum]] = [
         TapCapabilities.CATALOG,
         TapCapabilities.STATE,
         TapCapabilities.DISCOVER,
-        TapCapabilities.ACTIVATE_VERSION,
+        TapCapabilities.START_DATE,
         PluginCapabilities.ABOUT,
+        PluginCapabilities.ACTIVATE_VERSION,
         PluginCapabilities.STREAM_MAPS,
         PluginCapabilities.FLATTENING,
         PluginCapabilities.BATCH,
@@ -84,7 +113,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
         self,
         *,
         config: dict | PurePath | str | list[PurePath | str] | None = None,
-        catalog: PurePath | str | dict | Catalog | None = None,
+        catalog: PurePath | str | Mapping | Catalog | None = None,
         state: PurePath | str | dict | None = None,
         parse_env_config: bool = False,
         validate_config: bool = True,
@@ -122,8 +151,8 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
         # Process input catalog
         if isinstance(catalog, Catalog):
             self._input_catalog = catalog
-        elif isinstance(catalog, collections.abc.MutableMapping):
-            self._input_catalog = Catalog.from_dict(catalog)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        elif isinstance(catalog, Mapping):
+            self._input_catalog = Catalog.from_dict(catalog)  # type: ignore[arg-type]
         elif catalog is not None:
             self._input_catalog = Catalog.from_dict(read_json_file(catalog))
             warnings.warn(
@@ -156,7 +185,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
 
     @property
     def streams(self) -> dict[str, Stream]:
-        """Get streams discovered or catalogued for this tap.
+        """Streams discovered or catalogued for this tap.
 
         Results will be cached after first execution.
 
@@ -174,8 +203,9 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
         return self._streams
 
     @property
+    @override
     def state(self) -> types.TapState:
-        """Get tap state.
+        """Tap state.
 
         Returns:
             The tap's state dictionary
@@ -190,7 +220,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
 
     @property
     def input_catalog(self) -> Catalog | None:
-        """Get the catalog passed to the tap.
+        """The catalog passed to the tap.
 
         Returns:
             Catalog dictionary input, or None if not provided.
@@ -199,7 +229,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
 
     @property
     def state_writer(self) -> StateWriter:
-        """Get the centralized state writer for this tap.
+        """Centralized state writer for this tap.
 
         Returns:
             The StateWriter instance for coordinated state message writing.
@@ -208,7 +238,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
 
     @property
     def catalog(self) -> Catalog:
-        """Get the tap's working catalog.
+        """Th tap's working catalog.
 
         Returns:
             A Singer catalog object.
@@ -218,12 +248,14 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
 
         return self._catalog
 
+    @override
     def setup_mapper(self) -> None:
         """Initialize the plugin mapper for this tap."""
         super().setup_mapper()
         self.mapper.register_raw_streams_from_catalog(self.catalog)
 
     @classmethod
+    @override
     def append_builtin_config(cls: type[PluginBase], config_jsonschema: dict) -> None:
         """Appends built-in config to `config_jsonschema` if not already set.
 
@@ -239,11 +271,10 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
         Args:
             config_jsonschema: [description]
         """
-        PluginBase.append_builtin_config(config_jsonschema)
-
-        capabilities = cls.capabilities
-        if PluginCapabilities.BATCH in capabilities:
-            merge_missing_config_jsonschema(BATCH_CONFIG, config_jsonschema)
+        merge_missing_config_jsonschema(
+            tap_config_for_capabilities(cls.capabilities),
+            config_jsonschema,
+        )
 
     # Connection and sync tests:
 
@@ -327,7 +358,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
 
     @property
     def catalog_dict(self) -> dict:
-        """Get catalog dictionary.
+        """Catalog dictionary.
 
         Returns:
             The tap's catalog as a dict
@@ -336,7 +367,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
 
     @property
     def catalog_json_text(self) -> str:
-        """Get catalog JSON.
+        """Catalog JSON.
 
         Returns:
             The tap's catalog as formatted JSON text.
@@ -345,7 +376,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
 
     @property
     def _singer_catalog(self) -> Catalog:
-        """Return a Catalog object.
+        """Catalog object.
 
         Returns:
             :class:`singer_sdk.singerlib.Catalog`.
@@ -380,16 +411,27 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
 
         Returns:
             A list of discovered streams, ordered by name.
+
+        Raises:
+            DiscoveryError: If two discovered streams have the same name.
         """
         # Build the parent-child dependency DAG
 
         # Index streams by type
         streams_by_type: dict[type[Stream], list[Stream]] = {}
+        stream_types_by_name: dict[str, type[Stream]] = {}
         for stream in self.discover_streams():
             stream_type = type(stream)
-            if stream_type not in streams_by_type:
-                streams_by_type[stream_type] = []
-            streams_by_type[stream_type].append(stream)
+            if stream.name in stream_types_by_name:
+                existing_type = stream_types_by_name[stream.name]
+                msg = (
+                    f"Duplicate stream name {stream.name!r} in discovered "
+                    f"streams: '{existing_type.__name__}' and "
+                    f"'{stream_type.__name__}'. Stream names must be unique."
+                )
+                raise DiscoveryError(msg)
+            stream_types_by_name[stream.name] = stream_type
+            streams_by_type.setdefault(stream_type, []).append(stream)
 
         # Initialize child streams list for parents
         for stream_type, streams in streams_by_type.items():
@@ -466,7 +508,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
                         stream.name,
                     )
                     stream.replication_key = None
-                    stream.forced_replication_method = "FULL_TABLE"
+                    stream.forced_replication_method = REPLICATION_FULL_TABLE
 
     # Sync methods
 
@@ -504,6 +546,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
 
     # Command Line Execution
 
+    @override
     def _handle_termination(  # pragma: no cover
         self,
         signum: int,
@@ -523,6 +566,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
             super()._handle_termination(signum, frame)
 
     @classmethod
+    @override
     def invoke(  # type: ignore[override]
         cls,
         *,
@@ -531,7 +575,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
         config: _ConfigInput | None = None,
         state: t.IO[str] | None = None,
         catalog: t.IO[str] | None = None,
-    ) -> None:  # ty:ignore[invalid-method-override]
+    ) -> None:  # ty:ignore[incompatible-method-override]
         """Invoke the tap's command line interface.
 
         Args:
@@ -619,6 +663,7 @@ class Tap(BaseSingerWriter, abc.ABC):  # noqa: PLR0904
         ctx.exit()
 
     @classmethod
+    @override
     def get_singer_command(cls) -> click.Command:
         """Execute standard CLI handler for taps.
 

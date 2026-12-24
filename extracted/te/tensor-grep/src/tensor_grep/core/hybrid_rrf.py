@@ -93,7 +93,10 @@ def adaptive_idf_rrf_score(
     """
     if k <= 0:
         raise ValueError(f"k must be positive, got {k}")
-    w_f = max(0.0, min(1.0, float(idf_weight)))
+    idf_val = float(idf_weight)
+    if not math.isfinite(idf_val):
+        raise ValueError(f"idf_weight must be finite, got {idf_weight}")
+    w_f = max(0.0, min(1.0, idf_val))
     w_v = 1.0 - w_f
     score = 0.0
     if fts_rank is not None and fts_rank >= 1:
@@ -136,9 +139,13 @@ def _cosine_similarity_py(a: Sequence[float], b: Sequence[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b, strict=True))
     norm_a = math.sqrt(sum(x * x for x in a))
     norm_b = math.sqrt(sum(y * y for y in b))
-    if norm_a == 0.0 or norm_b == 0.0:
+    if not math.isfinite(norm_a) or not math.isfinite(norm_b) or norm_a == 0.0 or norm_b == 0.0:
         return 0.0
-    return dot / (norm_a * norm_b)
+    denom = norm_a * norm_b
+    if not math.isfinite(denom) or denom == 0.0:
+        return 0.0
+    sim = dot / denom
+    return sim if math.isfinite(sim) else 0.0
 
 
 def _content_hash(content: str) -> str:
@@ -432,6 +439,7 @@ class HybridSQLiteIndex:
                 file_path = ""
                 start_line = 0
                 end_line = 0
+            content = content.replace("\r\n", "\n")
             c_hash = _content_hash(content)
             emb_blob = None if quantize_only else _pack_embedding(emb)
             bin_blob = pack_heaviside_1bit(emb)
@@ -469,6 +477,7 @@ class HybridSQLiteIndex:
                     int | None,
                     bytes | None,
                     bool,
+                    bytes | None,
                 ],
             ] = {
                 str(r[1]): (
@@ -481,6 +490,7 @@ class HybridSQLiteIndex:
                     int(r[7]) if r[7] is not None else None,
                     None,
                     bool(r[8]),
+                    None,
                 )
                 for r in existing_rows
             }
@@ -531,6 +541,7 @@ class HybridSQLiteIndex:
                         prev_bin_len,
                         prev_blob,
                         prev_has_inline,
+                        prev_bin,
                     ) = prev
                     if (
                         prev_hash == c_hash
@@ -547,15 +558,15 @@ class HybridSQLiteIndex:
                         ):
                             continue
                         if prev_len == emb_len and prev_bin_len == bin_len:
-                            if prev_blob is None:
+                            if (prev_len is not None and prev_blob is None) or (
+                                prev_bin_len is not None and prev_bin is None
+                            ):
                                 row = self._conn.execute(
                                     "SELECT embedding_blob, binary_blob FROM documents WHERE id = ?",
                                     (prev_row_id,),
                                 ).fetchone()
                                 prev_blob = _coerce_blob(row[0]) if row is not None else None
                                 prev_bin = _coerce_blob(row[1]) if row is not None else None
-                            else:
-                                prev_bin = bin_blob
                             if prev_blob == emb_blob and prev_bin == bin_blob:
                                 existing[doc_id] = (
                                     prev_row_id,
@@ -567,6 +578,7 @@ class HybridSQLiteIndex:
                                     bin_len,
                                     prev_blob,
                                     prev_has_inline,
+                                    prev_bin,
                                 )
                                 continue
                         self._conn.execute(
@@ -584,6 +596,7 @@ class HybridSQLiteIndex:
                             bin_len,
                             emb_blob,
                             prev_has_inline,
+                            bin_blob,
                         )
                         continue
                 aliases = _extract_alias_tokens(content)
@@ -649,6 +662,7 @@ class HybridSQLiteIndex:
                     bin_len,
                     emb_blob,
                     needs_inline,
+                    bin_blob,
                 )
             self._conn.commit()
             for doc_id, content, *_ in normalized:
@@ -787,8 +801,9 @@ class HybridSQLiteIndex:
         scored: list[tuple[str, float]] = []
         if np is not None:
             q_arr = np.asarray(q_list, dtype=np.float64)
-            q_norm = float(np.linalg.norm(q_arr))
-            if q_norm == 0.0:
+            with np.errstate(over="ignore", invalid="ignore"):
+                q_norm = float(np.linalg.norm(q_arr))
+            if not math.isfinite(q_norm) or q_norm == 0.0:
                 return {}
             for doc_id, emb_blob, h_sim in survivors:
                 if emb_blob is None:
@@ -807,10 +822,24 @@ class HybridSQLiteIndex:
                     continue
                 if vec.shape != q_arr.shape:
                     continue
-                v_norm = float(np.linalg.norm(vec))
-                sim = float(np.dot(q_arr, vec) / (q_norm * v_norm)) if v_norm > 0.0 else 0.0
+                with np.errstate(over="ignore", invalid="ignore"):
+                    v_norm = float(np.linalg.norm(vec))
+                    if not math.isfinite(v_norm):
+                        continue
+                    if v_norm == 0.0:
+                        sim = 0.0
+                    else:
+                        denom = q_norm * v_norm
+                        if not math.isfinite(denom) or denom == 0.0:
+                            continue
+                        sim = float(np.dot(q_arr, vec) / denom)
+                if not math.isfinite(sim):
+                    continue
                 scored.append((doc_id, sim))
         else:
+            q_norm = math.sqrt(sum(x * x for x in q_list))
+            if not math.isfinite(q_norm) or q_norm == 0.0:
+                return {}
             for doc_id, emb_blob, h_sim in survivors:
                 if emb_blob is None:
                     if h_sim is not None:
@@ -818,10 +847,26 @@ class HybridSQLiteIndex:
                     continue
                 try:
                     vec_py = _unpack_embedding_py(emb_blob)
-                    sim = _cosine_similarity_py(q_list, vec_py)
+                    if len(vec_py) != len(q_list):
+                        continue
+                    v_norm = math.sqrt(sum(y * y for y in vec_py))
+                    if not math.isfinite(v_norm):
+                        continue
+                    if v_norm == 0.0:
+                        sim = 0.0
+                    else:
+                        denom = q_norm * v_norm
+                        if not math.isfinite(denom) or denom == 0.0:
+                            continue
+                        dot = sum(x * y for x, y in zip(q_list, vec_py, strict=True))
+                        if not math.isfinite(dot):
+                            continue
+                        sim = dot / denom
                 except (ValueError, TypeError):
                     if h_sim is not None:
                         scored.append((doc_id, h_sim))
+                    continue
+                if not math.isfinite(sim):
                     continue
                 scored.append((doc_id, sim))
 

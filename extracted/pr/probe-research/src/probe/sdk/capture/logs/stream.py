@@ -102,6 +102,7 @@ from probe.foundation.durable import durable
 from probe.foundation.process_rank import read_process_rank
 
 from ... import errors
+from ...keep_secrets import KEEP_SECRETS_ENV, get_keep_reason
 from .logs import keep_last_frames, list_segments, live_dir, read_eof
 from .own_requests import build_filter
 
@@ -152,10 +153,14 @@ _STREAM_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 #: The gate's own boundaries for a private key block (tap_core/secrets.py).
 _PEM_BEGIN = re.compile(rb"-----BEGIN[ A-Z0-9]{0,30}PRIVATE KEY(?: BLOCK)?-----")
 _PEM_END = re.compile(rb"-----END[ A-Z0-9]{0,30}PRIVATE KEY(?: BLOCK)?-----")
-_PEM_WITHHELD = "[probe: a private key block was withheld from the live log]\n"
-_PEM_RESUMED = "[probe: the live log resumed inside a private key block; it was withheld]\n"
-_WITHHELD = "[probe: {n:,} bytes of output withheld: they held a credential Probe could not redact]\n"
-_RUN_WITHHELD = "[probe: a long unbroken run of output was withheld from the live log]"
+#: Each names its rule and the switch that keeps the text (`sdk/keep_secrets`).
+_TO_KEEP = f'to keep it: {KEEP_SECRETS_ENV}="<why>" on the job'
+_PEM_WITHHELD = f"[probe: a private key block was withheld from the live log (private-key); {_TO_KEEP}]\n"
+_PEM_RESUMED = ("[probe: the live log resumed inside a private key block; it was withheld (private-key); "
+                f"{_TO_KEEP}]\n")
+_WITHHELD = ("[probe: {n:,} bytes of output withheld: they held a credential Probe could not redact; "
+             f"{_TO_KEEP}]\n")
+_RUN_WITHHELD = f"[probe: a long unbroken run of output was withheld from the live log (long-token); {_TO_KEEP}]"
 
 
 class Mode(StrEnum):
@@ -339,7 +344,7 @@ class Cut:
 
 
 def plan_cut(
-    buf: bytes, *, final: bool, after_gap: bool = False, room: int = MAX_CHUNK_RAW_BYTES
+    buf: bytes, *, final: bool, after_gap: bool = False, room: int = MAX_CHUNK_RAW_BYTES, is_kept: bool = False
 ) -> Cut:
     """Where the next chunk of ``buf`` ends.
 
@@ -349,10 +354,11 @@ def plan_cut(
     hold is cut (`_forced_cut`) only with a whole chunk's room: with less, the
     next pass has it. ``after_gap`` (``buf`` starts where output was dropped):
     held until enough follows to see whether it resumed inside a private key
-    block (`render`).
+    block (`render`). ``is_kept``: the run keeps its text, so no key is held.
     """
     if (
         after_gap
+        and not is_kept
         and not final
         and len(buf) < MAX_PEM_HOLD_BYTES
         and _PEM_END.search(buf) is None
@@ -369,6 +375,8 @@ def plan_cut(
         (end, withhold), whole = _forced_cut(buf, limit), False
     else:
         return Cut(0)
+    if is_kept:
+        return Cut(end, whole)
     held = _unterminated_pem(buf, end)
     if held is not None and not final and end - held <= MAX_PEM_HOLD_BYTES:
         return Cut(held)
@@ -406,8 +414,11 @@ def render(raw: bytes, in_pem: bool, after_gap: bool = False) -> tuple[str, bool
     if held is not None:
         # Held back as long as allowed and still not ended: never ship it.
         raw, tail, in_pem = raw[:held], _PEM_WITHHELD, True
-    text = raw.decode("utf-8", errors="replace").replace("\x00", "")
-    return lead + keep_last_frames(text) + tail, in_pem
+    return lead + _to_shown_text(raw) + tail, in_pem
+
+
+def _to_shown_text(raw: bytes) -> str:
+    return keep_last_frames(raw.decode("utf-8", errors="replace").replace("\x00", ""))
 
 
 def redact(text: str, context: str = "") -> str:
@@ -652,7 +663,8 @@ class LogStreamer:
         if not data:
             return None
         ended = final and eof is not None and start + len(data) >= eof
-        cut = plan_cut(data, final=ended, after_gap=self._is_after_gap, room=room)
+        is_kept = get_keep_reason(self.run_id) is not None
+        cut = plan_cut(data, final=ended, after_gap=self._is_after_gap, room=room, is_kept=is_kept)
         if cut.size <= 0:
             return None
         raw = data[: cut.size]
@@ -660,7 +672,10 @@ class LogStreamer:
         # hold that this chunk's cut crosses: neither ships (`_forced_cut`).
         lead = _TOKEN_RUN.match(raw).end() if self._in_run else 0
         keep = cut.size if cut.withhold_from is None else cut.withhold_from
-        text, in_pem = render(raw[lead:keep] if lead < keep else b"", self._in_pem, self._is_after_gap)
+        if is_kept:
+            text, in_pem = _to_shown_text(raw), False
+        else:
+            text, in_pem = render(raw[lead:keep] if lead < keep else b"", self._in_pem, self._is_after_gap)
         if self._own_requests is not None:
             text = self._own_requests.remove_lines(text)
         withheld = cut.withhold_from is not None
@@ -668,7 +683,7 @@ class LogStreamer:
         if not cut.at_line_end and not withheld:
             seam = (self._seam + text)[-SEAM_CONTEXT_CHARS:]
         # The full scan is off; this replaces Probe's own tokens only (`redact_log_text`).
-        cleaned = redact(text, self._seam)
+        cleaned = text if is_kept else redact(text, self._seam)
         if withheld and not (self._in_run and cut.withhold_from == 0):
             cleaned += _RUN_WITHHELD  # once per run: its rest adds nothing
         epoch = self._epoch() if self._epoch is not None else None

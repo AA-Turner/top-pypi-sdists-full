@@ -42,10 +42,15 @@ def _format_elapsed(elapsed_s: Any) -> Text:
 
 
 def _format_table(sessions: list[dict], *, color: bool | None = None,
-                  width: int | None = None) -> list[str]:
+                  width: int | None = None, org: bool = False) -> list[str]:
     columns = [
         tables.Column("SESSION", style="bold"),
         tables.Column("MODEL"),
+        *(
+            [tables.Column("USER", drop=3, style=tables.DIM)]
+            if org
+            else []
+        ),
         tables.Column("REGION", drop=2, style=tables.DIM),
         tables.Column("STATUS"),
         tables.Column("RUNNING", drop=1, justify="right"),
@@ -54,20 +59,39 @@ def _format_table(sessions: list[dict], *, color: bool | None = None,
     for session in sessions:
         state = str(session.get("status") or "")
         label, kind = STATUS_LABELS.get(state, (state.replace("_", " ").capitalize(), "idle"))
-        rows.append([session.get("session_id"), session.get("model"), session.get("region"),
-                     tables.status(label, kind), _format_elapsed(session.get("elapsed_s"))])
-    footer = [tables.hint(
-        "Stop one: ", tables.command("dreamscale sessions stop <session>"),
-        "   ·   all of them: ", tables.command("dreamscale sessions stop --all"),
-    )]
-    return tables.render("Sessions", f"{len(sessions)} open", columns, rows, footer=footer,
+        user_cell = session.get("user_email") or session.get("user_id") or "—"
+        if session.get("is_mine"):
+            user_cell = f"{user_cell} (you)" if user_cell != "—" else "you"
+        rows.append([
+            session.get("session_id"),
+            session.get("model"),
+            *([user_cell] if org else []),
+            session.get("region"),
+            tables.status(label, kind),
+            _format_elapsed(session.get("elapsed_s")),
+        ])
+    if org:
+        footer = [tables.hint(
+            "Stop one: ", tables.command("dreamscale sessions stop --org <session>"),
+        )]
+    else:
+        footer = [tables.hint(
+            "Stop one: ", tables.command("dreamscale sessions stop <session>"),
+            "   ·   all of them: ", tables.command("dreamscale sessions stop --all"),
+        )]
+    title = "Organization sessions" if org else "Sessions"
+    return tables.render(title, f"{len(sessions)} open", columns, rows, footer=footer,
                          color=color, width=width)
 
 
-async def _list_sessions(client_factory: Callable[..., Any], config) -> list[dict]:
+async def _list_sessions(
+    client_factory: Callable[..., Any], config, *, org: bool = False
+) -> list[dict]:
     client = client_factory(config.control_plane_url, config.api_key)
     try:
-        sessions = await client.list_sessions()
+        sessions = (
+            await client.list_sessions(scope="org") if org else await client.list_sessions()
+        )
     finally:
         await client.close()
     # Display only: name each session's model as users know it (model_names).
@@ -79,54 +103,79 @@ async def _list_sessions(client_factory: Callable[..., Any], config) -> list[dic
 
 def run_sessions(*, client_factory: Callable[..., Any] = ControlPlaneClient,
                  print_fn: Callable[[str], None] = print,
-                 json_output: bool = False) -> list[dict]:
+                 json_output: bool = False,
+                 org: bool = False) -> list[dict]:
     config = load_config()
     if not config.api_key:
         raise errors.catalog("not_configured")
 
-    sessions = asyncio.run(_list_sessions(client_factory, config))
+    sessions = asyncio.run(_list_sessions(client_factory, config, org=org))
 
     if json_output:
         print_fn(json.dumps(sessions, indent=2, sort_keys=True))
         return sessions
 
     if not sessions:
-        print_fn("No open sessions.")
+        print_fn("No open organization sessions." if org else "No open sessions.")
         return sessions
-    for line in _format_table(sessions):
+    for line in _format_table(sessions, org=org):
         print_fn(line)
     return sessions
 
 
 async def _stop(client_factory: Callable[..., Any], config, *,
-                session_id: str | None, stop_all: bool,
+                session_id: str | None, stop_all: bool, org: bool = False,
                 print_fn: Callable[[str], None]) -> None:
     client = client_factory(config.control_plane_url, config.api_key)
     try:
         if stop_all:
-            sessions = await client.list_sessions()
+            sessions = (
+                await client.list_sessions(scope="org") if org else await client.list_sessions()
+            )
             if not sessions:
-                print_fn("No open sessions.")
+                print_fn("No open organization sessions." if org else "No open sessions.")
                 return
             for session in sessions:
                 sid = session["session_id"]
-                await client.delete_session(sid)
+                if org:
+                    await client.delete_session(sid, scope="org")
+                else:
+                    await client.delete_session(sid)
                 print_fn(f"Stopped {sid}")
             print_fn(f"Stopped {len(sessions)} session(s).")
         else:
-            await client.delete_session(session_id)
+            if org:
+                await client.delete_session(session_id, scope="org")
+            else:
+                await client.delete_session(session_id)
             print_fn(f"Stopped {session_id}")
     finally:
         await client.close()
 
 
 def run_stop(*, session_id: str | None = None, stop_all: bool = False,
+             org: bool = False,
              client_factory: Callable[..., Any] = ControlPlaneClient,
              print_fn: Callable[[str], None] = print) -> None:
     config = load_config()
     if not config.api_key:
         raise errors.catalog("not_configured")
 
+    if org and stop_all:
+        raise errors.DreamscaleError(
+            errors.ErrorInfo(
+                code="invalid_request",
+                problem="--org cannot be combined with --all.",
+                cause=(
+                    "Stopping every organization session at once would interrupt teammates' "
+                    "running robots."
+                ),
+                fix=(
+                    "Run `dreamscale sessions list --org` and pass a specific session ID: "
+                    "`dreamscale sessions stop --org <session_id>`."
+                ),
+            )
+        )
     if not stop_all and not session_id:
         raise errors.DreamscaleError(errors.ErrorInfo(
             code="stop_needs_target",
@@ -138,5 +187,5 @@ def run_stop(*, session_id: str | None = None, stop_all: bool = False,
 
     asyncio.run(_stop(
         client_factory, config,
-        session_id=session_id, stop_all=stop_all, print_fn=print_fn,
+        session_id=session_id, stop_all=stop_all, org=org, print_fn=print_fn,
     ))

@@ -33,7 +33,7 @@ every role walks the CTA's items in the ticket order upstream uses: the first it
 read when they finish the item. Warpdrive's broadcast schedules would need a thirteenth warp,
 which the 224/256/24 register split cannot fund.
 
-Q/K/V loads zero-fill rows past a sequence end (``ragged.RaggedTma``), as upstream's
+Q/K/V loads zero-fill rows past a sequence end (``ragged_tma.RaggedTma``), as upstream's
 per-sequence descriptors do, so no sequence reads another's tokens; ragged TMA store views clip
 O at each sequence end.
 
@@ -71,12 +71,12 @@ loop).
 from dataclasses import dataclass
 
 import cutlass
-import cutlass.utils.blackwell_helpers as sm100_utils
 import torch
 from cuda.bindings import driver as cuda
 from cutlass import Float32, Int32, cute
 from cutlass.cute.nvgpu import cpasync, tcgen05
 
+from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE
 from attn_gym.linear._delta_rule.wd_support import HEAD_DIMS
 from attn_gym.warpdrive import (
     AFTER_FENCE_COVERED,
@@ -104,7 +104,23 @@ from attn_gym.warpdrive import (
     role,
 )
 from attn_gym.warpdrive.cache import compile_tvm_ffi, jit_cache, make_fake_strided_tensor
-from attn_gym.warpdrive.compat import LayoutEnum, SmemAllocator
+from attn_gym.warpdrive.compat import SmemAllocator
+from attn_gym.warpdrive.primitives.ragged_tma import (
+    RaggedTma,
+    make_fake_tma_slots,
+    new_tma_slots,
+    ragged_load,
+    ragged_load_boxes,
+    ragged_store_boxes,
+    segment_descriptors,
+    tma_slot_rows,
+)
+from attn_gym.warpdrive.primitives.tma_tiles import (
+    smem_box,
+    stage_boxes,
+    swizzled_box,
+    tma_load_boxes,
+)
 from attn_gym.warpdrive.thread_sync import tcgen05_after_thread_sync, tcgen05_before_thread_sync
 
 from . import umma
@@ -112,42 +128,44 @@ from .blockwise_inverse import (
     blockwise_8x8_to_16x16,
     blockwise_16x16_to_32x32,
     blockwise_32x32_to_64x64,
+    flat_smem_tile,
     invert_diagonal_8x8,
 )
-from .kda_common import load_state, state_align_suffix, store_tmem_state
+from .common import (
+    BOX,
+    CUTE_DTYPES,
+    CUTE_NAMES,
+    FINAL_DST,
+    TORCH_NAMES,
+    WORK_ITEM_FIELDS,
+    chunk_row,
+    chunk_series_rows,
+    resolve_paged_state,
+    uncut_work_items,
+)
+from .common import GDN_B_T as B_T
+from .gate_scan import copy_beta, log2_cumsum
+from .kda_common import state_align_suffix, store_tmem_state
 from .ptx import (
-    cp_async_4b_zfill,
     f16x2_to_f32,
     fadd2,
     fmul2,
     fp32_to_fp16,
     ldmatrix,
     opaque_f32_zero,
-    shfl_idx,
-    shfl_up,
+    scale_pairs,
     stmatrix,
     sub_f16x2,
     swizzle_xor_128b,
-    tmem_ld,
-    tmem_st,
 )
-from .ragged import (
-    RaggedTma,
-    fake_tma_slots,
-    make_ragged_tma,
-    new_tma_slots,
-    ragged_load,
-    ragged_store,
-    sequence_descriptors,
-    slot_region,
-    tma_slot_rows,
-)
-from .state_checkpoints import CheckpointTensors, checkpoint_row, store_checkpoint
+from .ragged import make_ragged_tmas
+from .state_checkpoints import CheckpointTensors, chain_commit, commit_position, item_checkpoint_row, store_checkpoint
+from .state_seed import clear_state, seed_gdn
+from .tmem_tiles import lane_half, load_tmem, pack_operand, store_operand, store_tmem, tmem_tile
+from .work_item import WorkItem, chunk_rows
 
-B_T = 64
-BOX_ELEMS = B_T * 64  # one 64-row x 128-byte swizzled TMA box of 16-bit values
+BOX_ELEMS = B_T * BOX  # one 64-row x 128-byte swizzled TMA box of 16-bit values
 TILE_BYTES = B_T * B_T * 2
-RCP_LN2 = 1.4426950408889634  # 1 / ln 2: natural-log gates -> the kernel's log2 domain
 KQ_STAGES = 4
 V_STAGES = 2
 GATE_STAGES = 3
@@ -157,12 +175,6 @@ A_STAGES = 3
 CG0_STAGES = 2
 TICKET_STAGES = 2
 TINV_SOURCES = ("compute", "gmem")
-_CUTE_DTYPES = {"fp16": cutlass.Float16, "bf16": cutlass.BFloat16, "fp32": cutlass.Float32}
-_NAMES = {cutlass.Float16: "fp16", cutlass.BFloat16: "bf16", cutlass.Float32: "fp32"}
-
-# Work-item table columns (work_tables).
-_BATCH, _HEAD, _WRITE_START, _WRITE_END, _COMPUTE_START = 0, 1, 2, 3, 4
-_BATCH_START, _BATCH_END, _FINAL_DST = 6, 7, 8
 
 
 @dataclass(frozen=True)
@@ -179,7 +191,10 @@ class PrefillParams:
     state_in: object  # (d_v, d_k, gate head, sequence or pool slot)
     state_out: object
     checkpoints: CheckpointTensors | None
-    seed_indices: object  # paged: per-sequence pool route
+    # Paged or with checkpoints: per-sequence pool route, which seeds a paged item and selects
+    # where checkpoints publish (a null route never publishes).
+    routes: cute.Tensor | None
+    cu_seqlens: cute.Tensor | None  # locate each piece's sequence for chain checkpoints and commits
     has_initial_state: object  # paged: uint8 per sequence
     work_items: cute.Tensor  # (rows, 10) int32
     work_count: cute.Tensor  # (1,) int32
@@ -196,22 +211,6 @@ class PrefillParams:
     k_ratio: Int32
     v_ratio: Int32
     units: Int32
-
-
-@cute.jit
-def resolve_paged_state(batch_idx, state_indices, has_initial_state):
-    """``(slot, active, load_initial, clear_empty)`` of sequence ``batch_idx``: non-positive
-    routes are null (zero output, pool untouched); a zero ``has_initial_state`` seeds from zero
-    and, for an empty sequence, clears the slot."""
-    route = state_indices[batch_idx]
-    active = route > 0
-    slot = route if active else Int32(0)
-    load_initial = active
-    clear_empty = cutlass.Boolean(False)
-    if cutlass.const_expr(has_initial_state is not None):
-        load_initial = active and has_initial_state[batch_idx] != 0
-        clear_empty = active and has_initial_state[batch_idx] == 0
-    return slot, active, load_initial, clear_empty
 
 
 def _one_way(producer_arrivals: int) -> Ring:
@@ -239,6 +238,7 @@ class GdnPrefill(WarpSpecialized):
         store_final_state: bool,
         paged_state: bool,
         state_align: int = 16,
+        commit_boundary: bool = False,
     ):
         if d_k not in HEAD_DIMS or d_v not in HEAD_DIMS:
             raise ValueError(f"GDN prefill serves d_k, d_v in {HEAD_DIMS}")
@@ -246,14 +246,20 @@ class GdnPrefill(WarpSpecialized):
             raise ValueError("the d_v split runs two 64-column tiles per head")
         if paged_state and not (use_initial_state and store_final_state):
             raise ValueError("paged state reads and writes the pool")
+        if commit_boundary and not store_final_state:
+            raise ValueError("a boundary commit requires a final state")
         self.dtype_name, self.state_dtype_name = dtype_name, state_dtype_name
         self.d_k, self.d_v, self.tiles_per_head = d_k, d_v, tiles_per_head
         self.use_initial_state, self.store_final_state = use_initial_state, store_final_state
         self.paged_state = paged_state
+        self.commit_boundary = commit_boundary
+        # The drivers reject unpaged commits; only a chain turns a paged commit into a dense store.
+        self.chain_commit = commit_boundary and not paged_state
         self.state_align = state_align
-        self.io_dtype = _CUTE_DTYPES[dtype_name]
+        self.io_dtype = CUTE_DTYPES[dtype_name]
         compute = self.tinv_source == "compute"
         plan = self.smem_plan = SmemPlan()
+        ticket_buf = plan.buffer("Ticket", Int32)
         # SMEM keeps upstream's order: O and KQ first (allocated ahead of begin_roles, see
         # kernel), then the barriers, the gate/beta arrays and the 1024-byte aligned Tinv, A and
         # V tiles, which end at the 227 KB cap with d_v 128. The arrays must sit after KQ:
@@ -264,7 +270,7 @@ class GdnPrefill(WarpSpecialized):
         tinv_buf = plan.buffer("Tinv", self.io_dtype, align=1024)
         a_buf = plan.buffer("A", self.io_dtype, align=1024)
         v_buf = plan.buffer("V", self.io_dtype, align=1024)
-        self.ticket = Ring(TICKET_STAGES, Warps, Warps, payload=(Int32, (1,)))
+        self.ticket = Ring(TICKET_STAGES, Warps, Warps, buffer=ticket_buf)
         # Each KQ stage takes 2 x d_k / 64 boxes, each V stage d_v / 64 and each tinv stage one.
         # The TMA check reports these rings unverified: it cannot follow copies through the
         # per-item domain_offset views. The MMA warp drives kq's consumer side raw (waits two
@@ -323,6 +329,7 @@ class GdnPrefill(WarpSpecialized):
                 ("i", self.use_initial_state),
                 ("f", self.store_final_state),
                 ("p", self.paged_state),
+                ("c", self.commit_boundary),
             )
             if on
         )
@@ -337,20 +344,6 @@ class GdnPrefill(WarpSpecialized):
         return tma_slot_rows(4, B_T, heads * self.tiles_per_head)
 
     # ---- shared helpers ----------------------------------------------------------------
-
-    @cute.jit
-    def item(self, params: PrefillParams, tile):
-        """``(batch, head, write_start, write_end, compute_start, batch_start, batch_end)``."""
-        wi = params.work_items
-        return (
-            wi[tile, _BATCH],
-            wi[tile, _HEAD],
-            wi[tile, _WRITE_START],
-            wi[tile, _WRITE_END],
-            wi[tile, _COMPUTE_START],
-            wi[tile, _BATCH_START],
-            wi[tile, _BATCH_END],
-        )
 
     @cute.jit
     def head(self, head_idx):
@@ -372,41 +365,6 @@ class GdnPrefill(WarpSpecialized):
             tile = th.data[0]
         return tile, ticket
 
-    @cute.jit
-    def _smem_ptr(self, addr):
-        """16-bit SMEM pointer at 1024-byte aligned 32-bit shared address ``addr``."""
-        return cute.make_ptr(self.io_dtype, addr, cute.AddressSpace.smem, assumed_align=1024)
-
-    @cute.jit
-    def _flat(self, addr):
-        """Flat 16-bit SMEM tensor over one 64 x 64 tile at 32-bit shared address ``addr``."""
-        return cute.make_tensor(self._smem_ptr(addr), cute.make_layout(B_T * B_T))
-
-    @cute.jit
-    def _box_copy(self, params: PrefillParams, atom, gtile, smem_addr, bar, store: bool):
-        """TMA one 64 x 64 box between ``gtile`` (a TMA coordinate tile) and SMEM."""
-        stile = cute.make_tensor(self._smem_ptr(smem_addr), params.box_layout)
-        tSs, tSg = cpasync.tma_partition(
-            atom,
-            0,
-            cute.make_layout(1),
-            cute.group_modes(stile, 0, 2),
-            cute.group_modes(gtile, 0, 2),
-        )
-        if cutlass.const_expr(store):
-            cute.copy(atom, tSs, tSg)
-        else:
-            cute.copy(atom, tSg, tSs, tma_bar_ptr=bar)
-
-    @cute.jit
-    def _load_rows(
-        self, params: PrefillParams, load, token, valid, head, col, smem_addr, bar, desc
-    ):
-        """TMA the 64 x 64 box of rows ``[token, token + 64)``, column block ``col``; rows at or
-        past token ``token + valid`` load as zeros, as from upstream's per-sequence descriptors."""
-        stile = cute.make_tensor(self._smem_ptr(smem_addr), params.box_layout)
-        ragged_load(load, stile, token, valid, head, col, bar, B_T, 64, desc)
-
     # ---- load warp ---------------------------------------------------------------------
 
     @cute.jit
@@ -415,33 +373,31 @@ class GdnPrefill(WarpSpecialized):
         total = params.work_count[0]
         tile = unit
         while tile < total:
-            batch_idx, head_idx, _ws, write_end, compute_start, batch_start, batch_end = self.item(
-                params, tile
-            )
-            head_o, v_offset = self.head(head_idx)
-            head_q = head_idx // params.q_ratio
-            head_k = head_idx // params.k_ratio
-            head_v = head_idx // params.v_ratio
-            if write_end > compute_start:
+            item = WorkItem(params.work_items, tile)
+            head_o, v_offset = self.head(item.head)
+            head_q = item.head // params.q_ratio
+            head_k = item.head // params.k_ratio
+            head_v = item.head // params.v_ratio
+            if item.write_end > item.compute_start:
                 loads = (params.k_load, params.q_load, params.v_load)
-                k_desc, q_desc, v_desc = sequence_descriptors(loads, batch_end, head_idx, B_T)
+                k_desc, q_desc, v_desc = segment_descriptors(loads, item.batch_end, item.head)
                 kq = self.load_kq(
                     params,
                     kq,
-                    batch_start + compute_start * B_T,
-                    batch_end,
+                    item,
+                    item.compute_start,
                     head_q,
                     head_k,
                     0,
                     (k_desc, q_desc),
                 )
-                for chunk in cutlass.range(compute_start + 1, write_end, unroll=1):
-                    member = (chunk - compute_start) & 1
+                for chunk in cutlass.range(item.compute_start + 1, item.write_end, unroll=1):
+                    member = (chunk - item.compute_start) & 1
                     kq = self.load_kq(
                         params,
                         kq,
-                        batch_start + chunk * B_T,
-                        batch_end,
+                        item,
+                        chunk,
                         head_q,
                         head_k,
                         member,
@@ -451,9 +407,7 @@ class GdnPrefill(WarpSpecialized):
                         params,
                         v,
                         tinv,
-                        batch_idx,
-                        batch_start,
-                        batch_end,
+                        item,
                         chunk - 1,
                         head_o,
                         head_v,
@@ -464,10 +418,8 @@ class GdnPrefill(WarpSpecialized):
                     params,
                     v,
                     tinv,
-                    batch_idx,
-                    batch_start,
-                    batch_end,
-                    write_end - 1,
+                    item,
+                    item.write_end - 1,
                     head_o,
                     head_v,
                     v_offset,
@@ -481,29 +433,29 @@ class GdnPrefill(WarpSpecialized):
         self,
         params: PrefillParams,
         kq,
-        token,
-        batch_end,
+        item: WorkItem,
+        chunk,
         head_q,
         head_k,
         member,
         descs,
     ):
-        """K and Q of the chunk at ``token`` into one stage: ``[K; Q]`` per 64-column subtile for
-        ``member`` 0, ``[Q; K]`` for 1 (the cg0 GEMM reads ``K`` rows at the member's block).
-        Rows past ``batch_end`` load as zeros; ``descs``: the item's K and Q descriptors."""
-        valid = cutlass.min(B_T, batch_end - token)
+        """K and Q of one chunk into one stage: ``[K; Q]`` per 64-column subtile for ``member``
+        0, ``[Q; K]`` for 1 (the cg0 GEMM reads ``K`` rows at the member's block).
+        Rows past the sequence end load as zeros; ``descs``: the item's K and Q descriptors."""
+        token, valid = item.chunk_rows(chunk, B_T)
         k_desc, q_desc = descs
         with kq.produce() as h:
             stage = params.sKQ.iterator.toint() + h.index * (2 * B_T * self.d_k * 2)
-            for kb in cutlass.range_constexpr(self.d_k // 64):
-                k_addr = stage + (kb * 2 + member) * (BOX_ELEMS * 2)
-                q_addr = stage + (kb * 2 + 1 - member) * (BOX_ELEMS * 2)
-                self._load_rows(
-                    params, params.k_load, token, valid, head_k, kb, k_addr, h.barrier, k_desc
-                )
-                self._load_rows(
-                    params, params.q_load, token, valid, head_q, kb, q_addr, h.barrier, q_desc
-                )
+            for kb in cutlass.range_constexpr(self.d_k // BOX):
+                k_addr = stage + (2 * kb + member) * (BOX_ELEMS * 2)
+                q_addr = stage + (2 * kb + 1 - member) * (BOX_ELEMS * 2)
+                for load, head, addr, desc in (
+                    (params.k_load, head_k, k_addr, k_desc),
+                    (params.q_load, head_q, q_addr, q_desc),
+                ):
+                    dst = smem_box(self.io_dtype, addr, params.box_layout)
+                    ragged_load(load, dst, (token, valid), (kb, head), h.barrier, desc)
         return kq
 
     @cute.jit
@@ -512,9 +464,7 @@ class GdnPrefill(WarpSpecialized):
         params: PrefillParams,
         v,
         tinv,
-        batch_idx,
-        batch_start,
-        batch_end,
+        item: WorkItem,
         chunk,
         head_o,
         head_v,
@@ -522,37 +472,18 @@ class GdnPrefill(WarpSpecialized):
         desc,
     ):
         """V (and, from GMEM, the chunk-inverse tile) of ``chunk``: one chunk behind K/Q. Rows
-        past ``batch_end`` load as zeros."""
-        token = batch_start + chunk * B_T
-        valid = cutlass.min(B_T, batch_end - token)
+        past the sequence end load as zeros."""
+        rows = item.chunk_rows(chunk, B_T)
         with v.produce() as h:
             h.access(write=True, by="tma")
-            stage = params.sV.iterator.toint() + h.index * (B_T * self.d_v * 2)
-            for box in cutlass.range_constexpr(self.d_v // 64):
-                self._load_rows(
-                    params,
-                    params.v_load,
-                    token,
-                    valid,
-                    head_v,
-                    v_offset // 64 + box,
-                    stage + box * (BOX_ELEMS * 2),
-                    h.barrier,
-                    desc,
-                )
+            boxes = stage_boxes(params.sV, h.index, params.box_layout)
+            ragged_load_boxes(params.v_load, boxes, rows, (head_v,), h.barrier, desc, v_offset // BOX)
         if cutlass.const_expr(self.tinv_source == "gmem"):
-            # gdn_tinv's row of (piece) batch_idx's chunk: batch_start // 64 + batch_idx + chunk.
-            row = batch_start // B_T + batch_idx + chunk
+            row = chunk_row(item.batch_start, item.batch, chunk, B_T)
             with tinv.produce() as h:
                 h.access(write=True, by="tma")
-                self._box_copy(
-                    params,
-                    params.tma_tinv,
-                    cute.local_tile(params.mTinv[None, None, head_o, row], (B_T, B_T), (0, 0)),
-                    params.sTinv.iterator.toint() + h.index * TILE_BYTES,
-                    h.barrier,
-                    False,
-                )
+                boxes = stage_boxes(params.sTinv, h.index, params.box_layout)
+                tma_load_boxes(params.tma_tinv, params.mTinv[None, None, head_o, row], boxes, h.barrier)
         return v, tinv
 
     @cute.jit
@@ -560,9 +491,7 @@ class GdnPrefill(WarpSpecialized):
         """Claim the next item and publish it to the other warps; returns ``(tile, ticket)``."""
         th = ticket.acquire()
         with cute.arch.elect_one():
-            fetched = cute.arch.atomic_add(
-                params.scheduler.iterator, Int32(1), sem="relaxed", scope="gpu"
-            )
+            fetched = cute.arch.atomic_add(params.scheduler.iterator, Int32(1), sem="relaxed", scope="gpu")
             th.data[0] = params.units + fetched
         cute.arch.sync_warp()
         tile = th.data[0]
@@ -576,13 +505,17 @@ class GdnPrefill(WarpSpecialized):
         total = params.work_count[0]
         tile = unit
         while tile < total:
-            _b, head_idx, _ws, write_end, compute_start, batch_start, batch_end = self.item(
-                params, tile
-            )
-            head_o, _v_offset = self.head(head_idx)
-            for chunk in cutlass.range(compute_start, write_end, unroll=1):
+            item = WorkItem(params.work_items, tile)
+            head_o, _v_offset = self.head(item.head)
+            for chunk in cutlass.range(item.compute_start, item.write_end, unroll=1):
                 gate, beta = self.gate_chunk(
-                    params, gate, beta, lane, head_o, batch_start + chunk * B_T, batch_end
+                    params,
+                    gate,
+                    beta,
+                    lane,
+                    head_o,
+                    item.batch_start + chunk * B_T,
+                    item.batch_end,
                 )
             tile, ticket = self.next_tile(ticket)
         return gate, beta, ticket
@@ -596,14 +529,7 @@ class GdnPrefill(WarpSpecialized):
             params.gate[cutlass.min(t, batch_end - 1), head_o].to(Float32) if ok else Float32(0.0)
             for t, ok in zip(toks, valid)
         ]
-        rcp_ln2 = opaque_f32_zero() + Float32(RCP_LN2)
-        g[0], g[1] = fmul2(g[0], g[1], rcp_ln2, rcp_ln2)
-        for offset in [1, 2, 4, 8, 16]:
-            for col in cutlass.range_constexpr(2):
-                n = shfl_up(g[col], offset)
-                if lane >= offset:
-                    g[col] = g[col] + n
-        g[1] += shfl_idx(g[0], 31)
+        g = log2_cumsum(g[0], g[1], lane)
         with gate.produce() as gh:
             for col in cutlass.range_constexpr(2):
                 pos = lane + 32 * col
@@ -611,11 +537,7 @@ class GdnPrefill(WarpSpecialized):
                 params.sGate[pos, 1, gh.index] = cute.math.exp2(g[col], fastmath=True)
         if cutlass.const_expr(self.tinv_source == "compute"):
             bh = beta.acquire()
-            for col in cutlass.range_constexpr(2):
-                pos = lane + 32 * col
-                src = params.beta.iterator + params.beta.layout((toks[col], head_o))
-                dst = params.sBeta.iterator + params.sBeta.layout((pos, bh.index))
-                cp_async_4b_zfill(dst.toint(), src.toint(), Int32(4) * Int32(valid[col]))
+            copy_beta(bh.data, params.beta, head_o, lane, toks, valid)
             # Each lane's arrival lands when its copies do: the 32 arrivals the count expects.
             cute.arch.cp_async_mbarrier_arrive_noinc(bh.full_barrier)
             bh.commit(signal=False)
@@ -685,10 +607,13 @@ class GdnPrefill(WarpSpecialized):
         read of the stage, as MMAs complete in order). Returns ``(cg0, issued + 1)``."""
         # The raw kq wait below fences the GEMM.
         ch = cg0.acquire(skip_fence="after", reason=AFTER_FENCE_COVERED)
-        tmem.access("cg0", write=True, by="umma")
         stage = issued % KQ_STAGES
         cute.arch.mbarrier_wait(self.barrier_ptr("kq") + stage, (issued // KQ_STAGES) % 2)
         tcgen05_after_thread_sync()
+        rows = B_T if self.tinv_source == "gmem" else 2 * B_T
+        for slot in cutlass.range_constexpr(CG0_STAGES):
+            # ch.index selects one of these plan slots at runtime.
+            umma.mma_tmem_access(tmem, "cg0", rows, slot=slot, read=True, write=True)
         self.cg0_gemm(params, stage, cg0_col + ch.index * B_T, member)
         ch.commit()
         return cg0, issued + 1
@@ -730,8 +655,8 @@ class GdnPrefill(WarpSpecialized):
         total = params.work_count[0]
         tile = unit
         while tile < total:
-            _b, _h, _ws, write_end, compute_start, _bs, _be = self.item(params, tile)
-            n_local = write_end - compute_start
+            item = WorkItem(params.work_items, tile)
+            n_local = item.forward_chunks
             if n_local > 0:
                 cg0, issued = self.lookahead(params, cg0, issued, cg0_col, 0, tmem)
             if n_local > 1:
@@ -802,9 +727,7 @@ class GdnPrefill(WarpSpecialized):
                     tmem.access("slot0", read=True, by="umma")
                     tmem.access("cg1", write=True, by="umma")
                     for k in cutlass.range_constexpr(B_T // 16):
-                        umma.mma_ts_step(
-                            descs["u_a"], inp0_col, desc_tinv, cg1_col, k, cutlass.Boolean(k > 0)
-                        )
+                        umma.mma_ts_step(descs["u_a"], inp0_col, desc_tinv, cg1_col, k, cutlass.Boolean(k > 0))
                     self.commit_to("cg1")
                     th.release()
                     # compute1 overwrites Y with U after this GEMM's cg1 signal (§7 item 5).
@@ -882,31 +805,26 @@ class GdnPrefill(WarpSpecialized):
         work: WorkCursor,
         tmem: Tmem,
     ):
-        cols = tuple(
-            tmem.ptr(name).toint()
-            for name in ("state", "qs", "state_in", "cg0", "cg1", "slot0", "slot1")
-        )
+        cols = tuple(tmem.ptr(name).toint() for name in ("state", "qs", "state_in", "cg0", "cg1", "slot0", "slot1"))
         issued = Int32(0)  # cg0 GEMMs issued: the epoch of kq's raw lookahead waits
         done = Int32(0)  # KV GEMMs issued: the epoch of kq's raw releases
         while work.valid:
             unit, _, _ = work.item
-            (cg0, tinv, a, state_in, slot0, slot1, qs_scaled, ticket, issued, done) = (
-                self.mma_unit(
-                    params,
-                    unit,
-                    cg0,
-                    tinv,
-                    a,
-                    state_in,
-                    slot0,
-                    slot1,
-                    qs_scaled,
-                    ticket,
-                    issued,
-                    done,
-                    cols,
-                    tmem,
-                )
+            (cg0, tinv, a, state_in, slot0, slot1, qs_scaled, ticket, issued, done) = self.mma_unit(
+                params,
+                unit,
+                cg0,
+                tinv,
+                a,
+                state_in,
+                slot0,
+                slot1,
+                qs_scaled,
+                ticket,
+                issued,
+                done,
+                cols,
+                tmem,
             )
             work.advance()
         return cg0, tinv, a, state_in, slot0, slot1, qs_scaled, ticket, work
@@ -941,8 +859,8 @@ class GdnPrefill(WarpSpecialized):
     @cute.jit
     def cg1_unit(self, params: PrefillParams, unit, gate, v, state, qs, cg1, o, ticket, tmem, me):
         tid = me.tid  # TMEM lane = d_v row of S^T, QS^T, U^T and O^T
-        lane0 = (32 * (me.tmem_row // 32)) << 16
-        state_col = tmem.ptr("state").toint()
+        tmem_warp = me.tmem_row // 32
+        state_tile = tmem_tile(tmem, "state", tmem_warp, self.d_k)
         if cutlass.const_expr(self.d_v == 128):
             state_gmem_row = tid
             state_row_valid = cutlass.Boolean(True)
@@ -952,38 +870,33 @@ class GdnPrefill(WarpSpecialized):
         total = params.work_count[0]
         tile = unit
         while tile < total:
-            batch_idx, head_idx, _ws, write_end, compute_start, bs, be = self.item(params, tile)
-            head_o, v_offset = self.head(head_idx)
-            checkpoint = checkpoint_row(
-                params.checkpoints,
-                params.seed_indices,
-                batch_idx,
-                be - bs,
-                head_o,
-                state_gmem_row + v_offset,
-            )
-            seed_row = batch_idx
+            item = WorkItem(params.work_items, tile)
+            head_o, v_offset = self.head(item.head)
+            seed_row = item.batch
             state_active = cutlass.Boolean(True)
             load_initial = cutlass.Boolean(True)
             clear_empty = cutlass.Boolean(False)
             if cutlass.const_expr(self.paged_state):
                 seed_row, state_active, load_initial, clear_empty = resolve_paged_state(
-                    batch_idx, params.seed_indices, params.has_initial_state
+                    item.batch, params.routes, params.has_initial_state
                 )
-            n_local = write_end - compute_start
+            n_local = item.forward_chunks
             if n_local > 0:
                 if cutlass.const_expr(self.use_initial_state):
-                    seed = compute_start == 0
+                    seed = item.compute_start == 0
                     if cutlass.const_expr(self.paged_state):
                         seed = seed and load_initial
-                    self.seed_state(
-                        params,
-                        seed,
-                        state_gmem_row + v_offset,
-                        head_o,
-                        seed_row,
-                        lane0 + state_col,
-                    )
+                    value_row = state_gmem_row + v_offset
+                    if seed:
+                        seed_gdn(
+                            params.state_in[None, None, head_o, seed_row],
+                            value_row,
+                            state_tile,
+                            self.d_v,
+                            self.state_align,
+                        )
+                    else:
+                        clear_state(state_tile)
                 # Chunk 0 (upstream's peel): no state epoch to wait for; with an initial state
                 # it restages the seed, without one it has no state at all.
                 gate, v, state, qs, cg1, o = self.cg1_chunk(
@@ -1000,6 +913,14 @@ class GdnPrefill(WarpSpecialized):
                     self.use_initial_state,
                     False,
                 )
+                # NOTE [Checkpoint chunk]: the loop carries only the index of the chunk whose
+                # restage holds the request; that chunk and the item end resolve the destination
+                # again where they store it. Values carried through this loop stay live in registers
+                # across every chunk and slow uncut prefills, so carry nothing beyond the index.
+                # Folding the item-end store into the same index measured slower on uncut prefills
+                # (benchmarks/paged_gdn_checkpoints.py).
+                split = self.checkpoint_chunk(params, item, head_o, state_gmem_row + v_offset, n_local)
+                commit, commit_row = self.commit_chunk(params, item, state_active, seed_row, n_local)
                 for local in cutlass.range(1, n_local, 1, unroll=1):
                     gate, v, state, qs, cg1, o = self.cg1_chunk(
                         params,
@@ -1014,9 +935,8 @@ class GdnPrefill(WarpSpecialized):
                         state_active,
                         True,
                         True,
-                        checkpoint,
-                        (compute_start + local) * B_T,
                         state_row_valid,
+                        (local == split, item, head_o, state_gmem_row + v_offset, local == commit, commit_row),
                     )
                 # The last KV GEMM's state: the final state. The next item's KV GEMMs follow
                 # this item's last loads in compute1's order (§7 items 5-7).
@@ -1025,22 +945,43 @@ class GdnPrefill(WarpSpecialized):
                 sh = state.wait(skip_fence=skip, reason=AFTER_FENCE_COVERED)
                 tmem.access("state", read=True)
                 store_checkpoint(
-                    checkpoint, write_end * B_T, lane0 + state_col, state_row_valid, 0, self.d_k
+                    self.item_checkpoint(params, item, head_o, state_gmem_row + v_offset),
+                    item.write_end * B_T,
+                    state_tile,
+                    state_row_valid,
+                    0,
+                    self.d_k,
                 )
                 if cutlass.const_expr(self.store_final_state):
                     store_final = state_active
-                    final_row = seed_row
-                    if cutlass.const_expr(not self.paged_state):
-                        final_row = params.work_items[tile, _FINAL_DST]
+                    final_row = commit_row
+                    length = item.batch_end - item.batch_start
+                    if cutlass.const_expr(self.chain_commit):
+                        store_final = commit == n_local
+                    elif cutlass.const_expr(not self.paged_state):
+                        final_row = params.work_items[tile, FINAL_DST]
                         store_final = final_row >= 0
+                    elif cutlass.const_expr(self.commit_boundary):
+                        # A boundary inside the sequence was committed at its restage.
+                        store_final = state_active and length % DEFAULT_CHUNK_SIZE == 0
                     if store_final:
                         dst = params.state_out[state_gmem_row + v_offset, None, head_o, final_row]
-                        store_tmem_state(
-                            dst, lane0 + state_col, state_row_valid, 0, self.d_k, self.state_align
-                        )
+                        store_tmem_state(dst, state_tile, state_row_valid, 0, self.d_k, self.state_align)
+                    elif cutlass.const_expr(self.commit_boundary and self.paged_state):
+                        if length < DEFAULT_CHUNK_SIZE:  # no complete chunk: zero a fresh slot
+                            self.empty_state(
+                                params,
+                                tile,
+                                state_active,
+                                clear_empty,
+                                state_row_valid,
+                                state_gmem_row + v_offset,
+                                head_o,
+                                seed_row,
+                            )
                 sh.release(signal=False)
             else:
-                if cutlass.const_expr(self.store_final_state):
+                if cutlass.const_expr(self.store_final_state and not self.chain_commit):
                     self.empty_state(
                         params,
                         tile,
@@ -1055,6 +996,64 @@ class GdnPrefill(WarpSpecialized):
         return gate, v, state, qs, cg1, o, ticket
 
     @cute.jit
+    def checkpoint_chunk(self, params: PrefillParams, item: WorkItem, head_o, row, n_local):
+        """The chunk below n_local whose restaged state is the item's requested checkpoint (the loop
+        starts at chunk 1, so a smaller one never matches), else n_local (NOTE [Checkpoint chunk])."""
+        split = n_local
+        if cutlass.const_expr(params.checkpoints is not None):
+            position, _ = self.item_checkpoint(params, item, head_o, row)
+            if position > 0:  # else -1: no request; checkpoint_row returns only aligned positions
+                chunk = position // B_T - item.compute_start
+                if chunk < n_local:  # the loop starts at chunk 1, so a smaller one never matches
+                    split = chunk
+        return split
+
+    @cute.jit
+    def commit_chunk(self, params: PrefillParams, item: WorkItem, state_active, seed_row, n_local):
+        """Chunk and destination row for the restage store (NOTE [Boundary commit]). A chain
+        also matches the item's exit at n_local; an uncut item handles its exit separately."""
+        if cutlass.const_expr(self.chain_commit):
+            position, sequence = chain_commit(params.cu_seqlens, item.batch_start)
+            return position // B_T, sequence
+        chunk = n_local
+        if cutlass.const_expr(self.commit_boundary):
+            boundary = commit_position(state_active, item.batch_end - item.batch_start)
+            if boundary > 0:  # else -1: the exit store or an empty-sequence rule applies
+                chunk = boundary // B_T - item.compute_start
+        return chunk, seed_row
+
+    @cute.jit
+    def store_chunk_checkpoint(self, params: PrefillParams, checkpoint, state, row_valid):
+        """Store the restaged TMEM state as ``checkpoint = (here, item, head_o, row, commit, slot)``
+        says: to the item's request when ``here``, resolving it only then (NOTE [Checkpoint chunk]),
+        and to pool or dense chain row ``slot`` when ``commit`` (NOTE [Boundary commit])."""
+        if cutlass.const_expr(checkpoint is not None):
+            here, item, head_o, row, commit, slot = checkpoint
+            if cutlass.const_expr(params.checkpoints is not None):  # noqa: SIM102 (static, then dynamic)
+                if here:  # the chunk index already matched the request's position
+                    _, dst = self.item_checkpoint(params, item, head_o, row)
+                    store_tmem_state(dst, state, row_valid, 0, self.d_k, dst.element_type.width // 8)
+            if cutlass.const_expr(self.commit_boundary):  # noqa: SIM102 (static, then dynamic)
+                if commit:
+                    dst = params.state_out[row, None, head_o, slot]
+                    store_tmem_state(dst, state, row_valid, 0, self.d_k, self.state_align)
+
+    @cute.jit
+    def item_checkpoint(self, params: PrefillParams, item: WorkItem, head_o, row):
+        """Resolve the item's checkpoint request; only an unpaged call chains."""
+        return item_checkpoint_row(
+            params.checkpoints,
+            params.routes,
+            params.cu_seqlens,
+            not self.paged_state,
+            item.batch,
+            item.batch_start,
+            item.batch_end - item.batch_start,
+            head_o,
+            row,
+        )
+
+    @cute.jit
     def publish_tmem(self, name: str):
         """Raw producer signal of a compute1 -> MMA handoff: every thread completes its TMEM
         accesses and orders them before its arrival on the channel's full barrier (128
@@ -1062,21 +1061,6 @@ class GdnPrefill(WarpSpecialized):
         cute.arch.fence_view_async_tmem_store()
         tcgen05_before_thread_sync()
         cute.arch.mbarrier_arrive(self.barrier_ptr(name))
-
-    @cute.jit
-    def seed_state(self, params: PrefillParams, seed, row, head_o, seq, taddr):
-        """Seed S^T in TMEM: row ``row`` of ``state_in`` (32 columns per x32 store), or zeros."""
-        if seed:
-            src = params.state_in[row, None, head_o, seq]
-            for i in cutlass.range_constexpr(self.d_k // 32):
-                words = load_state(cute.local_tile(src, (32,), (i,)), self.state_align)
-                tmem_st("32x32b", taddr + i * 32, words)
-            cute.arch.fence_view_async_tmem_store()
-        else:
-            zero = opaque_f32_zero()  # a register: tcgen05.st takes no immediates
-            for i in cutlass.range_constexpr(self.d_k // 32):
-                tmem_st("32x32b", taddr + i * 32, [zero for _ in range(32)])
-            cute.arch.fence_view_async_tmem_store()
 
     @cute.jit
     def empty_state(
@@ -1095,7 +1079,7 @@ class GdnPrefill(WarpSpecialized):
         write = state_active and clear_empty
         final_row = seq
         if cutlass.const_expr(not self.paged_state):
-            final_row = params.work_items[tile, _FINAL_DST]
+            final_row = params.work_items[tile, FINAL_DST]
             write = final_row >= 0
         if write:
             g_out = params.state_out[None, None, head_o, final_row]
@@ -1125,24 +1109,24 @@ class GdnPrefill(WarpSpecialized):
         state_active,
         valid_state: cutlass.Constexpr[bool],
         wait_state: cutlass.Constexpr[bool],
-        checkpoint=None,
-        boundary=0,
         row_valid=True,
+        checkpoint=None,
     ):
         """One chunk of compute group 1: restage and rescale S, Y = V - KS, rescale QS, publish
-        U and decayed U, and stage O. Returns the endpoints."""
+        U and decayed U, and stage O. Returns the endpoints. ``checkpoint`` is
+        ``(here, item, head_o, row, commit, slot)``: store the restaged state to the item's request
+        when ``here`` and to the pool slot or dense chain row when ``commit`` (``store_chunk_checkpoint``)."""
         dtype = self.io_dtype
         tid, lane = me.tid, me.lane
-        warp_lane = 32 * (me.tmem_row // 32)
-        lane0 = warp_lane << 16
-        state_col = tmem.ptr("state").toint()
-        state_in_col = tmem.ptr("state_in").toint()
-        qs_col = tmem.ptr("qs").toint()
-        cg1_col = tmem.ptr("cg1").toint()
-        inp0_col = tmem.ptr("slot0").toint()
-        inp1_col = tmem.ptr("slot1").toint()
+        # Warp-uniform, so the tile addresses stay in uniform registers: me.tmem_row // 32 cost
+        # 1.5-2% on paged 8x512 d_v 128 prefill.
+        tmem_warp = me.warp % 4
+        state_tmem = tmem_tile(tmem, "state", tmem_warp, self.d_k)
+        # Each 16-row half of these 64-token tiles is one ld/st fragment.
+        qs_tile = tmem_tile(tmem, "qs", tmem_warp, B_T)
+        cg1_tile = tmem_tile(tmem, "cg1", tmem_warp, B_T)
+        slot0, slot1 = (tmem_tile(tmem, n, tmem_warp, B_T // 2, Int32) for n in ("slot0", "slot1"))
         dv_halves = self.d_v // 64
-        n_ld = self.d_k // 32
         v_o_row = tid % 8 + (tid // 16 % 2) * 8
         if cutlass.const_expr(self.d_v == 128):
             o_col_base = (tid // 32 % 2) * 32
@@ -1163,55 +1147,22 @@ class GdnPrefill(WarpSpecialized):
             if cutlass.const_expr(wait_state):
                 sh = state.wait()
             tmem.access("state", read=True, write=True)
-            store_checkpoint(checkpoint, boundary, lane0 + state_col, row_valid, 0, self.d_k)
+            self.store_chunk_checkpoint(params, checkpoint, state_tmem, row_valid)
             tmem.access("state_in", write=True)  # KS/QS(c - 1) read it before KV(c - 1) (§7 7)
-            state_halves = []
-            state_regs = [[Float32(0.0) for _ in range(n_ld)] for _ in range(32)]
-            if cutlass.const_expr(self.d_v == 64):
-                for hh in cutlass.range_constexpr(self.d_k // 64):
-                    state_halves.append(tmem_ld("16x256b", 8, lane0 + state_col + hh * 64))
-                pack = [
-                    fp32_to_fp16(state_halves[hh][2 * j], state_halves[hh][2 * j + 1], dtype=dtype)
-                    for hh in range(self.d_k // 64)
-                    for j in range(16)
-                ]
-                tmem_st("16x128b", lane0 + state_in_col, pack)
-            else:
-                for i in cutlass.range_constexpr(n_ld):
-                    vec = tmem_ld("32x32b", 32, lane0 + state_col + i * 32)
-                    for k in cutlass.range_constexpr(32):
-                        state_regs[k][i] = vec[k]
-                for i in cutlass.range_constexpr(n_ld):
-                    pack = [
-                        fp32_to_fp16(state_regs[2 * j][i], state_regs[2 * j + 1][i], dtype=dtype)
-                        for j in range(16)
-                    ]
-                    tmem_st("32x32b", lane0 + state_in_col + i * 16, pack)
+            # 16 value rows per warp at d_v 64 (16x256b, 64 columns per copy and one operand
+            # store), 32 at d_v 128 (32x32b, 32 columns per copy).
+            rows, columns = (16, 64) if self.d_v == 64 else (32, 32)
+            state_rows = cute.local_tile(state_tmem, (self.d_k, rows), (0, 0))
+            operand = tmem_tile(tmem, "state_in", tmem_warp, self.d_k // 2, Int32)
+            vals = load_tmem(state_rows, columns)
+            store_operand(
+                cute.local_tile(operand, (self.d_k // 2, rows), (0, 0)), vals, dtype, None if rows == 16 else 32
+            )
             self.publish_tmem("state_in")
-            if cutlass.const_expr(self.d_v == 64):
-                for hh in cutlass.range_constexpr(self.d_k // 64):
-                    scaled = []
-                    for j in cutlass.range_constexpr(16):
-                        s0, s1 = fmul2(
-                            state_halves[hh][2 * j],
-                            state_halves[hh][2 * j + 1],
-                            cumprod_total,
-                            cumprod_total,
-                        )
-                        scaled += [s0, s1]
-                    tmem_st("16x256b", lane0 + state_col + hh * 64, scaled)
-            else:
-                for i in cutlass.range_constexpr(n_ld):
-                    scaled = []
-                    for j in cutlass.range_constexpr(16):
-                        s0, s1 = fmul2(
-                            state_regs[2 * j][i],
-                            state_regs[2 * j + 1][i],
-                            cumprod_total,
-                            cumprod_total,
-                        )
-                        scaled += [s0, s1]
-                    tmem_st("32x32b", lane0 + state_col + i * 32, scaled)
+            per = columns * rows // 32
+            for b in cutlass.range_constexpr(self.d_k // columns):
+                scaled = scale_pairs(vals[b * per : (b + 1) * per], cumprod_total)
+                store_tmem(cute.local_tile(state_rows, (columns, rows), (b, 0)), scaled)
             # The KV GEMM accumulates S only after the decayed U, published after this (§7 8).
             cute.arch.fence_view_async_tmem_store()
             if cutlass.const_expr(wait_state):
@@ -1246,27 +1197,22 @@ class GdnPrefill(WarpSpecialized):
             kh = cg1.wait()  # KS
             tmem.access("cg1", read=True)
             for half in cutlass.range_constexpr(dv_halves):
-                ks = tmem_ld("16x256b", 8, ((warp_lane + half * 16) << 16) + cg1_col)
+                ks = load_tmem(lane_half(cg1_tile, half))
                 for j in cutlass.range_constexpr(16):
-                    s0, s1 = fmul2(
-                        ks[2 * j], ks[2 * j + 1], cumprod_vals[2 * j], cumprod_vals[2 * j + 1]
-                    )
-                    v_frag[half][j] = sub_f16x2(
-                        v_frag[half][j], fp32_to_fp16(s0, s1, dtype=dtype), dtype=dtype
-                    )
+                    s0, s1 = fmul2(ks[2 * j], ks[2 * j + 1], cumprod_vals[2 * j], cumprod_vals[2 * j + 1])
+                    v_frag[half][j] = sub_f16x2(v_frag[half][j], fp32_to_fp16(s0, s1, dtype=dtype), dtype=dtype)
             kh.release(signal=False)  # U(c) overwrites KS after Y is published (§7 item 4)
         # The U input of c - 1 was read by O(c - 1), done before KV(c - 1) (§7 item 5).
         tmem.access("slot0", write=True)
         for half in cutlass.range_constexpr(dv_halves):
-            tmem_st("16x128b", ((warp_lane + half * 16) << 16) + inp0_col, v_frag[half])
+            store_tmem(lane_half(slot0, half), v_frag[half])
         self.publish_tmem("slot0")
 
         # ---- QS *= exp2(g) * scale, in place ---------------------------------------------
         if cutlass.const_expr(valid_state):
             qh = qs.wait()
             tmem.access("qs", read=True, write=True)
-            q_addrs = [((warp_lane + half * 16) << 16) + qs_col for half in range(dv_halves)]
-            q_vecs = [tmem_ld("16x256b", 8, q_addrs[half]) for half in range(dv_halves)]
+            q_vecs = [load_tmem(lane_half(qs_tile, half)) for half in range(dv_halves)]
             for half in cutlass.range_constexpr(dv_halves):
                 scaled = []
                 for j in cutlass.range_constexpr(16):
@@ -1278,7 +1224,7 @@ class GdnPrefill(WarpSpecialized):
                     )
                     s0, s1 = fmul2(p0, p1, params.scale, params.scale)
                     scaled += [s0, s1]
-                tmem_st("16x256b", q_addrs[half], scaled)
+                store_tmem(lane_half(qs_tile, half), scaled)
             self.publish_tmem("qs_scaled")
             qh.release(signal=False)  # the O GEMM accumulates after qs_scaled
 
@@ -1286,43 +1232,25 @@ class GdnPrefill(WarpSpecialized):
         uh = cg1.wait()  # U
         tmem.access("cg1", read=True)
         vh.release()
-        u_vecs = [
-            tmem_ld("16x256b", 8, ((warp_lane + half * 16) << 16) + cg1_col)
-            for half in range(dv_halves)
-        ]
+        u_vecs = [load_tmem(lane_half(cg1_tile, half)) for half in range(dv_halves)]
         uh.release(signal=False)  # KS(c + 1) follows the next fp16 S (§7 item 4)
-        u_regs = [[u_vecs[h][k] for h in range(dv_halves)] for k in range(32)]
         tmem.access("slot0", write=True)  # Y was read: the U GEMM signalled cg1 (§7 item 5)
         for half in cutlass.range_constexpr(dv_halves):
-            pack = [
-                fp32_to_fp16(u_regs[2 * j][half], u_regs[2 * j + 1][half], dtype=dtype)
-                for j in range(16)
-            ]
-            tmem_st("16x128b", ((warp_lane + half * 16) << 16) + inp0_col, pack)
+            store_tmem(lane_half(slot0, half), pack_operand(u_vecs[half], dtype))
         self.publish_tmem("slot0")
         tmem.access("slot1", write=True)  # KV(c - 1) read it before signalling state (§7 6)
         for half in cutlass.range_constexpr(dv_halves):
+            u = u_vecs[half]
+            decayed = []
             for j in cutlass.range_constexpr(16):
-                u_regs[2 * j][half], u_regs[2 * j + 1][half] = fmul2(
-                    u_regs[2 * j][half],
-                    u_regs[2 * j + 1][half],
-                    decay_scale[2 * j],
-                    decay_scale[2 * j + 1],
-                )
-            pack = [
-                fp32_to_fp16(u_regs[2 * j][half], u_regs[2 * j + 1][half], dtype=dtype)
-                for j in range(16)
-            ]
-            tmem_st("16x128b", ((warp_lane + half * 16) << 16) + inp1_col, pack)
+                decayed += fmul2(u[2 * j], u[2 * j + 1], decay_scale[2 * j], decay_scale[2 * j + 1])
+            store_tmem(lane_half(slot1, half), pack_operand(decayed, dtype))
         self.publish_tmem("slot1")
 
         # ---- O: TMEM -> swizzled SMEM for the TMA store ------------------------------------
         oh = qs.wait()  # O
         tmem.access("qs", read=True)
-        o_regs = [
-            tmem_ld("16x256b", 8, ((warp_lane + half * 16) << 16) + qs_col)
-            for half in range(dv_halves)
-        ]
+        o_regs = [load_tmem(lane_half(qs_tile, half)) for half in range(dv_halves)]
         cute.arch.fence_view_async_tmem_load()
         oh.release(signal=False)  # QS(c + 1) follows the next fp16 S (§7 item 3)
         if cutlass.const_expr(self.paged_state):
@@ -1363,10 +1291,7 @@ class GdnPrefill(WarpSpecialized):
         total = params.work_count[0]
         tile = unit
         while tile < total:
-            _b, head_idx, write_start, write_end, compute_start, batch_start, batch_end = (
-                self.item(params, tile)
-            )
-            item = (head_idx, write_start, write_end, compute_start, batch_start, batch_end)
+            item = WorkItem(params.work_items, tile)
             o = self.store_item(params, o, item)
             tile, ticket = self.next_tile(ticket)
         return o, ticket
@@ -1374,24 +1299,21 @@ class GdnPrefill(WarpSpecialized):
     @cute.jit
     def store_item(self, params: PrefillParams, o, item):
         """TMA-store the staged O chunks of one item from ``write_start`` on."""
-        head_idx, write_start, write_end, compute_start, batch_start, batch_end = item
-        head_o, v_offset = self.head(head_idx)
-        moves_rows = write_end > compute_start
-        (desc,) = sequence_descriptors((params.o_store,), batch_end, head_idx, B_T, moves_rows)
-        for chunk in cutlass.range(compute_start, write_end, unroll=1):
+        head_o, v_offset = self.head(item.head)
+        moves_rows = item.write_end > item.compute_start
+        (desc,) = segment_descriptors((params.o_store,), item.batch_end, item.head, moves_rows)
+        for chunk in cutlass.range(item.compute_start, item.write_end, unroll=1):
             with o.consume():
-                if chunk >= write_start:  # warm-up chunks stage O but store nothing
-                    tok0 = batch_start + chunk * B_T
-                    valid = cutlass.min(B_T, batch_end - tok0)
-                    for box in cutlass.range_constexpr(self.d_v // 64):
-                        stile = cute.make_tensor(
-                            self._smem_ptr(params.sO.iterator.toint() + box * (BOX_ELEMS * 2)),
-                            params.box_layout,
-                        )
-                        col = v_offset // 64 + box
-                        ragged_store(
-                            params.o_store, stile, tok0, valid, head_o, col, B_T, 64, desc
-                        )
+                if chunk >= item.write_start:  # warm-up chunks stage O but store nothing
+                    boxes = stage_boxes(params.sO, 0, params.box_layout)
+                    ragged_store_boxes(
+                        params.o_store,
+                        boxes,
+                        chunk_rows(item.batch_start, item.batch_end, chunk, B_T),
+                        (head_o,),
+                        desc,
+                        v_offset // BOX,
+                    )
                     bulk_commit_group()
                     bulk_wait_group(0, read=True)
         return o
@@ -1412,9 +1334,10 @@ class GdnPrefill(WarpSpecialized):
         beta,
         state_in,
         state_out,
-        seed_indices,
+        routes,
         has_initial_state,
         checkpoints,
+        cu_seqlens,
         work_items,
         work_count,
         scheduler,
@@ -1442,6 +1365,7 @@ class GdnPrefill(WarpSpecialized):
         sO = lead.allocate_tensor(self.io_dtype, o_layout, byte_alignment=1024)
         sKQ = lead.allocate_tensor(self.io_dtype, kq_layout, byte_alignment=1024)
         layouts = {
+            "Ticket": cute.make_layout((1, TICKET_STAGES)),
             "Gate": gate_layout,
             "Tinv": tinv_layout,
             "A": a_layout,
@@ -1463,7 +1387,8 @@ class GdnPrefill(WarpSpecialized):
             state_in=state_in,
             state_out=state_out,
             checkpoints=checkpoints,
-            seed_indices=seed_indices,
+            routes=routes,
+            cu_seqlens=cu_seqlens,
             has_initial_state=has_initial_state,
             work_items=work_items,
             work_count=work_count,
@@ -1535,7 +1460,7 @@ class GdnPrefill(WarpSpecialized):
         o: cute.Tensor,  # (tokens, heads, d_v * tiles_per_head)
         state_in: cute.Tensor | None,  # (sequences, heads, d_v * tiles_per_head, d_k)
         state_out: cute.Tensor | None,
-        seed_indices: cute.Tensor | None,
+        routes: cute.Tensor | None,  # per-sequence pool routes: paged seeds and checkpoint publication
         has_initial_state: cute.Tensor | None,
         tinv: cute.Tensor | None,  # gmem: (tinv rows, heads, 64, 64)
         work_items: cute.Tensor,
@@ -1546,29 +1471,30 @@ class GdnPrefill(WarpSpecialized):
         max_ctas: Int32,
         stream: cuda.CUstream,
         checkpoints: CheckpointTensors | None = None,
+        cu_seqlens: cute.Tensor | None = None,
     ):
         """Launch on ``max_ctas`` CTAs after the item-table prologue; callable from another
-        ``@cute.jit`` host, such as a fused launch bundle."""
+        ``@cute.jit`` host, such as a fused launch bundle. Chain checkpoints and boundary commits
+        use ``cu_seqlens`` to find each piece's sequence. Checkpoints also read its ``routes`` entry."""
+        needs_sequences = self.chain_commit or (checkpoints is not None and not self.paged_state)
+        assert not needs_sequences or cu_seqlens is not None, "chain checkpoints and commits require cu_seqlens"
         io = self.io_dtype
         heads_out = Int32(gate.shape[1]) * self.tiles_per_head
-        box = sm100_utils.make_smem_layout_epi(io, LayoutEnum.ROW_MAJOR, (B_T, 64), 1)
-        box_layout = cute.select(box, mode=[0, 1])
+        box_layout = swizzled_box(io, B_T, 64)
         load = cpasync.CopyBulkTensorTileG2SOp(tcgen05.CtaGroup.ONE)
 
-        def token_major(t):  # (tokens, heads, dim) -> (tokens, dim, heads)
-            return cute.make_tensor(t.iterator, cute.select(t.layout, mode=[0, 2, 1]))
-
-        def ragged(op, t, index):  # boxes clipped at each sequence end, keyed by tile head
-            slots = slot_region(tma_slots, index, B_T, heads_out)
-            return make_ragged_tma(op, token_major(t), box_layout, B_T, 64, slots)
-
-        q_load, k_load, v_load = (ragged(load, t, i) for i, t in enumerate((q, k, v)))
-        o_store = ragged(cpasync.CopyBulkTensorTileS2GOp(), o, 3)
+        q_load, k_load, v_load = make_ragged_tmas(load, (q, k, v), box_layout, tma_slots, heads_out)
+        (o_store,) = make_ragged_tmas(
+            cpasync.CopyBulkTensorTileS2GOp(),
+            (o,),
+            box_layout,
+            tma_slots,
+            heads_out,
+            first_index=3,
+        )
         tma_tinv, mTinv = None, None
         if cutlass.const_expr(self.tinv_source == "gmem"):
-            tinv_view = cute.make_tensor(
-                tinv.iterator, cute.select(tinv.layout, mode=[2, 3, 1, 0])
-            )
+            tinv_view = cute.make_tensor(tinv.iterator, cute.select(tinv.layout, mode=[2, 3, 1, 0]))
             tma_tinv, mTinv = cpasync.make_tiled_tma_atom(load, tinv_view, box_layout, (B_T, B_T))
 
         def state_view(t):  # (seq, heads, d_v, d_k) -> (d_v, d_k, heads, seq)
@@ -1591,9 +1517,10 @@ class GdnPrefill(WarpSpecialized):
             beta,
             state_view(state_in),
             state_view(state_out),
-            seed_indices,
+            routes if cutlass.const_expr(self.paged_state or checkpoints is not None) else None,
             has_initial_state,
             checkpoints,
+            cu_seqlens if cutlass.const_expr(needs_sequences) else None,
             work_items,
             work_count,
             scheduler,
@@ -1629,9 +1556,7 @@ def decay_tile(sG, g_idx, rows, lane, mask_zero):
             row = rows[2 * u + (1 if hi else 0)]
             col = (lane % 4) * 2 + ((k // 4) * 8 + k % 2)
             decay.append(
-                cute.math.exp2(
-                    row_cs[2 * u + (1 if hi else 0)] - cols[(k // 4) * 2 + k % 2], fastmath=True
-                )
+                cute.math.exp2(row_cs[2 * u + (1 if hi else 0)] - cols[(k // 4) * 2 + k % 2], fastmath=True)
                 if row >= col
                 else mask_zero
             )
@@ -1717,17 +1642,13 @@ class GdnPrefillCompute(GdnPrefill):
             total = params.work_count[0]
             tile = unit
             while tile < total:
-                _b, _h, _ws, write_end, compute_start, _bs, _be = self.item(params, tile)
-                n_local = write_end - compute_start
+                item = WorkItem(params.work_items, tile)
+                n_local = item.forward_chunks
                 n_pairs = n_local // 2
                 for _p in cutlass.range(n_pairs, unroll=1):
-                    gate, beta, cg0, tinv, a = self.cg0_pair(
-                        params, True, gate, beta, cg0, tinv, a, tmem, me
-                    )
+                    gate, beta, cg0, tinv, a = self.cg0_pair(params, True, gate, beta, cg0, tinv, a, tmem, me)
                 if n_local - n_pairs * 2 == 1:
-                    gate, beta, cg0, tinv, a = self.cg0_pair(
-                        params, False, gate, beta, cg0, tinv, a, tmem, me
-                    )
+                    gate, beta, cg0, tinv, a = self.cg0_pair(params, False, gate, beta, cg0, tinv, a, tmem, me)
                 tile, ticket = self.next_tile(ticket, skip_fence="before")
             work.advance()
         return gate, beta, cg0, tinv, a, ticket, work
@@ -1758,9 +1679,7 @@ class GdnPrefillCompute(GdnPrefill):
         store_col = (lane // 16) * 8
         store_row_frag = lane % 16
         mask_zero = opaque_f32_zero()
-        lane_lo = (32 * (me.tmem_row // 32)) << 16
-        lane_hi = (32 * (me.tmem_row // 32) + 16) << 16
-        cg0_col = tmem.ptr("cg0").toint()
+        cg0_tile = cg0_stages(tmem, me)
         sG, sB = params.sGate, params.sBeta
         do_a = have_m1 or pair_half == 1
         rows = (
@@ -1793,13 +1712,12 @@ class GdnPrefillCompute(GdnPrefill):
         # waits for member 1's (the MMA warp issues them in that order).
         tinv_base = params.sTinv.iterator.toint()
         c0 = cg0.wait(skip_fence="after", reason=AFTER_FENCE_COVERED)
-        tmem.access("cg0", read=True)
         t0 = tinv.acquire(skip_fence="before", reason=BEFORE_FENCE_COVERED)
         t0.access(write=True, by="threads")
         t0.access(read=True, by="threads")
         t_addr0 = tinv_base + t0.index * TILE_BYTES
         if pair_half == 0:
-            self.kk_epilogue(c0.index, t_addr0, kk_beta, decay_kk, me, tmem)
+            self.kk_epilogue(cg0_stage(cg0_tile, c0.index), t_addr0, kk_beta, decay_kk, me, tmem, 0)
         c_idx1 = c0.index
         t_addr1 = t_addr0
         if cutlass.const_expr(have_m1):
@@ -1810,21 +1728,21 @@ class GdnPrefillCompute(GdnPrefill):
             c_idx1 = c1.index
             t_addr1 = tinv_base + t1.index * TILE_BYTES
             if pair_half == 1:
-                self.kk_epilogue(c1.index, t_addr1, kk_beta, decay_kk, me, tmem)
+                self.kk_epilogue(cg0_stage(cg0_tile, c1.index), t_addr1, kk_beta, decay_kk, me, tmem, 1)
         a_acc = c0.index if pair_half == 1 else c_idx1
 
         # ---- pair inverse: warps 0-1 own member 0, warps 2-3 member 1 ------------------
         inv_tile = t_addr1 if (have_m1 and warp >= 2) else t_addr0
         do_inv = have_m1 or warp < 2
-        ti = self._flat(inv_tile)
+        ti = flat_smem_tile(self.io_dtype, inv_tile, B_T)
         barrier = self.inverse
         barrier.sync(aligned=True, skip_fence="after", reason=AFTER_FENCE_COVERED)
         if do_inv:
             invert_diagonal_8x8(ti, (inverse_local_warp * 32 + lane) // 8, tid, B_T, dtype)
         barrier.sync(aligned=True, skip_fence="both", reason=BOTH_FENCES_COVERED)
-        blockwise_8x8_to_16x16(self._flat(t_addr0), warp * 16, lane, B_T, dtype)
+        blockwise_8x8_to_16x16(flat_smem_tile(self.io_dtype, t_addr0, B_T), warp * 16, lane, B_T, dtype)
         if cutlass.const_expr(have_m1):
-            blockwise_8x8_to_16x16(self._flat(t_addr1), warp * 16, lane, B_T, dtype)
+            blockwise_8x8_to_16x16(flat_smem_tile(self.io_dtype, t_addr1, B_T), warp * 16, lane, B_T, dtype)
         barrier.sync(aligned=True, skip_fence="both", reason=BOTH_FENCES_COVERED)
         if do_inv:
             blockwise_16x16_to_32x32(ti, inverse_local_warp * 32, lane, B_T, dtype)
@@ -1855,8 +1773,8 @@ class GdnPrefillCompute(GdnPrefill):
         g0.release()
         if cutlass.const_expr(have_m1):
             g1.release()
-        a_lo = tmem_ld("16x256b", 8, cg0_col + a_acc * B_T + lane_lo)
-        a_hi = tmem_ld("16x256b", 8, cg0_col + a_acc * B_T + lane_hi)
+        record_cg0_load(tmem)
+        a_lo, a_hi = (load_tmem(lane_half(cg0_stage(cg0_tile, a_acc), h)) for h in range(2))
         c0.release()  # tcgen05.wait::ld first
         if cutlass.const_expr(have_m1):
             c1.release(skip_fence="before", reason=BEFORE_FENCE_COVERED)
@@ -1889,15 +1807,15 @@ class GdnPrefillCompute(GdnPrefill):
         return gate, beta, cg0, tinv, a
 
     @cute.jit
-    def kk_epilogue(self, acc_idx, tile_addr, kk_beta, decay_kk, me, tmem):
-        """This warp's 32 KK rows of one member: TMEM -> scaled 16-bit -> swizzled tile."""
+    def kk_epilogue(self, kk, tile_addr, kk_beta, decay_kk, me, tmem, half: cutlass.Constexpr[int]):
+        """This warp's 32 KK rows of one member (``kk``, its cg0 stage): TMEM -> scaled 16-bit ->
+        swizzled tile."""
         lane = me.lane
         half_row_base = (me.warp % 2) * 32
-        lane_lo = (32 * (me.tmem_row // 32)) << 16
-        lane_hi = (32 * (me.tmem_row // 32) + 16) << 16
-        col = tmem.ptr("cg0").toint() + acc_idx * B_T
-        kk_lo = tmem_ld("16x256b", 8, col + lane_lo)
-        kk_hi = tmem_ld("16x256b", 8, col + lane_hi)
+        (consumer,) = self.cg0.bound("consumer")
+        record_cg0_load(tmem, warps=consumer[0].warps[2 * half : 2 * half + 2])
+        kk_lo = load_tmem(lane_half(kk, 0))
+        kk_hi = load_tmem(lane_half(kk, 1))
         cute.arch.fence_view_async_tmem_load()
         for u in cutlass.range_constexpr(2):
             factors = [kk_beta[2 * u + (k % 2)] for k in range(16)]
@@ -1928,6 +1846,24 @@ class GdnPrefillCompute(GdnPrefill):
         for c in cutlass.range_constexpr(B_T // 16):
             off = store_row * B_T + swizzle_xor_128b(store_row, store_col + c * 16)
             stmatrix(tile_addr + off * 2, pack[c * 4 : c * 4 + 4])
+
+
+@cute.jit
+def cg0_stages(tmem, me):
+    """This warp's tile of every cg0 stage: the KK and QK accumulators, one 64-token stage each."""
+    # Not cg1_chunk's warp-uniform me.warp % 4: it measured 0.5% slower in this role.
+    return tmem_tile(tmem, "cg0", me.tmem_row // 32, CG0_STAGES * B_T)
+
+
+def cg0_stage(tile, index):
+    """Stage ``index`` (runtime) of ``cg0_stages``."""
+    return cute.local_tile(tile, (B_T, 32), (index, 0))
+
+
+def record_cg0_load(tmem, *, warps=None, lanes=None):
+    # A handle's dynamic ring index can select either plan slot, including across odd-length items.
+    for slot in range(CG0_STAGES):
+        tmem.access("cg0", slot, read=True, warps=warps, lanes=lanes)
 
 
 class GdnPrefillGmem(GdnPrefill):
@@ -1993,8 +1929,8 @@ class GdnPrefillGmem(GdnPrefill):
             total = params.work_count[0]
             tile = unit
             while tile < total:
-                _b, _h, _ws, write_end, compute_start, _bs, _be = self.item(params, tile)
-                n_local = write_end - compute_start
+                item = WorkItem(params.work_items, tile)
+                n_local = item.forward_chunks
                 n_pairs = n_local // 2
                 for _p in cutlass.range(n_pairs, unroll=1):
                     gate, cg0, a = self.a_pair(params, True, gate, cg0, a, tmem, me)
@@ -2005,9 +1941,7 @@ class GdnPrefillGmem(GdnPrefill):
         return gate, cg0, a, ticket, work
 
     @cute.jit
-    def a_pair(
-        self, params: PrefillParams, have_m1: cutlass.Constexpr[bool], gate, cg0, a, tmem, me
-    ):
+    def a_pair(self, params: PrefillParams, have_m1: cutlass.Constexpr[bool], gate, cg0, a, tmem, me):
         """A epilogues of a chunk pair (or of a lone last chunk): every warp stages 16 rows of
         each member's Q K^T (the M = 64 accumulator fills lanes 0-15 of each subpartition)."""
         dtype = self.io_dtype
@@ -2016,8 +1950,7 @@ class GdnPrefillGmem(GdnPrefill):
         store_col = (lane // 16) * 8
         row_lo = warp * 16 + lane // 4
         mask_zero = opaque_f32_zero()
-        lane_lo = (32 * (me.tmem_row // 32)) << 16
-        cg0_col = tmem.ptr("cg0").toint()
+        cg0_tile = cg0_stages(tmem, me)
         g0 = gate.wait(skip_fence="both", reason=BOTH_FENCES_COVERED)
         g_idx = [g0.index]
         if cutlass.const_expr(have_m1):
@@ -2027,7 +1960,8 @@ class GdnPrefillGmem(GdnPrefill):
         for member in cutlass.range_constexpr(2 if have_m1 else 1):
             decay = decay_tile(params.sGate, g_idx[member], (row_lo, row_lo + 8), lane, mask_zero)
             ch = cg0.wait()
-            vals = tmem_ld("16x256b", 8, cg0_col + ch.index * B_T + lane_lo)
+            record_cg0_load(tmem, lanes=umma.m64_lanes)
+            vals = load_tmem(lane_half(cg0_stage(cg0_tile, ch.index), 0))
             ch.release()  # tcgen05.wait::ld first
             ah = a.acquire(skip_fence="both", reason=BOTH_FENCES_COVERED)
             ah.access(write=True, by="threads")
@@ -2056,32 +1990,24 @@ def bundle_hook(
     num_sm: int,
     use_initial_state: bool,
     store_final_state: bool,
-    enable_checkpoints: bool,
-    log_gate: bool,
     tinv_source: str,
     d_k: int,
     d_v: int,
     tiles_per_head: int = 1,
     paged_state: bool = False,
-    has_final_indices: bool = False,
     state_align: int = 16,
+    commit_boundary: bool = False,
 ) -> tuple[GdnPrefill, int]:
     """``(op, num_sm)`` constexpr for the launch bundles: ``op.launch(..., Int32(num_sm),
-    stream)`` inside their ``@cute.jit`` host. Rejects what this kernel does not implement:
-    periodic checkpoints, linear gates, final-state index remapping and, with
-    ``tinv_source="compute"``, 16-bit beta."""
-    if enable_checkpoints or not log_gate or has_final_indices:
-        raise ValueError(
-            "the GDN prefill takes natural-log gates, no periodic checkpoints or final_indices"
-        )
+    stream)`` inside their ``@cute.jit`` host. The compute variant takes only fp32 beta."""
     if tinv_source not in TINV_SOURCES:
         raise ValueError(f"tinv_source must be one of {TINV_SOURCES}, got {tinv_source!r}")
     if tinv_source == "compute" and beta_dtype is not cutlass.Float32:
         raise TypeError(f"the GDN prefill takes fp32 beta, got {beta_dtype}")
     cls = GdnPrefillCompute if tinv_source == "compute" else GdnPrefillGmem
     op = cls(
-        _NAMES[io_dtype],
-        _NAMES[state_dtype],
+        CUTE_NAMES[io_dtype],
+        CUTE_NAMES[state_dtype],
         d_k,
         d_v,
         tiles_per_head,
@@ -2089,18 +2015,16 @@ def bundle_hook(
         store_final_state,
         paged_state,
         state_align,
+        commit_boundary,
     )
     return op, num_sm
-
-
-WORK_ITEM_FIELDS = 10
 
 
 @jit_cache
 def compile_gdn_prefill(op: GdnPrefill):
     """Compile ``op`` for dynamic tokens, heads, sequences, tinv rows and table rows."""
     io = op.io_dtype
-    state = _CUTE_DTYPES[op.state_dtype_name]
+    state = CUTE_DTYPES[op.state_dtype_name]
     tokens, q_heads, k_heads, v_heads, heads, rows = (cute.sym_int() for _ in range(6))
     d_v = op.d_v * op.tiles_per_head
     compute = op.tinv_source == "compute"
@@ -2110,9 +2034,7 @@ def compile_gdn_prefill(op: GdnPrefill):
 
     def state_t():
         # Separate row extents: a chain-mode prefill reads piece states and stores sequences.
-        return make_fake_strided_tensor(
-            state, (cute.sym_int(), heads, d_v, op.d_k), stride_divisibility=4
-        )
+        return make_fake_strided_tensor(state, (cute.sym_int(), heads, d_v, op.d_k), stride_divisibility=4)
 
     i32 = cutlass.Int32
     return compile_tvm_ffi(
@@ -2121,41 +2043,19 @@ def compile_gdn_prefill(op: GdnPrefill):
         qkv(k_heads, op.d_k),
         qkv(v_heads, d_v),
         make_fake_strided_tensor(Float32, (tokens, heads), contiguous_dim=None),
-        make_fake_strided_tensor(Float32, (tokens, heads), contiguous_dim=None)
-        if compute
-        else None,
+        make_fake_strided_tensor(Float32, (tokens, heads), contiguous_dim=None) if compute else None,
         qkv(heads, d_v),
         state_t() if op.use_initial_state else None,
         state_t() if op.store_final_state else None,
-        None
-        if compute
-        else make_fake_strided_tensor(
-            io, (cute.sym_int(), heads, B_T, B_T), stride_divisibility=8
-        ),
+        None if compute else make_fake_strided_tensor(io, (cute.sym_int(), heads, B_T, B_T), stride_divisibility=8),
         make_fake_strided_tensor(i32, (rows, WORK_ITEM_FIELDS), contiguous_dim=None),
         make_fake_strided_tensor(i32, (1,)),
         make_fake_strided_tensor(i32, (2,)),
-        fake_tma_slots(),
+        make_fake_tma_slots(),
         Float32(1.0),
         Int32(1),
         name=op.get_name(),
     )
-
-
-def uncut_work_items(cu_seqlens: torch.Tensor, heads: int, tiles_per_head: int = 1):
-    """``(work_items, work_count)`` of the uncut table: one item per non-empty sequence and
-    tile head, longest first (the order ``work_tables`` writes)."""
-    cu = cu_seqlens.tolist()
-    items = []
-    for b in range(len(cu) - 1):
-        chunks = (cu[b + 1] - cu[b] + B_T - 1) // B_T
-        if chunks:
-            for h in range(heads * tiles_per_head):
-                items.append([b, h, 0, chunks, 0, chunks, cu[b], cu[b + 1], b, -1])
-    items.sort(key=lambda r: -r[3])
-    device = cu_seqlens.device
-    table = torch.tensor(items or [[0] * WORK_ITEM_FIELDS], dtype=torch.int32, device=device)
-    return table, torch.tensor([len(items)], dtype=torch.int32, device=device)
 
 
 def gdn_prefill(
@@ -2177,7 +2077,7 @@ def gdn_prefill(
     initial state (the chain's contract). Builds the work table on the host: for tests and
     standalone use; the launch bundles (``bundles``) launch it after the work-table
     prologue in ``work_tables``."""
-    from .gdn_tinv import gdn_tinv, tinv_rows
+    from .gdn_tinv import gdn_tinv
 
     if q.dtype not in (torch.float16, torch.bfloat16) or k.dtype != q.dtype or v.dtype != q.dtype:
         raise TypeError("q, k and v must share a 16-bit dtype")
@@ -2199,17 +2099,16 @@ def gdn_prefill(
         )
     tinv = None
     if tinv_source == "gmem":
-        rows = tinv_rows(tokens, num_seqs)
+        rows = chunk_series_rows(tokens, num_seqs, B_T)
         tinv = torch.empty(rows, heads, B_T, B_T, dtype=q.dtype, device=q.device)
         row_table = torch.empty(rows, 4, dtype=torch.int32, device=q.device)
         gdn_tinv(k, gate, beta, cu_seqlens, tinv, row_table, torch.empty_like(cu_seqlens[:1]))
-    work_items, work_count = uncut_work_items(cu_seqlens, heads, tiles_per_head)
+    work_items, work_count = uncut_work_items(cu_seqlens, heads, tiles_per_head, b_t=B_T, dstate_dst=False)
     scheduler = torch.zeros(2, dtype=torch.int32, device=q.device)
-    names = {torch.float16: "fp16", torch.bfloat16: "bf16", torch.float32: "fp32"}
     cls = GdnPrefillCompute if tinv_source == "compute" else GdnPrefillGmem
     op = cls(
-        names[q.dtype],
-        names[state_dtype],
+        TORCH_NAMES[q.dtype],
+        TORCH_NAMES[state_dtype],
         d_k,
         d_v // tiles_per_head,
         tiles_per_head,

@@ -1,52 +1,67 @@
-"""OomCounter: the out-of-memory kills counted in this process's cgroup, at start and now.
+"""OomCounter: the out-of-memory kills counted in the cgroup a program starts in, before its start and at its end.
 
-What tells a SIGKILL nobody chose from the OOM killer's (`_status_for_exit`): cgroup v2
-``memory.events`` ``oom_kill`` (hierarchical) or v1 ``memory.oom_control`` ``oom_kill``. A child
-starts in its launcher's cgroup; unreadable means "maybe an OOM"."""
+What tells a SIGKILL nobody chose from the OOM killer's (`_status_for_exit`; DESIGN.md, "A stop on purpose"). Unreadable
+means "maybe an OOM"."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
+from ....foundation.os_backend.ended_child import load_cgroup
+
 
 class OomCounter:
-    """The count when made (``baseline``) and on each `read`; None wherever it cannot be read."""
+    """The count when made (``baseline``) and on each `read`; None wherever it cannot be read. ``pid``: the process the
+    program is started by (`program.get_starter_pid`), whose cgroup it starts in; None: not known."""
 
-    def __init__(
-        self, *, cgroup_root: str = "/sys/fs/cgroup", process_cgroup: str = "/proc/self/cgroup"
-    ) -> None:
+    def __init__(self, pid: int | str | None = "self", *, cgroup_root: str = "/sys/fs/cgroup") -> None:
         self._root = Path(cgroup_root)
-        self._process_cgroup = Path(process_cgroup)
+        self._cgroup = None if pid is None else load_cgroup(pid)
+        self._ended_cgroup: str | None = None
+        self._path = self._find_counter(self._cgroup or "")
         self.baseline = self.read()
 
     def read(self) -> int | None:
-        """OOM kills in this process's cgroup and below; None when there is no counter to read
-        (no cgroup memory controller, the root cgroup, another OS)."""
-        try:
-            lines = self._process_cgroup.read_text().splitlines()
-        except Exception:  # noqa: BLE001 -- unreadable (or not text) is "maybe an OOM"
-            return None
-        for line in lines:
-            hierarchy, _, rest = line.partition(":")
-            controllers, _, path = rest.partition(":")
-            if hierarchy == "0" and controllers == "":
-                count = read_cgroup_count(self._root / path.lstrip("/") / "memory.events", "oom_kill")
-            elif "memory" in controllers.split(","):
-                count = read_cgroup_count(
-                    self._root / "memory" / path.lstrip("/") / "memory.oom_control", "oom_kill"
-                )
-            else:
-                continue
-            if count is not None:
-                return count
-        return None
+        """OOM kills in that cgroup; None when there is no counter to read (no cgroup memory controller, the root
+        cgroup, a cgroup that is gone, another OS). The kernel counts a kill in the dead process's own cgroup, whichever
+        limit it hit: its own, one of a cgroup above, or the machine's."""
+        return None if self._path is None else read_cgroup_count(self._path, "oom_kill")
+
+    def note_end(self, cgroup: str | None) -> None:
+        """The cgroup the program died in (`/proc/<pid>/cgroup`); None: not known."""
+        self._ended_cgroup = cgroup
 
     def is_unchanged(self) -> bool:
-        """Readable at both ends, and no OOM kill since the baseline."""
+        """Readable at both ends, no OOM kill since the baseline, and the program died where it started: one that moved to
+        a cgroup of its own (`systemd-run --scope`, a container) is counted there."""
         if self.baseline is None:
             return False
+        if self._ended_cgroup is not None and _get_v2_path(self._ended_cgroup) != _get_v2_path(self._cgroup or ""):
+            return False
         return self.read() == self.baseline
+
+    def _find_counter(self, text: str) -> Path | None:
+        path = _get_v2_path(text)
+        if path is not None and ".." not in Path(path).parts:  # `..`: outside this cgroup namespace
+            group = self._root / path.lstrip("/")
+            # Without a memory controller of its own, a cgroup is counted in the nearest one above that has it.
+            for folder in (group, *group.parents) if group.is_dir() else ():
+                if (folder / "memory.events").is_file():
+                    return folder / "memory.events"
+                if folder == self._root:
+                    break
+        for line in text.splitlines():
+            _hierarchy, _, rest = line.partition(":")
+            controllers, _, path = rest.partition(":")
+            if "memory" in controllers.split(","):
+                return self._root / "memory" / path.lstrip("/") / "memory.oom_control"
+        return None
+
+
+def _get_v2_path(text: str) -> str | None:
+    """The `0::` line of a `/proc/<pid>/cgroup`. The v1 lines of an ended process all say `/`, so only this one compares."""
+    return next((line[3:] for line in text.splitlines() if line.startswith("0::")), None)
 
 
 def get_cgroup_v2_dir(

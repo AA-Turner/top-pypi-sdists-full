@@ -14,7 +14,7 @@ from ...artifact.hashing import fingerprint, local_file_uri
 # scanning disabled: from .secret_gate import FIELD_NAME_RULE, CredentialBlocked, _findings, prepare_upload
 from ...secret_gate import CredentialBlocked
 from ...artifact.limits import AUTO_UPLOAD_MAX_BYTES, SCAN_PREFIX_BYTES
-from .. import code as _snapshot
+from ...held_files import FileHolds, HeldFile, make_kept_meta
 
 #: Every captured output is named under this prefix (see WHY THE PREFIXES).
 OUTPUT_PREFIX = "outputs/"
@@ -29,17 +29,6 @@ HEAD_SCAN_RESERVE_SECONDS = 15.0
 #: file between the inspection limit and `AUTO_UPLOAD_MAX_BYTES` in parts.
 AUTO_MULTIPART_FEATURE = "artifact_auto_multipart"
 
-
-
-def _has_key_in_staged_head(path: str) -> bool:
-    """Whether the first `SCAN_PREFIX_BYTES` of a staged copy hold a vendor-shaped key (T51 R2-A):
-    those bytes go up in parts, unredacted. Unreadable counts as a hit."""
-    try:
-        with open(path, "rb") as fh:
-            head = fh.read(SCAN_PREFIX_BYTES)
-    except OSError:
-        return True
-    return bool(_snapshot.find_vendor_shapes(head))
 
 class OutputQueueMixin:
     """Part of OutputCapture: its methods run with `self` the OutputCapture; compose() folds them into OutputCapture."""
@@ -63,7 +52,7 @@ class OutputQueueMixin:
                 cached = bool(
                     self.client is not None
                     and not getattr(self.client, "_drains_by_hand", False)
-                    and secret_gate.policy().allow_opaque
+                    and not secret_gate.strict_policy()
                     and _multipart.settle_reason(self.client) is None
                     and self._server_takes_multipart()
                     and self._is_team_switched_on()
@@ -73,9 +62,13 @@ class OutputQueueMixin:
             self._parts_ok = cached
         return cached
 
-    def _queue_in_parts(self, rel: str, full: str, storage: dict, deadline: float) -> str | None:
-        """Queue one big output file as a multipart upload. ``"queued"``;
-        ``"secret"`` when its staged head holds a vendor-shaped key; None when it cannot go
+    def _queue_in_parts(
+        self, rel: str, full: str, storage: dict, deadline: float, holds: FileHolds, found: HeldFile | None = None,
+        *, version: str | None = None,
+    ) -> str | HeldFile | None:
+        """Queue one big output file as a multipart upload. ``"queued"``; its hold
+        when its staged head has a vendor-shaped key (``found``: what else held it, already let through);
+        None when it cannot go
         this way, and the caller records the pointer (or lists it) as before:
         switched off, out of the close's time, not stageable without a copy,
         over 5 GiB once staged, or a head that is not clean.
@@ -110,7 +103,7 @@ class OutputQueueMixin:
                 src=full,
                 kind=kind_to_send(kind),
                 content_type=None,
-                meta=self._meta(full, storage),
+                meta={**self._meta(full, storage), **({VERSION_META_KEY: version} if version else {})},
                 span_id=None,
                 step_index=None,
                 allow_copy=False,
@@ -118,6 +111,9 @@ class OutputQueueMixin:
         except (_multipart.StageRefused, OSError):
             return None
         staged = op["multipart"]
+        if self._is_changed(rel):
+            _multipart.release_staged(staged)
+            return None  # another job's bytes: not even its head is read. A change after this fails the upload
         if (
             staged["identity"]["size"] > AUTO_UPLOAD_MAX_BYTES  # it grew after the folder walk
             or time.monotonic() + HEAD_SCAN_RESERVE_SECONDS >= deadline  # no time to scan it
@@ -125,9 +121,15 @@ class OutputQueueMixin:
         ):
             _multipart.release_staged(staged)
             return None
-        if _has_key_in_staged_head(staged["staged_path"]):
+        scan = scan_head(rel, staged["staged_path"], staged["identity"]["size"], deadline)
+        head = scan.hold
+        if head is not None and holds.should_hold(head):
             _multipart.release_staged(staged)
-            return "secret"
+            return head
+        if head is not None or found is not None:
+            op["upload"]["meta"]["kept"] = make_kept_meta(holds.why, (head or found).rule_names)
+        if scan.is_partial:
+            op["upload"]["meta"].update(PARTLY_CHECKED)
         if time.monotonic() >= deadline:  # the scan ran the close out of time
             _multipart.release_staged(staged)
             return None
@@ -240,7 +242,8 @@ class OutputQueueMixin:
             return None
 
     def _queue_reference(
-        self, rel: str, full: str, size: int, storage: dict, *, why: str, content_hash: str | None = None
+        self, rel: str, full: str, size: int, storage: dict, *, why: str, content_hash: str | None = None,
+        version: str | None = None,
     ) -> None:
         from ....models import ArtifactCreate
 
@@ -256,6 +259,7 @@ class OutputQueueMixin:
                 "local_path": full,
                 "host": self.host,
                 "reason": why,
+                **({VERSION_META_KEY: version} if version else {}),
                 **({"storage": storage["fstype"]} if storage.get("fstype") else {}),
             },
         ).model_dump(mode="json", exclude_none=True)
@@ -276,7 +280,7 @@ class OutputQueueMixin:
         finally:
             Path(tmp).unlink(missing_ok=True)
 
-    def _queue_manifest(self, listed: list[dict], *, truncated: bool) -> None:
+    def _queue_manifest(self, listed: list[dict], *, truncated: bool) -> bool:
         body = json.dumps(
             {
                 "note": "Files this run wrote that output capture listed but did not store.",
@@ -287,24 +291,42 @@ class OutputQueueMixin:
             },
             indent=2,
         ).encode("utf-8")
-        self._queue_generated(MANIFEST_NAME, body, meta={"capture": CAPTURE_OUTPUTS})
+        return self._queue_generated(MANIFEST_NAME, body, meta={"capture": CAPTURE_OUTPUTS})
 
 
 class _Ledger:
     """What was already queued for one run, on disk: ``{relative path: sha256
     or pointer key}`` plus the ``(size, mtime_ns)`` it had then. A second close
     -- a re-finish, a resumed attempt, another rank of the run -- queues
-    nothing twice, and skips an untouched file without reading it."""
+    nothing twice, and skips an untouched file without reading it. Each file is a line in ``<run>.part`` at once, so
+    a process killed before `save` still leaves what it did."""
 
     def __init__(self, run_id: str):
         self.path = _private_dir("outputs") / f"{run_id}.json"
+        self._part_path = self.path.with_suffix(".part")
+        self._part_fd: int | None = None
         try:
             data = json.loads(self.path.read_text())
             self.files: dict[str, str] = dict(data.get("files") or {})
             self.stats: dict[str, list] = dict(data.get("stats") or {})
         except (OSError, ValueError, AttributeError, TypeError):
             self.files, self.stats = {}, {}
-        self._dirty = False
+        #: An earlier sweep was killed: its last file may be queued and not in here.
+        self.was_cut = self._read_part()
+        self._dirty = self.was_cut
+
+    def _read_part(self) -> bool:
+        try:
+            lines = self._part_path.read_text().splitlines()
+        except (OSError, ValueError):
+            return False
+        for line in lines:
+            try:
+                rel, key, size, mtime_ns = json.loads(line)
+            except (ValueError, TypeError):
+                continue  # cut mid-write
+            self.files[rel], self.stats[rel] = key, [size, mtime_ns]
+        return True
 
     def has(self, rel: str, key: str) -> bool:
         return self.files.get(rel) == key
@@ -312,10 +334,30 @@ class _Ledger:
     def unchanged(self, rel: str, size: int, mtime_ns: int) -> bool:
         return rel in self.files and self.stats.get(rel) == [size, mtime_ns]
 
-    def add(self, rel: str, key: str, size: int, mtime_ns: int) -> None:
+    def has_seen(self, rel: str, mtime_ns: int) -> bool:
+        return rel in self.files and (self.stats.get(rel) or [0, 0])[1] == mtime_ns
+
+    def has_newer(self, rel: str, mtime_ns: int) -> bool:
+        return rel in self.files and (self.stats.get(rel) or [0, 0])[1] > mtime_ns
+
+    def add(self, rel: str, key: str, size: int, mtime_ns: int, *, is_done: bool = True) -> None:
+        """``is_done=False``: something about the file is still to be said, so only `save` writes it down. A sweep
+        after a kill then looks at the file again and says it."""
         self.files[rel] = key
         self.stats[rel] = [size, mtime_ns]
         self._dirty = True
+        try:
+            if self._part_fd is None:  # also when there is no line to write: the file says a sweep went on here
+                self._part_fd = os.open(self._part_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            if is_done:
+                os.write(self._part_fd, (json.dumps([rel, key, size, mtime_ns]) + "\n").encode())
+        except OSError:
+            pass  # a full disk: `save` still tries
+
+    def close(self) -> None:
+        if self._part_fd is not None:
+            os.close(self._part_fd)
+            self._part_fd = None
 
     def save(self) -> None:
         if not self._dirty:
@@ -330,8 +372,11 @@ class _Ledger:
             except (OSError, ValueError, AttributeError, TypeError):
                 files, stats = self.files, self.stats
             _write_json(self.path, {"files": files, "stats": stats})
+            self._part_path.unlink(missing_ok=True)
         except OSError:
             pass
 from probe.sdk.capture.outputs.host_registry import _write_json  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.log import _head_is_clean, _private_dir, _prune  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.sweep import MANIFEST_NAME  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.outputs.unfinished import VERSION_META_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.outputs.held_outputs import PARTLY_CHECKED, scan_head  # noqa: E402 -- pieces need each other; the front door loads this one first

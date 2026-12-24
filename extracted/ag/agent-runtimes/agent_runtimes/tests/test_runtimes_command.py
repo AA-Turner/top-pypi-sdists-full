@@ -618,6 +618,33 @@ def test_a_pause_that_did_not_go_through_says_why(fakes: Dict[str, Any]) -> None
     )
 
 
+def test_a_criu_pause_runtimes_refuses_is_said_once_in_its_words(
+    fakes: Dict[str, Any], monkeypatch: Any
+) -> None:
+    """CRIU off on the platform (`DATALAYER_RUNTIMES_CRIU_PAUSE`): Runtimes answers 400 with why."""
+    runtimes: FakeRuntimes = fakes["runtimes"]
+    why = (
+        "A pause takes no CRIU checkpoint on this platform: it exports the runtime's "
+        "conversations and removes its pod, and a resume gives them back to a new one. "
+        "Pause with mode light."
+    )
+
+    def refused(uid: str, **body: Any) -> Dict[str, Any]:
+        runtimes.paused.append((uid, body))
+        return {
+            "success": False,
+            "message": f"Unexpected error during pause of {uid}: Failed to request the URL "
+            f"https://run1.example/api/runtimes/v1/runtimes/{uid}/pause "
+            f'(status=400, body={{"detail":"{why}"}})',
+        }
+
+    monkeypatch.setattr(runtimes, "pause", refused)
+    result = runner.invoke(command.app, ["pause", RUNTIME, "--criu"])
+    assert result.exit_code == 1
+    assert runtimes.paused == [(RUNTIME, {"mode": "criu"})]
+    assert result.output.strip() == f"✗ Runtime {RUNTIME} was not paused: {why}"
+
+
 def test_resume_wait_until_running_on_the_same_uid(fakes: Dict[str, Any]) -> None:
     runtimes: FakeRuntimes = fakes["runtimes"]
     runtimes.will(
@@ -819,21 +846,21 @@ def test_say_on_a_runtime_with_several_agents_needs_agent(
 def test_delete_without_a_uid_is_a_sentence_not_a_prompt(
     fakes: Dict[str, Any],
 ) -> None:
-    missing = runner.invoke(command.app, ["delete"])
+    missing = runner.invoke(command.app, ["rm"])
     assert missing.exit_code == 1
-    assert "Name the runtime: agent runtimes delete <uid>" in missing.output
+    assert "Name the runtime: agent runtimes rm <uid>" in missing.output
     assert fakes["runtimes"].stopped == []
-    deleted = runner.invoke(command.app, ["delete", PAUSED, "--json"])
+    deleted = runner.invoke(command.app, ["rm", PAUSED, "--json"])
     assert deleted.exit_code == 0, deleted.output
     assert _json_of(deleted) == {"uid": PAUSED, "deleted": True}
     assert fakes["runtimes"].stopped == [PAUSED]
-    said = runner.invoke(command.app, ["delete", RUNTIME])
+    said = runner.invoke(command.app, ["rm", RUNTIME])
     assert said.exit_code == 0, said.output
     assert (
         f"Deleted runtime {RUNTIME}: its conversations are kept as ended history "
         "(readable, never resumed)."
     ) in said.output
-    gone = runner.invoke(command.app, ["delete", "01NOBODY"])
+    gone = runner.invoke(command.app, ["rm", "01NOBODY"])
     assert gone.exit_code == 1 and "Runtime 01NOBODY was not deleted" in gone.output
 
 
@@ -855,7 +882,7 @@ def test_the_group_has_every_verb_and_no_questionary(fakes: Dict[str, Any]) -> N
         "say",
         "pause",
         "resume",
-        "delete",
+        "rm",
         "update",
         "inspect",
         "health",

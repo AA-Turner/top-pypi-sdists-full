@@ -659,7 +659,7 @@ class StockDataFrameTest(TestCase):
     @staticmethod
     def test_rsv_nan_value():
         df = wrap(pd.read_csv(get_file("asml.as.csv")))
-        assert_that(df["rsv_9"][0], equal_to(0.0))
+        assert_that(df["rsv_9"].iloc[0], equal_to(0.0))
 
     def test_unwrap(self):
         _ = self._supor["boll"]
@@ -839,6 +839,16 @@ class StockDataFrameTest(TestCase):
         mfi_15 = stock["mfi_15"]
         assert_that(mfi_15.loc[first], near_to(0.5))
         assert_that(mfi_15.loc[last], near_to(0.6733))
+
+    def test_missing_volume_counts_as_zero(self):
+        missing = self.get_stock_90days()
+        missing.loc[20110214, 'volume'] = float('nan')
+        zero = self.get_stock_90days()
+        zero.loc[20110214, 'volume'] = 0
+
+        for name in ('mfi', 'vr', 'obv'):
+            assert_that(missing[name].equals(zero[name]), equal_to(True))
+        assert_that(missing['mfi'].loc[20110331], near_to(0.7144))
 
     def test_mfi_with_amount(self):
         mfi = self._supor['mfi']
@@ -1112,6 +1122,15 @@ class StockDataFrameTest(TestCase):
         assert_that(ret.iloc[-1].name, equal_to(20040831))
         assert_that(stock, has_length(20))
         assert_that(stock.iloc[-1].name, equal_to(20040913))
+
+    def test_drop_head_and_tail_with_repeated_index(self):
+        data = pd.DataFrame(
+            {'date': ['a', 'a', 'b', 'b', 'b'], 'close': [1, 2, 3, 4, 5]})
+        for inplace in (False, True):
+            head = wrap(data.copy()).drop_head(1, inplace=inplace)
+            assert_that(list(head['close']), contains_exactly(2, 3, 4, 5))
+            tail = wrap(data.copy()).drop_tail(1, inplace=inplace)
+            assert_that(list(tail['close']), contains_exactly(1, 2, 3, 4))
 
     def test_aroon(self):
         stock = self._supor[:50]
@@ -1720,3 +1739,44 @@ class MultiIndexColumnsTest(TestCase):
         df = self._yfinance_like(("ABC", "XYZ"))
         stock = wrap(df)
         assert_that(stock.columns.nlevels, equal_to(2))
+
+
+class DateColumnIndexTest(TestCase):
+    @staticmethod
+    def _data(name='Date', **kwargs):
+        dates = ['2024-01-01', '2024-01-02', '2024-01-03']
+        return pd.DataFrame({name: dates, 'Close': [1.0, 2.0, 3.0]}, **kwargs)
+
+    def test_capitalized_date_is_index_and_column(self):
+        for name in ('Date', 'DATE'):
+            stock = wrap(self._data(name))
+            assert_that(stock.index.name, equal_to('date'))
+            assert_that(list(stock[name]), equal_to(list(stock.index)))
+            ret = stock.within('2024-01-02', '2024-01-03')
+            assert_that(list(ret['close']), contains_exactly(2.0, 3.0))
+
+    def test_input_frame_is_not_changed(self):
+        data = self._data()
+        wrap(data)
+        assert_that(list(data.columns), contains_exactly('Date', 'Close'))
+        assert_that(data.index.name, equal_to(None))
+
+    def test_lower_case_date_takes_precedence(self):
+        data = self._data()
+        data['date'] = ['a', 'b', 'c']
+        stock = wrap(data)
+        assert_that(list(stock.index), contains_exactly('a', 'b', 'c'))
+
+    def test_caller_index_is_kept(self):
+        stock = wrap(self._data(index=[7, 8, 9]))
+        assert_that(list(stock.index), contains_exactly(7, 8, 9))
+
+    def test_explicit_index_column_disables_fallback(self):
+        for index_column in ('date', 'missing'):
+            stock = wrap(self._data(), index_column=index_column)
+            assert_that(list(stock.index), contains_exactly(0, 1, 2))
+
+    def test_multi_ticker_columns(self):
+        columns = pd.MultiIndex.from_product([['Close'], ['A', 'B']])
+        data = pd.DataFrame([[1.0, 2.0]], columns=columns)
+        assert_that(list(wrap(data).index), contains_exactly(0))

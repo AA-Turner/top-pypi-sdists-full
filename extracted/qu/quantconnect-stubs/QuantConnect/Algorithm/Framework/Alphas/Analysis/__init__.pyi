@@ -25,7 +25,7 @@ class InsightManager(QuantConnect.Algorithm.Framework.Alphas.InsightCollection):
         """
         Cancel the insights of the given symbols
         
-        :param symbols: Symbol we want to cancel insights for
+        :param symbols: Symbols we want to cancel insights for
         """
         ...
 
@@ -43,7 +43,7 @@ class InsightManager(QuantConnect.Algorithm.Framework.Alphas.InsightCollection):
         """
         Expire the insights of the given symbols
         
-        :param symbols: Symbol we want to expire insights for
+        :param symbols: Symbols we want to expire insights for
         """
         ...
 

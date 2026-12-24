@@ -4,66 +4,47 @@
 
 from __future__ import annotations
 
+import functools
 import importlib
 from collections.abc import Callable
 
 import torch
 
-from attn_gym._backends.cute import normalize_compact_tensor, normalize_tma_tensor
+from attn_gym._backends.cute import normalize_tma_tensor
 from attn_gym.linear._delta_rule.operand_layout import (
+    check_packed_forward,
     normalize_cu_seqlens,
+    normalize_saved_states,
     normalize_scalar_rows,
 )
-from attn_gym.linear._delta_rule.paged_state import PagedState
-from attn_gym.linear._delta_rule.state_checkpoints import (
-    state_checkpoints_from_op_args,
-    validate_state_checkpoints,
-)
-from attn_gym.linear._delta_rule.validation import validate_packed_offsets_tensor
+from attn_gym.linear._delta_rule.paged_call import check_paged_operator_call, validate_paged_operator_call
 
-# The registered op names keep the backend's former ``cudnn`` name so that serialized graphs
-# and exported programs that reference them still load. Append new arguments so old positional
-# calls still bind. Defaults keep the original operand precision for the Q/K/V dtype and the
-# shape-dependent work plans, not the historical rounding of backward intermediates.
-# ``exact_recompute=False`` lets small packs share the prep, as those graphs did.
+# The non-paged forward. An absent ``initial_state`` is zero; without ``output_final_state`` the
+# final state is empty. ``entry_rows`` sizes the piece entry states a chain backward reads (NOTE
+# [Piece entry states] in the warpdrive KDA driver; ``entry_state_rows`` in ``warpdrive``),
+# returned in the third output; 0 saves none and returns an empty buffer.
 torch.library.define(
-    "attn_gym::kda_chunk_cudnn_packed_fwd",
-    "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, Tensor cu_seqlens, "
-    'bool split, float scale, bool fastmath=True, str intra_chunk_dtypes="bf16", '
-    "bool batch_invariant=False, bool exact_recompute=False) -> Tensor",
-)
-torch.library.define(
-    "attn_gym::kda_chunk_cudnn_packed_fwd_with_initial_state",
-    "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, "
-    "Tensor initial_state, Tensor cu_seqlens, float scale, bool fastmath=True, "
-    'str intra_chunk_dtypes="bf16", bool batch_invariant=False, bool exact_recompute=False) '
-    "-> Tensor",
-)
-torch.library.define(
-    "attn_gym::kda_chunk_cudnn_packed_fwd_with_state",
-    "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, "
-    "Tensor initial_state, Tensor cu_seqlens, float scale, bool fastmath=True, "
-    'bool nonempty=False, str intra_chunk_dtypes="bf16", bool batch_invariant=False, '
-    "bool exact_recompute=False) -> (Tensor, Tensor)",
-)
-# The exact-recompute forward of a backward that reads its piece entry states (NOTE [Piece entry
-# states] in the warpdrive KDA driver): ``entry_rows`` sizes them (``entry_state_rows``); an
-# absent ``initial_state`` is zero, and without ``output_final_state`` the final state is empty.
-torch.library.define(
-    "attn_gym::kda_chunk_warpdrive_packed_fwd_entry_states",
+    "attn_gym::kda_chunk_warpdrive_packed_fwd",
     "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, Tensor? initial_state, "
-    "Tensor cu_seqlens, float scale, bool fastmath, bool nonempty, bool output_final_state, "
-    "str intra_chunk_dtypes, SymInt entry_rows) -> (Tensor, Tensor, Tensor)",
+    "Tensor cu_seqlens, float scale, bool split, bool batch_invariant, bool output_final_state, "
+    "bool fastmath, bool nonempty, str intra_chunk_dtypes, bool exact_recompute, "
+    "SymInt entry_rows, bool device_plan=False) -> (Tensor, Tensor, Tensor)",
 )
+# Append new arguments so existing positional calls still bind. Defaults keep the original
+# operand precision for the Q/K/V dtype and the shape-dependent work plans, not the historical
+# rounding of backward intermediates.
+# The paged forward checks that it can store into ``out``, not that ``out`` aliases nothing, and
+# leaves its autograd version alone: its caller owns both (``paged_call.py``).
 torch.library.define(
-    "attn_gym::kda_chunk_cudnn_packed_fwd_paged",
+    "attn_gym::kda_chunk_warpdrive_packed_fwd_paged_v2",
     "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, Tensor(a!) state_cache, "
-    "Tensor state_indices, Tensor? has_initial_state, Tensor cu_seqlens, float scale, "
+    "Tensor state_indices, Tensor? has_initial_state, Tensor cu_seqlens, float scale, Tensor(c!) out, "
     'str intra_chunk_dtypes="bf16", bool batch_invariant=False, Tensor(b!)? checkpoint_states=None, '
-    "Tensor? checkpoint_positions=None, Tensor? checkpoint_slots=None) -> Tensor",
+    "Tensor? checkpoint_positions=None, Tensor? checkpoint_slots=None, "
+    "bool device_plan=False, bool commit_boundary=False) -> ()",
 )
 torch.library.define(
-    "attn_gym::kda_chunk_cudnn_packed_local_bwd",
+    "attn_gym::kda_chunk_warpdrive_packed_local_bwd",
     "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, Tensor d_output, "
     "Tensor cu_seqlens, bool split, float scale, bool fastmath=True, "
     'str intra_chunk_dtypes="bf16", bool batch_invariant=False, Tensor? entry_states=None) '
@@ -71,14 +52,14 @@ torch.library.define(
 )
 # Fixed-arity pair over one launcher: only the with-state backward returns the entry cotangent.
 torch.library.define(
-    "attn_gym::kda_chunk_cudnn_packed_bwd_with_state",
+    "attn_gym::kda_chunk_warpdrive_packed_bwd_with_state",
     "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, Tensor d_output, "
     "Tensor cu_seqlens, Tensor initial_state, Tensor? d_final_state, float scale, "
     'bool fastmath=True, str intra_chunk_dtypes="bf16", bool batch_invariant=False, '
     "Tensor? entry_states=None) -> (Tensor, Tensor, Tensor, Tensor, Tensor, Tensor)",
 )
 torch.library.define(
-    "attn_gym::kda_chunk_cudnn_packed_bwd_with_exit_cotangent",
+    "attn_gym::kda_chunk_warpdrive_packed_bwd_with_exit_cotangent",
     "(Tensor q, Tensor k, Tensor v, Tensor gate, Tensor beta, Tensor d_output, "
     "Tensor cu_seqlens, Tensor? d_final_state, float scale, bool fastmath=True, "
     'str intra_chunk_dtypes="bf16", bool batch_invariant=False, Tensor? entry_states=None) '
@@ -86,16 +67,18 @@ torch.library.define(
 )
 
 
+@functools.cache
+def _forward_backend():
+    """Lazily import the optional forward launcher."""
+    try:
+        return importlib.import_module("attn_gym.linear._delta_rule.warpdrive.launchers.forward")
+    except ImportError as error:
+        raise ImportError("the warpdrive KDA backend requires CUDA and attn-gym[linear]") from error
+
+
 def _backend(q: torch.Tensor):
     """Import and preflight the optional backend before launching asynchronous work."""
-    try:
-        backend = importlib.import_module(
-            "attn_gym.linear._delta_rule.warpdrive.launchers.forward"
-        )
-    except ImportError as error:
-        raise ImportError(
-            "the warpdrive KDA backend requires CUDA and attn-gym[linear]"
-        ) from error
+    backend = _forward_backend()
     backend.validate_available(q)
     return backend
 
@@ -106,7 +89,7 @@ def validate_warpdrive_available(q: torch.Tensor) -> None:
 
 
 def _normalize_operands(q, k, value, gate, beta, cu_seqlens, *states):
-    """Copy only the operands whose layout the launchers reject; ``states`` may hold ``None``."""
+    """Copy only the operands whose layout the kernels cannot address; ``states`` may hold ``None``."""
     return (
         *(normalize_tma_tensor(tensor) for tensor in (q, k, value, gate)),
         normalize_scalar_rows(beta),
@@ -117,7 +100,7 @@ def _normalize_operands(q, k, value, gate, beta, cu_seqlens, *states):
 
 def _empty_like_token_operand(tensor: torch.Tensor) -> torch.Tensor:
     """Allocate a ``[1, T, ...]`` result as the launchers do: like the operand's token rows."""
-    return torch.empty_like(tensor[0]).unsqueeze(0)
+    return torch.empty_like(tensor.select(0, 0)).unsqueeze(0)
 
 
 def _restore_layout(
@@ -139,121 +122,6 @@ def _restore_layout(
     return out.copy_(result)
 
 
-# The dispatcher drops trailing arguments left at their schema default, so every Python impl and
-# fake repeats the schema defaults.
-def _packed_fwd_cuda(
-    q,
-    k,
-    value,
-    gate,
-    beta,
-    cu_seqlens,
-    split,
-    scale,
-    fastmath=True,
-    intra_chunk_dtypes="bf16",
-    batch_invariant=False,
-    exact_recompute=False,
-):
-    template = value
-    q, k, value, gate, beta, cu_seqlens = _normalize_operands(q, k, value, gate, beta, cu_seqlens)
-    output, _ = _backend(q).run_forward(
-        q,
-        k,
-        value,
-        gate,
-        beta,
-        cu_seqlens,
-        None,
-        scale=scale,
-        output_final_state=False,
-        split=split,
-        fastmath=fastmath,
-        intra_chunk_dtypes=intra_chunk_dtypes,
-        batch_invariant=batch_invariant,
-        exact_recompute=exact_recompute,
-    )
-    return _restore_layout(output, value, template)
-
-
-def _packed_fwd_with_initial_state_cuda(
-    q,
-    k,
-    value,
-    gate,
-    beta,
-    initial_state,
-    cu_seqlens,
-    scale,
-    fastmath=True,
-    intra_chunk_dtypes="bf16",
-    batch_invariant=False,
-    exact_recompute=False,
-):
-    template = value
-    q, k, value, gate, beta, cu_seqlens, initial_state = _normalize_operands(
-        q, k, value, gate, beta, cu_seqlens, initial_state
-    )
-    output, _ = _backend(q).run_forward(
-        q,
-        k,
-        value,
-        gate,
-        beta,
-        cu_seqlens,
-        initial_state,
-        scale=scale,
-        output_final_state=False,
-        fastmath=fastmath,
-        intra_chunk_dtypes=intra_chunk_dtypes,
-        batch_invariant=batch_invariant,
-        exact_recompute=exact_recompute,
-    )
-    return _restore_layout(output, value, template)
-
-
-def _packed_fwd_with_state_cuda(
-    q,
-    k,
-    value,
-    gate,
-    beta,
-    initial_state,
-    cu_seqlens,
-    scale,
-    fastmath=True,
-    nonempty=False,
-    intra_chunk_dtypes="bf16",
-    batch_invariant=False,
-    exact_recompute=False,
-):
-    template, state_template = value, initial_state
-    q, k, value, gate, beta, cu_seqlens, initial_state = _normalize_operands(
-        q, k, value, gate, beta, cu_seqlens, initial_state
-    )
-    output, final_state = _backend(q).run_forward(
-        q,
-        k,
-        value,
-        gate,
-        beta,
-        cu_seqlens,
-        initial_state,
-        scale=scale,
-        output_final_state=True,
-        fastmath=fastmath,
-        intra_chunk_dtypes=intra_chunk_dtypes,
-        nonempty=nonempty,
-        batch_invariant=batch_invariant,
-        exact_recompute=exact_recompute,
-    )
-    assert final_state is not None
-    return (
-        _restore_layout(output, value, template),
-        _restore_layout(final_state, initial_state, state_template, torch.empty_like),
-    )
-
-
 def _entry_state_shape(q, value, rows):
     # Lazy like the launchers: ``import attn_gym.linear`` loads no warpdrive module. This one
     # imports nothing else, so fake implementations work without CuTeDSL.
@@ -262,7 +130,12 @@ def _entry_state_shape(q, value, rows):
     return entry_state_shape(rows, value.shape[2], value.shape[3], q.shape[3])
 
 
-def _packed_fwd_entry_states_cuda(
+def _final_state_shape(q, value, cu_seqlens):
+    """FP32 ``[N, H, V, K]``: one state per packed sequence."""
+    return (cu_seqlens.shape[0] - 1, value.shape[2], value.shape[3], q.shape[3])
+
+
+def _packed_fwd_cuda(
     q,
     k,
     value,
@@ -271,21 +144,40 @@ def _packed_fwd_entry_states_cuda(
     initial_state,
     cu_seqlens,
     scale,
+    split,
+    batch_invariant,
+    output_final_state,
     fastmath,
     nonempty,
-    output_final_state,
     intra_chunk_dtypes,
+    exact_recompute,
     entry_rows,
+    device_plan: bool = False,
 ):
+    check_packed_forward(
+        "KDA",
+        q,
+        k,
+        value,
+        gate,
+        beta,
+        initial_state,
+        cu_seqlens,
+        scale,
+        split,
+        batch_invariant,
+        output_final_state,
+        device_plan,
+    )
     if output_final_state and initial_state is None:
-        shape = (cu_seqlens.shape[0] - 1, value.shape[2], value.shape[3], q.shape[3])
-        initial_state = torch.zeros(shape, dtype=torch.float32, device=q.device)
+        # The launcher seeds the final state from a buffer. A zero entry state has no cotangent,
+        # so the autograd backward still skips every state access.
+        initial_state = torch.zeros(_final_state_shape(q, value, cu_seqlens), dtype=torch.float32, device=q.device)
     template, state_template = value, initial_state
     q, k, value, gate, beta, cu_seqlens, initial_state = _normalize_operands(
         q, k, value, gate, beta, cu_seqlens, initial_state
     )
-    shape = _entry_state_shape(q, value, entry_rows)
-    entry_states = torch.empty(shape, dtype=torch.float32, device=q.device)
+    entry_states = torch.empty(_entry_state_shape(q, value, entry_rows), dtype=torch.float32, device=q.device)
     output, final_state = _backend(q).run_forward(
         q,
         k,
@@ -296,11 +188,15 @@ def _packed_fwd_entry_states_cuda(
         initial_state,
         scale=scale,
         output_final_state=output_final_state,
+        split=split,
         fastmath=fastmath,
         intra_chunk_dtypes=intra_chunk_dtypes,
         nonempty=nonempty,
-        exact_recompute=True,
-        entry_states=entry_states,
+        batch_invariant=batch_invariant,
+        exact_recompute=exact_recompute,
+        device_plan=device_plan,
+        # The driver views a non-None buffer as the chain's states, so an empty one stays out.
+        entry_states=entry_states if entry_rows else None,
     )
     if final_state is None:
         final_state = q.new_empty((0,), dtype=torch.float32)
@@ -309,6 +205,8 @@ def _packed_fwd_entry_states_cuda(
     return _restore_layout(output, value, template), final_state, entry_states
 
 
+# The dispatcher drops trailing arguments left at their schema default, so the Python impls and
+# fakes of the ops with defaults repeat them.
 def _packed_fwd_paged_cuda(
     q,
     k,
@@ -320,34 +218,38 @@ def _packed_fwd_paged_cuda(
     has_initial_state,
     cu_seqlens,
     scale,
+    out,
     intra_chunk_dtypes="bf16",
     batch_invariant=False,
     checkpoint_states=None,
     checkpoint_positions=None,
     checkpoint_slots=None,
+    device_plan: bool = False,
+    commit_boundary=False,
 ):
-    template = value
-    # The pool is advanced in place, so it is validated rather than copied.
-    q, k, value, gate, beta, cu_seqlens = _normalize_operands(q, k, value, gate, beta, cu_seqlens)
-    validate_packed_offsets_tensor(cu_seqlens, q.device)
-    backend = _backend(q)
-    checkpoints = state_checkpoints_from_op_args(
-        checkpoint_states, checkpoint_positions, checkpoint_slots
+    """Advance selected pool slots in place and store into ``out``; neither is ever copied. The
+    caller's operands are validated before any is normalized into a copy."""
+    check_packed_forward(
+        "KDA", q, k, value, gate, beta, None, cu_seqlens, scale, False, batch_invariant, False, device_plan
     )
-    validate_state_checkpoints(checkpoints, q, value, cu_seqlens)
-    paged_state = PagedState.validate(
+    paged_state, out = validate_paged_operator_call(
+        q,
+        k,
+        value,
+        gate,
+        beta,
         state_cache,
         state_indices,
         has_initial_state,
-        num_sequences=cu_seqlens.shape[0] - 1,
-        heads=value.shape[2],
-        value_dim=value.shape[3],
-        key_dim=q.shape[3],
-        device=q.device,
-        read_only_inputs=(q, k, value, gate, beta, cu_seqlens),
-        checkpoints=checkpoints,
+        cu_seqlens,
+        out,
+        checkpoint_states,
+        checkpoint_positions,
+        checkpoint_slots,
+        commit_boundary=commit_boundary,
     )
-    output, _ = backend.run_forward(
+    q, k, value, gate, beta, cu_seqlens = _normalize_operands(q, k, value, gate, beta, cu_seqlens)
+    _backend(q).run_forward(
         q,
         k,
         value,
@@ -359,8 +261,9 @@ def _packed_fwd_paged_cuda(
         output_final_state=False,
         intra_chunk_dtypes=intra_chunk_dtypes,
         batch_invariant=batch_invariant,
+        out=out,
+        device_plan=device_plan,
     )
-    return _restore_layout(output, value, template)
 
 
 def _packed_bwd_cuda(
@@ -388,9 +291,7 @@ def _packed_bwd_cuda(
     *normalized, cu_seqlens, d_output, initial_state, d_final_state = _normalize_operands(
         q, k, value, gate, beta, cu_seqlens, d_output, initial_state, d_final_state
     )
-    if entry_states is not None:
-        # The kernels read compact rows; a saved-tensor hook may restore other strides.
-        entry_states = normalize_compact_tensor(entry_states, alignment_bytes=16)
+    entry_states = normalize_saved_states(entry_states)
     *gradients, d_initial_state = chunk_delta_rule_bwd_warpdrive_packed(
         *normalized,
         d_output,
@@ -405,10 +306,7 @@ def _packed_bwd_cuda(
         entry_states=entry_states,
     )
     return (
-        *(
-            _restore_layout(*operand)
-            for operand in zip(gradients, normalized, templates, strict=True)
-        ),
+        *(_restore_layout(*operand) for operand in zip(gradients, normalized, templates, strict=True)),
         d_initial_state,
     )
 
@@ -516,112 +414,58 @@ def _packed_bwd_with_exit_cotangent_cuda(
     )[:5]
 
 
-torch.library.impl("attn_gym::kda_chunk_cudnn_packed_fwd", "CUDA", _packed_fwd_cuda)
+torch.library.impl("attn_gym::kda_chunk_warpdrive_packed_fwd", "CUDA", _packed_fwd_cuda)
+torch.library.impl("attn_gym::kda_chunk_warpdrive_packed_fwd_paged_v2", "CUDA", _packed_fwd_paged_cuda)
+torch.library.impl("attn_gym::kda_chunk_warpdrive_packed_local_bwd", "CUDA", _packed_local_bwd_cuda)
+torch.library.impl("attn_gym::kda_chunk_warpdrive_packed_bwd_with_state", "CUDA", _packed_bwd_with_state_cuda)
 torch.library.impl(
-    "attn_gym::kda_chunk_cudnn_packed_fwd_with_initial_state",
-    "CUDA",
-    _packed_fwd_with_initial_state_cuda,
-)
-torch.library.impl(
-    "attn_gym::kda_chunk_cudnn_packed_fwd_with_state", "CUDA", _packed_fwd_with_state_cuda
-)
-torch.library.impl(
-    "attn_gym::kda_chunk_warpdrive_packed_fwd_entry_states", "CUDA", _packed_fwd_entry_states_cuda
-)
-torch.library.impl("attn_gym::kda_chunk_cudnn_packed_fwd_paged", "CUDA", _packed_fwd_paged_cuda)
-torch.library.impl("attn_gym::kda_chunk_cudnn_packed_local_bwd", "CUDA", _packed_local_bwd_cuda)
-torch.library.impl(
-    "attn_gym::kda_chunk_cudnn_packed_bwd_with_state", "CUDA", _packed_bwd_with_state_cuda
-)
-torch.library.impl(
-    "attn_gym::kda_chunk_cudnn_packed_bwd_with_exit_cotangent",
+    "attn_gym::kda_chunk_warpdrive_packed_bwd_with_exit_cotangent",
     "CUDA",
     _packed_bwd_with_exit_cotangent_cuda,
 )
 
 
-@torch.library.register_fake("attn_gym::kda_chunk_cudnn_packed_fwd")
+@torch.library.register_fake("attn_gym::kda_chunk_warpdrive_packed_fwd")
 def _packed_fwd_fake(
     q,
     k,
     value,
     gate,
     beta,
+    initial_state,
     cu_seqlens,
+    scale,
     split,
-    scale,
-    fastmath=True,
-    intra_chunk_dtypes="bf16",
-    batch_invariant=False,
-    exact_recompute=False,
-):
-    del q, k, gate, beta, cu_seqlens, split, scale, intra_chunk_dtypes, fastmath, batch_invariant
-    del exact_recompute
-    return _empty_like_token_operand(value)
-
-
-@torch.library.register_fake("attn_gym::kda_chunk_cudnn_packed_fwd_with_initial_state")
-def _packed_fwd_with_initial_state_fake(
-    q,
-    k,
-    value,
-    gate,
-    beta,
-    initial_state,
-    cu_seqlens,
-    scale,
-    fastmath=True,
-    intra_chunk_dtypes="bf16",
-    batch_invariant=False,
-    exact_recompute=False,
-):
-    del q, k, gate, beta, initial_state, cu_seqlens, scale, intra_chunk_dtypes, fastmath
-    del batch_invariant, exact_recompute
-    return _empty_like_token_operand(value)
-
-
-@torch.library.register_fake("attn_gym::kda_chunk_cudnn_packed_fwd_with_state")
-def _packed_fwd_with_state_fake(
-    q,
-    k,
-    value,
-    gate,
-    beta,
-    initial_state,
-    cu_seqlens,
-    scale,
-    fastmath=True,
-    nonempty=False,
-    intra_chunk_dtypes="bf16",
-    batch_invariant=False,
-    exact_recompute=False,
-):
-    del q, k, gate, beta, cu_seqlens, scale, intra_chunk_dtypes, fastmath, nonempty
-    del batch_invariant, exact_recompute
-    return _empty_like_token_operand(value), torch.empty_like(initial_state)
-
-
-@torch.library.register_fake("attn_gym::kda_chunk_warpdrive_packed_fwd_entry_states")
-def _packed_fwd_entry_states_fake(
-    q,
-    k,
-    value,
-    gate,
-    beta,
-    initial_state,
-    cu_seqlens,
-    scale,
+    batch_invariant,
+    output_final_state,
     fastmath,
     nonempty,
-    output_final_state,
     intra_chunk_dtypes,
+    exact_recompute,
     entry_rows,
+    device_plan: bool = False,
 ):
+    """The final state follows the seed layout, is contiguous FP32 without a seed, or is empty;
+    then the FP32 piece entry states."""
+    check_packed_forward(
+        "KDA",
+        q,
+        k,
+        value,
+        gate,
+        beta,
+        initial_state,
+        cu_seqlens,
+        scale,
+        split,
+        batch_invariant,
+        output_final_state,
+        device_plan,
+    )
     final_state = q.new_empty((0,), dtype=torch.float32)
     if output_final_state:
-        state = (cu_seqlens.shape[0] - 1, value.shape[2], value.shape[3], q.shape[3])
         final_state = (
-            q.new_empty(state, dtype=torch.float32)
+            q.new_empty(_final_state_shape(q, value, cu_seqlens), dtype=torch.float32)
             if initial_state is None
             else torch.empty_like(initial_state)
         )
@@ -629,7 +473,7 @@ def _packed_fwd_entry_states_fake(
     return _empty_like_token_operand(value), final_state, entry_states
 
 
-@torch.library.register_fake("attn_gym::kda_chunk_cudnn_packed_fwd_paged")
+@torch.library.register_fake("attn_gym::kda_chunk_warpdrive_packed_fwd_paged_v2")
 def _packed_fwd_paged_fake(
     q,
     k,
@@ -641,13 +485,31 @@ def _packed_fwd_paged_fake(
     has_initial_state,
     cu_seqlens,
     scale,
+    out,
     intra_chunk_dtypes="bf16",
     batch_invariant=False,
     checkpoint_states=None,
     checkpoint_positions=None,
     checkpoint_slots=None,
+    device_plan: bool = False,
+    commit_boundary=False,
 ):
-    return _empty_like_token_operand(value)
+    """The pool, checkpoint and output mutations are declared in the schema."""
+    check_packed_forward(
+        "KDA", q, k, value, gate, beta, None, cu_seqlens, scale, False, batch_invariant, False, device_plan
+    )
+    check_paged_operator_call(
+        q,
+        value,
+        state_cache,
+        state_indices,
+        has_initial_state,
+        cu_seqlens,
+        out,
+        checkpoint_states,
+        checkpoint_positions,
+        checkpoint_slots,
+    )
 
 
 def _token_gradients_fake(q, k, value, gate, beta):
@@ -655,7 +517,7 @@ def _token_gradients_fake(q, k, value, gate, beta):
     return tuple(_empty_like_token_operand(tensor) for tensor in (q, k, value, gate, beta))
 
 
-@torch.library.register_fake("attn_gym::kda_chunk_cudnn_packed_local_bwd")
+@torch.library.register_fake("attn_gym::kda_chunk_warpdrive_packed_local_bwd")
 def _packed_local_bwd_fake(
     q,
     k,
@@ -674,7 +536,7 @@ def _packed_local_bwd_fake(
     return _token_gradients_fake(q, k, value, gate, beta)
 
 
-@torch.library.register_fake("attn_gym::kda_chunk_cudnn_packed_bwd_with_state")
+@torch.library.register_fake("attn_gym::kda_chunk_warpdrive_packed_bwd_with_state")
 def _packed_bwd_with_state_fake(
     q,
     k,
@@ -698,7 +560,7 @@ def _packed_bwd_with_state_fake(
     )
 
 
-@torch.library.register_fake("attn_gym::kda_chunk_cudnn_packed_bwd_with_exit_cotangent")
+@torch.library.register_fake("attn_gym::kda_chunk_warpdrive_packed_bwd_with_exit_cotangent")
 def _packed_bwd_with_exit_cotangent_fake(
     q,
     k,
@@ -717,34 +579,20 @@ def _packed_bwd_with_exit_cotangent_fake(
     return _token_gradients_fake(q, k, value, gate, beta)
 
 
-chunk_warpdrive_packed_fwd_op = torch.ops.attn_gym.kda_chunk_cudnn_packed_fwd.default
-chunk_warpdrive_packed_fwd_paged_op = torch.ops.attn_gym.kda_chunk_cudnn_packed_fwd_paged.default
-chunk_warpdrive_packed_fwd_entry_states_op = (
-    torch.ops.attn_gym.kda_chunk_warpdrive_packed_fwd_entry_states.default
-)
-chunk_warpdrive_packed_fwd_with_initial_state_op = (
-    torch.ops.attn_gym.kda_chunk_cudnn_packed_fwd_with_initial_state.default
-)
-chunk_warpdrive_packed_fwd_with_state_op = (
-    torch.ops.attn_gym.kda_chunk_cudnn_packed_fwd_with_state.default
-)
-chunk_warpdrive_packed_local_bwd_op = torch.ops.attn_gym.kda_chunk_cudnn_packed_local_bwd.default
-chunk_warpdrive_packed_bwd_with_state_op = (
-    torch.ops.attn_gym.kda_chunk_cudnn_packed_bwd_with_state.default
-)
+chunk_warpdrive_packed_fwd_op = torch.ops.attn_gym.kda_chunk_warpdrive_packed_fwd.default
+chunk_warpdrive_packed_fwd_paged_op = torch.ops.attn_gym.kda_chunk_warpdrive_packed_fwd_paged_v2.default
+chunk_warpdrive_packed_local_bwd_op = torch.ops.attn_gym.kda_chunk_warpdrive_packed_local_bwd.default
+chunk_warpdrive_packed_bwd_with_state_op = torch.ops.attn_gym.kda_chunk_warpdrive_packed_bwd_with_state.default
 chunk_warpdrive_packed_bwd_with_exit_cotangent_op = (
-    torch.ops.attn_gym.kda_chunk_cudnn_packed_bwd_with_exit_cotangent.default
+    torch.ops.attn_gym.kda_chunk_warpdrive_packed_bwd_with_exit_cotangent.default
 )
 
 
 __all__ = [
     "chunk_warpdrive_packed_bwd_with_exit_cotangent_op",
     "chunk_warpdrive_packed_bwd_with_state_op",
-    "chunk_warpdrive_packed_fwd_entry_states_op",
     "chunk_warpdrive_packed_fwd_op",
     "chunk_warpdrive_packed_fwd_paged_op",
-    "chunk_warpdrive_packed_fwd_with_initial_state_op",
-    "chunk_warpdrive_packed_fwd_with_state_op",
     "chunk_warpdrive_packed_local_bwd_op",
     "validate_warpdrive_available",
 ]

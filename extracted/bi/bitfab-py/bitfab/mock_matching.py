@@ -210,6 +210,15 @@ class SpanMatcher:
         if pending is not None:
             await asyncio.shield(asyncio.wrap_future(pending))
 
+    def recorded_arguments(
+        self, replay_ctx: dict[str, Any], key: str
+    ) -> list[str] | None:
+        if not self._recorded_entries(replay_ctx, key):
+            return []
+        with self._lock:
+            read = replay_ctx.get("recorded_arguments", {}).get(key)
+        return read.result() if read is not None and read.done() else None
+
     def _match_by_arguments(
         self,
         replay_ctx: dict[str, Any],
@@ -219,24 +228,16 @@ class SpanMatcher:
         *,
         take: bool,
     ) -> int | None:
-        uses = replay_ctx.setdefault("recorded_answer_uses", {}).setdefault(
-            key, {"given": set(), "matched": set()}
-        )
         wanted = comparable_arguments(arguments)
         same = [index for index, value in enumerate(recorded) if value == wanted]
-        if same:
-            unmatched = [index for index in same if index not in uses["matched"]]
-            chosen = unmatched[0] if unmatched else same[-1]
-            if take:
-                uses["matched"].add(chosen)
-                uses["given"].add(chosen)
-            return chosen
-        left = [index for index in range(len(recorded)) if index not in uses["given"]]
-        if not left:
+        if not same:
             return None
+        used = replay_ctx.setdefault("recorded_answers_used", {}).setdefault(key, set())
+        unused = [index for index in same if index not in used]
+        chosen = unused[0] if unused else same[-1]
         if take:
-            uses["given"].add(left[0])
-        return left[0]
+            used.add(chosen)
+        return chosen
 
     def _find(
         self,

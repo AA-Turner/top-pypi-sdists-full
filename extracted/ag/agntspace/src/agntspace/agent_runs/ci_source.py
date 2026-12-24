@@ -443,7 +443,8 @@ class RunnerReadError(RuntimeError):
 class GitHubError(RuntimeError):
     """A GitHub call failed; ``code`` is stable for the page."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, status: int | None = None) -> None:
+        self.status = status
         super().__init__(message)
         self.code = code
 
@@ -1416,7 +1417,7 @@ class CiSource:
             if resp.status_code == 404:
                 raise GitHubError("github_not_found", f"GitHub has no {endpoint.split('/actions')[0]} for this token")
             if resp.status_code >= 400:
-                raise GitHubError("github_error", f"GitHub answered {resp.status_code}")
+                raise GitHubError("github_error", f"GitHub answered {resp.status_code}", status=resp.status_code)
             body = resp.content
             etag = resp.headers.get("etag")
             if etag and self._asked_again(endpoint):
@@ -1995,6 +1996,22 @@ class CiSource:
 
     # CI KPI trends ------------------------------------------------------------
 
+    async def _kpi_fetch(self, endpoint: str) -> Any:
+        """Retry one transient read without replaying the poll or its writes."""
+        import httpx  # noqa: PLC0415
+
+        for attempt in range(2):
+            try:
+                return await self._fetch(endpoint)
+            except GitHubError as exc:
+                if attempt or exc.status not in (502, 503, 504):
+                    raise
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, TimeoutError) as exc:
+                if attempt:
+                    raise RuntimeError(f"KPI read failed twice ({type(exc).__name__})") from exc
+            await asyncio.sleep(0.5)
+        raise AssertionError("unreachable")
+
     async def _gating_for(self, repo: str) -> tuple[dict | None, str]:
         """(the jobs that gate merging or releasing, default branch), read again every GATING_EVERY_S.
 
@@ -2004,14 +2021,14 @@ class CiSource:
         hit = self._gating.get(repo)
         if hit and time.monotonic() - hit[0] < GATING_EVERY_S:
             return hit[1], hit[2]
-        info = await self._fetch(f"repos/{repo}")
+        info = await self._kpi_fetch(f"repos/{repo}")
         reported = str((info or {}).get("default_branch") or "")
         if reported:
             self._default_branch[repo] = reported
         branch = reported or "main"
         gating: dict | None = None
         try:
-            rules = await self._fetch(f"repos/{repo}/rules/branches/{branch}")
+            rules = await self._kpi_fetch(f"repos/{repo}/rules/branches/{branch}")
             contexts = sorted({
                 str(check.get("context") or "")
                 for rule in (rules if isinstance(rules, list) else [])
@@ -2046,7 +2063,7 @@ class CiSource:
             if not path.startswith(".github/workflows/") or not path.endswith((".yml", ".yaml")):
                 continue  # dynamic workflows (Dependabot, Pages) have no file of their own
             try:
-                data = await self._fetch(f"repos/{repo}/contents/{path}")
+                data = await self._kpi_fetch(f"repos/{repo}/contents/{path}")
                 doc = yaml.safe_load(base64.b64decode(str((data or {}).get("content") or "")).decode("utf-8", "replace"))
             except (GitHubError, yaml.YAMLError, binascii.Error, ValueError):
                 continue
@@ -2060,7 +2077,7 @@ class CiSource:
         import yaml  # noqa: PLC0415
 
         try:
-            data = await self._fetch(f"repos/{repo}/contents/.github/workflows/ci.yml")
+            data = await self._kpi_fetch(f"repos/{repo}/contents/.github/workflows/ci.yml")
             doc = yaml.safe_load(base64.b64decode(str((data or {}).get("content") or "")).decode("utf-8", "replace")) or {}
         except (GitHubError, yaml.YAMLError, binascii.Error, ValueError):
             return None
@@ -2092,7 +2109,7 @@ class CiSource:
         oldest = min((r.get("created") or r.get("updated") or "")[:10] for r in kept)
         listed: dict[int, dict] = {}
         for page in range(1, KPI_RUN_PAGES + 1):
-            data = await self._fetch(f"repos/{repo}/actions/runs?created=%3E%3D{oldest}&per_page=100&page={page}")
+            data = await self._kpi_fetch(f"repos/{repo}/actions/runs?created=%3E%3D{oldest}&per_page=100&page={page}")
             batch = data.get("workflow_runs") or []
             for r in batch:
                 listed[int(r["id"])] = r
@@ -2113,7 +2130,7 @@ class CiSource:
                     continue
                 rereads -= 1
                 try:
-                    data = await self._fetch(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
+                    data = await self._kpi_fetch(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
                 except GitHubError:
                     break
                 run.clear()
@@ -2136,7 +2153,7 @@ class CiSource:
         reruns = [r for r in runs if isinstance(r.get("attempt"), int) and r["attempt"] > 1 and int(r["id"]) not in firsts]
         for run in sorted(reruns, key=lambda r: r.get("updated") or "", reverse=True)[:budget]:
             try:
-                data = await self._fetch(f"repos/{repo}/actions/runs/{run['id']}/attempts/1/jobs?per_page=100")
+                data = await self._kpi_fetch(f"repos/{repo}/actions/runs/{run['id']}/attempts/1/jobs?per_page=100")
             except GitHubError as exc:
                 if exc.code == "github_not_found":
                     continue

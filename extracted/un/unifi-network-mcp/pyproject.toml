@@ -67,7 +67,7 @@ dependencies = [
     # Creating a static DNS record enabled when `enabled` is left out requires Core 0.4.114.
     # Shared 0.6.59 (resources read from the console their URI names) requires Core 0.4.126.
     # Saving and comparing firewall snapshots requires Core 0.4.129.
-    "unifi-core[network]>=0.4.134,<0.5",
+    "unifi-core[network]>=0.4.136,<0.5",
     "aiounifi==95",
     "mcp[cli]>=2.2.0,<3",
     # Published wheels do not consume uv.lock; keep MCP transitive security
@@ -103,6 +103,7 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 source = "vcs"
 raw-options.root = "../.."
+raw-options.dist_name = "unifi-network-mcp"
 raw-options.tag_regex = "^(?:network/v|v)(?P<version>\\d+(?:\\.\\d+)*)(?:\\S*)$"
 raw-options.git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "network/v*"]
 raw-options.fallback_version = "0.0.0"

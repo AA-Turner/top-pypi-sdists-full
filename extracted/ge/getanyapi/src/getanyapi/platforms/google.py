@@ -391,6 +391,8 @@ class GoogleSearch100Input(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     query: Required[str]
     """The Google search query."""
+    requireFields: NotRequired[list[Literal["aiOverview"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `aiOverview`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a search that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     timeframe: NotRequired[Literal["1h", "1d", "7d", "1y", "all"]]
@@ -1171,7 +1173,7 @@ class GoogleSearch100Data(BaseModel):
     ai_overview: str | None = Field(
         default=None,
         alias="aiOverview",
-        description="Google's AI Overview text for this query, when Google showed one. Absent when it did not.",
+        description="Google's AI Overview text for this query, when Google showed one. Absent when it did not, or when the source that served this call cannot return it; name aiOverview in requireFields to be served only by a source that can.",
     )
     query: str = Field(description="The search query these results answer.")
     results: list[GoogleSearch100Result] = Field(
@@ -1639,10 +1641,11 @@ class GoogleNamespace:
         Run a Google web search and get up to about 30 ranked organic results in one
         call, with true absolute positions rather than per-page numbering. Google
         now requires sign-in from page 4 of its results, so this reads its first
-        three pages and results stop around position 30. One charge per call; when
-        the backup source has to answer, the call costs more. It is slower than
-        google.search, so use google.search when you want the first page back in a
-        second.
+        three pages and results stop around position 30. One charge per call; when a
+        backup source has to answer, the call costs more. Three pages take longer
+        than one, often half a minute, so use google.search when you want the first
+        page back in a second. To get Google's AI Overview, add aiOverview to
+        requireFields: not every source can return it.
 
         Example:
             res = client.google.search_100(gl="us", hl="en", query="best crm software")
@@ -2056,10 +2059,11 @@ class AsyncGoogleNamespace:
         Run a Google web search and get up to about 30 ranked organic results in one
         call, with true absolute positions rather than per-page numbering. Google
         now requires sign-in from page 4 of its results, so this reads its first
-        three pages and results stop around position 30. One charge per call; when
-        the backup source has to answer, the call costs more. It is slower than
-        google.search, so use google.search when you want the first page back in a
-        second.
+        three pages and results stop around position 30. One charge per call; when a
+        backup source has to answer, the call costs more. Three pages take longer
+        than one, often half a minute, so use google.search when you want the first
+        page back in a second. To get Google's AI Overview, add aiOverview to
+        requireFields: not every source can return it.
 
         Example:
             res = client.google.search_100(gl="us", hl="en", query="best crm software")

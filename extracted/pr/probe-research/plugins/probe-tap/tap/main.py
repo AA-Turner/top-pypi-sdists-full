@@ -90,7 +90,7 @@ from tap.hosted import (
 )
 from tap.outbox import HaltError
 from tap.server_messages import forward_refusal
-from tap.transcripts.session_identity import IdentityMismatch, validate_identity
+from tap.transcripts.session_identity import IdentityMismatch, ReviewerChat, validate_identity
 from tap.transcripts.journal import (
     DeliveryPending,
     Journal,
@@ -111,6 +111,7 @@ from tap.transcripts.journal import (
 )
 from tap.storage import FileOffset, Storage
 from tap.transcripts import off_times, pinned
+from tap.transcripts.hidden_values.shown_lines import ShownLineSender
 from tap.transcripts.transcripts import read_new, validate_json
 from tap import machine_key
 from tap.transcripts.journal import wire as journal_wire
@@ -604,6 +605,15 @@ def _prove_source(state: dict, source: str, proven: dict) -> None:
     proven[state["session_id"]] = key
 
 
+def _drop_reviewer_chat(journal: Journal, session_id: str, path: Path) -> None:
+    """Codex's own reviewer's chat is never uploaded: what waits of it goes, and no pass looks at it again."""
+    try:
+        if journal.mark_deleted(session_id, path):
+            log.info("session %s is Codex's own reviewer's chat; not uploaded", session_id)
+    except (sqlite3.Error, OSError) as err:
+        log.warning("session %s: could not drop it yet: %s", session_id, err)
+
+
 def _reservation_cwd(journal: Journal, state: dict, storage: Storage) -> Path:
     """Recover eligibility metadata from source evidence, never its disk layout."""
     cwd = state.get("cwd")
@@ -921,6 +931,8 @@ def _run_durable_loop(c: cfg.WatchConfig, storage: Storage, *, offer: handback.H
     # Its own chat parked for a reason a later write can change (`_update_parked`): (reason, its file's look
     # before that try). Tried once more each time the file looks otherwise: the write is the event, no timer.
     parked: tuple[str, tuple | None] | None = None
+    # `probe session keep-secrets`: the lines a person asked to have saved as typed.
+    shown_lines = ShownLineSender()
     # Recovered sessions whose source proved, in this process, that it is
     # theirs: {session: the file's (device, inode)} (`_prove_source`).
     proven: dict[str, tuple[int, int]] = {}
@@ -1204,6 +1216,8 @@ def _run_durable_loop(c: cfg.WatchConfig, storage: Storage, *, offer: handback.H
                                 continue
                             sent_bytes += len(body)
                         journal.release_snapshot(state["session_id"])
+                        if not capture_gate.verdict(state["session_id"]).blocked:
+                            shown_lines.send(journal, state["session_id"], wire)
                         if (
                             recorder is not None
                             and state["session_id"] == c.session_id
@@ -1214,6 +1228,8 @@ def _run_durable_loop(c: cfg.WatchConfig, storage: Storage, *, offer: handback.H
                             recorder.settled(int((journal.get(c.session_id) or {}).get("source_byte_end") or 0))
                     except SessionDeleted as exc:
                         _settle_deleted(journal, exc, deleted)
+                    except ReviewerChat:
+                        _drop_reviewer_chat(journal, state["session_id"], Path(state["path"]))
                     except SourceRewritten as exc:
                         look = capture_gate.get_file_signature(c.transcript_path)
                         refused = _restart_own_chat(journal, c, wire, state["session_id"], exc, is_stopping=stopping)
@@ -1266,6 +1282,8 @@ def _run_durable_loop(c: cfg.WatchConfig, storage: Storage, *, offer: handback.H
                             )
                         except SessionDeleted as exc:
                             _settle_deleted(journal, exc, deleted, gap.path)
+                        except ReviewerChat:
+                            _drop_reviewer_chat(journal, gap.session_id, gap.path)
                         except (
                             DeliveryPending,
                             ReconciliationRequired,
@@ -1332,6 +1350,8 @@ def _run_durable_loop(c: cfg.WatchConfig, storage: Storage, *, offer: handback.H
             probe_every = max(1, round(handback.SOON_S))
             slept = 0
             while slept < cadence and not _shutdown_observed(c) and not _paused(c):
+                if slept and journal is not None and shown_lines.is_new_ask(c.session_id):
+                    break  # the person waits on it (`probe session keep-secrets`)
                 if (
                     slept
                     and slept % probe_every == 0

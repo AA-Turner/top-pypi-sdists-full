@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: beanie
-Version: 2.2.0
+Version: 2.2.1
 Summary: Asynchronous Python ODM for MongoDB
 Keywords: mongodb,odm,orm,pydantic,mongo,async,python
 Author-email: Roman Right <roman-right@protonmail.com>
@@ -24,8 +24,9 @@ License-File: LICENSE
 Requires-Dist: pydantic>=2.4,<3.0
 Requires-Dist: click>=7
 Requires-Dist: lazy-model>=0.4.0,<1.0.0
-Requires-Dist: pymongo>=4.11.0,!=4.15.0,<5.0.0
+Requires-Dist: pymongo>=4.18.3,<5.0.0
 Requires-Dist: typing-extensions>=4.7
+Requires-Dist: dnspython>=2.9.2; python_version >= '3.11'
 Requires-Dist: pymongo[aws]>=4.11.0,!=4.15.0,<5.0.0 ; extra == "aws"
 Requires-Dist: tomli>=2.2.1,<3.0.0 ; extra == "ci" and ( python_version < '3.11')
 Requires-Dist: tomli-w>=1.0.0,<2.0.0 ; extra == "ci"
@@ -46,7 +47,8 @@ Requires-Dist: pre-commit>=3.5.0 ; extra == "test"
 Requires-Dist: pytest>=9.0.0 ; extra == "test"
 Requires-Dist: pytest-asyncio>=1.3.0 ; extra == "test"
 Requires-Dist: pytest-cov>=7.0.0 ; extra == "test"
-Requires-Dist: dnspython>=2.1.0 ; extra == "test"
+Requires-Dist: dnspython>=2.7.0 ; extra == "test" and ( python_version < '3.11')
+Requires-Dist: dnspython>=2.9.2 ; extra == "test" and ( python_version >= '3.11')
 Requires-Dist: ruff==0.14.14 ; extra == "test"
 Requires-Dist: pyright>=0 ; extra == "test"
 Requires-Dist: asgi-lifespan>=1.0.1 ; extra == "test"
@@ -78,6 +80,14 @@ Import-Name: beanie
 [![pre-commit.ci status](https://results.pre-commit.ci/badge/github/BeanieODM/beanie/main.svg)](https://results.pre-commit.ci/latest/github/BeanieODM/beanie/main)
 
 
+
+> [!IMPORTANT]
+> **We are actively working on Beanie v3.** This is a major release -
+> it brings multiple significant new features and improvements across
+> the whole library. It's a substantial amount of work, and it has
+> most of our attention right now, so reviews and responses on open
+> pull requests and issues may be slower than usual. Thanks for your
+> patience - v3 will be worth the wait.
 
 ## Overview
 

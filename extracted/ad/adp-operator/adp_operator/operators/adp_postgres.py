@@ -86,7 +86,12 @@ class ADPPostgres(PermanentOperator):
     def get_client(cls):
         with cls._client_lock:
             socket_path = os.environ.get("ADP_POSTGRES_SOCKET")
-            if not local_endpoint_available(socket_path):
+            # 自动发现的入口可能只指向父层。通过管理器绑定提供 postgres
+            # 的 Generation 和关闭回调，后续申请复用已缓存的代理。
+            if (
+                os.environ.get("C2C_CHANNEL_CONTROL_SOCKET")
+                or not local_endpoint_available(socket_path)
+            ):
                 try:
                     socket_path = request_local_channel("ADPPostgres")
                 except (ConnectionError, OSError):
@@ -112,6 +117,10 @@ class ADPPostgres(PermanentOperator):
                 database=os.getenv("PG_DATABASE"),
                 user=os.getenv("PG_USER"),
                 password=os.getenv("PG_PASSWORD"),
+                # The local proxy can accept immediately while its C2C
+                # upstream is still reconnecting. Bound libpq's startup wait
+                # so a missing channel cannot pin the caller forever.
+                connect_timeout=5,
             )
 
     def bind_client(self, client) -> None:

@@ -21,21 +21,25 @@
 //! one the subject admits and the supertype refuses, each walk finishing without a stop,
 //! refutes the pair ([`PoolRelations::finds_outside`]), and a search that ends with none
 //! leaves it undecided. So the builder may read a constraint loosely, or a goal not at all.
-//! The walks read both sides as a proof would only where no atom of either runs code a
-//! second call may answer differently ([`walked_alike`](crate::finite::walked_alike)).
+//! A side holding code a second call may answer differently is read at the bound that
+//! holds none of it ([`bounded_by_facts`](crate::finite::bounded_by_facts)), so no answer
+//! of that code decides whether the value refutes.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
+use pyo3::PyTypeInfo as _;
 use pyo3::prelude::*;
 use pyo3::types::{
     PyBool, PyBytes, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PySet, PyString, PyTuple,
 };
 use rustc_hash::FxHashMap;
 use valgebra_core::{
-    CollKind, Constraint, Field, MapClause, OperandIx, Schema, SeqKind, SeqShape, a_text_of,
+    CollKind, Constraint, Field, MapClause, OperandIx, Schema, SeqKind, SeqShape, a_text_apart,
+    a_text_of, every_text_of,
 };
 
+use crate::check::pinned_constants;
 use crate::oracle::PoolRelations;
 
 /// The steps one search spends: a goal read, a way of a choice weighed, a part built.
@@ -140,17 +144,26 @@ impl<'a> Goal<'a> {
     }
 }
 
-/// One way to settle a choice: the goals it adds, and the kinds a value of it can have.
+/// One way to settle a choice: the goals it adds, the kinds a value of it can have, the
+/// kinds holding a value outside it, and the constants it pins required keys to.
 #[derive(Clone)]
 struct Way<'a> {
     goals: Vec<Goal<'a>>,
     kinds: Kinds,
+    missing: Kinds,
+    pins: Pins<'a>,
 }
+
+/// A key every dict of a set holds, and the constants it holds it under one of: their slots
+/// in the pool, sorted.
+type Pin<'a> = (&'a str, Rc<[usize]>);
+/// The pins of one set, in the order of their keys.
+type Pins<'a> = Rc<[Pin<'a>]>;
 
 type Choice<'a> = Rc<[Way<'a>]>;
 
 /// The kinds a search builds a value of, as a set.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Kinds(u16);
 
 impl Kinds {
@@ -238,13 +251,15 @@ impl Kinds {
 }
 
 /// A set of goals part read: what is still to read, what has been, the choices open between
-/// them, and the kinds a value can still have.
+/// them, the kinds a value can still have, and the constants left to each key a dict of them
+/// has to hold under one.
 #[derive(Clone)]
 struct Reading<'a> {
     pending: Vec<Goal<'a>>,
     read: Vec<Goal<'a>>,
     choices: Vec<Choice<'a>>,
     kinds: Kinds,
+    pinned: Vec<Pin<'a>>,
 }
 
 /// What a set of goals comes to once every forced step is taken.
@@ -271,7 +286,9 @@ struct Search<'s, 'py, 'a> {
     definitions: &'s [Schema],
     left: Cell<usize>,
     numbers: RefCell<FxHashMap<&'s Schema, usize>>,
-    kinds_named: RefCell<FxHashMap<(usize, bool), Kinds>>,
+    kinds_named: RefCell<FxHashMap<(usize, bool, Kinds), Kinds>>,
+    /// The constants each schema pins keys to, by its number.
+    pins: RefCell<FxHashMap<usize, Pins<'s>>>,
     searched: RefCell<Searched<'py>>,
     /// The sets of goals a value is being built of, outermost first.
     building: RefCell<Vec<Key>>,
@@ -295,6 +312,7 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
             left: Cell::new(steps),
             numbers: RefCell::default(),
             kinds_named: RefCell::default(),
+            pins: RefCell::default(),
             searched: RefCell::default(),
             building: RefCell::default(),
             met_above: Cell::new(usize::MAX),
@@ -386,6 +404,7 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
             read: Vec::new(),
             choices: Vec::new(),
             kinds: Kinds::EVERY,
+            pinned: Vec::new(),
         };
         loop {
             match self.read(&mut reading) {
@@ -418,13 +437,20 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
     }
 
     /// Read every pending goal and take every choice with one way left.
+    ///
+    /// A goal every value of the kinds left meets asks nothing, since an operator of one type
+    /// is met by every value of another [ABC+22, §3.3], so it is dropped with the choice it is
+    /// a way of. A way holding a required key to constants none of which is left is no way,
+    /// and a key every way of a choice pins is left what they pin it to between them: two
+    /// unions of records told apart by a constant are read down to the records they share in
+    /// a look at each way, where taken a pair at a time they cost their product.
     fn read(&self, reading: &mut Reading<'s>) -> Read<'s> {
         loop {
             while let Some(goal) = reading.pending.pop() {
                 if !self.pays(1) {
                     return Read::Empty;
                 }
-                if reading.read.contains(&goal) {
+                if !self.missing(&goal).meets(reading.kinds) || reading.read.contains(&goal) {
                     continue;
                 }
                 if goal
@@ -438,6 +464,13 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
                 if !self.split(&goal, reading) {
                     return Read::Empty;
                 }
+                let pins = self.pins(&goal);
+                if !admits(&reading.pinned, &pins) {
+                    return Read::Empty;
+                }
+                for (key, constants) in pins.iter() {
+                    pin(&mut reading.pinned, key, constants);
+                }
             }
             let mut forced = None;
             let mut at = 0;
@@ -446,7 +479,10 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
                     return Read::Empty;
                 }
                 let read = &reading.read;
-                let is_settled = |way: &Way<'s>| way.goals.iter().all(|goal| read.contains(goal));
+                let is_settled = |way: &Way<'s>| {
+                    !way.missing.meets(reading.kinds)
+                        || way.goals.iter().all(|goal| read.contains(goal))
+                };
                 if choice.iter().any(is_settled) {
                     reading.choices.swap_remove(at);
                     continue;
@@ -456,7 +492,9 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
                     turned.is_some_and(|turned| read.contains(&turned))
                 };
                 let is_open = |way: &&Way<'s>| {
-                    way.kinds.meets(reading.kinds) && !way.goals.iter().any(is_refused)
+                    way.kinds.meets(reading.kinds)
+                        && !way.goals.iter().any(is_refused)
+                        && admits(&reading.pinned, &way.pins)
                 };
                 let open = choice.iter().filter(is_open).count();
                 if open != choice.len() {
@@ -469,7 +507,12 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
                         reading.choices.swap_remove(at);
                         break;
                     }
-                    _ => at += 1,
+                    ways => {
+                        for (key, constants) in pinned_by_each(ways) {
+                            pin(&mut reading.pinned, key, &constants);
+                        }
+                        at += 1;
+                    }
                 }
             }
             match forced {
@@ -527,10 +570,7 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
                     reading.choices.push(ways.into());
                 }
             }
-            // No instance of a class is built, and no object with its attributes.
-            Schema::Instance(_) | Schema::AttrRecord { .. } | Schema::SelfRef(_) => {
-                return !inside;
-            }
+            // An atom, a container and a class, whose inside has no kind to build.
             _ => {}
         }
         true
@@ -540,19 +580,85 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
         let kinds = goals
             .iter()
             .fold(Kinds::EVERY, |kinds, goal| kinds.and(self.kinds(goal)));
-        Way { goals, kinds }
+        let missing = goals
+            .iter()
+            .fold(Kinds::NONE, |kinds, goal| kinds.or(self.missing(goal)));
+        let pins = match goals.as_slice() {
+            [goal] => self.pins(goal),
+            _ => Pins::default(),
+        };
+        Way {
+            goals,
+            kinds,
+            missing,
+            pins,
+        }
     }
 
-    /// The kinds a value meeting `goal` can have: every one it has, and some it has not.
+    /// The keys a dict inside `goal` has to hold under a constant.
+    fn pins(&self, goal: &Goal<'s>) -> Pins<'s> {
+        if goal.side != Side::Inside {
+            return Pins::default();
+        }
+        if let Some(pins) = self.pins.borrow().get(&goal.number) {
+            return Rc::clone(pins);
+        }
+        let mut pins = Vec::new();
+        self.collect_pins(goal.schema, &mut pins);
+        pins.sort_unstable_by_key(|(key, _)| *key);
+        let pins: Pins<'s> = pins.into();
+        self.pins.borrow_mut().insert(goal.number, Rc::clone(&pins));
+        pins
+    }
+
+    fn collect_pins(&self, schema: &'s Schema, pins: &mut Vec<Pin<'s>>) {
+        match schema {
+            Schema::KeyedMap { fields, .. } => {
+                for field in fields.iter().filter(|field| field.required) {
+                    if let Some(mut constants) = pinned_constants(&field.schema) {
+                        constants.sort_unstable();
+                        pin(pins, &field.name, &constants.into());
+                    }
+                }
+            }
+            Schema::Refine { base, .. } => self.collect_pins(base, pins),
+            Schema::Intersection(members) => {
+                for member in members.iter() {
+                    self.collect_pins(member, pins);
+                }
+            }
+            Schema::Ref(at) => {
+                if let Some(body) = self.definitions.get(at.get()) {
+                    self.collect_pins(body, pins);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The kinds a value the search builds inside or outside a schema can have, as `goal`
+    /// asks: every one it has, and some it has not.
     fn kinds(&self, goal: &Goal<'s>) -> Kinds {
         match goal.side {
-            Side::Inside => self.kinds_of(goal.schema, true),
-            Side::Outside => self.kinds_of(goal.schema, false),
+            Side::Inside => self.kinds_of(goal.schema, true, Kinds::NONE),
+            Side::Outside => self.kinds_of(goal.schema, false, Kinds::NONE),
             Side::Breaks(_) => Kinds::EVERY,
         }
     }
 
-    fn kinds_of(&self, schema: &'s Schema, inside: bool) -> Kinds {
+    /// The kinds of the values `goal` refuses: every one, and some it admits whole. A class
+    /// may hold a value of any kind, though the search builds none of it.
+    fn missing(&self, goal: &Goal<'s>) -> Kinds {
+        match goal.side {
+            Side::Inside => self.kinds_of(goal.schema, false, Kinds::EVERY),
+            Side::Outside => self.kinds_of(goal.schema, true, Kinds::EVERY),
+            Side::Breaks(_) => Kinds::EVERY,
+        }
+    }
+
+    /// The kinds of the values inside `schema` or outside it, `classes` being the kinds read
+    /// of a class and of an attribute record.
+    fn kinds_of(&self, schema: &'s Schema, inside: bool, classes: Kinds) -> Kinds {
         // Outside a set holding a kind in part a value may have the kind still.
         let part = |kinds: Kinds| if inside { kinds } else { Kinds::EVERY };
         let whole = |kinds: Kinds| if inside { kinds } else { kinds.others() };
@@ -565,17 +671,19 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
             Schema::Float => whole(Kinds::FLOAT),
             Schema::Str => whole(Kinds::TEXT),
             Schema::Bytes => whole(Kinds::BYTES),
-            Schema::Complement(inner) => self.kinds_of(inner, !inside),
+            Schema::Complement(inner) => self.kinds_of(inner, !inside, classes),
             Schema::Union(members) | Schema::Intersection(members) => {
-                let each = members.iter().map(|member| self.kinds_of(member, inside));
+                let each = members
+                    .iter()
+                    .map(|member| self.kinds_of(member, inside, classes));
                 if matches!(schema, Schema::Union(_)) == inside {
                     each.fold(Kinds::NONE, Kinds::or)
                 } else {
                     each.fold(Kinds::EVERY, Kinds::and)
                 }
             }
-            Schema::Ref(at) => self.kinds_named(at.get(), inside),
-            Schema::Refine { base, .. } => part(self.kinds_of(base, true)),
+            Schema::Ref(at) => self.kinds_named(at.get(), inside, classes),
+            Schema::Refine { base, .. } => part(self.kinds_of(base, true, classes)),
             Schema::Literal(at) => match self.literals.get(at.get()) {
                 Some(constant) => part(Kinds::of(constant.bind(self.py))),
                 None => Kinds::EVERY,
@@ -604,23 +712,24 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
                     part(Kinds::DICT)
                 }
             }
-            // No kind inside, and every kind outside: a class, an attribute record and
-            // `Nothing` among them, which `whole` would read alike.
-            _ => part(Kinds::NONE),
+            Schema::Instance(_) | Schema::AttrRecord { .. } | Schema::SelfRef(_) => part(classes),
+            // No kind inside, and every kind outside.
+            Schema::Nothing => part(Kinds::NONE),
         }
     }
 
     /// The kinds of a definition, read once. A contractive definition names itself only from
     /// inside a container, where its kinds are not asked.
-    fn kinds_named(&self, at: usize, inside: bool) -> Kinds {
-        if let Some(kinds) = self.kinds_named.borrow().get(&(at, inside)) {
+    fn kinds_named(&self, at: usize, inside: bool, classes: Kinds) -> Kinds {
+        let key = (at, inside, classes);
+        if let Some(kinds) = self.kinds_named.borrow().get(&key) {
             return *kinds;
         }
         let Some(body) = self.definitions.get(at) else {
             return Kinds::EVERY;
         };
-        let kinds = self.kinds_of(body, inside);
-        self.kinds_named.borrow_mut().insert((at, inside), kinds);
+        let kinds = self.kinds_of(body, inside, classes);
+        self.kinds_named.borrow_mut().insert(key, kinds);
         kinds
     }
 
@@ -676,11 +785,7 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
                 Kinds::BYTES => [&b""[..], b"a"]
                     .map(|value| PyBytes::new(py, value).into_any())
                     .into(),
-                Kinds::TEXT => self
-                    .texts(goals)
-                    .iter()
-                    .map(|text| PyString::new(py, text).into_any())
-                    .collect(),
+                Kinds::TEXT => return Ok(self.text(goals)),
                 Kinds::FLOAT => self
                     .floats(goals)
                     .into_iter()
@@ -693,9 +798,62 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
                     .collect::<PyResult<_>>()?,
             }
         };
-        Ok(tried
-            .into_iter()
-            .find(|value| self.pays(1) && goals.iter().all(|goal| self.is_met(goal, value))))
+        Ok(tried.into_iter().find(|value| self.meets(goals, value)))
+    }
+
+    /// Whether a scalar is on the side each goal asks, a step paid for asking.
+    fn meets(&self, goals: &[Goal<'s>], value: &Bound<'py, PyAny>) -> bool {
+        self.pays(1) && goals.iter().all(|goal| self.is_met(goal, value))
+    }
+
+    /// A string on the side each goal asks. Where a pattern it has to match lists its words
+    /// it is one of them, and the shortest list is all there is to try; elsewhere the texts
+    /// written for the goals one at a time are tried first ([`texts`](Self::texts)), and
+    /// the text read of them all at once ([`text_apart`](Self::text_apart)) where none is.
+    fn text(&self, goals: &[Goal<'s>]) -> Option<Bound<'py, PyAny>> {
+        let first = |texts: Vec<String>| {
+            let mut each = texts
+                .iter()
+                .map(|text| PyString::new(self.py, text).into_any());
+            each.find(|value| self.meets(goals, value))
+        };
+        let listed = goals
+            .iter()
+            .flat_map(Goal::kept)
+            .filter_map(|kept| match kept {
+                Constraint::Regex(pattern) => every_text_of(pattern),
+                _ => None,
+            });
+        if let Some(words) = listed.min_by_key(Vec::len) {
+            return first(words);
+        }
+        first(self.texts(goals)).or_else(|| first(self.text_apart(goals).into_iter().collect()))
+    }
+
+    /// A shortest text every pattern and length of the goals leaves, read of the one
+    /// language they come to ([`a_text_apart`]): a step for each constraint and constant
+    /// read, and one for every unit of the tables it takes.
+    fn text_apart(&self, goals: &[Goal<'s>]) -> Option<String> {
+        let kept: Vec<&Constraint> = goals.iter().flat_map(Goal::kept).collect();
+        let missed: Vec<&[Constraint]> = goals.iter().map(Goal::missed).collect();
+        let excluded = self.excluded_texts(goals);
+        let excluded: Vec<&str> = excluded.iter().map(String::as_str).collect();
+        let read = kept.len() + missed.iter().map(|each| each.len()).sum::<usize>();
+        if !self.pays(read + excluded.len()) {
+            return None;
+        }
+        let units = u64::try_from(self.left.get()).unwrap_or(u64::MAX);
+        let (text, left) = a_text_apart(&kept, &missed, &excluded, units);
+        self.left.set(usize::try_from(left).unwrap_or(usize::MAX));
+        text
+    }
+
+    /// The texts among the constants the goals name.
+    fn excluded_texts(&self, goals: &[Goal<'s>]) -> Vec<String> {
+        let constants = goals.iter().filter_map(|goal| self.constant(goal.schema));
+        constants
+            .filter_map(|constant| constant.extract::<String>().ok())
+            .collect()
     }
 
     /// Whether a scalar is on the side `goal` asks, for the atoms its kind leaves open.
@@ -789,7 +947,7 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
     }
 
     /// The texts to try: one written for each pattern the value has to match
-    /// ([`a_text_of`]), three short ones, one past each constant it has to miss, and each
+    /// ([`a_text_of`]), four short ones, one past each constant it has to miss, and each
     /// of them grown to every length the goals name.
     fn texts(&self, goals: &[Goal<'s>]) -> Vec<String> {
         let (mut texts, mut lengths) = (Vec::new(), Vec::new());
@@ -812,11 +970,11 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
             }
         }
         texts.extend(["", "a", "0", "\n"].map(str::to_owned));
-        let excluded = goals.iter().filter_map(|goal| self.constant(goal.schema));
-        let excluded: Vec<String> = excluded
-            .filter_map(|constant| constant.extract::<String>().ok())
-            .collect();
-        if let Some(longest) = excluded.into_iter().max_by_key(String::len) {
+        if let Some(longest) = self
+            .excluded_texts(goals)
+            .into_iter()
+            .max_by_key(String::len)
+        {
             texts.push(longest + "a");
         }
         let mut grown = Vec::new();
@@ -932,7 +1090,29 @@ impl<'s, 'py, 'a> Search<'s, 'py, 'a> {
 
     /// A set built of its elements' values [ABC+22, §6.2], one outside each set it has to
     /// miss or one alone where it has to hold some.
+    ///
+    /// A set a bound names is tried first. Sets order by inclusion, so of the sets holding
+    /// `{1, 2}` the one outside those holding `b` is `{1, 2}` itself wherever one is, and it
+    /// is the one of its subsets outside those of `b` as well.
     fn collection(&self, goals: &[Goal<'s>], kind: CollKind, depth: usize) -> Built<'py> {
+        let (named, _) = self.marks(goals, |operand| {
+            let holds = operand.is_exact_instance_of::<PySet>()
+                || operand.is_exact_instance_of::<PyFrozenSet>();
+            holds.then(|| operand.clone())
+        });
+        for named in named {
+            let value = match kind {
+                CollKind::Set => PySet::type_object(self.py),
+                CollKind::FrozenSet => PyFrozenSet::type_object(self.py),
+            }
+            .call1((named,))?;
+            let is_met = |goal: &Goal<'s>| {
+                self.oracle.is_member(goal.schema, &value) == Some(goal.side == Side::Inside)
+            };
+            if self.pays(1) && goals.iter().all(is_met) {
+                return Ok(Some(value));
+            }
+        }
         let (least, most) = sizes(goals);
         let elements = |side: Side| -> Vec<Goal<'s>> {
             let of_kind = goals.iter().filter_map(|goal| match goal.schema {
@@ -1386,6 +1566,45 @@ fn in_turn<'py, D: Clone>(
             }
         }
     }
+}
+
+/// Whether a dict can hold every key `pins` names under one of its constants, each being
+/// held to `pinned`.
+fn admits(pinned: &[Pin<'_>], pins: &[Pin<'_>]) -> bool {
+    pins.iter().all(|(key, constants)| {
+        let left = pinned.iter().find(|(held, _)| held == key);
+        left.is_none_or(|(_, left)| constants.iter().any(|at| left.binary_search(at).is_ok()))
+    })
+}
+
+/// Hold `key` to `constants` beside what `pinned` holds it to, since the value under one key
+/// meets every record's schema for it [ABC+22, §6.3].
+fn pin<'a>(pinned: &mut Vec<Pin<'a>>, key: &'a str, constants: &Rc<[usize]>) {
+    match pinned.iter_mut().find(|(held, _)| *held == key) {
+        Some((_, left)) => {
+            let both = left.iter().filter(|at| constants.binary_search(at).is_ok());
+            *left = both.copied().collect();
+        }
+        None => pinned.push((key, Rc::clone(constants))),
+    }
+}
+
+/// The keys every way pins, each with the constants the ways pin it to between them.
+fn pinned_by_each<'a>(ways: &[Way<'a>]) -> Vec<Pin<'a>> {
+    let Some((first, others)) = ways.split_first() else {
+        return Vec::new();
+    };
+    let of_each = |(key, constants): &Pin<'a>| {
+        let mut between = constants.to_vec();
+        for way in others {
+            let at = way.pins.binary_search_by(|(held, _)| held.cmp(key)).ok()?;
+            between.extend_from_slice(&way.pins.get(at)?.1);
+        }
+        between.sort_unstable();
+        between.dedup();
+        Some((*key, between.into()))
+    };
+    first.pins.iter().filter_map(of_each).collect()
 }
 
 /// The least and the most parts a container meeting the goals holds.

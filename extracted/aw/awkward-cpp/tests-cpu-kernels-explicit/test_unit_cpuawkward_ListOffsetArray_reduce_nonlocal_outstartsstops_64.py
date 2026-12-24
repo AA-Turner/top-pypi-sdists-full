@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -470,6 +470,57 @@ def test_unit_cpuawkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64_27():
     pytest_outstarts = [0]
     assert outstarts[:len(pytest_outstarts)] == pytest.approx(pytest_outstarts)
     pytest_outstops = [0]
+    assert outstops[:len(pytest_outstops)] == pytest.approx(pytest_outstops)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64_28():
+    outstarts = [123, 123]
+    outstarts = (ctypes.c_int64*len(outstarts))(*outstarts)
+    outstops = [123, 123]
+    outstops = (ctypes.c_int64*len(outstops))(*outstops)
+    distincts = [0, -1, 2, -1, -1, 5]
+    distincts = (ctypes.c_int64*len(distincts))(*distincts)
+    lendistincts = 6
+    outlength = 2
+    funcC = getattr(lib, 'awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64')
+    ret_pass = funcC(outstarts, outstops, distincts, lendistincts, outlength)
+    pytest_outstarts = [0, 3]
+    assert outstarts[:len(pytest_outstarts)] == pytest.approx(pytest_outstarts)
+    pytest_outstops = [3, 6]
+    assert outstops[:len(pytest_outstops)] == pytest.approx(pytest_outstops)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64_29():
+    outstarts = [123, 123]
+    outstarts = (ctypes.c_int64*len(outstarts))(*outstarts)
+    outstops = [123, 123]
+    outstops = (ctypes.c_int64*len(outstops))(*outstops)
+    distincts = [-1, -1, -1, 4, -1, -1]
+    distincts = (ctypes.c_int64*len(distincts))(*distincts)
+    lendistincts = 6
+    outlength = 2
+    funcC = getattr(lib, 'awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64')
+    ret_pass = funcC(outstarts, outstops, distincts, lendistincts, outlength)
+    pytest_outstarts = [0, 3]
+    assert outstarts[:len(pytest_outstarts)] == pytest.approx(pytest_outstarts)
+    pytest_outstops = [0, 4]
+    assert outstops[:len(pytest_outstops)] == pytest.approx(pytest_outstops)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64_30():
+    outstarts = [123, 123]
+    outstarts = (ctypes.c_int64*len(outstarts))(*outstarts)
+    outstops = [123, 123]
+    outstops = (ctypes.c_int64*len(outstops))(*outstops)
+    distincts = [-2, -1, -3, -1]
+    distincts = (ctypes.c_int64*len(distincts))(*distincts)
+    lendistincts = 4
+    outlength = 2
+    funcC = getattr(lib, 'awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64')
+    ret_pass = funcC(outstarts, outstops, distincts, lendistincts, outlength)
+    pytest_outstarts = [0, 2]
+    assert outstarts[:len(pytest_outstarts)] == pytest.approx(pytest_outstarts)
+    pytest_outstops = [1, 3]
     assert outstops[:len(pytest_outstops)] == pytest.approx(pytest_outstops)
     assert not ret_pass.str
 

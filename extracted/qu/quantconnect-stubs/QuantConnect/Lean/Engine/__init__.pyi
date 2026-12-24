@@ -42,16 +42,16 @@ class LeanEngineSystemHandlers(System.Object, System.IDisposable):
 
     @property
     def lean_manager(self) -> QuantConnect.Lean.Engine.Server.ILeanManager:
-        """Gets the ILeanManager implementation using to enhance the hosting environment"""
+        """Gets the ILeanManager implementation used to enhance the hosting environment"""
         ...
 
     def __init__(self, job_queue: QuantConnect.Interfaces.IJobQueueHandler, api: QuantConnect.Interfaces.IApi, notify: QuantConnect.Interfaces.IMessagingHandler, lean_manager: QuantConnect.Lean.Engine.Server.ILeanManager) -> None:
         """
-        Initializes a new instance of the LeanEngineSystemHandlers class with the specified handles
+        Initializes a new instance of the LeanEngineSystemHandlers class with the specified handlers
         
         :param job_queue: The job queue used to acquire algorithm jobs
         :param api: The api instance used for communicating limits and status
-        :param notify: The messaging handler user for passing messages from the algorithm to listeners
+        :param notify: The messaging handler used for passing messages from the algorithm to listeners
         :param lean_manager: 
         """
         ...
@@ -66,7 +66,7 @@ class LeanEngineSystemHandlers(System.Object, System.IDisposable):
         Creates a new instance of the LeanEngineSystemHandlers class from the specified composer using type names from configuration
         
         :param composer: The composer instance to obtain implementations from
-        :returns: A fully hydrates LeanEngineSystemHandlers instance.
+        :returns: A fully hydrated LeanEngineSystemHandlers instance.
         """
         ...
 
@@ -169,7 +169,7 @@ class LeanEngineAlgorithmHandlers(System.Object, System.IDisposable):
         
         :param composer: The composer instance to obtain implementations from
         :param research_mode: True for research mode, false otherwise
-        :returns: A fully hydrates LeanEngineSystemHandlers instance.
+        :returns: A fully hydrated LeanEngineSystemHandlers instance.
         """
         ...
 
@@ -184,12 +184,12 @@ class Initializer(System.Object):
 
     @staticmethod
     def get_algorithm_handlers(research_mode: bool = False) -> QuantConnect.Lean.Engine.LeanEngineAlgorithmHandlers:
-        """Get and initializes Algorithm Handler"""
+        """Gets and initializes Algorithm Handler"""
         ...
 
     @staticmethod
     def get_system_handlers() -> QuantConnect.Lean.Engine.LeanEngineSystemHandlers:
-        """Get and initializes System Handler"""
+        """Gets and initializes System Handler"""
         ...
 
     @staticmethod
@@ -267,7 +267,7 @@ class AlgorithmTimeLimitManager(System.Object, QuantConnect.IIsolatorLimitResult
 
     def try_request_additional_time(self, minutes: int) -> bool:
         """
-        Attempts to requests additional time to continue executing the current time step.
+        Attempts to request additional time to continue executing the current time step.
         At time of writing, this is intended to be used to provide training scheduled events
         additional time to allow complex training models time to execute while also preventing
         abuse by enforcing certain control parameters set via the job packet.
@@ -338,7 +338,7 @@ class AlgorithmManager(System.Object):
     @staticmethod
     def process_volatility_history_requirements(algorithm: QuantConnect.Interfaces.IAlgorithm, live_mode: bool) -> None:
         """
-        Helper method used to process securities volatility history requirements
+        Helper method used to process securities' volatility history requirements
         
         :param algorithm: The algorithm instance
         :param live_mode: Whether the algorithm is in live mode
@@ -369,7 +369,7 @@ class Engine(System.Object):
     """
     LEAN ALGORITHMIC TRADING ENGINE: ENTRY POINT.
     
-    The engine loads new tasks, create the algorithms and threads, and sends them
+    The engine loads new tasks, creates the algorithms and threads, and sends them
     to Algorithm Manager to be executed. It is the primary operating loop.
     """
 

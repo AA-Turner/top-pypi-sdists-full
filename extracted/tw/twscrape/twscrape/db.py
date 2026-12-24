@@ -94,11 +94,17 @@ async def migrate(db: aiosqlite.Connection):
     async def v4():
         await db.execute("ALTER TABLE accounts ADD COLUMN mfa_code TEXT DEFAULT NULL")
 
+    async def v5():
+        await db.execute(
+            "ALTER TABLE accounts ADD COLUMN restricted BOOLEAN DEFAULT FALSE NOT NULL"
+        )
+
     migrations = {
         1: v1,
         2: v2,
         3: v3,
         4: v4,
+        5: v5,
     }
 
     # logger.debug(f"Current migration v{uv} (latest v{len(migrations)})")
@@ -135,8 +141,11 @@ class DB:
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         if self.conn:
-            await self.conn.commit()
-            await self.conn.close()
+            # closed even when the commit is cancelled: an open connection locks out other writers
+            try:
+                await self.conn.commit()
+            finally:
+                await self.conn.close()
 
 
 @lock_retry()

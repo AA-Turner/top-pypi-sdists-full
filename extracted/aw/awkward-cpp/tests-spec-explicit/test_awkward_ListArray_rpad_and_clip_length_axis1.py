@@ -4,6 +4,30 @@ import kernels
 
 def test_awkward_ListArray_rpad_and_clip_length_axis1_1():
 	tomin = [123]
+	fromstarts = [5]
+	fromstops = [2]
+	lenstarts = 1
+	target = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_rpad_and_clip_length_axis1')
+	funcPy(tomin = tomin,fromstarts = fromstarts,fromstops = fromstops,lenstarts = lenstarts,target = target)
+	pytest_tomin = [2]
+	assert tomin == pytest_tomin
+
+
+def test_awkward_ListArray_rpad_and_clip_length_axis1_2():
+	tomin = [123]
+	fromstarts = [2147483647]
+	fromstops = [-2147483648]
+	lenstarts = 1
+	target = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_rpad_and_clip_length_axis1')
+	funcPy(tomin = tomin,fromstarts = fromstarts,fromstops = fromstops,lenstarts = lenstarts,target = target)
+	pytest_tomin = [2]
+	assert tomin == pytest_tomin
+
+
+def test_awkward_ListArray_rpad_and_clip_length_axis1_3():
+	tomin = [123]
 	fromstarts = []
 	fromstops = []
 	lenstarts = 0
@@ -14,7 +38,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_1():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_2():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_4():
 	tomin = [123]
 	fromstarts = [0, 3, 4, 5, 8]
 	fromstops = [3, 3, 6, 8, 9]
@@ -26,7 +50,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_2():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_3():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_5():
 	tomin = [123]
 	fromstarts = [6, 5, 3, 0]
 	fromstops = [10, 6, 5, 3]
@@ -38,7 +62,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_3():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_4():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_6():
 	tomin = [123]
 	fromstarts = [0, 3, 4, 5, 8]
 	fromstops = [3, 3, 6, 8, 9]
@@ -50,7 +74,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_4():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_5():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_7():
 	tomin = [123]
 	fromstarts = [6, 5, 3, 0]
 	fromstops = [10, 6, 5, 3]
@@ -62,7 +86,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_5():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_6():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_8():
 	tomin = [123]
 	fromstarts = [6, 5, 3, 3, 0]
 	fromstops = [10, 6, 5, 3, 3]
@@ -74,7 +98,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_6():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_7():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_9():
 	tomin = [123]
 	fromstarts = [0, 3, 4, 5, 8]
 	fromstops = [3, 3, 6, 8, 9]
@@ -86,7 +110,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_7():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_8():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_10():
 	tomin = [123]
 	fromstarts = [6, 5, 3, 0]
 	fromstops = [10, 6, 5, 3]
@@ -98,7 +122,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_8():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_9():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_11():
 	tomin = [123]
 	fromstarts = [6, 5, 3, 3, 0]
 	fromstops = [10, 6, 5, 3, 3]
@@ -110,7 +134,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_9():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_10():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_12():
 	tomin = [123]
 	fromstarts = [0, 3, 4, 5, 8]
 	fromstops = [3, 3, 6, 8, 9]
@@ -122,7 +146,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_10():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_11():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_13():
 	tomin = [123]
 	fromstarts = [6, 5, 3, 3, 0]
 	fromstops = [10, 6, 5, 3, 3]
@@ -134,7 +158,7 @@ def test_awkward_ListArray_rpad_and_clip_length_axis1_11():
 	assert tomin == pytest_tomin
 
 
-def test_awkward_ListArray_rpad_and_clip_length_axis1_12():
+def test_awkward_ListArray_rpad_and_clip_length_axis1_14():
 	tomin = [123]
 	fromstarts = [0, 3, 5]
 	fromstops = [3, 3, 7]

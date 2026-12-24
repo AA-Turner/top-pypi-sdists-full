@@ -8,12 +8,14 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.container_app_source import ContainerAppSource
 from ..models.container_app_status import ContainerAppStatus
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.container_app_crash_type_0 import ContainerAppCrashType0
     from ..models.container_app_env import ContainerAppEnv
+    from ..models.container_app_runtime import ContainerAppRuntime
     from ..models.container_app_sleep import ContainerAppSleep
     from ..models.container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1
     from ..models.container_health_summary import ContainerHealthSummary
@@ -58,14 +60,21 @@ class ContainerApp:
         health (ContainerHealthSummary | Unset): The app's last health report in short: the worst level, the counts and
             the top three findings. The full report is getContainerHealth. Never scanned is `scanned: false` with `worst:
             unknown`, never shown as clean.
+        console_allowed (bool | Unset): getContainer only: whether the caller may open this app's web console. True for
+            a signed-in owner, super_admin or manager of the app's org OR of a true reseller ancestor of it; never for an
+            API key or a sibling org.
         limit_paused (bool | Unset): True when this free-plan app is `suspended` because it used a whole monthly traffic
             meter (requests or bandwidth). Only this app pauses and nothing is deleted; it starts again when it is upgraded
             or on the first day of next month (UTC).
         sleep (ContainerAppSleep | Unset): Sleep when idle. Free apps sleep after `idle_minutes` with no request and
             wake on the next one; paid plans are always on (`sleeps_when_idle` false).
+        source (ContainerAppSource | Unset): How the app came to exist: empty for the dashboard, API or MCP form;
+            `readme_button` when a visitor clicked a "Deploy to Zinn®" README button.
         auto_deploy (bool | Unset): Push to deploy. On: a `git push` to the repository and branch of the app's latest
             build starts a new build and deploy, through the `zinn-deploy` GitHub App installed on that repository's
             account. Default on.
+        runtime (ContainerAppRuntime | Unset): The runtime line picked per stack, e.g. `{"node": "24"}`. A stack not
+            listed builds with what the repository declares, else our default.
         upgrade_to (ContainerAppUpgradeToType1 | None | Unset): The plan this app's Upgrade button moves it to (the free
             plan's is the cheapest paid plan of the same size: own domain, always on, no badge, same app, no rebuild).
             `null` on the largest plan.
@@ -91,9 +100,12 @@ class ContainerApp:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     health: ContainerHealthSummary | Unset = UNSET
+    console_allowed: bool | Unset = UNSET
     limit_paused: bool | Unset = UNSET
     sleep: ContainerAppSleep | Unset = UNSET
+    source: ContainerAppSource | Unset = UNSET
     auto_deploy: bool | Unset = UNSET
+    runtime: ContainerAppRuntime | Unset = UNSET
     upgrade_to: ContainerAppUpgradeToType1 | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -151,13 +163,23 @@ class ContainerApp:
         if not isinstance(self.health, Unset):
             health = self.health.to_dict()
 
+        console_allowed = self.console_allowed
+
         limit_paused = self.limit_paused
 
         sleep: dict[str, Any] | Unset = UNSET
         if not isinstance(self.sleep, Unset):
             sleep = self.sleep.to_dict()
 
+        source: str | Unset = UNSET
+        if not isinstance(self.source, Unset):
+            source = self.source.value
+
         auto_deploy = self.auto_deploy
+
+        runtime: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.runtime, Unset):
+            runtime = self.runtime.to_dict()
 
         upgrade_to: dict[str, Any] | None | Unset
         if isinstance(self.upgrade_to, Unset):
@@ -194,12 +216,18 @@ class ContainerApp:
         )
         if health is not UNSET:
             field_dict["health"] = health
+        if console_allowed is not UNSET:
+            field_dict["console_allowed"] = console_allowed
         if limit_paused is not UNSET:
             field_dict["limit_paused"] = limit_paused
         if sleep is not UNSET:
             field_dict["sleep"] = sleep
+        if source is not UNSET:
+            field_dict["source"] = source
         if auto_deploy is not UNSET:
             field_dict["auto_deploy"] = auto_deploy
+        if runtime is not UNSET:
+            field_dict["runtime"] = runtime
         if upgrade_to is not UNSET:
             field_dict["upgrade_to"] = upgrade_to
 
@@ -209,6 +237,7 @@ class ContainerApp:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.container_app_crash_type_0 import ContainerAppCrashType0  # noqa: PLC0415
         from ..models.container_app_env import ContainerAppEnv  # noqa: PLC0415
+        from ..models.container_app_runtime import ContainerAppRuntime  # noqa: PLC0415
         from ..models.container_app_sleep import ContainerAppSleep  # noqa: PLC0415
         from ..models.container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1  # noqa: PLC0415
         from ..models.container_health_summary import ContainerHealthSummary  # noqa: PLC0415
@@ -285,6 +314,8 @@ class ContainerApp:
         else:
             health = ContainerHealthSummary.from_dict(_health)
 
+        console_allowed = d.pop("console_allowed", UNSET)
+
         limit_paused = d.pop("limit_paused", UNSET)
 
         _sleep = d.pop("sleep", UNSET)
@@ -294,7 +325,21 @@ class ContainerApp:
         else:
             sleep = ContainerAppSleep.from_dict(_sleep)
 
+        _source = d.pop("source", UNSET)
+        source: ContainerAppSource | Unset
+        if isinstance(_source, Unset):
+            source = UNSET
+        else:
+            source = ContainerAppSource(_source)
+
         auto_deploy = d.pop("auto_deploy", UNSET)
+
+        _runtime = d.pop("runtime", UNSET)
+        runtime: ContainerAppRuntime | Unset
+        if isinstance(_runtime, Unset):
+            runtime = UNSET
+        else:
+            runtime = ContainerAppRuntime.from_dict(_runtime)
 
         def _parse_upgrade_to(data: object) -> ContainerAppUpgradeToType1 | None | Unset:
             if data is None:
@@ -334,9 +379,12 @@ class ContainerApp:
             created_at=created_at,
             updated_at=updated_at,
             health=health,
+            console_allowed=console_allowed,
             limit_paused=limit_paused,
             sleep=sleep,
+            source=source,
             auto_deploy=auto_deploy,
+            runtime=runtime,
             upgrade_to=upgrade_to,
         )
 

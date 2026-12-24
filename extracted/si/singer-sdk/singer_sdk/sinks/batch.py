@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {"datetime", "uuid"}
+
 import abc
-import datetime
+import datetime as dt
+import sys
 import uuid
 
 from singer_sdk.sinks.core import Sink
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 
 class BatchSink(Sink):
     """Base class for batched record writers."""
 
-    def _get_context(self, record: dict) -> dict:  # noqa: ARG002
+    @override
+    def _get_context(self, record: dict) -> dict:
         """Return a batch context. If no batch is active, return a new batch context.
 
         The SDK-generated context will contain `batch_id` (GUID string) and
@@ -29,7 +38,7 @@ class BatchSink(Sink):
         if self._pending_batch is None:
             new_context = {
                 "batch_id": str(uuid.uuid4()),
-                "batch_start_time": datetime.datetime.now(tz=datetime.timezone.utc),
+                "batch_start_time": dt.datetime.now(tz=dt.timezone.utc),
             }
             self.start_batch(new_context)
             self._pending_batch = new_context
@@ -50,7 +59,8 @@ class BatchSink(Sink):
             context: Stream partition or context dictionary.
         """
 
-    def process_record(self, record: dict, context: dict) -> None:  # noqa: PLR6301
+    @override
+    def process_record(self, record: dict, context: dict) -> None:
         """Load the latest record from the stream.
 
         Developers may either load to the `context` dict for staging (the
@@ -72,8 +82,9 @@ class BatchSink(Sink):
 
         context["records"].append(record)
 
+    @override
     @abc.abstractmethod
-    def process_batch(self, context: dict) -> None:
+    def process_batch(self, context: dict) -> int | None:
         """Process a batch with the given batch context.
 
         This method must be overridden.

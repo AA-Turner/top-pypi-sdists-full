@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 from collections.abc import Callable, Iterator
 from datetime import datetime
@@ -13,15 +14,39 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .watcher import FileWatcher
 
-from .chunker import Chunk, chunk_markdown, clean_content_for_embedding, compute_chunk_id
+from .chunker import Chunk, chunk_markdown, clean_content_for_embedding, compute_chunk_id, validate_max_chunk_size
 from .compact import compact_chunks
 from .embeddings import EmbeddingProvider, get_provider
 from .index_report import IndexFailure, IndexReport, format_error
 from .io import read_utf8_text_replace
 from .scanner import ScannedFile, scan_paths, should_index_path
-from .store import MilvusStore
+from .store import HEADING_MAX_BYTES, MilvusStore
 
 logger = logging.getLogger(__name__)
+
+
+def _milvus_string(value: str) -> str:
+    """Quote *value* as a Milvus filter string literal."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _source_prefix_filter(source_prefix: str | Path) -> str:
+    """Match literal path prefixes, keeping directory searches below the directory."""
+    # Path strips trailing separators. The indexed directory may only exist on another host.
+    explicit_directory = os.fspath(source_prefix).endswith(("/", os.sep))
+    path = Path(source_prefix).expanduser().resolve()
+    prefix = str(path)
+    if explicit_directory or path.is_dir():
+        prefix = prefix.rstrip(os.sep) + os.sep
+
+    # A string range treats '%' and '_' literally, including in directory names.
+    # Carry past the largest Unicode scalar and skip the surrogate range.
+    # The absolute path always leaves at least its root separator.
+    upper_base = prefix.rstrip("\U0010ffff")
+    last = ord(upper_base[-1])
+    upper = upper_base[:-1] + chr(0xE000 if last == 0xD7FF else last + 1)
+    return f"(source >= {_milvus_string(prefix)} and source < {_milvus_string(upper)})"
 
 
 class MemSearch:
@@ -48,6 +73,8 @@ class MemSearch:
     description:
         Best-effort collection metadata written during creation. Some backends
         may not return it; indexing and search do not depend on it.
+    max_chunk_size:
+        Maximum number of characters per chunk. Must be a positive integer.
     ignore_files:
         Ignore filenames to discover within each directory index root, such
         as ``[".gitignore"]``. Empty by default for backward compatibility.
@@ -75,6 +102,7 @@ class MemSearch:
         exclude: list[str] | None = None,
         reranker_model: str = "",
     ) -> None:
+        validate_max_chunk_size(max_chunk_size)
         self._paths = [str(p) for p in (paths or [])]
         self._max_chunk_size = max_chunk_size
         self._overlap_lines = overlap_lines
@@ -113,10 +141,12 @@ class MemSearch:
     async def index_with_report(self, *, force: bool = False) -> IndexReport:
         """Scan paths and index all markdown files with structured status."""
         self._store._ensure_collection_for_write()
+        scan_errors: list[OSError] = []
         files = scan_paths(
             self._paths,
             ignore_files=self._ignore_files,
             exclude=self._exclude,
+            on_error=scan_errors.append,
         )
         total = 0
         failed_files: list[IndexFailure] = []
@@ -130,10 +160,8 @@ class MemSearch:
                 failed_files.append(IndexFailure(path=str(f.path), error=format_error(exc)))
                 logger.exception("Failed to index %s, skipping", f.path)
 
-        # Clean up deleted files only inside directory roots from this run.
-        # Explicit file paths are partial updates and must not prune unrelated
-        # sources from the collection.
-        cleanup_roots = _cleanup_roots_for_paths(self._paths)
+        # A partial listing cannot distinguish deleted files from unreadable ones.
+        cleanup_roots = [] if scan_errors else _cleanup_roots_for_paths(self._paths)
         if cleanup_roots:
             indexed_sources = self._store.indexed_sources()
             for source in indexed_sources:
@@ -141,11 +169,16 @@ class MemSearch:
                     self._store.delete_by_source(source)
                     logger.info("Removed stale chunks for deleted file: %s", source)
 
+        # Directory errors affect scan health, not the number of files processed.
+        indexed_files = len(files) - len(failed_files)
+        if scan_errors:
+            logger.warning("Incomplete directory scan, skipping stale source cleanup")
+            failed_files.extend(IndexFailure(path=str(e.filename or ""), error=format_error(e)) for e in scan_errors)
         if failed_files:
             logger.warning(
-                "Indexed %d chunks from %d files (%d files failed)",
+                "Indexed %d chunks from %d files (failed paths: %d)",
                 total,
-                len(files) - len(failed_files),
+                indexed_files,
                 len(failed_files),
             )
         else:
@@ -153,7 +186,7 @@ class MemSearch:
         return IndexReport(
             indexed_chunks=total,
             total_files=len(files),
-            indexed_files=len(files) - len(failed_files),
+            indexed_files=indexed_files,
             failed_files=tuple(failed_files),
         )
 
@@ -180,14 +213,6 @@ class MemSearch:
         chunk_ids = {compute_chunk_id(c.source, c.start_line, c.end_line, c.content_hash, model) for c in chunks}
         old_ids = self._store.hashes_by_source(source)
 
-        # Delete stale chunks that are no longer in the file
-        stale = old_ids - chunk_ids
-        if stale:
-            self._store.delete_by_hashes(list(stale))
-
-        if not chunks:
-            return 0
-
         if not force:
             # Only embed chunks whose ID doesn't already exist
             chunks = [
@@ -195,10 +220,13 @@ class MemSearch:
                 for c in chunks
                 if compute_chunk_id(c.source, c.start_line, c.end_line, c.content_hash, model) not in old_ids
             ]
-            if not chunks:
-                return 0
 
-        return await self._embed_and_store(chunks)
+        # Keep the previous index if embedding or storing replacements fails.
+        indexed = await self._embed_and_store(chunks)
+        stale = old_ids - chunk_ids
+        if stale:
+            self._store.delete_by_hashes(list(stale))
+        return indexed
 
     async def _embed_and_store(self, chunks: list[Chunk]) -> int:
         if not chunks:
@@ -236,8 +264,8 @@ class MemSearch:
         top_k:
             Maximum results to return.
         source_prefix:
-            Optional path prefix to scope results. Only chunks whose
-            ``source`` starts with this prefix are returned.
+            Literal path prefix. Existing directories include their descendants.
+            Use a string ending in ``/`` for a directory that is missing locally.
 
         Returns
         -------
@@ -248,9 +276,7 @@ class MemSearch:
         self._store._require_collection()
         filter_expr = ""
         if source_prefix is not None:
-            prefix = str(Path(source_prefix).expanduser().resolve())
-            escaped = prefix.replace("\\", "\\\\").replace('"', '\\"')
-            filter_expr = f'source like "{escaped}%"'
+            filter_expr = _source_prefix_filter(source_prefix)
 
         embeddings = await self._embedder.embed([query])
         fetch_k = top_k * 3 if self._reranker_model else top_k
@@ -318,6 +344,9 @@ class MemSearch:
         all_chunks = self._store.query(filter_expr=filter_expr)
         if not all_chunks:
             return ""
+        # The primary key is a hash, so Milvus returns chunks in no useful order.
+        # Give the LLM each file from top to bottom, and dated journals in turn.
+        all_chunks.sort(key=lambda c: (c.get("source", ""), c.get("start_line", 0), c.get("end_line", 0)))
 
         summary = await compact_chunks(
             all_chunks,
@@ -507,7 +536,8 @@ def _records_for_chunks(chunks: list[Chunk], embeddings: list[list[float]], mode
                 "embedding": embedding,
                 "content": chunk.content,
                 "source": chunk.source,
-                "heading": chunk.heading,
+                # The full heading line stays in content; an oversized value would reject the whole batch.
+                "heading": chunk.heading.encode()[:HEADING_MAX_BYTES].decode(errors="ignore"),
                 "heading_level": chunk.heading_level,
                 "start_line": chunk.start_line,
                 "end_line": chunk.end_line,

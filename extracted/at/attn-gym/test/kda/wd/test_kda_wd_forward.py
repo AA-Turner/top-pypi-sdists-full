@@ -80,12 +80,8 @@ def _inputs(dtype: torch.dtype = torch.bfloat16) -> tuple[torch.Tensor, ...]:
 def test_warpdrive_forward_packed_tail_empty_and_deterministic(dtype: torch.dtype) -> None:
     q, k, value, gate, beta, cu_seqlens, initial_state = _inputs(dtype)
     zero_state = torch.zeros_like(initial_state)
-    low_precision, _ = _reference_forward(
-        q, k, value, gate, beta, zero_state, cu_seqlens, torch.float32
-    )
-    high_precision, _ = _reference_forward(
-        q, k, value, gate, beta, zero_state, cu_seqlens, torch.float64
-    )
+    low_precision, _ = _reference_forward(q, k, value, gate, beta, zero_state, cu_seqlens, torch.float32)
+    high_precision, _ = _reference_forward(q, k, value, gate, beta, zero_state, cu_seqlens, torch.float64)
     actual, _ = run_forward(
         q,
         k,
@@ -94,13 +90,11 @@ def test_warpdrive_forward_packed_tail_empty_and_deterministic(dtype: torch.dtyp
         beta,
         cu_seqlens,
         None,
-        scale=None,
+        scale=q.shape[-1] ** -0.5,
         output_final_state=False,
         **PRECISION,
     )
-    assert_matches_low_precision_reference(
-        actual, high_precision, low_precision, "output", source_dtype=dtype
-    )
+    assert_matches_low_precision_reference(actual, high_precision, low_precision, "output", source_dtype=dtype)
     for _ in range(20):
         torch.testing.assert_close(
             run_forward(
@@ -111,7 +105,7 @@ def test_warpdrive_forward_packed_tail_empty_and_deterministic(dtype: torch.dtyp
                 beta,
                 cu_seqlens,
                 None,
-                scale=None,
+                scale=q.shape[-1] ** -0.5,
                 output_final_state=False,
                 **PRECISION,
             )[0],
@@ -120,12 +114,8 @@ def test_warpdrive_forward_packed_tail_empty_and_deterministic(dtype: torch.dtyp
             atol=0,
         )
 
-    low_output, low_state = _reference_forward(
-        q, k, value, gate, beta, initial_state, cu_seqlens, torch.float32
-    )
-    high_output, high_state = _reference_forward(
-        q, k, value, gate, beta, initial_state, cu_seqlens, torch.float64
-    )
+    low_output, low_state = _reference_forward(q, k, value, gate, beta, initial_state, cu_seqlens, torch.float32)
+    high_output, high_state = _reference_forward(q, k, value, gate, beta, initial_state, cu_seqlens, torch.float64)
     actual_output, actual_state = run_forward(
         q,
         k,
@@ -134,23 +124,19 @@ def test_warpdrive_forward_packed_tail_empty_and_deterministic(dtype: torch.dtyp
         beta,
         cu_seqlens,
         initial_state,
-        scale=None,
+        scale=q.shape[-1] ** -0.5,
         output_final_state=True,
         **PRECISION,
     )
     assert_matches_low_precision_reference(
         actual_output, high_output, low_output, "stateful output", source_dtype=dtype
     )
-    assert_matches_low_precision_reference(
-        actual_state, high_state, low_state, "final state", source_dtype=dtype
-    )
+    assert_matches_low_precision_reference(actual_state, high_state, low_state, "final state", source_dtype=dtype)
 
 
 def _split_buffers(tokens, heads, rows):
     return {
-        "chunk_scratch": torch.empty(
-            chunk_scratch_rows(tokens, 1, 16), heads, dtype=torch.float32, device="cuda"
-        ),
+        "chunk_scratch": torch.empty(chunk_scratch_rows(tokens, 1, 16), heads, dtype=torch.float32, device="cuda"),
         "staging": torch.empty(rows, WORK_ITEM_FIELDS, dtype=torch.int32, device="cuda"),
         "work_count": torch.empty(1, dtype=torch.int32, device="cuda"),
     }
@@ -182,32 +168,9 @@ def test_warpdrive_split_table_rejects_invalid_geometry_and_capacity() -> None:
     geometry = {"ideal_chunks": 1, "num_sms": 1, "b_t": 16}
 
     with pytest.raises(ValueError, match="n_tiles must be sequences"):
-        build_split_table(
-            gate, cu_seqlens, **_split_buffers(tokens, heads, 16), n_tiles=heads - 1, **geometry
-        )
+        build_split_table(gate, cu_seqlens, **_split_buffers(tokens, heads, 16), n_tiles=heads - 1, **geometry)
     with pytest.raises(ValueError, match="needs at least"):
-        build_split_table(
-            gate, cu_seqlens, **_split_buffers(tokens, heads, 1), n_tiles=heads, **geometry
-        )
-
-
-def test_warpdrive_forward_rejects_misaligned_tma() -> None:
-    q, k, value, gate, beta, cu_seqlens, _ = _inputs()
-    storage = torch.empty(q.numel() + 1, dtype=q.dtype, device="cuda")
-    misaligned_q = storage[1:].view_as(q)
-    with pytest.raises(TypeError, match="TMA-compatible inner mode"):
-        run_forward(
-            misaligned_q,
-            k,
-            value,
-            gate,
-            beta,
-            cu_seqlens,
-            None,
-            scale=None,
-            output_final_state=False,
-            **PRECISION,
-        )
+        build_split_table(gate, cu_seqlens, **_split_buffers(tokens, heads, 1), n_tiles=heads, **geometry)
 
 
 def test_warpdrive_public_forward_preserves_large_finite_state() -> None:
@@ -251,7 +214,7 @@ def test_warpdrive_public_forward_preserves_large_finite_state() -> None:
         beta,
         cu_seqlens,
         initial_state,
-        scale=None,
+        scale=q.shape[-1] ** -0.5,
         output_final_state=True,
         **PRECISION,
     )
@@ -261,3 +224,38 @@ def test_warpdrive_public_forward_preserves_large_finite_state() -> None:
         low_precision,
         "large-state output",
     )
+
+
+def test_chain_forward_keeps_piece_order_with_a_row_per_cta(monkeypatch) -> None:
+    """With at most one work row per CTA, the chain forward's tables keep piece/head order
+    rather than sorting the rows by length."""
+    from attn_gym.linear import chunk_kda
+    from attn_gym.linear._delta_rule.warpdrive.drivers import kda
+
+    # Six slots of 21 chunks: each 62-chunk sequence gets pieces of 21, 21 and 20 chunks.
+    lengths, heads, slots = (992, 992), 2, 6
+    num_sm = torch.cuda.get_device_properties(0).multi_processor_count
+    monkeypatch.setattr(kda.ForwardPlan, "build", lambda *args: kda.ForwardPlan(kda.PieceTable(slots), 1, num_sm))
+    tables = []
+    allocate = kda.chain_buffers
+
+    def record(*args, **kwargs):
+        tables.append(allocate(*args, **kwargs))
+        return tables[-1]
+
+    monkeypatch.setattr(kda, "chain_buffers", record)
+    q, k, value, gate, beta = make_kda_test_inputs(sum(lengths), heads=heads)
+    chunk_kda(
+        q,
+        k,
+        value,
+        gate,
+        beta,
+        cu_seqlens=cumulative_sequence_offsets(lengths),
+        kernel_options={"backend": "warpdrive"},
+    )
+    (chain,) = tables
+    piece_order = [[slot, head] for slot in range(slots) for head in range(heads)]
+    for name, count in (("work_items", "main_count"), ("work_items_summary", "summary_count")):
+        rows = chain[name][: chain[count].item(), :2]
+        assert rows.tolist() == piece_order, name

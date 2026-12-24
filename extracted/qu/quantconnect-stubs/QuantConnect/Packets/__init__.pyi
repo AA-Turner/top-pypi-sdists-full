@@ -70,7 +70,7 @@ class PacketType(IntEnum):
     """Node -> User Algorithm Runtime Error"""
 
     HANDLED_ERROR = 17
-    """Error is an internal handled error packet inside users algorithm"""
+    """Error is an internal handled error packet inside user's algorithm"""
 
     LOG = 18
     """Nodes -> User Log Message"""
@@ -142,7 +142,7 @@ class PacketType(IntEnum):
     """Send feedback to a language model response"""
 
     LANGUAGE_MODEL_RESPONSE = 41
-    """The language models response"""
+    """The language model's response"""
 
     LANGUAGE_MODEL_CODE_ANALYSIS = 42
     """Language model code analysis"""
@@ -239,7 +239,7 @@ class AlgorithmNameUpdatePacket(QuantConnect.Packets.Packet):
 
     @overload
     def __init__(self, algorithm_id: str, name: str) -> None:
-        """Create a new instance of the algorithm tags up[date packet"""
+        """Create a new instance of the algorithm tags update packet"""
         ...
 
 
@@ -444,7 +444,7 @@ class PythonEnvironmentPacket(QuantConnect.Packets.Packet, metaclass=abc.ABCMeta
     @property
     def python_virtual_environment(self) -> str:
         """
-        Virtual environment ID used to find PythonEvironments
+        Virtual environment ID used to find PythonEnvironments
         Ideally MD5, but environment names work as well.
         """
         ...
@@ -485,7 +485,7 @@ class LeakyBucketControlParameters(System.Object):
         """
         Sets the total capacity of the bucket in a leaky bucket algorithm. This is the maximum
         number of 'units' the bucket can hold and also defines the maximum burst rate, assuming
-        instantaneous usage of 'units'. In reality, the usage of 'units' takes times, and so it
+        instantaneous usage of 'units'. In reality, the usage of 'units' takes time, and so it
         is possible for the bucket to incrementally refill while consuming from the bucket.
         """
         ...
@@ -613,7 +613,7 @@ class Controls(System.Object):
 
     @property
     def tick_limit(self) -> int:
-        """The maximum number of tick symbol"""
+        """The maximum number of tick symbols"""
         ...
 
     @tick_limit.setter
@@ -712,7 +712,7 @@ class Controls(System.Object):
 
     @property
     def second_time_out(self) -> int:
-        """The amount seconds used for timeout limits"""
+        """The amount of seconds used for timeout limits"""
         ...
 
     @second_time_out.setter
@@ -761,7 +761,7 @@ class Controls(System.Object):
     @property
     def persistence_interval_seconds(self) -> int:
         """
-        The interval over which the IObjectStore will persistence the contents of
+        The interval over which the IObjectStore will persist the contents of
         the object store
         """
         ...
@@ -887,6 +887,15 @@ class AlgorithmNodePacket(QuantConnect.Packets.PythonEnvironmentPacket):
 
     @version.setter
     def version(self, value: str) -> None:
+        ...
+
+    @property
+    def environment(self) -> str:
+        """The environment this job was deployed from"""
+        ...
+
+    @environment.setter
+    def environment(self, value: str) -> None:
         ...
 
     @property
@@ -1160,11 +1169,11 @@ class BacktestResultParameters(QuantConnect.Packets.BaseResultParameters):
 
 
 class DebugPacket(QuantConnect.Packets.Packet):
-    """Send a simple debug message from the users algorithm to the console."""
+    """Send a simple debug message from the user's algorithm to the console."""
 
     @property
     def message(self) -> str:
-        """String debug message to send to the users console"""
+        """String debug message to send to the user's console"""
         ...
 
     @message.setter
@@ -1469,7 +1478,7 @@ class LogPacket(QuantConnect.Packets.Packet):
 
     @property
     def message(self) -> str:
-        """Log message to the users console:"""
+        """Log message to the user's console:"""
         ...
 
     @message.setter
@@ -1773,7 +1782,7 @@ class BacktestResultPacket(QuantConnect.Packets.Packet):
 
     @property
     def project_id(self) -> int:
-        """Project Id of the this task."""
+        """Project Id of this task."""
         ...
 
     @project_id.setter
@@ -1890,7 +1899,7 @@ class BacktestResultPacket(QuantConnect.Packets.Packet):
 
     @property
     def tradeable_dates(self) -> int:
-        """Estimated number of tradeable days in the backtest based on the start and end date or the backtest"""
+        """Estimated number of tradeable days in the backtest based on the start and end date of the backtest"""
         ...
 
     @tradeable_dates.setter
@@ -1914,8 +1923,8 @@ class BacktestResultPacket(QuantConnect.Packets.Packet):
         
         :param job: Job that started this request
         :param results: Results class for the Backtest job
-        :param end_date: The algorithms backtest end date
-        :param start_date: The algorithms backtest start date
+        :param end_date: The algorithm's backtest end date
+        :param start_date: The algorithm's backtest start date
         :param progress: Progress of the packet. For the packet we assume progress of 100%.
         """
         ...
@@ -1959,7 +1968,7 @@ class AlgorithmTagsUpdatePacket(QuantConnect.Packets.Packet):
 
     @overload
     def __init__(self, algorithm_id: str, tags: System.Collections.Generic.HashSet[str]) -> None:
-        """Create a new instance of the algorithm tags up[date packet"""
+        """Create a new instance of the algorithm tags update packet"""
         ...
 
 
@@ -2004,7 +2013,7 @@ class AlphaResultPacket(QuantConnect.Packets.Packet):
     @property
     def alpha_id(self) -> str:
         """
-        The deployed alpha id. This is the id generated upon submssion to the alpha marketplace.
+        The deployed alpha id. This is the id generated upon submission to the alpha marketplace.
         If this is a user backtest or live algo then this will not be specified
         """
         ...
@@ -2093,7 +2102,7 @@ class MarketHours(System.Object):
         """
         Market hours initializer given an hours since midnight measure for the market hours today
         
-        :param reference_date: Reference date used for as base date from the specified hour offsets
+        :param reference_date: Reference date used as base date for the specified hour offsets
         :param default_start: Time in hours since midnight to start this open period.
         :param default_end: Time in hours since midnight to end this open period.
         """
@@ -2251,11 +2260,11 @@ class RuntimeErrorPacket(QuantConnect.Packets.Packet):
 
 
 class SecurityTypesPacket(QuantConnect.Packets.Packet):
-    """Security types packet contains information on the markets the user data has requested."""
+    """Security types packet contains information on the markets the user has requested."""
 
     @property
     def types(self) -> typing.List[QuantConnect.SecurityType]:
-        """List of Security Type the user has requested (Equity, Forex, Futures etc)."""
+        """List of Security Types the user has requested (Equity, Forex, Futures etc)."""
         ...
 
     @types.setter

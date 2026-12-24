@@ -827,6 +827,40 @@ fn test_has_updates_since_older_generation() {
     // If gen == 0, the session just started with no updates; skip the check.
 }
 
+#[cfg(unix)]
+#[test]
+fn output_has_not_ended_while_the_reader_is_behind_an_exited_child() {
+    let mut session = new_test_session(80, 24, 1000);
+    assert!(session.output_ended(), "nothing was spawned");
+    // Hold the reader in its output callback until the child is reaped.
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = std::sync::Mutex::new(gate);
+    session.set_output_callback(std::sync::Arc::new(move |_: &[u8]| {
+        let _ = gate
+            .lock()
+            .expect("gate")
+            .recv_timeout(std::time::Duration::from_secs(30));
+    }));
+    session
+        .spawn("/bin/echo", &["LATE-READ-MARKER"])
+        .expect("spawn echo");
+    assert_eq!(session.wait().expect("wait"), 0);
+    assert!(
+        !session.output_ended(),
+        "the reader is still in the callback"
+    );
+    drop(release);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !session.output_ended() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "reader never finished"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 /// Regression test for issue #60: generation counter must increment
 /// on every successful PTY read, even if terminal processing encounters
 /// unexpected sequences (e.g., Windows ConPTY after Ctrl+C).
@@ -3142,10 +3176,14 @@ mod blocked_input {
 
     /// A session whose input queue is full, and the thread blocked on it.
     fn blocked_session() -> (PtySession, u32, Receiver<usize>, usize) {
+        blocked_session_of(HELD_TTY)
+    }
+
+    /// [`blocked_session`] over a shell script that prints `ready` and then
+    /// reads nothing.
+    fn blocked_session_of(script: &str) -> (PtySession, u32, Receiver<usize>, usize) {
         let mut session = new_test_session(80, 24, 100);
-        session
-            .spawn("/bin/sh", &["-c", HELD_TTY])
-            .expect("spawn sh");
+        session.spawn("/bin/sh", &["-c", script]).expect("spawn sh");
         let deadline = Instant::now() + Duration::from_secs(10);
         while !session.content().contains("ready") {
             assert!(Instant::now() < deadline, "the child never became ready");
@@ -3214,6 +3252,17 @@ mod blocked_input {
             session.write(b"after"),
             Err(PtyError::NotStartedError)
         ));
+        assert_returns(pid, move || drop(session));
+    }
+
+    #[test]
+    fn an_exit_nobody_asked_for_releases_a_blocked_write() {
+        let (session, pid, failure, _) =
+            blocked_session_of("stty raw -echo; printf ready; exec sleep 4");
+        let result = failure.recv_timeout(Duration::from_secs(15));
+        kill_group(pid);
+        result.expect("the blocked write never returned");
+        assert!(!session.is_running());
         assert_returns(pid, move || drop(session));
     }
 

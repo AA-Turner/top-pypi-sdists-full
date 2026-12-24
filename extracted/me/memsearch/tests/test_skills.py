@@ -2,13 +2,22 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from memsearch import skills as skills_mod
 from memsearch.config import MemSearchConfig
+
+
+def _assert_offset_timestamp(value: str) -> None:
+    assert re.search(r"[+-]\d{2}:\d{2}$", value), value
+    parsed = datetime.fromisoformat(value)
+    assert parsed.tzinfo is not None
+    assert parsed.utcoffset() == datetime.now().astimezone().utcoffset()
 
 
 def _enable(cfg: MemSearchConfig, *, min_occurrences: int = 3) -> None:
@@ -64,6 +73,11 @@ def test_distill_creates_candidate_and_commits(tmp_path: Path) -> None:
     assert meta["status"] == "candidate"
     assert meta["content_hash"].startswith("gitblob:")
     assert meta["occurrences"] == 3
+    _assert_offset_timestamp(meta["created_at"])
+    _assert_offset_timestamp(meta["updated_at"])
+    state = json.loads((project / ".memsearch" / ".maintenance-state.json").read_text(encoding="utf-8"))
+    _assert_offset_timestamp(state["claude-code.memory_to_skill"]["last_checked_at"])
+    _assert_offset_timestamp(state["claude-code.memory_to_skill"]["last_success_at"])
     listed = skills_mod.list_candidates(project / ".memsearch")
     assert listed[0]["pending_install"] is True
     assert listed[0]["pending_reason"] == "new"
@@ -190,7 +204,8 @@ def test_distill_failure_records_state(tmp_path: Path) -> None:
     state = json.loads((project / ".memsearch" / ".maintenance-state.json").read_text(encoding="utf-8"))
     task_state = state["claude-code.memory_to_skill"]
     assert task_state["last_action"] == "error"
-    assert task_state["last_failed_at"]
+    _assert_offset_timestamp(task_state["last_checked_at"])
+    _assert_offset_timestamp(task_state["last_failed_at"])
     assert task_state["failed_input_digest"].startswith("sha256:")
     assert "native runner failed" in task_state["last_error"]
 
@@ -217,7 +232,8 @@ def test_install_copies_to_paths_and_updates_meta(tmp_path: Path) -> None:
     assert meta["status"] == "installed"
     assert meta["content_hash"].startswith("gitblob:")
     assert meta["installed_hash"] == meta["content_hash"]
-    assert meta["installed_at"]
+    _assert_offset_timestamp(meta["installed_at"])
+    _assert_offset_timestamp(meta["updated_at"])
     assert meta["installed_paths"] == installed
     listed = skills_mod.list_candidates(project / ".memsearch")
     assert listed[0]["pending_install"] is False
@@ -383,6 +399,51 @@ def test_installed_candidate_with_legacy_meta_is_pending(tmp_path: Path) -> None
     assert listed[0]["content_hash"].startswith("gitblob:")
     assert listed[0]["pending_install"] is True
     assert listed[0]["pending_reason"] == "updated"
+
+
+def test_skill_file_hash_normalizes_crlf(tmp_path: Path) -> None:
+    path = tmp_path / "SKILL.md"
+    path.write_bytes(b"---\r\nname: demo\r\n---\r\n\r\n## Body\r\n")
+    expected = skills_mod._git_blob_hash("---\nname: demo\n---\n\n## Body\n")
+    assert skills_mod._skill_file_hash(path) == expected
+
+
+def test_installed_crlf_store_is_not_flagged_pending(tmp_path: Path) -> None:
+    """A store written by Windows text mode (CRLF bytes) must not stay pending."""
+    project = tmp_path / "repo"
+    skills_mod.add("demo", "Demo skill. Use when testing.", "## Demo\n\n1. step", project_dir=project)
+    skill_dir = project / ".memsearch" / "skill-candidates" / "demo"
+    skill_md = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+
+    # Simulate an affected Windows store: CRLF bytes on disk while the hashes
+    # in meta.json were recorded from LF-normalized text.
+    (skill_dir / "SKILL.md").write_bytes(skill_md.replace("\n", "\r\n").encode("utf-8"))
+    meta_path = skill_dir / "meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["status"] = "installed"
+    meta["content_hash"] = skills_mod._git_blob_hash(skill_md)
+    meta["installed_hash"] = meta["content_hash"]
+    meta["installed_paths"] = [str(project / ".claude" / "skills" / "demo" / "SKILL.md")]
+    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    listed = skills_mod.list_candidates(project / ".memsearch")
+    assert listed[0]["pending_install"] is False
+    assert "pending_reason" not in listed[0]
+
+
+def test_skill_md_writes_keep_lf_line_endings(tmp_path: Path) -> None:
+    project = tmp_path / "repo"
+    _seed_memory(project)
+    cfg = MemSearchConfig()
+    _enable(cfg)
+
+    skills_mod.distill(platform="claude-code", project_dir=project, cfg=cfg, llm_runner=_one_skill_runner())
+    store_md = project / ".memsearch" / "skill-candidates" / "run-tests" / "SKILL.md"
+    assert b"\r\n" not in store_md.read_bytes()
+
+    dest = project / ".claude" / "skills"
+    skills_mod.install("run-tests", [str(dest)], project_dir=project)
+    assert b"\r\n" not in (dest / "run-tests" / "SKILL.md").read_bytes()
 
 
 def test_cli_skills_status_outputs_hint(tmp_path: Path, monkeypatch) -> None:

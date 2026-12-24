@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "singer_sdk.helpers._catalog",
+    "singer_sdk.helpers.types",
+    "singer_sdk.singerlib",
+    "singer_sdk.singerlib.types",
+    "singer_sdk.tap_base",
+    "sqlalchemy",
+    "sqlalchemy.sql",
+}
+
 import abc
+import sys
 import typing as t
 from functools import cached_property
 
@@ -13,11 +24,17 @@ from singer_sdk.singerlib import CatalogEntry
 from singer_sdk.sql.connector import SQLConnector
 from singer_sdk.streams.core import REPLICATION_INCREMENTAL, Stream
 
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
+
 if t.TYPE_CHECKING:
     from sqlalchemy.sql import selectable
 
     from singer_sdk.helpers.types import Context, Record
     from singer_sdk.singerlib import MetadataMapping
+    from singer_sdk.singerlib.types import KeyProperties
     from singer_sdk.sql.connector import FullyQualifiedName
     from singer_sdk.tap_base import Tap
 
@@ -58,70 +75,55 @@ class SQLStream(Stream, abc.ABC):
         )
 
     @property
+    @override
     def _singer_catalog_entry(self) -> CatalogEntry:
-        """Return catalog entry as specified by the Singer catalog spec.
-
-        Returns:
-            A CatalogEntry object.
-        """
+        """Catalog entry as specified by the Singer catalog spec."""
         return CatalogEntry.from_dict(self.catalog_entry)
 
     @property
     def connector(self) -> SQLConnector:
-        """Return a connector object.
-
-        Returns:
-            The connector object.
-        """
+        """Connector object."""
         return self._connector
 
     @property
+    @override
     def metadata(self) -> MetadataMapping:
-        """Return the Singer metadata.
+        """Singer metadata.
 
         Metadata from an input catalog will override standard metadata.
-
-        Returns:
-            Metadata object as specified in the Singer spec.
         """
         return self._singer_catalog_entry.metadata
 
     @cached_property
+    @override
     def schema(self) -> dict:
-        """Return metadata object (dict) as specified in the Singer spec.
+        """JSON Schema dictionary.
 
         Metadata from an input catalog will override standard metadata.
-
-        Returns:
-            The schema object.
         """
         return self._singer_catalog_entry.schema.to_dict()
 
     @property
+    @override
     def tap_stream_id(self) -> str:
-        """Return the unique ID used by the tap to identify this stream.
+        """Unique ID used by the tap to identify this stream.
 
         Generally, this is the same value as in `Stream.name`.
 
         In rare cases, such as for database types with multi-part names,
         this may be slightly different from `Stream.name`.
-
-        Returns:
-            The unique tap stream ID as a string.
         """
         return self._singer_catalog_entry.tap_stream_id
 
     @property
-    def primary_keys(self) -> t.Sequence[str]:
-        """Get primary keys from the catalog entry definition.
-
-        Returns:
-            A list of primary key(s) for the stream.
-        """
+    @override
+    def primary_keys(self) -> KeyProperties:
+        """Primary keys from the catalog entry definition."""
         return self._singer_catalog_entry.metadata.root.table_key_properties or []
 
     @primary_keys.setter
-    def primary_keys(self, new_value: t.Sequence[str]) -> None:
+    @override
+    def primary_keys(self, new_value: KeyProperties) -> None:
         """Set or reset the primary key(s) in the stream's catalog entry.
 
         Args:
@@ -164,12 +166,9 @@ class SQLStream(Stream, abc.ABC):
         )
 
     @property
+    @override
     def effective_schema(self) -> dict:
-        """Return the effective schema for the stream.
-
-        Returns:
-            The effective schema.
-        """
+        """Effective schema for the stream."""
         return super().effective_schema
 
     def apply_query_filters(
@@ -255,6 +254,7 @@ class SQLStream(Stream, abc.ABC):
         return self.apply_query_limit(query)
 
     # Get records from stream
+    @override
     def get_records(self, context: Context | None) -> t.Iterable[Record]:
         """Return a generator of record-type dictionary objects.
 
@@ -283,6 +283,7 @@ class SQLStream(Stream, abc.ABC):
                 yield dict(row)
 
     @property
+    @override
     def is_sorted(self) -> bool:
         """Expect stream to be sorted.
 

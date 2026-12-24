@@ -14,7 +14,7 @@ class AssetContentRequestOut(UniversalBaseModel):
 
     comments: typing.Optional[typing.List[AssetCommentThread]] = pydantic.Field(default=None)
     """
-    Comment threads on the asset. Only populated when the request sets include_comments=true. An empty list means the asset has no comment threads; null means comments were not requested or the comment data could not be retrieved.
+    Comment threads on the asset. Only populated when the request sets include_comments=true. An empty list means the asset has no comment threads; null means comments were not requested, the comment data could not be retrieved, or the asset is published and the caller can view it but not edit it (its comments are on its draft).
     """
 
     content: str = pydantic.Field()

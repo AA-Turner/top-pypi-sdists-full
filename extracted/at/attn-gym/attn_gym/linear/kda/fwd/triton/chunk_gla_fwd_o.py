@@ -21,13 +21,12 @@ from triton.tools.tensor_descriptor import TensorDescriptor
 from attn_gym._backends.triton.tune import TritonTuner
 from attn_gym._backends.triton.utils import (
     can_use_tensor_descriptors,
+    launch_addressed,
     ptr_offset,
-    requires_int64_offsets,
 )
 from attn_gym.linear._delta_rule.triton.chunk_scheduler import (
     GridScheduler,
     RaggedChunkMetadata,
-    ScheduleKind,
     ScheduleRequest,
     decode_ragged_task,
     load_ragged_chunk_count,
@@ -35,6 +34,8 @@ from attn_gym.linear._delta_rule.triton.chunk_scheduler import (
     load_ragged_task_count,
 )
 from attn_gym.linear.kda.utils import exp2
+from attn_gym.linear.kda.validation import validate_output_chunk_grid
+from attn_gym.utils import cdiv, next_power_of_2
 
 
 @triton.jit(
@@ -119,7 +120,8 @@ def chunk_gla_fwd_kernel_o(
 
     b_o = tl.zeros([BT, BV], dtype=tl.float32)
     for i_k in range(tl.cdiv(K, BK)):
-        o_k = i_k * BK + tl.arange(0, BK)
+        key_tile = i_k.to(tl.int64) if USE_INT64_OFFSETS else i_k
+        o_k = key_tile * BK + tl.arange(0, BK)
         m_k = o_k < K
         m_qg = m_t[:, None] & m_k[None, :]
         p_q = q + o_t[:, None] * q_stride_t + o_k[None, :]
@@ -269,12 +271,18 @@ def _compose_ragged_output_task(
     BK: tl.constexpr,
     BV: tl.constexpr,
     num_sequences,
+    USE_INT64_OFFSETS: tl.constexpr,
     FASTMATH: tl.constexpr,
 ):
     """Compose one active (value-tile, chunk, head) ragged output tile.
 
-    Full chunks go through TMA; partial tails use masked pointers.
+    Full chunks go through TMA with int32 coordinates, which the host's TMA eligibility check
+    bounds per dimension; partial tails use masked pointers at the selected offset width.
     """
+    if USE_INT64_OFFSETS:
+        i_v = i_v.to(tl.int64)
+        global_chunk = global_chunk.to(tl.int64)
+        i_h = i_h.to(tl.int64)
     _, _, token_start, valid_tokens = load_ragged_chunk_work(
         cu_seqlens,
         chunk_offsets,
@@ -292,10 +300,10 @@ def _compose_ragged_output_task(
             A_desc,
             scale,
             0,
-            token_start,
-            i_h,
-            global_chunk,
-            i_v,
+            token_start.to(tl.int32),
+            i_h.to(tl.int32),
+            global_chunk.to(tl.int32),
+            i_v.to(tl.int32),
             K,
             BT,
             BK,
@@ -311,7 +319,8 @@ def _compose_ragged_output_task(
         m_tv = m_t[:, None] & m_v[None, :]
         b_o = tl.zeros([BT, BV], dtype=tl.float32)
         for i_k in range(tl.cdiv(K, BK)):
-            o_k = i_k * BK + tl.arange(0, BK)
+            key_tile = i_k.to(tl.int64) if USE_INT64_OFFSETS else i_k
+            o_k = key_tile * BK + tl.arange(0, BK)
             m_k = o_k < K
             m_qg = m_t[:, None] & m_k[None, :]
             p_q = q + o_t[:, None] * q_stride_t + i_h * q_stride_h + o_k[None, :]
@@ -363,6 +372,7 @@ def chunk_gla_fwd_kernel_o_ragged_tma(
     BK: tl.constexpr,
     BV: tl.constexpr,
     num_sequences,
+    USE_INT64_OFFSETS: tl.constexpr,
     FASTMATH: tl.constexpr = True,
 ):
     """Launch one CTA per capacity task; capacity-only CTAs exit immediately."""
@@ -397,6 +407,7 @@ def chunk_gla_fwd_kernel_o_ragged_tma(
         BK,
         BV,
         num_sequences,
+        USE_INT64_OFFSETS,
         FASTMATH,
     )
 
@@ -428,6 +439,7 @@ def chunk_gla_fwd_kernel_o_ragged_tma_persistent(
     BV: tl.constexpr,
     num_sequences,
     num_workers,
+    USE_INT64_OFFSETS: tl.constexpr,
     FASTMATH: tl.constexpr = True,
 ):
     """Stride a bounded worker grid over active (chunk, head, value-tile) tasks."""
@@ -471,6 +483,7 @@ def chunk_gla_fwd_kernel_o_ragged_tma_persistent(
             BK,
             BV,
             num_sequences,
+            USE_INT64_OFFSETS,
             FASTMATH,
         )
 
@@ -482,7 +495,7 @@ def _fwd_o_tuning_key(args: dict[str, Any]) -> tuple[Any, ...]:
         args["K"],
         args["V"],
         # The grid scales with the chunk count; tune per power of two of it, not per T.
-        triton.next_power_of_2(triton.cdiv(args["T"], args["BT"])),
+        next_power_of_2(cdiv(args["T"], args["BT"])),
         args["BT"],
         args["FASTMATH"],
         args["IS_VARLEN"],
@@ -537,15 +550,14 @@ def chunk_gla_fwd_o_gk(
     value_dim = v.shape[-1]
     if metadata is None and tokens % chunk_size:
         raise ValueError(f"the dense KDA output kernel requires complete chunks, got T={tokens}")
-    chunks = triton.cdiv(tokens, chunk_size) if metadata is None else metadata.capacity
+    chunks = cdiv(tokens, chunk_size) if metadata is None else metadata.capacity
+    validate_output_chunk_grid(chunks, ScheduleRequest.STATIC if metadata is None else schedule)
     if g.shape != q.shape:
         raise ValueError("g must have the same shape as q")
     if v.shape != (batch, tokens, heads, value_dim):
         raise ValueError("v must have shape [B, T, H, V]")
     if A.shape != (batch, tokens, heads, chunk_size):
-        raise ValueError(
-            f"A must have shape {(batch, tokens, heads, chunk_size)}, got {tuple(A.shape)}"
-        )
+        raise ValueError(f"A must have shape {(batch, tokens, heads, chunk_size)}, got {tuple(A.shape)}")
     expected_h_shape = (batch, chunks, heads, key_dim, value_dim)
     if h.shape != expected_h_shape:
         raise ValueError(f"h must have shape {expected_h_shape}, got {tuple(h.shape)}")
@@ -560,14 +572,13 @@ def chunk_gla_fwd_o_gk(
         and can_use_tensor_descriptors(q, v, g, h, output, A)
     )
     if metadata is not None:
-        subtasks = heads * triton.cdiv(value_dim, 64)  # 64 = the persistent kernel's BV tile
-        resolved = GridScheduler(metadata).resolve_flat(
+        subtasks = heads * cdiv(value_dim, 64)  # 64 = the persistent kernel's BV tile
+        workers = GridScheduler(metadata).resolve_flat(
             schedule,
             subtasks,
             q.device,
             eligible=ragged_tma,
-            requirement="the TMA path on packed inputs: batch=1, K=V=128, chunk_size=64, "
-            "and TMA-capable tensors",
+            requirement="the TMA path on packed inputs: batch=1, K=V=128, chunk_size=64, and TMA-capable tensors",
             auto_persistent=False,  # heavy kernel; see GridScheduler.resolve_flat
         )
     if (
@@ -577,13 +588,7 @@ def chunk_gla_fwd_o_gk(
     ):
         block_key_dim = 32
         block_value_dim = 64
-        chunk_gla_fwd_kernel_o_tma[
-            (
-                triton.cdiv(value_dim, block_value_dim),
-                chunks,
-                batch * heads,
-            )
-        ](
+        chunk_gla_fwd_kernel_o_tma[(cdiv(value_dim, block_value_dim), chunks, batch * heads)](
             TensorDescriptor.from_tensor(q, [1, chunk_size, 1, block_key_dim]),
             TensorDescriptor.from_tensor(v, [1, chunk_size, 1, block_value_dim]),
             TensorDescriptor.from_tensor(g, [1, chunk_size, 1, block_key_dim]),
@@ -606,7 +611,7 @@ def chunk_gla_fwd_o_gk(
         if ragged_tma:
             block_key_dim = 32
             block_value_dim = 64
-            value_tiles = triton.cdiv(value_dim, block_value_dim)
+            value_tiles = cdiv(value_dim, block_value_dim)
             args = (
                 TensorDescriptor.from_tensor(q, [1, chunk_size, 1, block_key_dim]),
                 TensorDescriptor.from_tensor(v, [1, chunk_size, 1, block_value_dim]),
@@ -642,22 +647,28 @@ def chunk_gla_fwd_o_gk(
                 # past the dense register budget and loses a resident CTA.
                 "maxnreg": 136,
             }
-            if resolved.kind is ScheduleKind.PERSISTENT:
-                chunk_gla_fwd_kernel_o_ragged_tma_persistent[(resolved.workers,)](
-                    *args, num_workers=resolved.workers, **kwargs
+            if workers is not None:
+                launch_addressed(
+                    chunk_gla_fwd_kernel_o_ragged_tma_persistent[(workers,)],
+                    *args,
+                    num_workers=workers,
+                    **kwargs,
                 )
             else:
-                chunk_gla_fwd_kernel_o_ragged_tma[(value_tiles, metadata.capacity, heads)](
-                    *args, **kwargs
+                launch_addressed(
+                    chunk_gla_fwd_kernel_o_ragged_tma[(value_tiles, chunks, heads)],
+                    *args,
+                    **kwargs,
                 )
             return output
 
         def grid(meta):
-            return (triton.cdiv(value_dim, meta["BV"]), chunks, batch * heads)
+            return (cdiv(value_dim, meta["BV"]), chunks, batch * heads)
 
         cu_seqlens = None if metadata is None else metadata.cu_seqlens
         chunk_offsets = None if metadata is None else metadata.chunk_offsets
-        _fwd_o[grid](
+        launch_addressed(
+            _fwd_o[grid],
             q=q,
             v=v,
             g=g,
@@ -676,9 +687,6 @@ def chunk_gla_fwd_o_gk(
             BT=chunk_size,
             num_sequences=(0 if metadata is None else metadata.cu_seqlens.shape[0] - 1),
             IS_VARLEN=metadata is not None,
-            USE_INT64_OFFSETS=requires_int64_offsets(
-                q, v, g, h, output, A, cu_seqlens, chunk_offsets
-            ),
             FASTMATH=fastmath,
             enable_reflect_ftz=fastmath,
             autotune=autotune,

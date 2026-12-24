@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 
 from shipmill import history
-from shipmill.cli import main, stamped
+from shipmill.cli import stamped
+from shipmill.commands import history as command
 from shipmill.errors import ReleaseError
 from shipmill.findings import Finding
 from shipmill.gate import (
@@ -31,6 +32,7 @@ from shipmill.launchd import label
 from shipmill.status import parse_job
 from shipmill.walk import HANDED
 
+from .host_commands import main
 from .test_gate import ISSUES, FakeClaude
 from .test_gate_prune import GATE, REPO, repo, tick
 from .test_ship_watch import SCRIPT
@@ -55,6 +57,17 @@ def ends(state: Path) -> list[dict[str, object]]:
 
 def gate_state(c: Checkout) -> Path:
     return state_dir(c.git(c.root / GATE))
+
+
+def own_state(folder: Path) -> dict[str, str]:
+    """`shipmill history`'s environ with a host state folder of the test's own under folder: the
+    host's own pause journal holds real pauses, which every form of history prints (#3348)"""
+    return {"XDG_STATE_HOME": str(folder / "host-state")}
+
+
+def show(c: Checkout, *flags: str) -> int:
+    """`shipmill history` in the gate's checkout, on the test's own host state"""
+    return main(["--repo", str(c.root / GATE), "history", *flags], environ=own_state(c.root))
 
 
 def launch_line(session: str, at: dt.datetime, item: str = "ISSUES NEW romamo/demo") -> dict[str, object]:
@@ -329,7 +342,7 @@ def test_s113_6_history_prints_a_line_per_tick_with_the_sessions_end(
 ) -> None:
     state = gate_state(repo)
     seed(state)
-    assert main(["--repo", str(repo.root / GATE), "history", "--since", NOW.isoformat()]) == 0
+    assert show(repo, "--since", NOW.isoformat()) == 0
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 2
     assert lines[0].endswith("QUIET no change")
@@ -350,7 +363,7 @@ def test_s113_6_a_launch_line_names_the_numbers_of_its_findings(
     assert history_step(state, record, LATER, decision, "s9") is None
     [line] = journal(state)
     assert line["findings"] == [{"kind": "PRS_OPEN", "numbers": [8, 9]}]
-    assert main(["--repo", str(repo.root / GATE), "history", "--since", NOW.isoformat()]) == 0
+    assert show(repo, "--since", NOW.isoformat()) == 0
     [printed] = capsys.readouterr().out.splitlines()
     assert printed.endswith(f"LAUNCH PRS_OPEN {REPO} #8 #9: session s9, still running or not read yet")
 
@@ -364,7 +377,7 @@ def test_s113_6_a_launch_on_a_numbered_subject_names_its_number_once(
     decision = Decision(Action.LAUNCH, "work", (Finding("LAND_DUE", "#12", "Fix it: due", True),))
     save_launch(state / RECORD, Launch("fp", "s9", NOW, item="LAND_DUE #12"))
     assert history_step(state, record, LATER, decision, "s9") is None
-    assert main(["--repo", str(repo.root / GATE), "history", "--since", NOW.isoformat()]) == 0
+    assert show(repo, "--since", NOW.isoformat()) == 0
     [printed] = capsys.readouterr().out.splitlines()
     assert printed.endswith("LAUNCH LAND_DUE #12: session s9, still running or not read yet")
 
@@ -373,7 +386,7 @@ def test_s113_6_a_journal_line_with_malformed_findings_fails_naming_it(tmp_path:
     bad = launch_line("abc", NOW) | {"findings": [{"kind": "PRS_OPEN", "numbers": ["8"]}]}
     history.append(tmp_path / history.TICKS, bad)
     with pytest.raises(ReleaseError, match="line 1 is malformed"):
-        history.read(tmp_path, NOW)
+        command.entries(tmp_path, NOW)
 
 
 def test_s113_6_since_leaves_out_older_ticks_and_json_is_one_object(
@@ -381,7 +394,7 @@ def test_s113_6_since_leaves_out_older_ticks_and_json_is_one_object(
 ) -> None:
     seed(gate_state(repo))
     since = (NOW + dt.timedelta(minutes=1)).isoformat()
-    assert main(["--repo", str(repo.root / GATE), "history", "--since", since, "--json"]) == 0
+    assert show(repo, "--since", since, "--json") == 0
     found = json.loads(capsys.readouterr().out)
     assert found["since"] == since
     [only] = found["ticks"]
@@ -402,26 +415,26 @@ def test_s113_6_fleet_reads_every_gate_jobs_journal(
     }
     (agents / f"{label(REPO)}.plist").write_bytes(plistlib.dumps(job))
     since = NOW.isoformat()
-    assert main(["history", "--fleet", "--since", since], home=home) == 0
+    assert main(["history", "--fleet", "--since", since], home=home, environ=own_state(repo.root)) == 0
     lines = capsys.readouterr().out.splitlines()
     assert len(lines) == 2 and all(line.startswith(f"{REPO} ") for line in lines)
-    assert main(["history", "--fleet", "--since", since, "--json"], home=home) == 0
+    assert main(["history", "--fleet", "--since", since, "--json"], home=home, environ=own_state(repo.root)) == 0
     found = json.loads(capsys.readouterr().out)
     assert [r["repo"] for r in found["repos"]] == [REPO] and len(found["repos"][0]["ticks"]) == 2
 
 
 def test_s113_6_an_unknown_since_is_refused() -> None:
     with pytest.raises(ReleaseError, match="today, <N>h, <N>d"):
-        history.since_of("yesterday", NOW)
-    assert history.since_of("2h", NOW) == NOW - dt.timedelta(hours=2)
-    assert history.since_of("7d", NOW) == NOW - dt.timedelta(days=7)
-    assert history.since_of("today", NOW) <= NOW
+        command.since_of("yesterday", NOW)
+    assert command.since_of("2h", NOW) == NOW - dt.timedelta(hours=2)
+    assert command.since_of("7d", NOW) == NOW - dt.timedelta(days=7)
+    assert command.since_of("today", NOW) <= NOW
 
 
 def test_s113_6_a_malformed_journal_line_fails_naming_it(tmp_path: Path) -> None:
     (tmp_path / history.TICKS).write_text('{"at": "2026-12-01T09:00:00+00:00"}\n', encoding="utf-8")
     with pytest.raises(ReleaseError, match="line 1 is malformed"):
-        history.read(tmp_path, NOW)
+        command.entries(tmp_path, NOW)
 
 
 # -- S-113-7: the text log ----------------------------------------------------------------------

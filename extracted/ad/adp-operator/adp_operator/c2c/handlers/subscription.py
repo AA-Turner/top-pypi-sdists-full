@@ -31,10 +31,12 @@ def handle_subscription_stream(connection, message, node_id, executor) -> None:
         if route is None:
             raise ValueError(f"不支持订阅主题: {topic}")
         handler_name = route.get("handler")
-        operator = operator_class()
-        c2c_context = getattr(executor, "c2c_context", None)
-        if c2c_context is not None:
-            operator.bind_c2c(c2c_context)
+        operator = getattr(executor, "business_controller", None)
+        if operator is None:
+            operator = operator_class()
+            c2c_context = getattr(executor, "c2c_context", None)
+            if c2c_context is not None:
+                operator.bind_c2c(c2c_context)
         handler = getattr(operator, handler_name, None)
         if not callable(handler):
             raise ValueError(f"订阅处理方法无效: {handler_name}")
@@ -48,6 +50,7 @@ def handle_subscription_stream(connection, message, node_id, executor) -> None:
                     send_json(connection, {
                         "type": "subscription_event",
                         "topic": topic,
+                        "replay_latest": route.get("replay_latest") is True,
                         "data": data,
                     })
                 return True

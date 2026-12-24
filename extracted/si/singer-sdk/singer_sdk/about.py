@@ -2,14 +2,30 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "collections.abc",
+    "importlib.metadata",
+    "json",
+    "packaging.specifiers",
+    "packaging.version",
+    "singer_sdk.helpers.capabilities",
+    "textwrap",
+}
+
 import abc
 import dataclasses
 import json
+import sys
 import typing as t
 from textwrap import dedent
 
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 if t.TYPE_CHECKING:
     from collections.abc import Sequence
@@ -26,7 +42,7 @@ __all__ = [
 
 # Keep these in sync with the supported Python versions in pyproject.toml
 _PY_MIN_VERSION = 10
-_PY_MAX_VERSION = 14
+_PY_MAX_VERSION = 15
 
 
 def _get_min_version(specifiers: SpecifierSet) -> int:
@@ -85,7 +101,7 @@ def python_versions(package_metadata: PackageMetadata) -> list[str]:
     """
     # TODO: Remove these ignores when we drop support for Python 3.12
     # (This PackageMetadata protocol is a hot mess)
-    requires_python = package_metadata.get("Requires-Python", f">={_PY_MIN_VERSION}")  # type: ignore[attr-defined,unused-ignore]  # ty:ignore[unresolved-attribute,unused-ignore-comment]
+    requires_python = package_metadata.get("Requires-Python", f">={_PY_MIN_VERSION}")  # type: ignore[attr-defined,unused-ignore]  # ty:ignore[missing-attribute]
     classifiers = [
         classifier.split("::")[-1].strip()
         for classifier in package_metadata.get_all("Classifier", [])
@@ -155,7 +171,8 @@ class AboutFormatter(abc.ABC):
 class TextFormatter(AboutFormatter, format_name="text"):
     """About formatter for text output."""
 
-    def format_about(self, about_info: AboutInfo) -> str:  # noqa: PLR6301
+    @override
+    def format_about(self, about_info: AboutInfo) -> str:
         """Render about information.
 
         Args:
@@ -200,6 +217,7 @@ class JSONFormatter(AboutFormatter, format_name="json"):
         self.indent = 2
         self.default = str
 
+    @override
     def format_about(self, about_info: AboutInfo) -> str:
         """Render about information.
 
@@ -278,6 +296,7 @@ class MarkdownFormatter(AboutFormatter, format_name="markdown"):
                 parent_name=parent_name,
             )
 
+    @override
     def format_about(self, about_info: AboutInfo) -> str:
         """Render about information.
 

@@ -14,6 +14,7 @@ from typing import NotRequired, cast
 import google.auth
 import google.cloud.billing_v1 as billing_v1
 import google.cloud.compute_v1 as compute_v1
+import requests
 from google.auth import identity_pool
 from google.auth.credentials import Credentials, with_scopes_if_required
 from google.auth.transport.requests import Request
@@ -21,10 +22,11 @@ from google.cloud import tpu_v2
 from google.cloud.billing_v1 import CloudCatalogClient, ListSkusRequest
 from google.cloud.billing_v1.types.cloud_catalog import Sku
 from google.cloud.location import locations_pb2
+from requests.adapters import HTTPAdapter
 from typing_extensions import TypedDict
+from urllib3.util.retry import Retry
 
 from gpuhunt._internal.models import AcceleratorVendor, CatalogItem, QueryFilter
-from gpuhunt._internal.utils import get_retrying_session
 from gpuhunt.providers.base import OfflineProvider
 
 logger = logging.getLogger(__name__)
@@ -59,6 +61,9 @@ accelerator_limits = {
     ],
 }
 accelerator_counts = [1, 2, 4, 8, 16]
+# Predefined N1 families that GPUs can be attached to. Other `n1-` machine types include
+# the host VMs of TPUs, such as `n1-356-96-tpu`.
+gpu_n1_families = ("n1-standard-", "n1-highmem-", "n1-highcpu-")
 hours_in_month = 730  # according to GCP pricing
 multi_token_vm_families = ["a3-megagpu"]
 
@@ -301,7 +306,7 @@ class GCPProvider(OfflineProvider):
 
         n1_machine_types = defaultdict(list)
         for mt in machine_types:
-            if mt.instance_name.startswith("n1-"):
+            if mt.instance_name.startswith(gpu_n1_families):
                 n1_machine_types[mt.location].append(mt)
 
         machine_types_with_gpus: list[_MachineType] = []
@@ -374,8 +379,24 @@ def _get_credentials() -> Credentials:
 class _RetryingIdentityPoolCredentials(identity_pool.Credentials):
     def retrieve_subject_token(self, request):
         # Retry the token URL before google-auth discards its HTTP status.
-        with get_retrying_session() as session:
+        with _get_retrying_session() as session:
             return super().retrieve_subject_token(Request(session))
+
+
+def _get_retrying_session() -> requests.Session:
+    # google-auth's sync transport needs a `requests` session.
+    session = requests.Session()
+    adapter = HTTPAdapter(
+        max_retries=Retry(
+            total=2,
+            backoff_factor=1,
+            status_forcelist=(429, 500, 502, 503, 504),
+            raise_on_status=False,
+        )
+    )
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
 
 
 class GCPCatalogItemProviderData(TypedDict):

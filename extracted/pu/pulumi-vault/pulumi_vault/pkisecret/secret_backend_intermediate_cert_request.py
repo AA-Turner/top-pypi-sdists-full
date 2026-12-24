@@ -54,7 +54,7 @@ class SecretBackendIntermediateCertRequestArgs:
         :param pulumi.Input[_builtins.str] backend: The PKI secret backend the resource belongs to.
         :param pulumi.Input[_builtins.str] common_name: CN of intermediate to create
         :param pulumi.Input[_builtins.str] type: Type of intermediate to create. Must be either \\"exported\\" or \\"internal\\"
-               or \\"kms\\"
+               or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         :param pulumi.Input[_builtins.bool] add_basic_constraints: Adds a Basic Constraints extension with 'CA: true'.
                Only needed as a workaround in some compatibility scenarios with Active Directory
                Certificate Services
@@ -67,14 +67,14 @@ class SecretBackendIntermediateCertRequestArgs:
         :param pulumi.Input[_builtins.str] key_name: When a new key is created with this request, optionally specifies
                the name for this. The global ref `default` may not be used as a name.
         :param pulumi.Input[_builtins.str] key_ref: Specifies the key (either default, by name, or by identifier) to use
-               for generating this request. Only suitable for `type=existing` requests.
+               for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         :param pulumi.Input[_builtins.str] key_type: The desired key type
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] key_usages: Specifies key_usage to encode in the generated certificate.
         :param pulumi.Input[_builtins.str] locality: The locality
         :param pulumi.Input[_builtins.str] managed_key_id: The ID of the previously configured managed key. This field is
-               required if `type` is `kms` and it conflicts with `managed_key_name`
+               required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] managed_key_name: The name of the previously configured managed key. This field is
-               required if `type` is `kms`  and it conflicts with `managed_key_id`
+               required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
                The `namespace` is always relative to the provider's configured [namespace](https://www.terraform.io/docs/providers/vault/index.html#namespace).
@@ -176,7 +176,7 @@ class SecretBackendIntermediateCertRequestArgs:
     def type(self) -> pulumi.Input[_builtins.str]:
         """
         Type of intermediate to create. Must be either \\"exported\\" or \\"internal\\"
-        or \\"kms\\"
+        or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         """
         return pulumi.get(self, "type")
 
@@ -288,7 +288,7 @@ class SecretBackendIntermediateCertRequestArgs:
     def key_ref(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         Specifies the key (either default, by name, or by identifier) to use
-        for generating this request. Only suitable for `type=existing` requests.
+        for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         """
         return pulumi.get(self, "key_ref")
 
@@ -337,7 +337,7 @@ class SecretBackendIntermediateCertRequestArgs:
     def managed_key_id(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The ID of the previously configured managed key. This field is
-        required if `type` is `kms` and it conflicts with `managed_key_name`
+        required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_id")
 
@@ -350,7 +350,7 @@ class SecretBackendIntermediateCertRequestArgs:
     def managed_key_name(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The name of the previously configured managed key. This field is
-        required if `type` is `kms`  and it conflicts with `managed_key_id`
+        required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_name")
 
@@ -561,14 +561,14 @@ class _SecretBackendIntermediateCertRequestState:
         :param pulumi.Input[_builtins.str] key_name: When a new key is created with this request, optionally specifies
                the name for this. The global ref `default` may not be used as a name.
         :param pulumi.Input[_builtins.str] key_ref: Specifies the key (either default, by name, or by identifier) to use
-               for generating this request. Only suitable for `type=existing` requests.
+               for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         :param pulumi.Input[_builtins.str] key_type: The desired key type
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] key_usages: Specifies key_usage to encode in the generated certificate.
         :param pulumi.Input[_builtins.str] locality: The locality
         :param pulumi.Input[_builtins.str] managed_key_id: The ID of the previously configured managed key. This field is
-               required if `type` is `kms` and it conflicts with `managed_key_name`
+               required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] managed_key_name: The name of the previously configured managed key. This field is
-               required if `type` is `kms`  and it conflicts with `managed_key_id`
+               required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
                The `namespace` is always relative to the provider's configured [namespace](https://www.terraform.io/docs/providers/vault/index.html#namespace).
@@ -586,7 +586,7 @@ class _SecretBackendIntermediateCertRequestState:
         :param pulumi.Input[_builtins.int] signature_bits: The number of bits to use in the signature algorithm
         :param pulumi.Input[_builtins.str] street_address: The street address
         :param pulumi.Input[_builtins.str] type: Type of intermediate to create. Must be either \\"exported\\" or \\"internal\\"
-               or \\"kms\\"
+               or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] uri_sans: List of alternative URIs
         """
         if add_basic_constraints is not None:
@@ -808,7 +808,7 @@ class _SecretBackendIntermediateCertRequestState:
     def key_ref(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         Specifies the key (either default, by name, or by identifier) to use
-        for generating this request. Only suitable for `type=existing` requests.
+        for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         """
         return pulumi.get(self, "key_ref")
 
@@ -857,7 +857,7 @@ class _SecretBackendIntermediateCertRequestState:
     def managed_key_id(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The ID of the previously configured managed key. This field is
-        required if `type` is `kms` and it conflicts with `managed_key_name`
+        required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_id")
 
@@ -870,7 +870,7 @@ class _SecretBackendIntermediateCertRequestState:
     def managed_key_name(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The name of the previously configured managed key. This field is
-        required if `type` is `kms`  and it conflicts with `managed_key_id`
+        required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_name")
 
@@ -1042,7 +1042,7 @@ class _SecretBackendIntermediateCertRequestState:
     def type(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         Type of intermediate to create. Must be either \\"exported\\" or \\"internal\\"
-        or \\"kms\\"
+        or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         """
         return pulumi.get(self, "type")
 
@@ -1143,14 +1143,14 @@ class SecretBackendIntermediateCertRequest(pulumi.CustomResource):
         :param pulumi.Input[_builtins.str] key_name: When a new key is created with this request, optionally specifies
                the name for this. The global ref `default` may not be used as a name.
         :param pulumi.Input[_builtins.str] key_ref: Specifies the key (either default, by name, or by identifier) to use
-               for generating this request. Only suitable for `type=existing` requests.
+               for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         :param pulumi.Input[_builtins.str] key_type: The desired key type
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] key_usages: Specifies key_usage to encode in the generated certificate.
         :param pulumi.Input[_builtins.str] locality: The locality
         :param pulumi.Input[_builtins.str] managed_key_id: The ID of the previously configured managed key. This field is
-               required if `type` is `kms` and it conflicts with `managed_key_name`
+               required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] managed_key_name: The name of the previously configured managed key. This field is
-               required if `type` is `kms`  and it conflicts with `managed_key_id`
+               required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
                The `namespace` is always relative to the provider's configured [namespace](https://www.terraform.io/docs/providers/vault/index.html#namespace).
@@ -1166,7 +1166,7 @@ class SecretBackendIntermediateCertRequest(pulumi.CustomResource):
         :param pulumi.Input[_builtins.int] signature_bits: The number of bits to use in the signature algorithm
         :param pulumi.Input[_builtins.str] street_address: The street address
         :param pulumi.Input[_builtins.str] type: Type of intermediate to create. Must be either \\"exported\\" or \\"internal\\"
-               or \\"kms\\"
+               or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] uri_sans: List of alternative URIs
         """
         ...
@@ -1363,14 +1363,14 @@ class SecretBackendIntermediateCertRequest(pulumi.CustomResource):
         :param pulumi.Input[_builtins.str] key_name: When a new key is created with this request, optionally specifies
                the name for this. The global ref `default` may not be used as a name.
         :param pulumi.Input[_builtins.str] key_ref: Specifies the key (either default, by name, or by identifier) to use
-               for generating this request. Only suitable for `type=existing` requests.
+               for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         :param pulumi.Input[_builtins.str] key_type: The desired key type
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] key_usages: Specifies key_usage to encode in the generated certificate.
         :param pulumi.Input[_builtins.str] locality: The locality
         :param pulumi.Input[_builtins.str] managed_key_id: The ID of the previously configured managed key. This field is
-               required if `type` is `kms` and it conflicts with `managed_key_name`
+               required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] managed_key_name: The name of the previously configured managed key. This field is
-               required if `type` is `kms`  and it conflicts with `managed_key_id`
+               required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
                The `namespace` is always relative to the provider's configured [namespace](https://www.terraform.io/docs/providers/vault/index.html#namespace).
@@ -1388,7 +1388,7 @@ class SecretBackendIntermediateCertRequest(pulumi.CustomResource):
         :param pulumi.Input[_builtins.int] signature_bits: The number of bits to use in the signature algorithm
         :param pulumi.Input[_builtins.str] street_address: The street address
         :param pulumi.Input[_builtins.str] type: Type of intermediate to create. Must be either \\"exported\\" or \\"internal\\"
-               or \\"kms\\"
+               or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] uri_sans: List of alternative URIs
         """
         opts = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(id=id))
@@ -1429,6 +1429,78 @@ class SecretBackendIntermediateCertRequest(pulumi.CustomResource):
         __props__.__dict__["type"] = type
         __props__.__dict__["uri_sans"] = uri_sans
         return SecretBackendIntermediateCertRequest(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            add_basic_constraints: pulumi.Input[Optional[_builtins.bool]] = None,
+            alt_names: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            backend: pulumi.Input[Optional[_builtins.str]] = None,
+            common_name: pulumi.Input[Optional[_builtins.str]] = None,
+            country: pulumi.Input[Optional[_builtins.str]] = None,
+            csr: pulumi.Input[Optional[_builtins.str]] = None,
+            exclude_cn_from_sans: pulumi.Input[Optional[_builtins.bool]] = None,
+            format: pulumi.Input[Optional[_builtins.str]] = None,
+            ip_sans: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            key_bits: pulumi.Input[Optional[_builtins.int]] = None,
+            key_id: pulumi.Input[Optional[_builtins.str]] = None,
+            key_name: pulumi.Input[Optional[_builtins.str]] = None,
+            key_ref: pulumi.Input[Optional[_builtins.str]] = None,
+            key_type: pulumi.Input[Optional[_builtins.str]] = None,
+            key_usages: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            locality: pulumi.Input[Optional[_builtins.str]] = None,
+            managed_key_id: pulumi.Input[Optional[_builtins.str]] = None,
+            managed_key_name: pulumi.Input[Optional[_builtins.str]] = None,
+            namespace: pulumi.Input[Optional[_builtins.str]] = None,
+            organization: pulumi.Input[Optional[_builtins.str]] = None,
+            other_sans: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            ou: pulumi.Input[Optional[_builtins.str]] = None,
+            parameter_set: pulumi.Input[Optional[_builtins.str]] = None,
+            postal_code: pulumi.Input[Optional[_builtins.str]] = None,
+            private_key: pulumi.Input[Optional[_builtins.str]] = None,
+            private_key_format: pulumi.Input[Optional[_builtins.str]] = None,
+            private_key_type: pulumi.Input[Optional[_builtins.str]] = None,
+            province: pulumi.Input[Optional[_builtins.str]] = None,
+            serial_number: pulumi.Input[Optional[_builtins.str]] = None,
+            signature_bits: pulumi.Input[Optional[_builtins.int]] = None,
+            street_address: pulumi.Input[Optional[_builtins.str]] = None,
+            type: pulumi.Input[Optional[_builtins.str]] = None,
+            uri_sans: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["addBasicConstraints"] = add_basic_constraints
+        __props__["altNames"] = alt_names
+        __props__["backend"] = backend
+        __props__["commonName"] = common_name
+        __props__["country"] = country
+        __props__["csr"] = csr
+        __props__["excludeCnFromSans"] = exclude_cn_from_sans
+        __props__["format"] = format
+        __props__["ipSans"] = ip_sans
+        __props__["keyBits"] = key_bits
+        __props__["keyId"] = key_id
+        __props__["keyName"] = key_name
+        __props__["keyRef"] = key_ref
+        __props__["keyType"] = key_type
+        __props__["keyUsages"] = key_usages
+        __props__["locality"] = locality
+        __props__["managedKeyId"] = managed_key_id
+        __props__["managedKeyName"] = managed_key_name
+        __props__["namespace"] = namespace
+        __props__["organization"] = organization
+        __props__["otherSans"] = other_sans
+        __props__["ou"] = ou
+        __props__["parameterSet"] = parameter_set
+        __props__["postalCode"] = postal_code
+        __props__["privateKey"] = private_key
+        __props__["privateKeyFormat"] = private_key_format
+        __props__["privateKeyType"] = private_key_type
+        __props__["province"] = province
+        __props__["serialNumber"] = serial_number
+        __props__["signatureBits"] = signature_bits
+        __props__["streetAddress"] = street_address
+        __props__["type"] = type
+        __props__["uriSans"] = uri_sans
+        return pulumi.runtime.exists_resource(None, 'vault:pkiSecret/secretBackendIntermediateCertRequest:SecretBackendIntermediateCertRequest', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="addBasicConstraints")
@@ -1534,7 +1606,7 @@ class SecretBackendIntermediateCertRequest(pulumi.CustomResource):
     def key_ref(self) -> pulumi.Output[_builtins.str]:
         """
         Specifies the key (either default, by name, or by identifier) to use
-        for generating this request. Only suitable for `type=existing` requests.
+        for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         """
         return pulumi.get(self, "key_ref")
 
@@ -1567,7 +1639,7 @@ class SecretBackendIntermediateCertRequest(pulumi.CustomResource):
     def managed_key_id(self) -> pulumi.Output[Optional[_builtins.str]]:
         """
         The ID of the previously configured managed key. This field is
-        required if `type` is `kms` and it conflicts with `managed_key_name`
+        required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_id")
 
@@ -1576,7 +1648,7 @@ class SecretBackendIntermediateCertRequest(pulumi.CustomResource):
     def managed_key_name(self) -> pulumi.Output[Optional[_builtins.str]]:
         """
         The name of the previously configured managed key. This field is
-        required if `type` is `kms`  and it conflicts with `managed_key_id`
+        required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_name")
 
@@ -1692,7 +1764,7 @@ class SecretBackendIntermediateCertRequest(pulumi.CustomResource):
     def type(self) -> pulumi.Output[_builtins.str]:
         """
         Type of intermediate to create. Must be either \\"exported\\" or \\"internal\\"
-        or \\"kms\\"
+        or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         """
         return pulumi.get(self, "type")
 

@@ -310,3 +310,14 @@ def test_awkward_ListOffsetArray_flatten_offsets_28():
 	assert tooffsets == pytest_tooffsets
 
 
+def test_awkward_ListOffsetArray_flatten_offsets_29():
+	tooffsets = [123, 123, 123]
+	outeroffsets = [1, 1, 3]
+	outeroffsetslen = 3
+	inneroffsets = [2, 4, 7, 9]
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_flatten_offsets')
+	funcPy(tooffsets = tooffsets,outeroffsets = outeroffsets,outeroffsetslen = outeroffsetslen,inneroffsets = inneroffsets)
+	pytest_tooffsets = [4, 4, 9]
+	assert tooffsets == pytest_tooffsets
+
+

@@ -11,6 +11,14 @@ from trajectory.types.recorded_run_options import RecordedRunOptions
 from trajectory.types.rl.training_run_lifecycle_status import TrainingRunLifecycleStatus
 
 
+class ParentRun(BaseModel):
+  training_run_id: str
+  """Training run that produced `parent_checkpoint_id`."""
+
+  step_index: int
+  """Step of `parent_checkpoint_id` in that training run."""
+
+
 class SftRecordedRunOptions(BaseModel):
   """
   What an SFT run records; values may lie outside the limits SftTrainingOptions launches
@@ -47,6 +55,9 @@ class TrainingRunResponse(BaseModel):
   """Persisted owner; null for unassigned legacy runs."""
 
   parent_checkpoint_id: str | None = None
+
+  parent_run: ParentRun | None = None
+  """Run and step that produced `parent_checkpoint_id`."""
 
   training_run_id: str
 

@@ -265,7 +265,7 @@ class C2CNodeRuntime(C2CDependent):
                     args=(
                         self.node_id, self.instance_id, self.receive_socket,
                         self.registry, self.state, self.stop_event, self.operator_registry,
-                        self.event_bus,
+                        self.event_bus, self.network,
                     ),
                     daemon=True,
                 ),

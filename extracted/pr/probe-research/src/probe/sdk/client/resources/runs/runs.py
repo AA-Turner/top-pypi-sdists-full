@@ -8,7 +8,6 @@ from contextvars import ContextVar
 import os
 import sys
 import threading
-import warnings
 from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime
 from typing import Any
@@ -18,6 +17,7 @@ from ....values import values as _coerce
 from ....values.times import to_iso_time
 from ....values.run_type import to_run_type
 from ....values.total_steps import to_total_steps
+from .....foundation.safe_warn import safe_warn
 from .....generated.models import (
     RunBundle,
     RunCountsOut,
@@ -39,6 +39,8 @@ from ...resource import Resource
 from ..charts import to_key_metrics
 
 from .... import errors
+from ....keep_secrets import use_run_reason, warn_if_not_kept
+from ....reads import ref_syntax as refs
 from ....guard import JoinAdvice, drop_attach_arguments, refuse_attach_arguments
 from ....delivery.transport.deadlines import pause_patience, without_patience
 
@@ -47,7 +49,7 @@ from ....delivery.transport.deadlines import pause_patience, without_patience
 from ....run.run import Run  # noqa: E402
 from ....run.closing.pod_spill import save_spill_url  # noqa: E402
 from probe.sdk.client.ids import _id_ref, is_new_slug, to_kebab_slug
-from probe.sdk.client.resources.runs.allow_file import AllowedFile, allow_file
+from probe.sdk.client.resources.runs.allow_file import AllowedFile, HeldList, RunRecords, SkippedFile, allow_file, fetch_held_list, skip_file
 from probe.sdk.client.resources.runs.logs import LogsResource
 from probe.sdk.client.resources.runs.ordering import DEFAULT_ORDER, parse_run_order
 from probe.sdk.client.resources.runs.listing import RECENT_ORDER
@@ -112,6 +114,9 @@ class RunsMixin:
     ) -> Run:
         """``should_start_beat`` off: a process-bound handle whose beat its caller starts once it knows the lease (a
         producer's no-request attach, `attach_run_without_request`)."""
+        run_id = refs.get_run_id(str(data["id"]))
+        if run_id is not None and run_id != data["id"]:
+            data = {**data, "id": run_id}  # one spelling: its queued writes are found by it (`outbox drain --run`)
         run = Run(self, data)
         save_spill_url(run, data)  # T9.24: a run-open answer's spill URL, kept before any read replaces the row
         run._lease_registered = lease_registered
@@ -216,6 +221,7 @@ class RunsMixin:
         hidden: bool | None = None,
         email_alerts: bool | None = None,
         notes: str | None = None,
+        keep_secrets: str | None = None,
         **run_kw,
     ) -> Run:
         """Open a run — full resolution/creation/``on_conflict`` semantics in
@@ -235,7 +241,9 @@ class RunsMixin:
         its list; it needs ``run_type`` (else one warning and nothing is pinned). ``notes`` is free text a later
         reader needs (a caveat: "the eval set overlaps train"); it is sent only when this call creates the run: a
         resume keeps the run's notes, and a join of ``PROBE_RUN_ID`` ignores it with a warning, so ranks and
-        relaunches never overwrite a person's. ``hw=True`` (or ``PROBE_HW=1``) also
+        relaunches never overwrite a person's. ``keep_secrets="<why>"`` (or ``PROBE_KEEP_SECRETS``) stores this
+        run's text exactly as sent where a check would hide what looks like a key; the reason is recorded, so it must
+        not hold the key itself. ``hw=True`` (or ``PROBE_HW=1``) also
         starts the opt-in hardware collector when this process is the
         node-local leader. Best-effort by contract: a broken collector never
         touches the run (agent/src/probe/sdk/hardware/DESIGN.md). ``snapshot``
@@ -314,33 +322,35 @@ class RunsMixin:
                 ignore = _ignore.normalize(ignore)
             except ValueError as exc:
                 raise errors.BadArgument(str(exc), argument="ignore") from None
-        handle = self._open_run_past_held_home(
-            dict(
-                snapshot=snapshot,
-                ignore=ignore,
-                experiment=experiment,
-                question=question,
-                name=name,
-                project=project,
-                experiment_name=experiment_name,
-                on_conflict=on_conflict,
-                workspace=workspace,
-                # Only forwarded when set: `_run_impl` splats run_kw into `create_run`,
-                # and an unconditional `parent_run_id=None` would make every ordinary
-                # run look like it declared a null parent.
-                **({"parent_run_id": parent_run_id} if parent_run_id is not None else {}),
-                **({"parent_relation": parent_relation} if parent_relation is not None else {}),
-                **({"started_at": started_at} if started_at is not None else {}),
-                **({"notes": notes} if notes is not None else {}),
-                **run_kw,
-            ),
-        )
+        with use_run_reason(keep_secrets, surface=self.transport.surface):
+            handle = self._open_run_past_held_home(
+                dict(
+                    snapshot=snapshot,
+                    ignore=ignore,
+                    experiment=experiment,
+                    question=question,
+                    name=name,
+                    project=project,
+                    experiment_name=experiment_name,
+                    on_conflict=on_conflict,
+                    workspace=workspace,
+                    # Only forwarded when set: `_run_impl` splats run_kw into `create_run`,
+                    # and an unconditional `parent_run_id=None` would make every ordinary
+                    # run look like it declared a null parent.
+                    **({"parent_run_id": parent_run_id} if parent_run_id is not None else {}),
+                    **({"parent_relation": parent_relation} if parent_relation is not None else {}),
+                    **({"started_at": started_at} if started_at is not None else {}),
+                    **({"notes": notes} if notes is not None else {}),
+                    **run_kw,
+                ),
+            )
         if getattr(handle, "is_deferred", False):
             return handle  # behind its home's pending create: it records into the outbox until that lands
         if pinned is not None:
             handle._send_key_metrics(pinned, run_type=run_kw.get("run_type"))
         from probe.sdk.hardware import wiring as hw_integration
 
+        warn_if_not_kept(self, handle.id)
         # The run is open. What follows is best-effort capture, never part of
         # opening it, so it is carved out of `probe.init()`'s retry budget.
         with without_patience():
@@ -562,7 +572,8 @@ class RunsMixin:
                     # everything is queued, the record POSTed off it (`_snapshot_at_open`).
                     handle._snapshot_at_open()
             except Exception as exc:
-                warnings.warn(
+                # Not `warnings.warn`: under `-W error` that would fail the run.
+                safe_warn.warn(
                     f"auto-snapshot failed; run continues uncaptured: {exc}",
                     stacklevel=2,
                 )
@@ -658,10 +669,27 @@ class RunsResource(Resource):
         """`Client.list_writers` as `WriterOut`s."""
         return self._to_models(WriterOut, self._client.list_writers(run_id))
 
-    def allow_file(self, run: str, path: str, *, cwd: str | None = None, is_this_run_only: bool = False) -> AllowedFile:
-        """Upload one file run ``run``'s snapshot held back as a possible key, and pin its bytes in `.probeallow`
-        when it is committed (`allow_file.allow_file`; `probe run allow-file`)."""
-        return allow_file(self._client, run, path, cwd=cwd, is_this_run_only=is_this_run_only)
+    def allow_file(
+        self, run: str, path: str, *, why: str | None = None, cwd: str | None = None, is_this_run_only: bool = False
+    ) -> AllowedFile:
+        """Upload one file run ``run`` held back as a possible key (code or output), with ``why`` recorded, and pin a
+        committed code file's bytes in `.probeallow` (`allow_file.allow_file`; `probe run allow-file`)."""
+        return allow_file(self._client, run, path, why=why, cwd=cwd, is_this_run_only=is_this_run_only)
+
+    def skip_file(self, run: str, path: str, *, why: str | None = None) -> SkippedFile:
+        """Leave a file run ``run`` held back out for good, with nothing sent (`allow_file.skip_file`; `probe run
+        allow-file --skip`)."""
+        return skip_file(self._client, run, path, why=why)
+
+    def get_held_files(self, run: str, *, should_list_kept: bool = False) -> HeldList:
+        """The files run ``run`` held back as possible keys, code and outputs, and those let through or left out since.
+        ``should_list_kept``: every file sent with a reason too, though no capture held it or an older SDK sent it."""
+        records = RunRecords(self._client, {"id": run})
+        row = records.find_snapshot_row() or {}
+        held = fetch_held_list(self._client, records, row.get("meta") or {}, should_list_added=should_list_kept)
+        if should_list_kept:
+            held.add_kept_outputs(self._client.list_run_artifacts(run, prefix="outputs") or [])
+        return held
 
     @property
     def logs(self) -> LogsResource:

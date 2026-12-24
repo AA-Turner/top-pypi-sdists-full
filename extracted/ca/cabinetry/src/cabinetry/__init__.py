@@ -1,7 +1,6 @@
 """The cabinetry library."""
 
 import logging
-from typing import List
 
 import cabinetry.configuration as configuration  # noqa: F401
 import cabinetry.fit as fit  # noqa: F401
@@ -13,7 +12,6 @@ import cabinetry.tabulate as tabulate  # noqa: F401
 import cabinetry.templates as templates  # noqa: F401
 import cabinetry.visualize as visualize  # noqa: F401
 import cabinetry.workspace as workspace  # noqa: F401
-
 
 __all__ = [
     "__version__",
@@ -31,11 +29,11 @@ __all__ = [
 ]
 
 
-def __dir__() -> List[str]:
+def __dir__() -> list[str]:
     return __all__
 
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 
 def set_logging() -> None:

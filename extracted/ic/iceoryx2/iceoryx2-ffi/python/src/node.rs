@@ -10,13 +10,15 @@
 //
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use std::sync::Arc;
+
 use pyo3::prelude::*;
 
 use crate::{
     cleanup_state::CleanupState,
     config::Config,
     duration::Duration,
-    error::{NodeListFailure, NodeWaitFailure, ServiceRemoveError},
+    error::{NodeListFailure, NodeWaitFailure, ServiceRemoveError, UserTriggerCreateError},
     messaging_pattern::MessagingPattern,
     node_name::NodeName,
     node_state::{AliveNodeView, AliveNodeViewType, DeadNodeView, DeadNodeViewType, NodeState},
@@ -26,6 +28,8 @@ use crate::{
     service_type::ServiceType,
     signal_handling_mode::SignalHandlingMode,
     unique_node_id::UniqueNodeId,
+    user_trigger::{UserTrigger, UserTriggerType},
+    waitset_builder::{WaitSetBuilder, WaitSetBuilderType},
 };
 
 pub(crate) enum NodeType {
@@ -141,6 +145,32 @@ impl Node {
         }
     }
 
+    /// Instantiates a `WaitSetBuilder`
+    pub fn waitset_builder(&self) -> WaitSetBuilder {
+        match &*self.0.lock() {
+            NodeType::Ipc(node) => {
+                WaitSetBuilder(Parc::new(WaitSetBuilderType::Ipc(node.waitset_builder())))
+            }
+            NodeType::Local(node) => {
+                WaitSetBuilder(Parc::new(WaitSetBuilderType::Local(node.waitset_builder())))
+            }
+        }
+    }
+
+    /// Creates a `UserTrigger` or emits a `UserTriggerCreateError` on failure.
+    pub fn create_user_trigger(&self) -> PyResult<UserTrigger> {
+        match &*self.0.lock() {
+            NodeType::Ipc(node) => Ok(UserTrigger(UserTriggerType::Ipc(Arc::new(
+                node.create_user_trigger()
+                    .map_err(|e| UserTriggerCreateError::new_err(format!("{e:?}")))?,
+            )))),
+            NodeType::Local(node) => Ok(UserTrigger(UserTriggerType::Local(Arc::new(
+                node.create_user_trigger()
+                    .map_err(|e| UserTriggerCreateError::new_err(format!("{e:?}")))?,
+            )))),
+        }
+    }
+
     /// Waits for a given ``cycle_time``.
     /// On failure it emits a `NodeWaitFailure`.
     pub fn wait(&self, cycle_time: &Duration, py: Python<'_>) -> PyResult<()> {
@@ -183,12 +213,12 @@ impl Node {
         match &*self.0.lock() {
             NodeType::Ipc(node) => unsafe {
                 Ok(node
-                    .force_remove_service(&name.0, (*messaging_pattern).into())
+                    .force_remove_service(&name.0, (*messaging_pattern).clone().into())
                     .map_err(|e| ServiceRemoveError::new_err(format!("{e:?}")))?)
             },
             NodeType::Local(node) => unsafe {
                 Ok(node
-                    .force_remove_service(&name.0, (*messaging_pattern).into())
+                    .force_remove_service(&name.0, (*messaging_pattern).clone().into())
                     .map_err(|e| ServiceRemoveError::new_err(format!("{e:?}")))?)
             },
         }

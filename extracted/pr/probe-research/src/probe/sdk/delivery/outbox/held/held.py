@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from probe.foundation.compat.compat import StrEnum
@@ -39,15 +40,22 @@ class HeldCause(StrEnum):
 
     #: Its run made no progress for `STALL_LIMIT_SECONDS` while this write kept failing.
     STALLED = "stalled"
+    #: It says that a run's outputs are all stored, and one of them is still in this outbox (`sweep_over.py`).
+    WAITS_FOR_OUTPUTS = "waits_for_outputs"
+    #: It says that every write of a run has arrived, and one is still in this outbox (`run_sent.py`).
+    WAITS_FOR_RUN = "waits_for_run"
 
 
 def is_set_aside_alone(op: dict) -> bool:
     """Whether ``op`` may leave its run's line on its own: metric points, step records and
     uploads, which nothing later depends on. A PATCH replaces whole values (a stale one landing
-    after a newer one undoes it) and a span's child needs its parent, so those hold their lane."""
+    after a newer one undoes it) and a span's child needs its parent, so those hold their lane, as a
+    run's code does (`is_lane_followed`)."""
     from probe.sdk import routes
     from probe.sdk.delivery.ops.ops import KEYED_HTTP
 
+    if is_lane_followed(op):
+        return False
     kind = op.get("kind")
     if kind in ("upload", "multipart_upload"):
         return True
@@ -106,6 +114,12 @@ def is_best_effort(op: dict) -> bool:
     return op.get("blocking", True) is False and op.get("kind") != "multipart_upload"
 
 
+def is_lane_followed(op: dict) -> bool:
+    """Whether the writes behind ``op`` say what became of it: a best-effort write in a lane of its own, a run's
+    code diff, whose snapshot row sent first reads as "changes not saved". It holds that lane, never its run's."""
+    return is_best_effort(op) and isinstance(op.get("lane"), str) and bool(op["lane"])
+
+
 def best_effort_retry(op: dict) -> float:
     """When a best-effort write held again is next tried: a minute, doubling, up to the hour."""
     try:
@@ -160,22 +174,24 @@ def hold_lane(
     cause: HeldCause = HeldCause.STALLED, now: float | None = None,
 ) -> bool:
     """Hold a whole run lane in place: its writes stay in ``ops/``, in order, and no drain sends
-    any until the hold is let out. The head is stamped (`was_held`) so a fresh failure after the
+    any until the hold is let out: an hour, a best-effort head's own wait (`best_effort_retry`). The head is stamped (`was_held`) so a fresh failure after the
     release holds the lane again at once. False when the head is gone."""
     now = time.time() if now is None else now
     try:
         op = json.loads(head.read_text())
     except (OSError, ValueError):
         return False
+    retry_seconds = HELD_RETRY_SECONDS
     if isinstance(op, dict):
-        _stamp(op, cause, now)
+        retry_seconds = best_effort_retry(op) if is_best_effort(op) else HELD_RETRY_SECONDS
+        _stamp(op, cause, now, retry_seconds)
         try:
             write_text_atomic(head, json.dumps(op, indent=2) + "\n", mode=0o600)
         except FileNotFoundError:
             return False
     marker = {
         "lane": lane, "run_ref": run_ref, "head": head.name, HELD_AT: now,
-        HELD_UNTIL: now + HELD_RETRY_SECONDS, HELD_CAUSE: str(cause), HELD_ERROR: error,
+        HELD_UNTIL: now + retry_seconds, HELD_CAUSE: str(cause), HELD_ERROR: error,
     }
     folder = Path(queue_dir) / HELD_DIR / LANES_DIR
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -254,13 +270,14 @@ def has_due_held(queue_dir: Path, now: float | None = None) -> bool:
 
 def release_held(
     queue_dir: Path, *, due_only: bool = True, now: float | None = None, run_ref: str | None = None,
-    servers: "set | frozenset | None" = None,
+    servers: "set | frozenset | None" = None, keep_reason: str | None = None,
+    should_release: "Callable[[dict], bool] | None" = None,
 ) -> int:
     """Let held writes back into line under their own names (their old place), and drop lane
     holds: the due ones, or (``due_only=False``, `probe outbox retry`) all; ``run_ref``: that run's
     only; ``servers``: only those going to one of these (`get_server_key`; a lane by its head
     write), the worker's release once a server answers again (I14). Under the append lock
-    (see `hold_op`). Returns how many writes and lanes were let out."""
+    (see `hold_op`). ``keep_reason``: as `retry_failed`'s. ``should_release``: only the writes it says yes to, no lane. Returns how many writes and lanes were let out."""
     now = time.time() if now is None else now
     if not has_held(queue_dir) or (due_only and not has_due_held(queue_dir, now)):
         return 0
@@ -271,7 +288,13 @@ def release_held(
                 continue
             if servers is not None and get_server_key(op) not in servers:
                 continue
+            if should_release is not None and not should_release(op):
+                continue
             op.pop(HELD_UNTIL, None)
+            if keep_reason is not None:
+                from probe.sdk.delivery.ops.ops import keep_text_on_retry
+
+                keep_text_on_retry(op, keep_reason)
             target_dir = path.parent.parent / "ops"
             target_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
@@ -281,7 +304,7 @@ def release_held(
                 continue
             fsync_directory(target_dir)
             released += 1
-        for path, marker in lane_holds(queue_dir):
+        for path, marker in lane_holds(queue_dir) if should_release is None else ():
             if (due_only and not _is_due(marker, now)) or (
                 run_ref is not None and marker.get("run_ref") != run_ref
             ):

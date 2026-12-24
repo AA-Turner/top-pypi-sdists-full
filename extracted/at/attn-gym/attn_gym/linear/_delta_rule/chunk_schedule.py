@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from enum import Enum
 from typing import NamedTuple
 
 import torch
 
+from attn_gym._cu_seqlens import validate_packed_offsets
 from attn_gym.linear._delta_rule.chunk_ops import prepare_chunk_offsets_op
+from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE
+from attn_gym.utils import cdiv
 
 
 class ScheduleRequest(Enum):
@@ -19,31 +21,10 @@ class ScheduleRequest(Enum):
     PERSISTENT = "persistent"
 
 
-class ScheduleKind(Enum):
-    """Concrete internal work-distribution strategy for one launch."""
-
-    STATIC = "static"
-    PERSISTENT = "persistent"
-
-
 def validate_schedule_request(request: ScheduleRequest) -> None:
     """Reject legacy booleans and other non-enum internal schedule requests."""
     if not isinstance(request, ScheduleRequest):
         raise TypeError(f"request must be a ScheduleRequest, got {request!r}")
-
-
-@dataclass(frozen=True)
-class ResolvedSchedule:
-    """Resolved execution kind and the geometry used to select it.
-
-    ``workers`` is the bounded persistent-grid candidate; STATIC kernels use
-    their natural capacity grid. ``capacity_tasks`` is the total number of
-    possible logical work slots used by the automatic policy.
-    """
-
-    kind: ScheduleKind
-    workers: int
-    capacity_tasks: int
 
 
 class RaggedChunkMetadata(NamedTuple):
@@ -113,9 +94,7 @@ class RaggedChunkMetadata(NamedTuple):
     def validate_chunk_size(self, chunk_size: int) -> None:
         """Reject consumers configured for a different logical chunk size."""
         if self.chunk_size != chunk_size:
-            raise ValueError(
-                f"metadata chunk size must match chunk_size={chunk_size}, got {self.chunk_size}"
-            )
+            raise ValueError(f"metadata chunk size must match chunk_size={chunk_size}, got {self.chunk_size}")
 
 
 def chunk_capacity(tokens: int, num_sequences: int, chunk_size: int) -> int:
@@ -138,18 +117,27 @@ def chunk_capacity(tokens: int, num_sequences: int, chunk_size: int) -> int:
     return nonempty + (tokens - nonempty) // chunk_size
 
 
+def chunk_workspace_elements(q: torch.Tensor, v: torch.Tensor, metadata: RaggedChunkMetadata | None) -> int:
+    """Bound every tensor the fused chunk launches address besides the operands, in elements.
+
+    The largest holds one ``[K, V]`` state per head for each chunk or each sequence. Head dimensions
+    are at least 64, so a chunk's 64 tokens of any factor or gradient, and its ``Akk`` blocks, take no
+    more.
+    """
+    batch, tokens, _, key_dim = q.shape
+    heads, value_dim = v.shape[2:]
+    chunks = cdiv(tokens, DEFAULT_CHUNK_SIZE) if metadata is None else metadata.capacity
+    sequences = 1 if metadata is None else metadata.cu_seqlens.shape[0] - 1
+    return batch * max(chunks, sequences) * heads * key_dim * value_dim
+
+
 def prepare_ragged_chunk_metadata(
     cu_seqlens: torch.Tensor,
     tokens: int,
     chunk_size: int,
 ) -> RaggedChunkMetadata:
     """Build graph-safe packed chunk metadata through the registered scheduler op."""
-    if cu_seqlens.ndim != 1 or cu_seqlens.shape[0] < 2:
-        raise ValueError("cu_seqlens must have shape [num_sequences + 1]")
-    if cu_seqlens.dtype != torch.int32 or not cu_seqlens.is_contiguous():
-        raise ValueError("cu_seqlens must be contiguous int32")
-    if not cu_seqlens.is_cuda:
-        raise ValueError("cu_seqlens must be a CUDA tensor")
+    validate_packed_offsets(cu_seqlens, require_cuda=True)
 
     num_sequences = cu_seqlens.shape[0] - 1
     capacity = chunk_capacity(tokens, num_sequences, chunk_size)
@@ -160,5 +148,6 @@ def prepare_ragged_chunk_metadata(
 __all__ = [
     "RaggedChunkMetadata",
     "chunk_capacity",
+    "chunk_workspace_elements",
     "prepare_ragged_chunk_metadata",
 ]

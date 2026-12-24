@@ -16,6 +16,7 @@ mod positions;
 mod references;
 mod resolver;
 mod reveals;
+mod server;
 mod symbols;
 mod sync;
 mod timings;
@@ -27,7 +28,9 @@ use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::{Args, Parser, Subcommand};
+use serde::Serialize;
 
 use crate::config::{OutputFormat, load_config};
 use crate::discover::{discover_for_listing, rebase};
@@ -47,11 +50,36 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 /// An extremely fast Python dead code finder, written in Rust.
-///
-/// Exits with status 1 when findings are reported as errors. Warnings do not affect the exit status.
 #[derive(Parser)]
-#[command(name = "unref", version, about)]
+#[command(name = "unref", version, about, arg_required_else_help = true)]
 struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Check the given files and directories for dead code.
+    ///
+    /// Exits with status 1 when findings are reported as errors. Warnings do not affect the exit
+    /// status.
+    Check(CheckArgs),
+    /// Start the language server, which editors run to show the findings.
+    Server(ServerArgs),
+}
+
+/// The options of `unref server`.
+#[derive(Args)]
+struct ServerArgs {
+    /// Configuration file, relative to each folder that is open. Searches from the folder up for the
+    /// closest pyproject.toml with a [tool.unref] table, falling back to the closest pyproject.toml.
+    #[arg(long)]
+    config: Option<PathBuf>,
+}
+
+/// The options of `unref check`.
+#[derive(Args)]
+struct CheckArgs {
     /// Files and directories to check. Defaults to the root of the project.
     paths: Vec<PathBuf>,
 
@@ -155,7 +183,29 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|mut error| {
+        // Paths were given without a command before `check` was one, so a path that is not a command,
+        // nor close to one, is pointed to it.
+        if error.kind() == ErrorKind::InvalidSubcommand
+            && error.get(ContextKind::SuggestedSubcommand).is_none()
+            && let Some(ContextValue::String(name)) = error.get(ContextKind::InvalidSubcommand)
+        {
+            let tip = format!("to check '{name}', use 'unref check {name}'");
+            error.insert(
+                ContextKind::Suggested,
+                ContextValue::StyledStrs(vec![tip.into()]),
+            );
+        }
+        error.exit()
+    });
+    match cli.command {
+        Command::Check(arguments) => check(arguments),
+        Command::Server(arguments) => server::serve(arguments.config),
+    }
+}
+
+/// Check the given files and directories, print the findings, and give the exit status.
+fn check(cli: CheckArgs) -> ExitCode {
     let mut options = match load_config(cli.config.as_deref()) {
         Ok(options) => options,
         Err(error) => return fail(&error),
@@ -211,31 +261,19 @@ fn main() -> ExitCode {
         };
     }
 
-    let environment = match cli.python.or_else(|| options.python.clone()) {
-        None => find_environment(&options.root),
-        Some(environment) if !environment.exists() => {
-            return fail(&format!(
-                "The Python environment {} does not exist",
-                environment.display()
-            ));
-        }
-        Some(environment) => Some(environment),
+    let given = cli.python.or_else(|| options.python.take());
+    options.python = match project_environment(given, &options.root) {
+        Ok(environment) => environment,
+        Err(error) => return fail(&error),
     };
-
-    let mut pool = rayon::ThreadPoolBuilder::new().stack_size(16 * 1024 * 1024);
-    if let Some(jobs) = cli.jobs {
-        pool = pool.num_threads(jobs.get());
-    }
-    let pool = match pool.build() {
+    let pool = match thread_pool(cli.jobs) {
         Ok(pool) => pool,
-        Err(error) => return fail(&format!("Cannot start the threads of the check: {error}")),
+        Err(error) => return fail(&error),
     };
-
-    options.python = environment;
     options.cache_dir = (!cli.no_cache).then(|| {
         cli.cache_dir
             .or(options.cache_dir)
-            .unwrap_or_else(|| options.root.join(".unref_cache"))
+            .unwrap_or_else(|| default_cache_directory(&options.root))
     });
     let mut timings = Timings::new(cli.timings);
     let findings = pool.install(|| find_unused(&options, &paths, &mut timings));
@@ -249,6 +287,7 @@ fn main() -> ExitCode {
     let mut stdout = std::io::BufWriter::new(std::io::stdout().lock());
     let mut failed = false;
     let mut missing = Vec::new();
+    let mut json = Vec::new();
     for finding in &findings {
         let level = options.level(finding.code);
         if level == Level::Ignore || (finding.transitive && !show_transitive) {
@@ -263,10 +302,18 @@ fn main() -> ExitCode {
         let line = match output_format {
             OutputFormat::Concise => concise(finding, level),
             OutputFormat::Github => github(finding, level),
+            OutputFormat::Json => {
+                json.push(JsonFinding::new(finding, level));
+                continue;
+            }
         };
         if writeln!(stdout, "{line}").is_err() {
             break;
         }
+    }
+    // The JSON output is one array, printed even when it is empty.
+    if output_format == OutputFormat::Json {
+        let _ = serde_json::to_writer_pretty(&mut stdout, &json).map(|()| writeln!(stdout));
     }
     let _ = stdout.flush();
     if !missing.is_empty() {
@@ -280,6 +327,34 @@ fn main() -> ExitCode {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+/// Start the threads that a check runs on, one for each CPU unless a number is given.
+fn thread_pool(jobs: Option<NonZeroUsize>) -> Result<rayon::ThreadPool, String> {
+    let mut pool = rayon::ThreadPoolBuilder::new().stack_size(16 * 1024 * 1024);
+    if let Some(jobs) = jobs {
+        pool = pool.num_threads(jobs.get());
+    }
+    pool.build()
+        .map_err(|error| format!("Cannot start the threads of the check: {error}"))
+}
+
+/// The directory of the cache when none is configured.
+fn default_cache_directory(root: &Path) -> PathBuf {
+    root.join(".unref_cache")
+}
+
+/// The Python environment of a project: the one that is given, which must exist, or else the one that
+/// is found.
+fn project_environment(given: Option<PathBuf>, root: &Path) -> Result<Option<PathBuf>, String> {
+    match given {
+        None => Ok(find_environment(root)),
+        Some(environment) if environment.exists() => Ok(Some(environment)),
+        Some(environment) => Err(format!(
+            "The Python environment {} does not exist",
+            environment.display()
+        )),
     }
 }
 
@@ -335,7 +410,7 @@ fn warn_missing(packages: &[&str]) {
     );
 }
 
-/// Find the environment that the project runs in, in the order that ty looks for it: the active
+/// Find the environment that the project runs in, in this order: the active
 /// virtual environment, or else the active Conda environment, or else the `.venv` of the root of the
 /// project, or else the base Conda environment, or else the first Python on the `PATH`.
 ///
@@ -392,22 +467,19 @@ fn own_environment() -> Option<PathBuf> {
 /// Format a finding as one line, `path:line:column: code 'name'`, with `warning:` before the code of a
 /// finding that is a warning.
 fn concise(finding: &Finding, level: Level) -> String {
-    let line = finding.to_string();
     if level != Level::Warn {
-        return line;
+        return finding.to_string();
     }
-    let place = format!(
-        "{}:{}:{}: ",
+    format!(
+        "{}:{}:{}: warning: {}",
         finding.path.display(),
         finding.line,
-        finding.column
-    );
-    format!("{place}warning: {}", &line[place.len()..])
+        finding.column,
+        finding.message()
+    )
 }
 
-/// Format a finding as a GitHub Actions workflow command, which shows it as an annotation, laid out as
-/// ruff's `github` output format lays out its diagnostics. A finding has no end, so the command has no
-/// `endLine` and `endColumn`.
+/// Format a finding as a GitHub Actions workflow command, which shows it as an annotation.
 fn github(finding: &Finding, level: Level) -> String {
     let command = if level == Level::Warn {
         "warning"
@@ -417,11 +489,70 @@ fn github(finding: &Finding, level: Level) -> String {
     let title = escape_property(&format!("unref ({})", finding.code));
     let file = escape_property(&finding.path.display().to_string());
     format!(
-        "::{command} title={title},file={file},line={},col={}::{}",
+        "::{command} title={title},file={file},line={},col={},endLine={},endColumn={}::{}",
         finding.line,
         finding.column,
+        finding.end_line,
+        finding.end_column,
         escape_data(&finding.to_string())
     )
+}
+
+/// A finding in the `json` output format. A finding is not in a notebook cell and has no fix.
+#[derive(Serialize)]
+struct JsonFinding {
+    cell: Option<u32>,
+    code: &'static str,
+    end_location: JsonLocation,
+    filename: String,
+    fix: Option<()>,
+    location: JsonLocation,
+    message: String,
+    noqa_row: Option<u32>,
+    severity: &'static str,
+    url: String,
+}
+
+/// A line and a column of a finding in the `json` output format.
+#[derive(Serialize)]
+struct JsonLocation {
+    column: u32,
+    row: u32,
+}
+
+impl JsonFinding {
+    /// Lay out a finding for the `json` output format.
+    fn new(finding: &Finding, level: Level) -> Self {
+        Self {
+            cell: None,
+            code: finding.code.name(),
+            end_location: JsonLocation {
+                column: finding.end_column,
+                row: finding.end_line,
+            },
+            // The file is absolute. A path that is not UTF-8 has its invalid bytes replaced, so that
+            // the output stays JSON.
+            filename: std::path::absolute(&finding.path)
+                .as_deref()
+                .unwrap_or(&finding.path)
+                .to_string_lossy()
+                .into_owned(),
+            fix: None,
+            location: JsonLocation {
+                column: finding.column,
+                row: finding.line,
+            },
+            message: finding.sentence(),
+            // The line where an ignore comment ignores the finding.
+            noqa_row: finding.code.can_be_ignored().then_some(finding.line),
+            severity: if level == Level::Warn {
+                "warning"
+            } else {
+                "error"
+            },
+            url: finding.code.url(),
+        }
+    }
 }
 
 /// Escape the message of a workflow command, as the `@actions/core` toolkit of GitHub does.

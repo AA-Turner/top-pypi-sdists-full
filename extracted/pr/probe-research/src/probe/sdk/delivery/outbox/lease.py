@@ -23,7 +23,9 @@ def _lease_path(journal) -> str:
 #: progress record a waiting `finish()` reads (R1). A waiter asks a worker lacking it to step
 #: aside (R3); an older release reads the name as an op kind it lacks, and exits.
 PROGRESS_FEATURE = "progress-record"
-WORKER_FEATURES = frozenset({PROGRESS_FEATURE})
+#: It sends "all of the run has arrived" only once that is so (`held/run_sent.py`). Never a reason to step aside.
+ALL_SENT_WORKER_FEATURE = "holds-run-all-sent"
+WORKER_FEATURES = frozenset({PROGRESS_FEATURE, ALL_SENT_WORKER_FEATURE})
 
 
 def _caps_path(journal):

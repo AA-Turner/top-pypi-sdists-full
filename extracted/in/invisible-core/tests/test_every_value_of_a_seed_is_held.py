@@ -24,6 +24,15 @@ Linux` of every set and of the 200,000 seeds of `HELD_WIDE`, taken again from th
 flag `hardware.accessibility_overrides` is four fields, `reduced_motion`, `reduced_transparency`, `inverted_colors` and
 `accessibility_theme` (the `profile` of the sets with a pin; no pref moved for it).
 
+The prefs moved once more for the prefs of the Windows build (F127, F128, F176): the same value for every one of the seeds, so all of
+them move and none becomes another machine. Only the surfaces `prefs` and `prefs on Linux` moved, and a test takes the new names out
+and finds the digests of before.
+
+The hand moved once more for F331 (the presses of a double click stay inside the double-click time of Windows): the pair
+of a double click whose two draws reached 400 ms is drawn again, 64 of the 2,000 seeds of the gate and 8,223 of the
+200,000. Against the core before the change, the whole hand compared seed by seed over the 2,000 moves in that pair only;
+over the 200,000 the pair was compared seed by seed, and only the digest of the hand moves.
+
 A red here means that a seed became another machine, and `python tests/_every_value_of_a_seed.py against <checkout of
 main>` says how many seeds, and in what. A change that moves seeds on purpose takes the digests again in the same
 commit, and says how many seeds move and why.
@@ -41,7 +50,7 @@ pytestmark = pytest.mark.unit
 #: {pin set: {surface: sha256}} over the 2,000 seeds of `judge.SEEDS`.
 HELD = {
     "no pin": {
-        "prefs": "88d302bd8dc75bf0b794ab190d49c8015a56aec5e22bf0499d1882662eb8d156",
+        "prefs": "f9789634910decc989898581cc1a1d377182d59d37f61ad965f3f8b9e5b3e2eb",
         "seed": "add9cf75d598115ecd2ff06d8653b9d33397dceec7e60401fc894067679747b6",
         "gpu.persona": "86b80d35af6cf04aec611df1714eca0389e52359efbdd79b0ac01c680397c8ea",
         "gpu.vendor": "9f16e7664ce9799ede3a22ad5faf2f24914974eb90176f4701caf4039c24323d",
@@ -112,122 +121,125 @@ HELD = {
         "dark_theme": "493ba390e4f8121884bd7e11177237cd0d0fa6e3f3dfba6d6ee461fc0477c6d4",
         "branding": "0204f823d5e9e2ffbafe8b33862797b79a59b1ebd7b91348817aaf6e89d75942",
         "browsing_history": "c24054d1806101ac2153c9552c8eac0842b344fe8fa611546d0478e43cd1a68f",
-        "prefs on Linux": "fa94d438d6170c652407eb38c310685df86dd68f529a25608fd305a4b280f684",
+        "prefs on Linux": "417800ee3d6b94b2b3a1b6918adf311125912c3dae27ced8ea68ad64fdce0130",
         "cookies": "6f92d2f91ce7ae4e86499fed148743acbe41dfb36b79c899a589ec5d93ae8292",
-        "hand": {"linux": "76f5f15817c0c47f5036064af81764eec52619118c09a419f614c76c83323f99",
-                 "win32": "c08dcd084f1412e20a33249e34e87af07a31dd99603dc64a3fcd94436de9deaf"},
+        "hand": {"linux": "f6b636935b205e162aca093cd8d50c81eaaa4e3e39173fa90da7feb4afccb7e5",
+                 "win32": "918f5d019624c5c5da63aa22e28ab218bebd54794417274b33c35aa7810f0ae0"},
         "webrtc": "1fdd077a89fd3a1732767222f5752859129b4612f8308271aac1c10a81082bf2",
         "geoposition": "da7efae024ade282fa8b5d5275cbad87f15636a91d66ef6037f8bd1f17ff1cdf",
     },
     "gpu.renderer": {
-        "prefs": "67a55ab93deabdb9ccf8cb1350c37c946a56451c32a129211fd8b91f115346ab",
+        "prefs": "9d1fbf2ab0fce63241a9999c07c26d081d4112f243d4de2b09e99895db676262",
         "profile": "101264e61e55bd0a19db82cbeac1ebc193a33cc81e0da2c327e288b25464758d",
     },
     "screen": {
-        "prefs": "6ab1887606123c902a8253d6cd72141130967ae8fe1dfc801fbebc73d43e3559",
+        "prefs": "2a746d736a5ee731c9be379b7906fea3688534d7ea372ef31398c741eb35af4f",
         "profile": "61299763ef1f32ec86a78d84c0bf0305240f939b76ba88d1999e7ddf0926cfa2",
     },
     "gpu.device": {
-        "prefs": "f9247619f6bd37355563a2764f7fb730c19e6cb89847a212fc09bb214cde1c91",
+        "prefs": "f7ec3c097b66f3a7d6895e5589359e672be69e08edeb5a0ff781f0a535647d2e",
         "profile": "6c072b34f503c7e573e309551cd7fdc4e6d12121b5aba3b417a95456b129509a",
     },
     "screen.taskbar_px": {
-        "prefs": "ee1bb26978c08be8ad1073a4dca3c8a1fb1673301f057bc9cb747ba26c387667",
+        "prefs": "78394132a69d45671cf45775b8de6735577b3e385f54ecd0c6a2f8ecd6500273",
         "profile": "196e19c3e3118190d00fe43fa659b28deee48a84c18fe58dc153b5415dc61f09",
     },
     "codec": {
-        "prefs": "6eb1cf49c228d8562de988a1e204183473670d50313893a0483faa1390176f4f",
+        "prefs": "517d526d5aec80457f5ba0e8c08a653099790a82ea5308e3cd4f9024e4ea7fb3",
         "profile": "ef1106d930cac53a147bdc46d83bdf50d2da5ed7042435f7a1937db3ea6d9a96",
     },
     "hardware.concurrency": {
-        "prefs": "34a3c32b3b15c80efc0549ab6c33bce49b2969f192189f74d0474268e8f6fee0",
+        "prefs": "204166061ce0e959843a2a7cde99d3931511905966c6d19b48c79fcf7fedd0b4",
         "profile": "0891ae402493d56f8383245108fd670b0d15a773b4f9f6e94190a53fa1e36ec7",
     },
     "font": {
-        "prefs": "28d54d8bf24e41115eda17ac3b4981844fa2e23d45b829d0f350f3de89c3643b",
+        "prefs": "e5e51b8416f97b69a0320d9e6e3da654c955c2e4e0a41db7e236249530d2e4dc",
         "profile": "4b05d1b9644c446ca6735cdca22ed1ce7c0ae3c732336b3ee69ababa83b022d5",
     },
 }
 
-#: The same with no pin over 200,000 seeds. The suite does not take it: `python tests/_every_value_of_a_seed.py wide`.
+#: The same with no pin over 200,000 seeds, one digest per surface made of the digests of its intervals of 10,000 seeds
+#: (`_every_value_of_a_seed.py`). The suite does not take it: `python tests/_every_value_of_a_seed.py wide`, or the pieces
+#: of CI. These, the ones below and `MAIN_WIDE` were one sha256 over all the seeds: they were written again from one
+#: computation of the sha256 of every seed that gave, for each surface, both the digest held before and the one held now.
 HELD_WIDE = {
-    "prefs": "2938206bdbb24e3615bf6ed1f53a5a9f9bb02d91328cca3e99c8d581e39d0b9d",
-    "seed": "932fbcd6d0a0af014bc7dd23eb060ab7841a102fcd7405a222480c2e811ffa41",
-    "gpu.persona": "c39331e2a93f57d10eddb914fd45f25f9d67f0d0256f42da33144a46e302375e",
-    "gpu.vendor": "b56fcb3b96bf0e9d84028e362a033c2eaa33000e1aaf334a2b7cee054cea36ba",
-    "gpu.renderer": "ebce370ac6131a553cb3a22874dfafc7e5c5a3fc0bb6211782dd1e8f28cf8e37",
-    "gpu.device": "48e381dd3d9bffcb114c9134cb2dba8ef595007965a57262f951fac320710465",
-    "screen.panel": "ceb8ec6b40b29de1fdeae1a46b034a78de3fde932525ba30be1391c7b2810408",
-    "screen.width": "e14c3e02ffd57a4fb680682e7e2beb455ff5b4868b85f839236c94741774bb3d",
-    "screen.height": "a5b9ea1153ec4b495d0919f03b32a4a88b5a7fc62988f9cc9efdddd802cd5f9a",
-    "screen.dpr": "6a0bb74c8bcbf0af8c2bf3440abd368b655f228b2694ae189058f002eebfb912",
-    "screen.avail_width": "e14c3e02ffd57a4fb680682e7e2beb455ff5b4868b85f839236c94741774bb3d",
-    "screen.tier": "96af8e357e5fc21cbd6b406c294621fc082027391c4382c884ed12761a6dc958",
-    "screen.refresh_hz": "5ed962c37d022eb866a5103891aa9e27e0f12465fc301a0aa5afde6917dcaaa5",
-    "screen.color_depth": "f05407f535aec80a1a9cde30c6399be843830647333932c287bb06e4b5ee9589",
-    "screen.taskbar_px": "847d954b6c04780e3050ef33329c1aac4838da18fad3c8bc26b45a8732b031b0",
-    "screen.avail_height": "a90266458628a317ffc0d2f636db35691efda468edf921a5b5ae3546f052ef16",
-    "hardware.cpu_family": "2741c120ff8b6cb15bcb52e99575fdd6995347159101fc335fe5bfc64c70ba50",
-    "hardware.concurrency": "ed71f51a16da714f6b43c6ed48465f25cc131b1e5a716a16f371e3921a6c0efa",
-    "hardware.storage_quota_mb": "f7e8c6d3d09cd718451b12c4be01cd3d8515cff8ece83413ee94bc0606ddffc6",
-    "hardware.max_touch_points": "722a88d14d9413d03d77107de9d32c5f18014998f338b727c1e5caf5e616629e",
-    "hardware.voices": "58c4b1c3d68ce69a28adc3417a603c63bdaac582cd85c69fa315b932328f22c8",
-    "hardware.fake_media_devices": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "hardware.media_enumeration_ms": "aa37652f063c1b70051c42331750b9edb872c631d7678755c8d3606ee17db029",
-    "hardware.storage_enabled": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "hardware.reduced_motion": "665b299fa15399bcfd6e702e45b737f064bdadc46726b87e19a686c95948b6d8",
-    "hardware.reduced_transparency": "665b299fa15399bcfd6e702e45b737f064bdadc46726b87e19a686c95948b6d8",
-    "hardware.inverted_colors": "665b299fa15399bcfd6e702e45b737f064bdadc46726b87e19a686c95948b6d8",
-    "hardware.accessibility_theme": "665b299fa15399bcfd6e702e45b737f064bdadc46726b87e19a686c95948b6d8",
-    "hardware.generics": "06edf70efc65ec334998e9b5027fb9f59d8dbbe51816e70bb31fae6f9864e04d",
-    "audio.sample_rate": "db37c23576b613da674332f9dd7d6ee02698bb0352c011c2771cad5d8888725d",
-    "audio.output_latency_ms": "51deb7a2e8b954e5c933aa1699a2b32e4dc34f74216fa0a466edd4d7b9701c8c",
-    "audio.max_channel_count": "4abd52b63f2dfd4c3b9507da49d5d63dfb54f1f5315f699a2bdcf13c8ea5a291",
-    "codec.av1_enabled": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "codec.webm_encoder_enabled": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "codec.mediasource_webm": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "codec.mediasource_mp4": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "webgl.msaa_samples": "9b7f95e5c7d89f76611761f8f4f563cf06cefeee2a82149ffc90366922766596",
-    "webgl.render_noise_seed": "7333c3ed699f04fedb028f5a093effe7b9b17f535b481f342ee392503393f98b",
-    "font.ui_family": "8db34b6699e435c48c63fa4008c76e09ec7a1902eb626926bff77a1a3d35a748",
-    "font.ui_size": "0150fd53ed94bd7cf476dbd78dd90cf5b5a431826a0be7a0d8fb3dac77d80de7",
-    "font.dialog_family": "ce9ab6df3d47d4950546f80053567722f3e422bca50107d0299941c7702aaf30",
-    "font.monospace_size": "86a782947fe1ac782b13c198ea3ccf000a82ce0554a86919d0e0aad644228976",
-    "font.manifest": "4cf954dd190ec6dd3059df341995001bb6456bc3a077db827fbec923ea5b4aeb",
-    "font.cleartype_gamma": "4e4dcf33be32e5710c554aea901f1d965c7e71b168638967b9a3407070d69ab0",
-    "font.cleartype_contrast": "c8ba170f9337f6287abe031418c9520a37f4be04db0284c6b44b92f240909aa8",
-    "font.alpha_ladder": "94d082b9e224322bdfb5e737582d9d5f675f1a8ed65af57629213add5117e894",
-    "font.cleartype_level": "c8ba170f9337f6287abe031418c9520a37f4be04db0284c6b44b92f240909aa8",
-    "font.cleartype_pixel_structure": "c194efca74fdc4d1ede1d325665b0715c3be17c3c46375cc905e56a9010d909c",
-    "font.cleartype_rendering_mode": "722a88d14d9413d03d77107de9d32c5f18014998f338b727c1e5caf5e616629e",
-    "font.freetype_gamma": "52fdc36183538cea8cf88d473e5f71c512627048d9284bd33e8af0f27c397a18",
-    "font.freetype_contrast": "c8ba170f9337f6287abe031418c9520a37f4be04db0284c6b44b92f240909aa8",
-    "font.system_text_quality": "482ac9cce1d29d15911c40916279c97c1683992cb9c728adbb63e6e9186539ee",
-    "desktop.text_scale": "c8ba170f9337f6287abe031418c9520a37f4be04db0284c6b44b92f240909aa8",
-    "desktop.overlay_scrollbars": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "desktop.scrollbar_style": "482ac9cce1d29d15911c40916279c97c1683992cb9c728adbb63e6e9186539ee",
-    "desktop.scrollbar_size": "f281ecf7a88b33ae68443b6785ec563b59feaf6463ff41a1d587cb2fd191be77",
-    "desktop.drag_threshold": "7a7119ce121549362b1f300919ebe24fdaf47c7ed84eac9c5d925548d97ac2bb",
-    "desktop.scroll_to_click": "665b299fa15399bcfd6e702e45b737f064bdadc46726b87e19a686c95948b6d8",
-    "desktop.document_colors": "722a88d14d9413d03d77107de9d32c5f18014998f338b727c1e5caf5e616629e",
-    "desktop.select_styling": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "desktop.word_select_eats_space": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "desktop.srgb_output": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "desktop.os_client_certs": "665b299fa15399bcfd6e702e45b737f064bdadc46726b87e19a686c95948b6d8",
-    "desktop.theme_accent": "665b299fa15399bcfd6e702e45b737f064bdadc46726b87e19a686c95948b6d8",
-    "desktop.hour_cycle": "722a88d14d9413d03d77107de9d32c5f18014998f338b727c1e5caf5e616629e",
-    "desktop.select_on_focus": "8a6789c43ee94031d287942b35f7d97d325713d1cfb07bc19baa1fb09134f508",
-    "desktop.palette": "e5dc0ffec2fa3146fca76cd719bf8462f0c2c2d65ce3a9ec6f6d04f2ed05a7b4",
-    "windows_version": "9bf5a892eac5e9c99544f94e594ffef2ec1446dc45745c1ace38672265914dc6",
-    "dark_theme": "665b299fa15399bcfd6e702e45b737f064bdadc46726b87e19a686c95948b6d8",
-    "branding": "dcadc1e4390b538f473946443bf9fdb27203af68f873891d78ae63307bbdd366",
-    "browsing_history": "b69f2a85e20da202d354cf93a96cb08404a2c21bff01c298e12948cb9873f80f",
-    "prefs on Linux": "52a9cd58c7d767e2df36bc4ec5c88e0a31a874a944fea9f6468c667609d75161",
-    "cookies": "dd3b4c07927d7fd1353a6da70008eacb9f6bfb667b37874d38ad20a4e73938dc",
-    "hand": {"linux": "b78eac70f35f3fb4836d67af4a4d104ae7ef4fbd970b6f70c107ab2011c2f6af",
-             "win32": "5331238900e761b1accf883809d191c3d4c344bad9e48140ac0dcbeb5e21a0b6"},
-    "webrtc": "13858a423280cd938bb8e1fe7499382ed861854666c9e705d4cc9a9b8a061c46",
-    "geoposition": "86818f0986ad085ce982335b2e5132c67bde0ea93796acfad9cf3fc2a003e402",
+    "prefs": "86b27670647098637a469458fb490a418bb0ad137d5026104b421a54cbd7f6b7",
+    "seed": "4141ff06ce60e8d6dda851e5b3130e6e8dbae941009b45878c53c7a65d13235f",
+    "gpu.persona": "4b03d2a08f005904d5238925cf217e7ca0b0985be66ba1e3acc97c8ba4f629e6",
+    "gpu.vendor": "9bf01e3073ec7c61956bc26eb430f72b7c7a2a2669bb3c1df8076c14f59910f7",
+    "gpu.renderer": "a4de76edc587c0e44a8bc59f42a8bc5041bbdfc4c7ae665a0bf07880f5e69c24",
+    "gpu.device": "72d856bb02d80e50f1254eba3b4faa869ac841517c9a8e98b961edc586ef24c6",
+    "screen.panel": "7e8ae9ab079e6f2a09a6e64a22dd23e3ca22efaf66355f50384b73774878cb26",
+    "screen.width": "bbc871c5d0bc1f428794911a0b470659da5577bb20557db90228c7b458757a46",
+    "screen.height": "de734cff2088592c2efff53bd7eb7cbd79ba45d02e188ade2cf98ee7d43b1a56",
+    "screen.dpr": "c601b2a2b825c7c8155fc4ffe04a8504925a6f7329d92592b3430f12d5092b44",
+    "screen.avail_width": "bbc871c5d0bc1f428794911a0b470659da5577bb20557db90228c7b458757a46",
+    "screen.tier": "61b83c76ec2a7438cc278a5f3da2b1403ea13e84594888fc150f810bd92773c6",
+    "screen.refresh_hz": "eb3d81214769b9a4826707300c4c996e2db755192fa910386144f67f0f1e5bb7",
+    "screen.color_depth": "ec2c7758668b78ea6c2a63d6aebdfa8c26a2da55bca27b43d7773203bba884ee",
+    "screen.taskbar_px": "c8b9c66005cfb6f1a51fbedb499ae310d22cb2b1c6a3eaaf94dd02fcb0e2a739",
+    "screen.avail_height": "4208c74f30407df19cd618989b745cd96c45d15b0316efbd9d963b2d93686b64",
+    "hardware.cpu_family": "cc977bb4d6e82ccab2f5c74234432db84ef8f40c7cd6dc5084047eeda19c6071",
+    "hardware.concurrency": "e3f332e02167fc97d6a36b9662a570869b8d1f1aad3b91a9ed9965962d3a55c3",
+    "hardware.storage_quota_mb": "1ee1ffb1a15a09d885d66b5ebe2ef450e5e98e842803a4e3759f6368a13ad2c8",
+    "hardware.max_touch_points": "b6538a393ef74feb290bda8eb5154c628f0763b295ad6bd33d60206313744dc6",
+    "hardware.voices": "51f6f09f9cb26d382a0b19722195f302da3f8b2a83b62da0b462a73557b6df4c",
+    "hardware.fake_media_devices": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "hardware.media_enumeration_ms": "ef84bebc4cc59824585380e2adfe5fe91e530a4b42058abe69f5eb126be93493",
+    "hardware.storage_enabled": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "hardware.reduced_motion": "c2b8ae28fb1c68670fb1543792c7d892cd69394dc3c1264d376bb3b48e561644",
+    "hardware.reduced_transparency": "c2b8ae28fb1c68670fb1543792c7d892cd69394dc3c1264d376bb3b48e561644",
+    "hardware.inverted_colors": "c2b8ae28fb1c68670fb1543792c7d892cd69394dc3c1264d376bb3b48e561644",
+    "hardware.accessibility_theme": "c2b8ae28fb1c68670fb1543792c7d892cd69394dc3c1264d376bb3b48e561644",
+    "hardware.generics": "ae6b4a60232ec94607e26286572b6f3a58aaaa920ae423fecb905d2a7a779f80",
+    "audio.sample_rate": "cfc98d2823b90f6f3b21ae27f1772577de8820434223ed1573193d3e9138d4ac",
+    "audio.output_latency_ms": "2be1aed2aeaabf386d98b911efddd0c18ee9e6a3988bba2771acc05c8ac6a3c6",
+    "audio.max_channel_count": "567906323e5631e85be7c0cdf3e295163bbca8a942334941ab46d4d80581f000",
+    "codec.av1_enabled": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "codec.webm_encoder_enabled": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "codec.mediasource_webm": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "codec.mediasource_mp4": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "webgl.msaa_samples": "802855626a1282270f032414bc4fb957ccef55946aac967d1e88bb60332c5790",
+    "webgl.render_noise_seed": "8b2d075e7e5aba4c4ea4318073a8f8b36be9b944c8fd53c5a645ea3ecd0579e8",
+    "font.ui_family": "e5f5c9a2a37870d11f39379bda7dbdcb8667eac545dac3fdb9bbccaa6802b746",
+    "font.ui_size": "e2f64b8f9d0bd49d9f0630de66a409815042e66e7cfca74b2bbe91f94bdb1f26",
+    "font.dialog_family": "52c7cd81816382068260e813ea3ce95d2c162243cdeb66c12899c75ce4f58707",
+    "font.monospace_size": "b20ea40003e61bafde13e0ae2e741a583f49a7136be94790d4ee94cf4f927cdd",
+    "font.manifest": "812db90d43c98d4995d8ee9d11b626c27aeb4a0e6f90fdfac72af7ccdca0ff57",
+    "font.cleartype_gamma": "d7d5fd9b031be26598433fa1214f64b34bda813e937146a88966519a8a77d13f",
+    "font.cleartype_contrast": "b47b661a6d43657b45235f22b545e5377913fbe63c2c16f47ff8988965f490f9",
+    "font.alpha_ladder": "d5825b005b10044f86eff8c7d154059b947162ba432a1be1462349b2f690320e",
+    "font.cleartype_level": "b47b661a6d43657b45235f22b545e5377913fbe63c2c16f47ff8988965f490f9",
+    "font.cleartype_pixel_structure": "7389d303707d858aeb09f93a0d5f96accee4ac493bb643929c5cc2c15b37efd7",
+    "font.cleartype_rendering_mode": "b6538a393ef74feb290bda8eb5154c628f0763b295ad6bd33d60206313744dc6",
+    "font.freetype_gamma": "778fa27018c3a7aceef0e7bc544c6d6900f32cf230dd9c80e5bf3f1c3c72c9ba",
+    "font.freetype_contrast": "b47b661a6d43657b45235f22b545e5377913fbe63c2c16f47ff8988965f490f9",
+    "font.system_text_quality": "508fcacbe75682236b60b54741add8c12fbb62fe784d826f9ac69dddfae8d062",
+    "desktop.text_scale": "b47b661a6d43657b45235f22b545e5377913fbe63c2c16f47ff8988965f490f9",
+    "desktop.overlay_scrollbars": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "desktop.scrollbar_style": "508fcacbe75682236b60b54741add8c12fbb62fe784d826f9ac69dddfae8d062",
+    "desktop.scrollbar_size": "a48df32c8c215c8189ef89483e298bb1ca0cde0add0633a751f5a9868e01e022",
+    "desktop.drag_threshold": "7574062eeb845059bee481160c07a234cfb69c5206a5abb1765961a50c2fc086",
+    "desktop.scroll_to_click": "c2b8ae28fb1c68670fb1543792c7d892cd69394dc3c1264d376bb3b48e561644",
+    "desktop.document_colors": "b6538a393ef74feb290bda8eb5154c628f0763b295ad6bd33d60206313744dc6",
+    "desktop.select_styling": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "desktop.word_select_eats_space": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "desktop.srgb_output": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "desktop.os_client_certs": "c2b8ae28fb1c68670fb1543792c7d892cd69394dc3c1264d376bb3b48e561644",
+    "desktop.theme_accent": "c2b8ae28fb1c68670fb1543792c7d892cd69394dc3c1264d376bb3b48e561644",
+    "desktop.hour_cycle": "b6538a393ef74feb290bda8eb5154c628f0763b295ad6bd33d60206313744dc6",
+    "desktop.select_on_focus": "7be1dc51acf0c552c245c02a5637ebccf710a0a682b9410bfa0088061be5e789",
+    "desktop.palette": "36a319b6f15973a6834bf5a640c7d50fdc1683e8689249b770f78eec67ea3d99",
+    "windows_version": "a473dfa8c991bdce416cb94cc765cf567b41c34a38e24e42cfc93e48c56f5226",
+    "dark_theme": "c2b8ae28fb1c68670fb1543792c7d892cd69394dc3c1264d376bb3b48e561644",
+    "branding": "8e8f7cb22bb74fd2cdc47679dacd81a91ed905819b6601f6e78f578d4d107175",
+    "browsing_history": "fcac8b9794bd62a87bfcfc76a1220d4c8b0823fb336228f5e4b2f2c92a7083f5",
+    "prefs on Linux": "3adbb30e1be7f58bf63dbcc6b8dd0324417513780db96a9fab59586b8df3afeb",
+    "cookies": "a63e742318a8a1fe784e1849f637eb326209d9532b0ee1a6c31f87376a17ba65",
+    "hand": {"linux": "cc23444c2bead5b2781a6280fd7a4c725b6a83fb97a0b0c20d3614f8544efe4a",
+             "win32": "9b33101ebe15f42dfefce9b4a54dcbabb1516a2958b7eaa73e9cd843af48cabd"},
+    "webrtc": "5b67625f0f060f1eca871d959e63dfc6a275e20917b472e924fc03ff2230796b",
+    "geoposition": "b49184c43b92a2b312aa57f800a2f67ff846737ba9359f12db135b87f462236c",
 }
 
 
@@ -235,8 +247,8 @@ HELD_WIDE = {
 #: The same two surfaces over the 200,000 seeds of `HELD_WIDE`, as the wide judge of CI gave them before the GPU pref (main of the 77, `1495820^`):
 #: `python tests/_every_value_of_a_seed.py wide-as-before`, a step of the wide judge, puts the three back and finds them again.
 BEFORE_THE_GPU_PREF_WIDE = {
-    "prefs": "3069f50e110623f76f54f1fade4b9c611694c6498f4eafacd45e1b54fd6d1717",
-    "prefs on Linux": "e58c1eafa855c6098b78021c3482f4e02e3584856587789ff06cc30002e2d77d",
+    "prefs": "e7739c0b9f941f3c3481099b84e3b987d385cbd9a23356549c675a7fae277931",
+    "prefs on Linux": "376554af613d70b40c9456b8c56e6021ea10454b69f2f0d5239b3d825e7859b7",
 }
 
 #: The `prefs` digests of each set as they were before the GPU a page reads became ONE pref (`zoom.stealth.webgl.persona`, in place of `.renderer`,
@@ -253,19 +265,33 @@ BEFORE_THE_GPU_PREF = {
 }
 
 
+#: The `prefs` digests of each set as they were before the prefs of the Windows build (`judge.WINDOWS_BUILD_PREFS`: F127, F128, F176).
+BEFORE_THE_WINDOWS_BUILD_PREFS = {
+    "no pin": {"prefs": "88d302bd8dc75bf0b794ab190d49c8015a56aec5e22bf0499d1882662eb8d156", "prefs on Linux": "fa94d438d6170c652407eb38c310685df86dd68f529a25608fd305a4b280f684"},
+    "gpu.renderer": {"prefs": "67a55ab93deabdb9ccf8cb1350c37c946a56451c32a129211fd8b91f115346ab"},
+    "screen": {"prefs": "6ab1887606123c902a8253d6cd72141130967ae8fe1dfc801fbebc73d43e3559"},
+    "gpu.device": {"prefs": "f9247619f6bd37355563a2764f7fb730c19e6cb89847a212fc09bb214cde1c91"},
+    "screen.taskbar_px": {"prefs": "ee1bb26978c08be8ad1073a4dca3c8a1fb1673301f057bc9cb747ba26c387667"},
+    "codec": {"prefs": "6eb1cf49c228d8562de988a1e204183473670d50313893a0483faa1390176f4f"},
+    "hardware.concurrency": {"prefs": "34a3c32b3b15c80efc0549ab6c33bce49b2969f192189f74d0474268e8f6fee0"},
+    "font": {"prefs": "28d54d8bf24e41115eda17ac3b4981844fa2e23d45b829d0f350f3de89c3643b"},
+}
+
+
 #: The digests of main for what #419 does not touch: the hand, the WebRTC network and the position, over the 2,000
-#: seeds of the gate and the 200,000 of `wide`, taken on main's code (7e81d82), the hand's on Linux and on Windows.
+#: seeds of the gate and the 200,000 of `wide`, taken on main's code (7e81d82), the hand's on Linux and on Windows; the
+#: hand's were taken again for F331.
 MAIN = {
-    "hand": {"linux": "76f5f15817c0c47f5036064af81764eec52619118c09a419f614c76c83323f99",
-             "win32": "c08dcd084f1412e20a33249e34e87af07a31dd99603dc64a3fcd94436de9deaf"},
+    "hand": {"linux": "f6b636935b205e162aca093cd8d50c81eaaa4e3e39173fa90da7feb4afccb7e5",
+             "win32": "918f5d019624c5c5da63aa22e28ab218bebd54794417274b33c35aa7810f0ae0"},
     "webrtc": "1fdd077a89fd3a1732767222f5752859129b4612f8308271aac1c10a81082bf2",
     "geoposition": "da7efae024ade282fa8b5d5275cbad87f15636a91d66ef6037f8bd1f17ff1cdf",
 }
 MAIN_WIDE = {
-    "hand": {"linux": "b78eac70f35f3fb4836d67af4a4d104ae7ef4fbd970b6f70c107ab2011c2f6af",
-             "win32": "5331238900e761b1accf883809d191c3d4c344bad9e48140ac0dcbeb5e21a0b6"},
-    "webrtc": "13858a423280cd938bb8e1fe7499382ed861854666c9e705d4cc9a9b8a061c46",
-    "geoposition": "86818f0986ad085ce982335b2e5132c67bde0ea93796acfad9cf3fc2a003e402",
+    "hand": {"linux": "cc23444c2bead5b2781a6280fd7a4c725b6a83fb97a0b0c20d3614f8544efe4a",
+             "win32": "9b33101ebe15f42dfefce9b4a54dcbabb1516a2958b7eaa73e9cd843af48cabd"},
+    "webrtc": "5b67625f0f060f1eca871d959e63dfc6a275e20917b472e924fc03ff2230796b",
+    "geoposition": "b49184c43b92a2b312aa57f800a2f67ff846737ba9359f12db135b87f462236c",
 }
 
 
@@ -285,15 +311,31 @@ def test_the_wide_digests_of_main_are_fixed_by_hand():
 @pytest.mark.parametrize("pins", judge.PINS)
 def test_the_prefs_of_a_set_are_the_ones_of_before_the_gpu_pref_but_for_its_name(pins, monkeypatch):
     """The three prefs `zoom.stealth.webgl.renderer`, `.vendor` and `.int_params` became ONE, `zoom.stealth.webgl.persona`. With the one put back as the
-    three, the prefs of every seed of the gate are the bytes of before: no seed gives a page another GPU, and no other pref moved."""
+    three, and without the prefs added since, the prefs of every seed of the gate are the bytes of before: no seed gives a page another GPU, and no
+    other pref moved."""
     real = judge._prefs
 
     def as_before(profile, platform):
-        return judge.gpu_pref_as_three(real(profile, platform))
+        return judge.gpu_pref_as_three(judge.without_the_windows_build_prefs(real(profile, platform)))
 
     monkeypatch.setattr(judge, "_prefs", as_before)
     got = judge.digests(judge.SEEDS, pins)
     held = judge.on_this_system(BEFORE_THE_GPU_PREF[pins])
+    assert {surface: got[surface] for surface in held} == held
+
+
+@pytest.mark.parametrize("pins", judge.PINS)
+def test_without_the_prefs_of_the_windows_build_the_prefs_are_the_ones_of_before(pins, monkeypatch):
+    """F127, F128 and F176 add prefs with one value for every seed: without them the prefs of every seed of the gate are the bytes of before, so
+    no seed became another machine."""
+    real = judge._prefs
+
+    def as_before(profile, platform):
+        return judge.without_the_windows_build_prefs(real(profile, platform))
+
+    monkeypatch.setattr(judge, "_prefs", as_before)
+    got = judge.digests(judge.SEEDS, pins)
+    held = judge.on_this_system(BEFORE_THE_WINDOWS_BUILD_PREFS[pins])
     assert {surface: got[surface] for surface in held} == held
 
 

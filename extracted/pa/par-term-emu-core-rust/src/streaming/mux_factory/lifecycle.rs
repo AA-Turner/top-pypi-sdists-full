@@ -3,7 +3,7 @@
 //! create/setup/teardown of a mirror session.
 
 use super::control::{
-    command, negotiate_version, parse_cwd_token, parse_cwdhost_token, parse_pane_info,
+    command, negotiate_version, pane_title, parse_cwd_token, parse_cwdhost_token, parse_pane_info,
     parse_reflow_token, MuxLines,
 };
 use super::mirror::{
@@ -280,16 +280,19 @@ impl SessionFactory for MuxSessionFactory {
         log_daemon_skew(session_id, daemon_stamp.as_deref());
         // Capability discovery: an unknown-command `%error` is a pre-feature
         // daemon (the reply body names the verb), not a failure — degrade to
-        // no cell-border reports. Any other error (timeout, closed
+        // no optional features. Any other error (timeout, closed
         // connection, a real failure of a verb the daemon does know) still
         // fails the connect (ARC-002).
-        let cell_border_reports = match command(&mut writer, &reader, "list-commands", timeout()) {
-            Ok(lines) => lines.iter().any(|line| {
-                let mut words = line.split_whitespace();
-                words.next() == Some("set-client-cell-borders") && words.any(|w| w == "features")
-            }),
-            Err(err) if is_unknown_command_reply(&err, "list-commands") => false,
+        let commands = match command(&mut writer, &reader, "list-commands", timeout()) {
+            Ok(lines) => lines,
+            Err(err) if is_unknown_command_reply(&err, "list-commands") => Vec::new(),
             Err(err) => return Err(fail("list-commands", err)),
+        };
+        let advertises = |verb: &str, feature: &str| {
+            commands.iter().any(|line| {
+                let mut words = line.split_whitespace();
+                words.next() == Some(verb) && words.any(|w| w == feature)
+            })
         };
 
         // Any %output these queries race is superseded by the seed below.
@@ -318,10 +321,14 @@ impl SessionFactory for MuxSessionFactory {
         if info.first().is_some_and(|l| parse_reflow_token(l)) {
             terminal.set_xterm_resize(true);
         }
+        // Asked before the seed: output that races a later query is lost.
+        let title =
+            pane_title(&mut writer, &reader, pane, timeout()).map_err(|e| fail("pane-title", e))?;
         let seed = seed_reply(&mut writer, &reader, pane, timeout())
             .map_err(|e| fail("refresh-client -t", e))?;
         let (screen, seed_graphics) = split_graphics_seed(&seed.0);
         terminal.process(screen.as_bytes());
+        terminal.set_title(title);
         // The daemon's pane answers terminal queries itself; the mirror's
         // copies would double every reply.
         terminal.drain_responses();
@@ -341,6 +348,7 @@ impl SessionFactory for MuxSessionFactory {
             follows_active: session_id == ACTIVE_WORKSPACE_SESSION_ID,
             daemon_stamp: crate::mux::handshake::stamp_field(daemon_stamp.as_deref()).to_owned(),
             cwd_polls: Default::default(),
+            drop_commits: advertises("upload-commit", "drop-cell"),
             pane: Arc::new(Mutex::new(pane)),
             target: Mutex::new(MirrorTarget {
                 pane,
@@ -388,7 +396,7 @@ impl SessionFactory for MuxSessionFactory {
             session_id.to_string(),
             self.socket.clone(),
             self.streaming_server.read().clone(),
-            cell_border_reports,
+            advertises("set-client-cell-borders", "features"),
         );
         self.sessions
             .write()
@@ -429,6 +437,9 @@ impl SessionFactory for MuxSessionFactory {
             *link.session.write() = Some(Arc::downgrade(session));
             *session.output_applied.write() = Some(Arc::clone(&link.output_applied));
             *session.graphics_panes.write() = Some(Arc::clone(&link.graphics_panes));
+            session
+                .drop_cells
+                .store(link.drop_commits, Ordering::Relaxed);
             if link.follows_active {
                 *session.connected_pane.write() = Some(link.shared_pane());
             }

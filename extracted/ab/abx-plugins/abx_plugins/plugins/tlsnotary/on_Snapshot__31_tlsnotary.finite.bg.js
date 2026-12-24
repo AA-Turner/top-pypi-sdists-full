@@ -30,6 +30,8 @@ const {
   PROOF_STOP_HEADROOM_BYTES: PROOF_STOP_HEADROOM,
 } = require("./hub/memory.cjs");
 const config = loadConfig();
+let maxRecvData = config.TLSNOTARY_MAX_RECV_BYTES;
+let maxSentData = config.TLSNOTARY_MAX_SENT_BYTES;
 const output = path.join(path.resolve(config.SNAP_DIR), "tlsnotary");
 let browser, caller, callerTargetId, server, extensionId, releaseLock;
 let managedWindowUrl, existingTargets, existingWindowIds, managedTarget;
@@ -87,6 +89,16 @@ async function checkVerifierAdmission(verifierUrl) {
     console.error(`[tlsnotary] verifier admission check unavailable: ${error.message}`);
     return;
   }
+  // The extension and verifier must start MPC with the same transcript
+  // bounds. Older gateways omit them. Never raise a user's smaller limits.
+  if (response.ok && response.headers.get("content-type")?.includes("application/json")) {
+    const limits = await response.json();
+    if (Number.isInteger(limits?.maxRecvData) && limits.maxRecvData > 0)
+      maxRecvData = Math.min(maxRecvData, limits.maxRecvData);
+    if (Number.isInteger(limits?.maxSentData) && limits.maxSentData > 0)
+      maxSentData = Math.min(maxSentData, limits.maxSentData);
+    return;
+  }
   // An explicit service refusal before MPC starts is an absent optional proof,
   // not a failed archived response. Older verifiers may not expose this route.
   if (![429, 502, 503, 504].includes(response.status)) return;
@@ -115,10 +127,12 @@ function expectedAbsenceMessage(error) {
     return "TLSNotary cannot authenticate this response within the verifier's simultaneous-task limit; no proof was created.";
   // WHY: these exact record-layer refusals identify configured transcript caps.
   // Other protocol errors, crashes and deadlines keep their failed outcome.
-  if (message.includes("record layer error: attempted to receive more data than was configured, increase `max_recv`"))
-    return `TLSNotary response exceeds the configured size limit (TLSNOTARY_MAX_RECV_BYTES=${config.TLSNOTARY_MAX_RECV_BYTES}); no proof was created.`;
-  if (message.includes("record layer error: attempted to send more data than was configured, increase `max_sent`"))
-    return `TLSNotary request exceeds the configured size limit (TLSNOTARY_MAX_SENT_BYTES=${config.TLSNOTARY_MAX_SENT_BYTES}); no proof was created.`;
+  if (message === "TLSNotary response limit exceeded." ||
+      message.includes("record layer error: attempted to receive more data than was configured, increase `max_recv`"))
+    return `TLSNotary response exceeds the configured size limit (TLSNOTARY_MAX_RECV_BYTES=${maxRecvData}); no proof was created.`;
+  if (message === "TLSNotary request limit exceeded." ||
+      message.includes("record layer error: attempted to send more data than was configured, increase `max_sent`"))
+    return `TLSNotary request exceeds the configured size limit (TLSNOTARY_MAX_SENT_BYTES=${maxSentData}); no proof was created.`;
   return null;
 }
 async function windowIdFor(target) {
@@ -210,8 +224,8 @@ function pluginCode(url, verifierUrl, receiptId, managedWindowUrl) {
       target.hostname +
       "&capture=" +
       receiptId,
-    maxRecvData: config.TLSNOTARY_MAX_RECV_BYTES,
-    maxSentData: config.TLSNOTARY_MAX_SENT_BYTES,
+    maxRecvData,
+    maxSentData,
     handlers: [
       { type: "RECV", part: "PROTOCOL", action: "REVEAL" },
       {
@@ -366,17 +380,22 @@ async function capture() {
       cleanup().catch(() => {});
     }
   }, 250);
-  let checkingVerifier = false;
-  verifierMonitor = setInterval(async () => {
-    if (stopped || cleanupPromise || checkingVerifier) return;
-    checkingVerifier = true;
+  async function checkVerifier() {
     try {
       // A remote verifier may run out of memory while this client has plenty.
       // Socket termination alone can leave the SDK's execCode unresolved.
       const response = await fetch(verifierUrl + "/receipts/" + receiptId, {
         signal: AbortSignal.timeout(3000),
       });
-      if (response.status === 502) {
+      if (response.status === 413) {
+        const failure = await response.json();
+        if (["TLSNotary request limit exceeded.", "TLSNotary response limit exceeded."].includes(failure.error)) {
+          resourceFailure = expectedAbsenceMessage(new Error(failure.error));
+          stopped = true;
+          await cleanup();
+        }
+      }
+      if (response.status === 422 || response.status === 502) {
         const failure = await response.json();
         if (failure.error === "TLSNotary verifier rejected this proof.") {
           verifierFailure = failure.error;
@@ -401,9 +420,14 @@ async function capture() {
       // This observer does not establish success; signed receipt verification
       // below remains mandatory even when a status request cannot be read.
       console.error(`[tlsnotary] verifier status unavailable: ${error.message}`);
-    } finally {
-      checkingVerifier = false;
     }
+  }
+  let checkingVerifier;
+  verifierMonitor = setInterval(() => {
+    if (stopped || cleanupPromise || checkingVerifier) return;
+    checkingVerifier = checkVerifier().finally(() => {
+      checkingVerifier = null;
+    });
   }, 1000);
   const targetPromise = browser.waitForTarget(
     (t) =>
@@ -510,18 +534,30 @@ async function capture() {
   } else throw new Error("Extension-managed window did not open");
   console.error("[tlsnotary] request headers captured; proof in progress");
   logPhase("approval+headers");
-  const raw = await resultPromise;
-  logPhase("mpc proof");
-  const result = typeof raw === "string" ? JSON.parse(raw) : raw;
-  if (!result.ok)
-    throw new Error(
-      "Extension proof failed: " + String(result.error).slice(0, 240)
-    );
+  let result;
+  try {
+    const raw = await resultPromise;
+    logPhase("mpc proof");
+    result = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!result.ok)
+      throw new Error(
+        "Extension proof failed: " + String(result.error).slice(0, 240)
+      );
+  } catch (error) {
+    // A proxy refusal can close the proof socket between status polls.
+    // Read the final gateway result before classifying a generic SDK error.
+    if (checkingVerifier) await checkingVerifier;
+    if (!stopped) await checkVerifier();
+    throw error;
+  }
   const local = result.result.localProof;
   if (!local || local.openings.recv.length !== 1 || local.openings.sent.length)
     throw new Error("Extension did not export one private response commitment");
   const response = Buffer.from(local.recv),
     opening = local.openings.recv[0];
+  // Older gateways may sign a few extra bytes allowed by the SDK's
+  // record budget. Never save an oversized response or a truncated proof.
+  if (response.length > maxRecvData) throw new Error("TLSNotary response limit exceeded.");
   const receiptDeadline = Date.now() + 10000;
   let receipt;
   while (Date.now() < receiptDeadline) {
@@ -531,6 +567,10 @@ async function capture() {
     if (r.ok) {
       receipt = await r.json();
       break;
+    }
+    if (r.status === 413) {
+      const failure = await r.json();
+      if (failure.error === "TLSNotary request limit exceeded.") throw new Error(failure.error);
     }
     if (r.status !== 404) throw new Error("Receipt service rejected capture");
     await new Promise((r) => setTimeout(r, 200));
@@ -589,6 +629,9 @@ async function capture() {
   try {
     await capture();
   } catch (error) {
+    // The deadline handler owns the result. Closing the caller during
+    // cleanup also rejects the pending CDP call with "Target closed".
+    if (deadlineExceeded) return;
     const expectedMessage = expectedAbsenceMessage(error);
     const expectedAbsence = expectedMessage !== null;
     const message = expectedMessage || verifierFailure || "TLSNotary extension capture failed; see hook log";
@@ -608,11 +651,10 @@ async function capture() {
     for (let cause = error.cause; cause; cause = cause.cause) {
       console.error(`[tlsnotary] caused by ${cause.name || "Error"}: ${cause.message || cause}`);
     }
-    if (!deadlineExceeded)
-      emitTerminalArchiveResult(
-        expectedAbsence ? "noresults" : "failed",
-        message
-      );
+    emitTerminalArchiveResult(
+      expectedAbsence ? "noresults" : "failed",
+      message
+    );
     process.exitCode = expectedAbsence ? 0 : 1;
   } finally {
     clearTimeout(timer);

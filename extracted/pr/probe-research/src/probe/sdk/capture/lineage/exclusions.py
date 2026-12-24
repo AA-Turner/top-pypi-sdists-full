@@ -5,6 +5,8 @@ import functools
 import os
 import sys
 from typing import Any
+
+from probe.foundation.key_files import get_key_file_kind
 #: Environment variables naming cache folders: a write under one is a download.
 _CACHE_ENVS = (
     "XDG_CACHE_HOME",
@@ -163,19 +165,26 @@ def _sendable(path: str) -> bool:
         return False
 
 
-def _is_object_excluded(uri: str) -> bool:
-    """Whether a cloud object is never a run's input or output: a credential
-    folder or file name in its key (the rule a local path gets from `excluded`),
-    whatever bucket holds it."""
-    from ..code.code import SKIP_SECRET_DIRS, _secret_name
+#: What a credential file's name is replaced with, as the server names a rule.
+MASKED_OBJECT_NAME = "<redacted:key-file>"
 
-    key = uri.partition("://")[2].partition("/")[2]
+
+def mask_object_name(uri: str) -> str:
+    """``uri`` with its key cut at a credential folder or file name (the rule a local path gets from `excluded`),
+    whatever bucket holds it; as it is when it has none. The run still records that it touched the object."""
+    from ..code.code import SKIP_SECRET_DIRS
+
+    scheme, _, rest = uri.partition("://")
+    bucket, _, key = rest.partition("/")
     parts = key.split("/")
-    return (
-        any(part in SKIP_SECRET_DIRS for part in parts[:-1])
-        or _secret_name(parts[-1], stems=True)
-        or any(part in "/" + key for part in _CREDENTIAL_PARTS)
-    )
+    found = [index for index, part in enumerate(parts[:-1]) if part in SKIP_SECRET_DIRS]
+    # A credential tool's own file or folder (`/.config/gcloud/`): from the folder it starts in.
+    found += [f"/{key}"[: f"/{key}".index(part)].count("/") for part in _CREDENTIAL_PARTS if part in f"/{key}"]
+    if get_key_file_kind(parts[-1]) is not None:
+        found.append(len(parts) - 1)
+    if not found:
+        return uri
+    return f"{scheme}://" + "/".join([bucket, *parts[: min(found)], MASKED_OBJECT_NAME])
 
 
 def _is_object_ignored(rules: Any, uri: str) -> bool:

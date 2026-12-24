@@ -140,14 +140,14 @@ def get_identity(trainer: Any, init_kwargs: Mapping[str, Any]) -> tuple[str, dic
 def get_config(trainer: Any) -> dict:
     """`TrainingArguments.to_dict()` (it masks `*_token`) through the credential scrubber, when no HF callback is
     there to merge it."""
-    from probe.sdk.redaction import default_scrub
+    from probe.sdk.keep_secrets import scrub_unless_kept
 
     to_dict = getattr(trainer.args, "to_dict", None)
     try:
         config = dict(to_dict()) if callable(to_dict) else {}
     except Exception:  # noqa: BLE001 -- a config Probe cannot read never costs the run
         config = {}
-    return {"trl": default_scrub(config)}
+    return {"trl": scrub_unless_kept(config, "the TRL config", is_job=True)}
 
 
 def drop_wandb(trainer: Any) -> bool:

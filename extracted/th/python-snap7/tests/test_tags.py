@@ -6,7 +6,19 @@ from pathlib import Path
 
 import pytest
 
-from snap7.tags import NodeS7Tag, PLC4XTag, Tag, decode_tag, encode_tag, from_browse, load_csv, load_json, load_tia_xml, parse_tag
+from snap7.tags import (
+    NodeS7Tag,
+    PLC4XTag,
+    Tag,
+    _render_nodes7,
+    decode_tag,
+    encode_tag,
+    from_browse,
+    load_csv,
+    load_json,
+    load_tia_xml,
+    parse_tag,
+)
 from snap7 import util
 from snap7.type import Area
 
@@ -216,6 +228,51 @@ class TestParseTagKnownSize:
         assert decode_tag(tag, buf) == "0:00:12.300000"
         encode_tag(tag, buf, decode_tag(tag, bytearray(bytes.fromhex("2600"))))
         assert buf == bytearray(bytes.fromhex("2600"))
+
+
+class TestMalformedNumbers:
+    """Numbers in an address are ASCII digits; int() alone also took signs, separators, spaces and other digits."""
+
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "DB1:-4:INT",
+            "DB-1:0:INT",
+            "DB1:+4:INT",
+            "DB1:1_0:INT",
+            "DB1: 4 :INT",
+            "M-1.0:BOOL",
+            "MW 5:WORD",
+            "DB1.DBW-2:INT",
+            "DB1.DBX0.-1:BOOL",
+            "DB1:0:REAL[-2]",
+            "DB1:0:REAL[+2]",
+            "DB1:0:STRING[-1]",
+            "DB\u0661,X0.0",
+            "DB1,X\u06610.0",
+            "M\u0661.0",
+        ],
+    )
+    def test_refused(self, address: str) -> None:
+        with pytest.raises(ValueError):
+            parse_tag(address, strict=False)
+
+    def test_array_count_must_be_positive(self) -> None:
+        with pytest.raises(ValueError, match="at least 1"):
+            parse_tag("DB1:0:REAL[0]")
+
+    @pytest.mark.parametrize("address", ["DB1:0.5:INT", "DB1.DBX0.5:INT", "M10.5:WORD", "I0.1:BYTE"])
+    def test_bit_index_only_on_bool(self, address: str) -> None:
+        with pytest.raises(ValueError, match="Only a BOOL tag"):
+            parse_tag(address)
+
+    def test_leading_zeros_still_parse(self) -> None:
+        tag = parse_tag("DB007:010:INT")
+        assert (tag.db_number, tag.byte_offset) == (7, 10)
+
+    def test_csv_offsets_may_have_spaces(self) -> None:
+        tags = load_csv("tag,db,offset,type\nspeed,1, 4 ,REAL\n")
+        assert tags["speed"].byte_offset == 4
 
 
 class TestLoadCsv:
@@ -601,6 +658,68 @@ class TestTagStringRendering:
     def test_nodes7_input_word(self) -> None:
         t = NodeS7Tag.parse("IW22")
         assert str(t) == "IW22"
+
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "DB1.DBX0.3:BOOL",
+            "DB1:4:INT",
+            "DB2:8:DWORD",
+            "DB1:0:CHAR",
+            "DB1:0:LREAL",
+            "DB1:0:USINT",
+            "DB1:10:STRING[20]",
+            "DB1:10:WSTRING[0]",
+            "M7.1:BOOL",
+            "MB3:BYTE",
+            "IW22:WORD",
+            "Q4:ULINT",
+        ],
+    )
+    def test_nodes7_text_reads_back(self, address: str) -> None:
+        tag = parse_tag(address)
+        text = _render_nodes7(tag)
+        back = NodeS7Tag.parse(text)
+        assert (back.area, back.db_number, back.byte_offset, back.bit, back.datatype, back.count) == (
+            tag.area,
+            tag.db_number,
+            tag.byte_offset,
+            tag.bit,
+            tag.datatype,
+            tag.count,
+        )
+
+    @pytest.mark.parametrize(
+        ("address", "reason"),
+        [
+            ("DB1:0:INT[5]", "array of 5"),  # was written DB1,I0: one INT
+            ("DB1:0:BOOL[3]", "array of 3"),
+            ("DB1:0:FSTRING[8]", "FSTRING"),  # was written DB1,WS0.8: a WSTRING
+            ("DB1:0:STRING[020]", "string length"),  # was written DB1,S0.020: STRING[20]
+            ("DB1:0:UINT", "no nodeS7 typecode"),  # was written DB1,UINT0, which does not parse
+            ("DB1:0:TIME", "no nodeS7 typecode"),
+            ("M0:DTL", "no nodeS7 typecode"),
+        ],
+    )
+    def test_nodes7_refuses_tags_it_cannot_name(self, address: str, reason: str) -> None:
+        tag = parse_tag(address)
+        with pytest.raises(ValueError, match=reason):
+            _render_nodes7(tag)
+
+    def test_nodes7_refuses_db_number_outside_a_db_and_symbolic_tags(self) -> None:
+        with pytest.raises(ValueError, match="outside a DB"):
+            _render_nodes7(Tag(area=Area.MK, db_number=3, byte_offset=0, datatype="INT"))
+        with pytest.raises(ValueError, match="symbolic"):
+            _render_nodes7(Tag.from_access_string("8A0E0001.A", "INT"))
+        with pytest.raises(ValueError, match="bit 2"):
+            _render_nodes7(Tag(area=Area.DB, db_number=1, byte_offset=0, datatype="INT", bit=2))
+        with pytest.raises(ValueError, match="area"):
+            _render_nodes7(Tag(area=Area.TM, db_number=0, byte_offset=0, datatype="WORD"))
+
+    def test_nodes7_tag_it_cannot_name_prints_as_plc4x(self) -> None:
+        tag = NodeS7Tag(area=Area.DB, db_number=1, byte_offset=0, datatype="INT", count=5)
+        assert str(tag) == "DB1:0:INT[5]"
+        assert parse_tag(str(tag)).count == 5
 
     def test_bare_tag_defaults_to_plc4x(self) -> None:
         t = Tag(area=Area.DB, db_number=1, byte_offset=4, datatype="REAL")

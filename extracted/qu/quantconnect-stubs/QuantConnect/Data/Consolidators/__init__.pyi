@@ -50,8 +50,8 @@ class CalendarInfo:
 
     def __eq__(self, right: QuantConnect.Data.Consolidators.CalendarInfo) -> bool:
         """
-        Indicates whether the given object is equal to this object, this is, the Calendar start
-        and consolidation period is the same for both
+        Indicates whether the given object is equal to this object, that is, the Calendar start
+        and consolidation period are the same for both
         """
         ...
 
@@ -66,15 +66,15 @@ class CalendarInfo:
 
     def __ne__(self, right: QuantConnect.Data.Consolidators.CalendarInfo) -> bool:
         """
-        Indicates whether the given object is equal to this object, this is, the Calendar start
-        and consolidation period is the same for both
+        Indicates whether the given object is equal to this object, that is, the Calendar start
+        and consolidation period are the same for both
         """
         ...
 
     def equals(self, obj: typing.Any) -> bool:
         """
-        Indicates whether the given object is equal to this object, this is, the Calendar start
-        and consolidation period is the same for both
+        Indicates whether the given object is equal to this object, that is, the Calendar start
+        and consolidation period are the same for both
         """
         ...
 
@@ -95,7 +95,7 @@ class QuoteBarConsolidator(QuantConnect.Data.Consolidators.PeriodCountConsolidat
         """
         Creates a consolidator to produce a new 'QuoteBar' representing the last count pieces of data or the period, whichever comes first
         
-        :param pyfuncobj: Python function object that defines the start time of a consolidated data
+        :param pyfuncobj: Python function object that defines the start time of consolidated data
         """
         ...
 
@@ -133,7 +133,7 @@ class QuoteBarConsolidator(QuantConnect.Data.Consolidators.PeriodCountConsolidat
         """
         Creates a consolidator to produce a new 'QuoteBar' representing the last count pieces of data or the period, whichever comes first
         
-        :param func: Func that defines the start time of a consolidated data
+        :param func: Func that defines the start time of consolidated data
         """
         ...
 
@@ -169,7 +169,7 @@ class BaseDataConsolidator(QuantConnect.Data.Consolidators.TradeBarConsolidatorB
         """
         Initializes a new instance of the BaseDataConsolidator class
         
-        :param pyfuncobj: Func that defines the start time of a consolidated data
+        :param pyfuncobj: Func that defines the start time of consolidated data
         """
         ...
 
@@ -206,7 +206,7 @@ class BaseDataConsolidator(QuantConnect.Data.Consolidators.TradeBarConsolidatorB
         """
         Initializes a new instance of the BaseDataConsolidator class
         
-        :param func: Func that defines the start time of a consolidated data
+        :param func: Func that defines the start time of consolidated data
         """
         ...
 
@@ -299,7 +299,7 @@ class PeriodCountConsolidatorBase(typing.Generic[QuantConnect_Data_Consolidators
         
         This Class is protected.
         
-        :param py_object: Python object that defines either a function object that defines the start time of a consolidated data or a timespan
+        :param py_object: Python object that defines either a function object that defines the start time of consolidated data or a timespan
         """
         ...
 
@@ -349,7 +349,7 @@ class PeriodCountConsolidatorBase(typing.Generic[QuantConnect_Data_Consolidators
         
         This Class is protected.
         
-        :param func: Func that defines the start time of a consolidated data
+        :param func: Func that defines the start time of consolidated data
         """
         ...
 
@@ -463,7 +463,7 @@ class TradeBarConsolidator(QuantConnect.Data.Consolidators.TradeBarConsolidatorB
         """
         Creates a consolidator to produce a new 'TradeBar' representing the last count pieces of data or the period, whichever comes first
         
-        :param pyfuncobj: Python function object that defines the start time of a consolidated data
+        :param pyfuncobj: Python function object that defines the start time of consolidated data
         """
         ...
 
@@ -501,7 +501,7 @@ class TradeBarConsolidator(QuantConnect.Data.Consolidators.TradeBarConsolidatorB
         """
         Creates a consolidator to produce a new 'TradeBar' representing the last count pieces of data or the period, whichever comes first
         
-        :param func: Func that defines the start time of a consolidated data
+        :param func: Func that defines the start time of consolidated data
         """
         ...
 
@@ -553,7 +553,7 @@ class OpenInterestConsolidator(QuantConnect.Data.Consolidators.PeriodCountConsol
         """
         Creates a consolidator to produce a new 'OpenInterest'
         
-        :param pyfuncobj: Python function object that defines the start time of a consolidated data
+        :param pyfuncobj: Python function object that defines the start time of consolidated data
         """
         ...
 
@@ -591,7 +591,7 @@ class OpenInterestConsolidator(QuantConnect.Data.Consolidators.PeriodCountConsol
         """
         Creates a consolidator to produce a new 'OpenInterest'
         
-        :param func: Func that defines the start time of a consolidated data
+        :param func: Func that defines the start time of consolidated data
         """
         ...
 
@@ -652,7 +652,7 @@ class TickConsolidator(QuantConnect.Data.Consolidators.TradeBarConsolidatorBase[
         """
         Creates a consolidator to produce a new 'TradeBar' representing the last count pieces of data or the period, whichever comes first
         
-        :param pyfuncobj: Python function object that defines the start time of a consolidated data
+        :param pyfuncobj: Python function object that defines the start time of consolidated data
         """
         ...
 
@@ -689,7 +689,7 @@ class TickConsolidator(QuantConnect.Data.Consolidators.TradeBarConsolidatorBase[
         """
         Initializes a new instance of the TickQuoteBarConsolidator class
         
-        :param func: Func that defines the start time of a consolidated data
+        :param func: Func that defines the start time of consolidated data
         """
         ...
 
@@ -814,7 +814,7 @@ class ClassicRenkoConsolidator(typing.Generic[QuantConnect_Data_Consolidators_Cl
         
         :param data: The new data for the bar
         :param current_value: The new value for the bar
-        :param volume: The new volume to the bar
+        :param volume: The new volume for the bar
         """
         ...
 
@@ -853,7 +853,7 @@ class TickQuoteBarConsolidator(QuantConnect.Data.Consolidators.PeriodCountConsol
         """
         Initializes a new instance of the TickQuoteBarConsolidator class
         
-        :param pyfuncobj: Python function object that defines the start time of a consolidated data
+        :param pyfuncobj: Python function object that defines the start time of consolidated data
         """
         ...
 
@@ -891,7 +891,7 @@ class TickQuoteBarConsolidator(QuantConnect.Data.Consolidators.PeriodCountConsol
         """
         Initializes a new instance of the TickQuoteBarConsolidator class
         
-        :param func: Func that defines the start time of a consolidated data
+        :param func: Func that defines the start time of consolidated data
         """
         ...
 
@@ -941,7 +941,7 @@ class RangeConsolidator(QuantConnect.Data.Consolidators.BaseTimelessConsolidator
     @property
     def range_size(self) -> float:
         """
-        Range for each RangeBar, this is, the difference between the High and Low for each
+        Range for each RangeBar, that is, the difference between the High and Low for each
         RangeBar
         """
         ...
@@ -967,7 +967,7 @@ class RangeConsolidator(QuantConnect.Data.Consolidators.BaseTimelessConsolidator
         Initializes a new instance of the RangeConsolidator class.
         
         :param range: The Range interval sets the range in which the price moves, which in turn initiates the formation of a new bar.
-        One range equals to one minimum price change, where this last value is defined depending of the RangeBar's symbol
+        One range equals one minimum price change, where this last value is defined depending on the RangeBar's symbol
         :param selector: Extracts the value from a data instance to be formed into a RangeBar. The default
         value is (x => x.Value) the IBaseData.value property on IBaseData
         :param volume_selector: Extracts the volume from a data instance. The default value is null which does
@@ -981,7 +981,7 @@ class RangeConsolidator(QuantConnect.Data.Consolidators.BaseTimelessConsolidator
         Initializes a new instance of the RangeConsolidator class.
         
         :param range: The Range interval sets the range in which the price moves, which in turn initiates the formation of a new bar.
-        One range equals to one minimum price change, where this last value is defined depending of the RangeBar's symbol
+        One range equals one minimum price change, where this last value is defined depending on the RangeBar's symbol
         :param selector: Extracts the value from a data instance to be formed into a RangeBar. The default
         value is (x => x.Value) the IBaseData.value property on IBaseData
         :param volume_selector: Extracts the volume from a data instance. The default value is null which does
@@ -1025,10 +1025,10 @@ class ClassicRangeConsolidator(QuantConnect.Data.Consolidators.RangeConsolidator
     """
     This consolidator can transform a stream of IBaseData instances into a stream of RangeBar.
     The difference between this consolidator and RangeConsolidator, is that this last one creates intermediate/
-    phantom RangeBar's (RangeBar's with zero volume) if the price rises up or falls down by above/below two times the range
-    size. Therefore, RangeConsolidator leaves no space between two adyacent RangeBar's since it always start
+    phantom RangeBars (RangeBars with zero volume) if the price rises up or falls down by above/below two times the range
+    size. Therefore, RangeConsolidator leaves no space between two adjacent RangeBars since it always starts
     a new RangeBar one range above the last RangeBar's High value or one range below the last RangeBar's Low value, where
-    one range equals to one minimum price change.
+    one range equals one minimum price change.
     """
 
     @overload
@@ -1037,7 +1037,7 @@ class ClassicRangeConsolidator(QuantConnect.Data.Consolidators.RangeConsolidator
         Initializes a new instance of the RangeConsolidator class.
         
         :param range: The Range interval sets the range in which the price moves, which in turn initiates the formation of a new bar.
-        One range equals to one minimum price change, where this last value is defined depending of the RangeBar's symbol
+        One range equals one minimum price change, where this last value is defined depending on the RangeBar's symbol
         :param selector: Extracts the value from a data instance to be formed into a RangeBar. The default
         value is (x => x.Value) the IBaseData.value property on IBaseData
         :param volume_selector: Extracts the volume from a data instance. The default value is null which does
@@ -1051,7 +1051,7 @@ class ClassicRangeConsolidator(QuantConnect.Data.Consolidators.RangeConsolidator
         Initializes a new instance of the ClassicRangeConsolidator class.
         
         :param range: The Range interval sets the range in which the price moves, which in turn initiates the formation of a new bar.
-        One range equals to one minimum price change, where this last value is defined depending of the RangeBar's symbol
+        One range equals one minimum price change, where this last value is defined depending on the RangeBar's symbol
         :param selector: Extracts the value from a data instance to be formed into a RangeBar. The default
         value is (x => x.Value) the IBaseData.value property on IBaseData
         :param volume_selector: Extracts the volume from a data instance. The default value is null which does
@@ -1351,7 +1351,7 @@ class TradeBarConsolidatorBase(typing.Generic[QuantConnect_Data_Consolidators_Tr
         
         This Class is protected.
         
-        :param pyfuncobj: Python function object that defines the start time of a consolidated data
+        :param pyfuncobj: Python function object that defines the start time of consolidated data
         """
         ...
 
@@ -1401,13 +1401,13 @@ class TradeBarConsolidatorBase(typing.Generic[QuantConnect_Data_Consolidators_Tr
         
         This Class is protected.
         
-        :param func: Func that defines the start time of a consolidated data
+        :param func: Func that defines the start time of consolidated data
         """
         ...
 
 
 class MarketHourAwareConsolidator(QuantConnect.Data.Consolidators.ConsolidatorBase):
-    """Consolidator for open markets bar only, extended hours bar are not consolidated."""
+    """Consolidator for open market bars only, extended hours bars are not consolidated."""
 
     @property
     def period(self) -> datetime.timedelta:
@@ -1765,7 +1765,7 @@ class CalendarType(System.Object):
 class SequentialConsolidator(QuantConnect.Data.Consolidators.ConsolidatorBase):
     """
     This consolidator wires up the events on its First and Second consolidators
-    such that data flows from the First to Second consolidator. It's output comes
+    such that data flows from the First to Second consolidator. Its output comes
     from the Second.
     """
 
@@ -1799,7 +1799,7 @@ class SequentialConsolidator(QuantConnect.Data.Consolidators.ConsolidatorBase):
 
     def __init__(self, first: typing.Union[QuantConnect.Data.Consolidators.IDataConsolidator, QuantConnect.Python.PythonConsolidator, datetime.timedelta], second: typing.Union[QuantConnect.Data.Consolidators.IDataConsolidator, QuantConnect.Python.PythonConsolidator, datetime.timedelta]) -> None:
         """
-        Creates a new consolidator that will pump date through the first, and then the output
+        Creates a new consolidator that will pump data through the first, and then the output
         of the first into the second. This enables 'wrapping' or 'composing' of consolidators
         
         :param first: The first consolidator to receive data
@@ -1834,7 +1834,7 @@ class SequentialConsolidator(QuantConnect.Data.Consolidators.ConsolidatorBase):
 
 class DynamicDataConsolidator(QuantConnect.Data.Consolidators.TradeBarConsolidatorBase[QuantConnect.Data.DynamicData]):
     """
-    A data csolidator that can make trade bars from DynamicData derived types. This is useful for
+    A data consolidator that can make trade bars from DynamicData derived types. This is useful for
     aggregating Quandl and other highly flexible dynamic custom data types.
     """
 
@@ -1871,7 +1871,7 @@ class DynamicDataConsolidator(QuantConnect.Data.Consolidators.TradeBarConsolidat
         """
         Creates a consolidator to produce a new 'TradeBar' representing the last count pieces of data or the period, whichever comes first.
         
-        :param func: Func that defines the start time of a consolidated data
+        :param func: Func that defines the start time of consolidated data
         """
         ...
 
@@ -1891,8 +1891,8 @@ class DynamicDataConsolidator(QuantConnect.Data.Consolidators.TradeBarConsolidat
 
 class FilteredIdentityDataConsolidator(typing.Generic[QuantConnect_Data_Consolidators_FilteredIdentityDataConsolidator_T], QuantConnect.Data.Consolidators.IdentityDataConsolidator[QuantConnect_Data_Consolidators_FilteredIdentityDataConsolidator_T]):
     """
-    Provides an implementation of IDataConsolidator that preserve the input
-    data unmodified. The input data is filtering by the specified predicate function
+    Provides an implementation of IDataConsolidator that preserves the input
+    data unmodified. The input data is filtered by the specified predicate function
     """
 
     def __init__(self, predicate: typing.Callable[[QuantConnect_Data_Consolidators_FilteredIdentityDataConsolidator_T], bool]) -> None:
@@ -1999,7 +1999,7 @@ class RenkoConsolidator(typing.Generic[QuantConnect_Data_Consolidators_RenkoCons
     @property
     def open_rate(self) -> float:
         """
-        Value of consolidate open.
+        Value of consolidated open.
         
         
         This Property is protected.
@@ -2138,7 +2138,7 @@ class WickedRenkoConsolidator(typing.Generic[QuantConnect_Data_Consolidators_Wic
 class BaseTimelessConsolidator(typing.Generic[QuantConnect_Data_Consolidators_BaseTimelessConsolidator_T], QuantConnect.Data.Consolidators.ConsolidatorBase, metaclass=abc.ABCMeta):
     """
     Represents a timeless consolidator which depends on the given values. This consolidator
-    is meant to consolidate data into bars that do not depend on time, e.g., RangeBar's.
+    is meant to consolidate data into bars that do not depend on time, e.g., RangeBars.
     """
 
     @property
@@ -2248,7 +2248,7 @@ class BaseTimelessConsolidator(typing.Generic[QuantConnect_Data_Consolidators_Ba
         
         :param data: The new data for the bar
         :param current_value: The new value for the bar
-        :param volume: The new volume to the bar
+        :param volume: The new volume for the bar
         """
         ...
 

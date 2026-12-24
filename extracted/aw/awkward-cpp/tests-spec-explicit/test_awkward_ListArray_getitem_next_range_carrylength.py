@@ -4,6 +4,34 @@ import kernels
 
 def test_awkward_ListArray_getitem_next_range_carrylength_1():
 	carrylength = [123]
+	fromstarts = [5]
+	fromstops = [2]
+	lenstarts = 1
+	start = 9223372036854775807
+	stop = 9223372036854775807
+	step = 1
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_range_carrylength')
+	funcPy(carrylength = carrylength,fromstarts = fromstarts,fromstops = fromstops,lenstarts = lenstarts,start = start,stop = stop,step = step)
+	pytest_carrylength = [0]
+	assert carrylength == pytest_carrylength
+
+
+def test_awkward_ListArray_getitem_next_range_carrylength_2():
+	carrylength = [123]
+	fromstarts = [2147483647]
+	fromstops = [-2147483648]
+	lenstarts = 1
+	start = 9223372036854775807
+	stop = 9223372036854775807
+	step = 1
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_range_carrylength')
+	funcPy(carrylength = carrylength,fromstarts = fromstarts,fromstops = fromstops,lenstarts = lenstarts,start = start,stop = stop,step = step)
+	pytest_carrylength = [0]
+	assert carrylength == pytest_carrylength
+
+
+def test_awkward_ListArray_getitem_next_range_carrylength_3():
+	carrylength = [123]
 	fromstarts = []
 	fromstops = []
 	lenstarts = 0
@@ -16,7 +44,7 @@ def test_awkward_ListArray_getitem_next_range_carrylength_1():
 	assert carrylength == pytest_carrylength
 
 
-def test_awkward_ListArray_getitem_next_range_carrylength_2():
+def test_awkward_ListArray_getitem_next_range_carrylength_4():
 	carrylength = [123]
 	fromstarts = [0, 2, 2, 3, 5]
 	fromstops = [2, 2, 3, 5, 7]
@@ -30,7 +58,7 @@ def test_awkward_ListArray_getitem_next_range_carrylength_2():
 	assert carrylength == pytest_carrylength
 
 
-def test_awkward_ListArray_getitem_next_range_carrylength_3():
+def test_awkward_ListArray_getitem_next_range_carrylength_5():
 	carrylength = [123]
 	fromstarts = [0, 2, 2, 3, 5]
 	fromstops = [2, 2, 3, 5, 7]
@@ -44,7 +72,7 @@ def test_awkward_ListArray_getitem_next_range_carrylength_3():
 	assert carrylength == pytest_carrylength
 
 
-def test_awkward_ListArray_getitem_next_range_carrylength_4():
+def test_awkward_ListArray_getitem_next_range_carrylength_6():
 	carrylength = [123]
 	fromstarts = [0, 2, 2, 3, 5]
 	fromstops = [2, 2, 3, 5, 7]
@@ -58,7 +86,7 @@ def test_awkward_ListArray_getitem_next_range_carrylength_4():
 	assert carrylength == pytest_carrylength
 
 
-def test_awkward_ListArray_getitem_next_range_carrylength_5():
+def test_awkward_ListArray_getitem_next_range_carrylength_7():
 	carrylength = [123]
 	fromstarts = [0, 2, 2, 3, 5]
 	fromstops = [2, 2, 3, 5, 7]
@@ -72,7 +100,7 @@ def test_awkward_ListArray_getitem_next_range_carrylength_5():
 	assert carrylength == pytest_carrylength
 
 
-def test_awkward_ListArray_getitem_next_range_carrylength_6():
+def test_awkward_ListArray_getitem_next_range_carrylength_8():
 	carrylength = [123]
 	fromstarts = [0, 2, 2, 3, 5]
 	fromstops = [2, 2, 3, 5, 7]

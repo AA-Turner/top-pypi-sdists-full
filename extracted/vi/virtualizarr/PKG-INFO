@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: virtualizarr
-Version: 2.8.0
+Version: 2.9.0
 Summary: Create virtual Zarr stores from archival data using xarray API
 Author-email: Tom Nicholas <tom@earthmover.io>, Max Jones <max@developmentseed.org>, Raphael Hagen <raphael@carbonplan.org>
 License-Expression: Apache-2.0
@@ -19,18 +19,12 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: xarray>=2025.06.0
 Requires-Dist: numpy>=2.1.0
-Requires-Dist: universal-pathlib
-Requires-Dist: numcodecs>=0.15.1
+Requires-Dist: numcodecs>=0.18.0
 Requires-Dist: ujson
 Requires-Dist: packaging
-Requires-Dist: zarr>=3.1.6
+Requires-Dist: zarr>=3.5.0
 Requires-Dist: obstore>=0.7.0
 Requires-Dist: obspec_utils>=0.9.0
-Provides-Extra: remote
-Requires-Dist: fsspec; extra == "remote"
-Requires-Dist: requests; extra == "remote"
-Requires-Dist: aiohttp; extra == "remote"
-Requires-Dist: s3fs; extra == "remote"
 Provides-Extra: hdf
 Requires-Dist: h5py; extra == "hdf"
 Requires-Dist: hdf5plugin; extra == "hdf"
@@ -39,22 +33,16 @@ Requires-Dist: imagecodecs-numcodecs==2024.6.1; extra == "hdf"
 Provides-Extra: zarr
 Requires-Dist: arro3-core; extra == "zarr"
 Provides-Extra: fits
-Requires-Dist: virtualizarr[remote]; extra == "fits"
 Requires-Dist: astropy; extra == "fits"
 Provides-Extra: tiff
 Requires-Dist: virtual-tiff; extra == "tiff"
 Provides-Extra: grib
 Requires-Dist: gribberish>=1.3.0; extra == "grib"
 Provides-Extra: kerchunk-parquet
-Requires-Dist: virtualizarr[remote]; extra == "kerchunk-parquet"
-Requires-Dist: fastparquet; extra == "kerchunk-parquet"
-Provides-Extra: hdf4
-Requires-Dist: virtualizarr[remote]; extra == "hdf4"
-Requires-Dist: kerchunk>=0.2.8; extra == "hdf4"
+Requires-Dist: arro3-io; extra == "kerchunk-parquet"
 Provides-Extra: all-parsers
 Requires-Dist: virtualizarr[hdf]; extra == "all-parsers"
 Requires-Dist: virtualizarr[fits]; extra == "all-parsers"
-Requires-Dist: virtualizarr[hdf4]; extra == "all-parsers"
 Requires-Dist: virtualizarr[kerchunk_parquet]; extra == "all-parsers"
 Requires-Dist: virtualizarr[tiff]; extra == "all-parsers"
 Requires-Dist: virtualizarr[grib]; extra == "all-parsers"
@@ -62,8 +50,7 @@ Requires-Dist: virtualizarr[zarr]; extra == "all-parsers"
 Provides-Extra: icechunk
 Requires-Dist: icechunk>=2.0.3; extra == "icechunk"
 Provides-Extra: kerchunk
-Requires-Dist: fastparquet; extra == "kerchunk"
-Requires-Dist: pandas; extra == "kerchunk"
+Requires-Dist: arro3-io; extra == "kerchunk"
 Provides-Extra: all-writers
 Requires-Dist: virtualizarr[icechunk]; extra == "all-writers"
 Requires-Dist: virtualizarr[kerchunk]; extra == "all-writers"
@@ -140,6 +127,7 @@ If you see other opportunities then we would love to hear your ideas!
 
 ### Talks and Presentations
 
+- 2026/07/28 - ESIP Meeting - Tom Nicholas - [Slides](https://slides.earthmover.io/main/virtual-stores-esip-2026/1) / [Recording](https://youtu.be/hhEKccPpozw?list=PL8X9E6I5_i8hdpM4vcRzxXqvSToaO3lvs&t=308)
 - 2025/04/30 - Cloud-Native Geospatial Forum - Tom Nicholas - [Slides](https://speakerdeck.com/tomnicholas/virtualizarr-and-icechunk-build-a-cloud-optimized-datacube-in-3-lines) / [Recording](https://youtu.be/QBkZQ53vE6o)
 - 2024/11/21 - MET Office Architecture Guild - Tom Nicholas - [Slides](https://speakerdeck.com/tomnicholas/virtualizarr-talk-at-met-office)
 - 2024/11/13 - Cloud-Native Geospatial conference - Raphael Hagen - [Slides](https://decks.carbonplan.org/cloud-native-geo/11-13-24)

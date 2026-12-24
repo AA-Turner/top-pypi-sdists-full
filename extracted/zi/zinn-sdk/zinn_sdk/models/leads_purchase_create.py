@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.leads_purchase_create_kind import LeadsPurchaseCreateKind
+from ..models.leads_purchase_create_own_key_vendor import LeadsPurchaseCreateOwnKeyVendor
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -28,6 +29,8 @@ class LeadsPurchaseCreate:
             LeadsPurchaseCreateKind.STORED.
         filters (LeadsFilters | Unset): Every list is optional; an empty filter matches every sellable lead.
         live (LeadsLiveQuery | Unset):
+        own_key_vendor (LeadsPurchaseCreateOwnKeyVendor | Unset): Live Find only: run the search on the customer's own
+            connected key for this vendor. The total is then `0`; the vendor bills their own credits.
     """
 
     quantity: int
@@ -35,6 +38,7 @@ class LeadsPurchaseCreate:
     kind: LeadsPurchaseCreateKind | Unset = LeadsPurchaseCreateKind.STORED
     filters: LeadsFilters | Unset = UNSET
     live: LeadsLiveQuery | Unset = UNSET
+    own_key_vendor: LeadsPurchaseCreateOwnKeyVendor | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -54,6 +58,10 @@ class LeadsPurchaseCreate:
         if not isinstance(self.live, Unset):
             live = self.live.to_dict()
 
+        own_key_vendor: str | Unset = UNSET
+        if not isinstance(self.own_key_vendor, Unset):
+            own_key_vendor = self.own_key_vendor.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -68,6 +76,8 @@ class LeadsPurchaseCreate:
             field_dict["filters"] = filters
         if live is not UNSET:
             field_dict["live"] = live
+        if own_key_vendor is not UNSET:
+            field_dict["own_key_vendor"] = own_key_vendor
 
         return field_dict
 
@@ -102,12 +112,20 @@ class LeadsPurchaseCreate:
         else:
             live = LeadsLiveQuery.from_dict(_live)
 
+        _own_key_vendor = d.pop("own_key_vendor", UNSET)
+        own_key_vendor: LeadsPurchaseCreateOwnKeyVendor | Unset
+        if isinstance(_own_key_vendor, Unset):
+            own_key_vendor = UNSET
+        else:
+            own_key_vendor = LeadsPurchaseCreateOwnKeyVendor(_own_key_vendor)
+
         leads_purchase_create = cls(
             quantity=quantity,
             expected_total_minor=expected_total_minor,
             kind=kind,
             filters=filters,
             live=live,
+            own_key_vendor=own_key_vendor,
         )
 
         leads_purchase_create.additional_properties = d

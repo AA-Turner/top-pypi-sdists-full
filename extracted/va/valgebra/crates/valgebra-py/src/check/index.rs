@@ -10,12 +10,12 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
-use valgebra_core::{Constraint, DefIx, MapClause, OperandIx, Schema, SeqKind};
+use valgebra_core::{Constraint, DefIx, Field, MapClause, OperandIx, Schema, SeqKind};
 
 use super::memo::{self, MemoPlan, for_each_child};
 use super::pattern::{Regex, compile_pattern};
 use crate::input::Value;
-use crate::oracle::is_stdlib_class;
+use crate::oracle::{is_stdlib_class, kind_beneath};
 
 pub(crate) struct RecordPlan {
     pub(crate) by_name: FxHashMap<Arc<str>, usize>,
@@ -193,6 +193,10 @@ pub(crate) struct UnionPlan {
     ints: FxHashSet<i64>,
     strs: FxHashSet<Box<str>>,
     pooled: Pooled,
+    /// The levels a member's own walk opens, which the table answers in place of:
+    /// a literal's one, and where a pattern is among them its refinement's and its
+    /// base's ([`Ctx::room_for`](crate::check::ctx::Ctx::room_for)).
+    pub(crate) levels: usize,
 }
 
 /// The addresses of a union of literals' pooled `int` and `str` constants.
@@ -1117,9 +1121,9 @@ pub(crate) fn compile_patterns_within(
 }
 
 thread_local! {
-    /// The patterns a walk met outside any index, each compiled under its text,
-    /// a refusal among them, for the query that walked it.
-    static UNINDEXED: RefCell<FxHashMap<Box<str>, Option<Regex>>> = RefCell::default();
+    /// The patterns a walk met outside any index, each under its text with its program
+    /// ([`program`]), a refusal among them, for the query that walked it.
+    static UNINDEXED: RefCell<FxHashMap<Box<str>, Option<Arc<Regex>>>> = RefCell::default();
 }
 
 /// Whether `text` is in the language of `pattern`, a pattern no index holds.
@@ -1127,10 +1131,12 @@ thread_local! {
 /// Only the relation oracle walks a schema no validator built an index for,
 /// and it walks every constant of a table through one supertype: compiled per
 /// value, a table against the alternation of its own words compiles the
-/// pattern once a constant, quadratic in the table. So a pattern compiles once
+/// pattern once a constant, quadratic in the table. So a pattern is read once
 /// a query, under its text -- a schema the query builds holds a copy of the
 /// text at an address of its own, which no address key would find again -- and
-/// [`forget_unindexed`] drops what the query compiled when its oracle goes.
+/// [`forget_unindexed`] drops what the query read when its oracle goes. It is
+/// read through [`program`], so a text a validator holds, as those a query is
+/// asked of do, is compiled by none of the queries over it.
 ///
 /// Out of line and cold: a validator's own walk never reaches it, and inlined
 /// into the pattern check every refined value reads, the table and the
@@ -1142,14 +1148,14 @@ pub(crate) fn matches_unindexed(pattern: &str, text: &str) -> bool {
         if let Some(regex) = compiled.get(pattern) {
             return regex.as_ref().is_some_and(|regex| regex.is_match(text));
         }
-        let regex = compile_pattern(pattern).ok();
+        let regex = program(pattern).ok();
         let matched = regex.as_ref().is_some_and(|regex| regex.is_match(text));
         compiled.insert(pattern.into(), regex);
         matched
     })
 }
 
-/// Drop the patterns [`matches_unindexed`] compiled on this thread: the query
+/// Drop the programs [`matches_unindexed`] holds for this thread: the query
 /// that walked them is over, and nothing outside one misses an index.
 pub(crate) fn forget_unindexed() {
     UNINDEXED.take();
@@ -1201,6 +1207,12 @@ pub(crate) struct ValidatorIndex {
     /// no two share ([`TaggedPlan`]), keyed as `unions` is. The deciding walk
     /// reads it and the explaining walk scans, so a report is the scan's.
     pub(crate) tagged: TaggedIndex,
+    /// Whether a union that begins with no literal holds a table: a plan of
+    /// [`Self::tagged`], or one of [`Self::unions`] for patterns that list their
+    /// words. A union's scan asks it once for both, so a union of scalars in a
+    /// validator with neither pays one test, where a test of its first member for
+    /// each kind that may begin a table reads five instructions more a union.
+    pub(crate) tables_past_literals: bool,
     /// Compiled string patterns, keyed by the address of the pattern's own
     /// text in the schema; the refinement walk reads it for a `Regex(...)`
     /// constraint instead of recompiling.
@@ -1213,12 +1225,11 @@ pub(crate) struct ValidatorIndex {
     /// holds none, and a schema with no order bound has no table, so no answer
     /// depends on it: the rich comparison reads what it does not hold.
     float_operands: Vec<Option<f64>>,
-    /// Whether each order bound's operand is the standard library's `Decimal`,
-    /// at its place in the pool, which a float is compared with as the
-    /// `Decimal` it equals. Beside [`Self::float_operands`] rather than one
-    /// table of both, so the float reading reads the floats' table alone; the
-    /// measurement is at `compared` in `walk/scalar.rs`.
-    decimal_operands: Vec<bool>,
+    /// What each order bound's operand is to a value compared with it, at its
+    /// place in the pool ([`BoundOperand`]). Beside [`Self::float_operands`] rather
+    /// than one table of both, so the float reading reads the floats' table
+    /// alone; the measurement is at `compared` in `walk/scalar.rs`.
+    operands: Vec<BoundOperand>,
     /// The readings of leaves and of trees of scalars ([`Readings`]), none
     /// where the validator holds neither, so the reference's arm asks one word
     /// of a validator with no tree. One word, which the table's alignment
@@ -1240,6 +1251,9 @@ struct Readings {
     /// value a mapping of `str` keys holds that is one of leaves, keyed by its
     /// address.
     leaves: FxHashMap<usize, ListPlan>,
+    /// The place of the clause that takes every key the others name none of
+    /// ([`rest_of`]), keyed by the address of the map's clauses.
+    rests: FxHashMap<usize, usize>,
 }
 
 /// How a list's element is read, held by the element's address.
@@ -1298,6 +1312,18 @@ impl ValidatorIndex {
             .get(&(std::ptr::from_ref(element) as usize))
     }
 
+    /// The place among `defaults` of the clause that takes every key the others
+    /// name none of, where the map has one and its other keys are not one scalar
+    /// kind.
+    #[inline]
+    pub(crate) fn rest_clause(&self, defaults: &[MapClause]) -> Option<usize> {
+        self.readings
+            .as_ref()?
+            .rests
+            .get(&(defaults.as_ptr() as usize))
+            .copied()
+    }
+
     /// Drop every reading of leaves and trees, so the walk reads each node
     /// generally: what the tests hold the readings to.
     #[cfg(all(test, feature = "interpreter-tests"))]
@@ -1326,18 +1352,17 @@ impl ValidatorIndex {
         self.float_operands.get(slot).copied().flatten()
     }
 
-    /// Whether the order bound's operand at `slot` is the standard library's
-    /// `Decimal`, which a float is compared with as the `Decimal` it equals;
-    /// `None` past the table, as every slot of the empty index a transient
-    /// probe walks with is, where the caller asks the operand.
+    /// What the order bound's operand at `slot` is, and `None` past the table, as
+    /// every slot of the empty index a transient probe walks with is, where the
+    /// caller asks the operand.
     #[inline]
-    pub(crate) fn decimal_operand(&self, slot: usize) -> Option<bool> {
-        self.decimal_operands.get(slot).copied()
+    pub(crate) fn operand(&self, slot: usize) -> Option<BoundOperand> {
+        self.operands.get(slot).copied()
     }
 
     /// Hold what the operand of the order bound `constraint` is, read out of the
-    /// pool: the float it is exactly, or the standard library's `Decimal`. Any
-    /// other constraint holds none.
+    /// pool: the float it is exactly, and its [`BoundOperand`]. Any other constraint
+    /// holds none.
     fn hold_operand(&mut self, constraint: &Constraint, pool: &[Py<PyAny>], py: Python<'_>) {
         let (Constraint::Ge(index)
         | Constraint::Gt(index)
@@ -1351,17 +1376,24 @@ impl ValidatorIndex {
             return;
         };
         let float = float_operand(operand);
-        let decimal = float.is_none()
-            && is_stdlib_class(&operand.get_type(), "decimal", "Decimal").unwrap_or(false);
+        let held_as = if kind_beneath(operand).is_some() {
+            BoundOperand::Derived
+        } else if float.is_none()
+            && is_stdlib_class(&operand.get_type(), "decimal", "Decimal").unwrap_or(false)
+        {
+            BoundOperand::Decimal
+        } else {
+            BoundOperand::Plain
+        };
         if self.float_operands.len() <= slot {
             self.float_operands.resize(slot + 1, None);
-            self.decimal_operands.resize(slot + 1, false);
+            self.operands.resize(slot + 1, BoundOperand::Derived);
         }
         if let Some(held) = self.float_operands.get_mut(slot) {
             *held = float;
         }
-        if let Some(held) = self.decimal_operands.get_mut(slot) {
-            *held = decimal;
+        if let Some(held) = self.operands.get_mut(slot) {
+            *held = held_as;
         }
     }
 
@@ -1444,12 +1476,53 @@ fn readings(
         .map(|(def, body)| TreePlan::of(def, body, pool, py))
         .collect();
     for node in std::iter::once(schema).chain(defs) {
-        hold_leaves(node, pool, py, &trees, tagged, &mut readings.leaves);
+        hold_leaves(node, pool, py, &trees, tagged, &mut readings);
     }
     if trees.iter().any(Option::is_some) {
         readings.trees = trees;
     }
-    (!readings.trees.is_empty() || !readings.leaves.is_empty()).then(|| Box::new(readings))
+    (!readings.trees.is_empty() || !readings.leaves.is_empty() || !readings.rests.is_empty())
+        .then(|| Box::new(readings))
+}
+
+/// Whether a key schema is one scalar kind, which the walk reads by a type test.
+fn is_a_kind(key: &Schema) -> bool {
+    matches!(
+        key,
+        Schema::Anything(_)
+            | Schema::Nothing
+            | Schema::NoneType
+            | Schema::Bool
+            | Schema::Int
+            | Schema::Float
+            | Schema::Str
+            | Schema::Bytes
+    )
+}
+
+/// The place among `defaults` of the clause that takes every key the others name
+/// none of: its key is the complement of the union of their keys. A map whose one
+/// other key is a scalar kind has none, since the walk reads that key by its type
+/// test.
+fn rest_of(defaults: &[MapClause]) -> Option<usize> {
+    if defaults.len() < 2 {
+        return None;
+    }
+    defaults.iter().enumerate().find_map(|(at, clause)| {
+        let MapClause {
+            key: Schema::Complement(rest),
+            ..
+        } = clause
+        else {
+            return None;
+        };
+        let (before, after) = (defaults.get(..at)?, defaults.get(at + 1..)?);
+        let named = match (before, after) {
+            ([other], []) | ([], [other]) => !is_a_kind(&other.key) && **rest == other.key,
+            _ => **rest == Schema::union(before.iter().chain(after).map(|c| c.key.clone())),
+        };
+        named.then_some(at)
+    })
 }
 
 /// Hold the plan of each list's element below `schema` that is a union, a
@@ -1463,8 +1536,14 @@ fn hold_leaves(
     py: Python<'_>,
     trees: &[Option<TreePlan>],
     tagged: &FxHashMap<usize, TaggedPlan>,
-    leaves: &mut FxHashMap<usize, ListPlan>,
+    readings: &mut Readings,
 ) {
+    if let Schema::KeyedMap { defaults, .. } = schema
+        && let Some(rest) = rest_of(defaults)
+    {
+        readings.rests.insert(defaults.as_ptr() as usize, rest);
+    }
+    let leaves = &mut readings.leaves;
     // A list's element, or the value a mapping of `str` keys holds.
     let held = match schema {
         Schema::Seq {
@@ -1472,10 +1551,22 @@ fn hold_leaves(
             shape,
         } if shape.prefix.is_empty() => shape.tail.as_deref(),
         Schema::KeyedMap { fields, defaults } if fields.is_empty() => match &defaults[..] {
+            // Open to its other keys or not, a mapping's values under a `str` key are
+            // the clause's.
             [
                 MapClause {
                     key: Schema::Str,
                     value,
+                },
+            ]
+            | [
+                MapClause {
+                    key: Schema::Str,
+                    value,
+                },
+                MapClause {
+                    key: Schema::Complement(_),
+                    value: Schema::Anything(_),
                 },
             ] => Some(value),
             _ => None,
@@ -1499,7 +1590,7 @@ fn hold_leaves(
         );
     }
     for_each_child(schema, &mut |child| {
-        hold_leaves(child, pool, py, trees, tagged, leaves);
+        hold_leaves(child, pool, py, trees, tagged, readings);
     });
 }
 
@@ -1536,11 +1627,15 @@ fn collect(py: Python<'_>, schema: &Schema, pool: &[Py<PyAny>], index: &mut Vali
         }
         Schema::Union(members) => {
             if let Some(plan) = literal_union_plan(py, members, pool) {
+                if !matches!(members.first(), Some(Schema::Literal(_))) {
+                    index.tables_past_literals = true;
+                }
                 index
                     .unions
                     .entry(members.as_ptr() as usize)
                     .or_insert(plan);
             } else if let Some(plan) = tagged_union_plan(py, members, pool) {
+                index.tables_past_literals = true;
                 index
                     .tagged
                     .entry(members.as_ptr() as usize)
@@ -1672,6 +1767,21 @@ fn order_alternatives(schema: &Schema, defs: &[Schema], index: &mut ValidatorInd
     }
 }
 
+/// What an order bound's operand is to a value compared with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoundOperand {
+    /// The standard library's `Decimal`, which a float is compared with as the
+    /// `Decimal` it equals.
+    Decimal,
+    /// Any other value of a builtin, or of a class deriving from none: a value of
+    /// the operand's own type is compared as it stands.
+    Plain,
+    /// An instance of a builtin's subclass: a value of the operand's own type is
+    /// read as the builtin value it holds, as any subclass's instance is. What a
+    /// slot no order bound names reads as, which asks the most of a value.
+    Derived,
+}
+
 /// The float `operand` is exactly: an exact `float`, or an exact `int` a float
 /// holds without rounding, and `None` for anything else.
 ///
@@ -1710,17 +1820,32 @@ pub(crate) fn ordered(number: f64, op: CompareOp, operand: f64) -> bool {
     }
 }
 
-/// Build a [`UnionPlan`] when every union member is a literal, bucketing the
-/// `int` and `str` literal values; returns `None` (so the union stays a linear
-/// scan) when any member is not a literal. A big-integer or other-typed literal
-/// is not bucketed — values of those types are scanned linearly.
+/// The words of a `str` one pattern refines, where the pattern lists them
+/// ([`Regex::words`]): its exact `str` members, and a subclass's by its text.
+fn words_of(schema: &Schema) -> Option<Vec<Box<str>>> {
+    let Schema::Refine { base, constraints } = schema else {
+        return None;
+    };
+    match (base.as_ref(), &constraints[..]) {
+        (Schema::Str, [Constraint::Regex(pattern)]) => program(pattern).ok()?.words(),
+        _ => None,
+    }
+}
+
+/// Build a [`UnionPlan`] when every union member is a literal or a pattern
+/// listing its words ([`words_of`]), bucketing the `int` and `str` literal values
+/// and the words; returns `None` (so the union stays a linear scan) when any
+/// member is neither. A big-integer or other-typed literal is not bucketed —
+/// values of those types are scanned linearly, and so is a `str` subclass, which a
+/// pattern admits by its text and a literal does not.
 fn literal_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) -> Option<UnionPlan> {
     let mut ints = FxHashSet::default();
     let mut strs = FxHashSet::default();
     let mut pooled = Vec::new();
     for member in members {
         let Schema::Literal(idx) = member else {
-            return None;
+            strs.extend(words_of(member)?);
+            continue;
         };
         // Bounds-check rather than index directly: a corrupt pool index abandons
         // the precompute (no fast path) instead of panicking across the FFI
@@ -1749,7 +1874,9 @@ fn literal_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) ->
             pooled.push(constant.as_ptr() as usize);
         }
     }
+    let holds_a_pattern = !members.iter().all(|one| matches!(one, Schema::Literal(_)));
     Some(UnionPlan {
+        levels: 1 + usize::from(holds_a_pattern),
         ints,
         strs,
         pooled: Pooled::of(&pooled),
@@ -1767,76 +1894,121 @@ fn literal_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) ->
 pub(crate) const TAGGED_MIN_RECORDS: usize = 3;
 
 /// Build a [`TaggedPlan`] where at least [`TAGGED_MIN_RECORDS`] members are
-/// records requiring a key the first record requires, each pinning it to exact
-/// `int` or `str` constants and no two sharing one: the first such key of the
-/// first record. `None` where no key is, and the union stays a scan.
+/// records, or rules over one ([`in_its_records`]), requiring a key the first
+/// requires, each pinning it to exact `int` or `str` constants, or to the words
+/// of a pattern ([`words_of`]), and no two sharing one: the first such key of
+/// the first member. `None` where no key is, and the union stays a scan.
 fn tagged_union_plan(py: Python<'_>, members: &[Schema], pool: &[Py<PyAny>]) -> Option<TaggedPlan> {
-    let Some(Schema::KeyedMap { fields: first, .. }) = members.first() else {
-        return None;
-    };
     if members.len() < TAGGED_MIN_RECORDS {
         return None;
     }
-    first
-        .iter()
-        .filter(|candidate| candidate.required)
-        .find_map(|candidate| {
-            let mut ints = FxHashMap::default();
-            let mut strs = FxHashMap::default();
-            let mut pooled = Vec::new();
-            for (position, member) in members.iter().enumerate() {
-                let Schema::KeyedMap { fields, .. } = member else {
-                    return None;
-                };
-                let field = fields
-                    .iter()
-                    .find(|field| field.required && field.name == candidate.name)?;
-                for constant in pinned_constants(&field.schema)? {
-                    let constant = pool.get(constant)?.bind(py);
-                    let other = if constant.is_exact_instance_of::<PyInt>() {
-                        ints.insert(constant.extract::<i64>().ok()?, position)
-                    } else if constant.is_exact_instance_of::<PyString>() {
-                        let text = constant.cast::<PyString>().ok()?.to_str().ok()?;
-                        pooled.push((constant.as_ptr() as usize, position));
-                        strs.insert(text.into(), position)
-                    } else {
-                        return None;
-                    };
-                    if other.is_some_and(|other| other != position) {
-                        return None;
+    let is_tag = |tag: &Schema| matches!(tag, Schema::Literal(_)) || words_of(tag).is_some();
+    in_its_records(members.first()?, &mut |first| {
+        first
+            .iter()
+            .filter(|candidate| candidate.required)
+            .find_map(|candidate| {
+                let mut ints = FxHashMap::default();
+                let mut strs = FxHashMap::default();
+                let mut pooled = Vec::new();
+                for (position, member) in members.iter().enumerate() {
+                    let tags = in_its_records(member, &mut |fields| {
+                        fields
+                            .iter()
+                            .filter(|field| field.required && field.name == candidate.name)
+                            .find_map(|field| pinned_to(&field.schema, &is_tag))
+                    })?;
+                    for tag in tags {
+                        let is_shared =
+                            |other: Option<usize>| other.is_some_and(|at| at != position);
+                        let Schema::Literal(constant) = tag else {
+                            for word in words_of(tag)? {
+                                if is_shared(strs.insert(word, position)) {
+                                    return None;
+                                }
+                            }
+                            continue;
+                        };
+                        let constant = pool.get(constant.get())?.bind(py);
+                        let other = if constant.is_exact_instance_of::<PyInt>() {
+                            ints.insert(constant.extract::<i64>().ok()?, position)
+                        } else if constant.is_exact_instance_of::<PyString>() {
+                            let text = constant.cast::<PyString>().ok()?.to_str().ok()?;
+                            pooled.push((constant.as_ptr() as usize, position));
+                            strs.insert(text.into(), position)
+                        } else {
+                            return None;
+                        };
+                        if is_shared(other) {
+                            return None;
+                        }
                     }
                 }
-            }
-            if pooled.len() > TAGGED_POOLED_MAX {
-                pooled.clear();
-            }
-            Some(TaggedPlan {
-                key: PyString::intern(py, &candidate.name).unbind(),
-                name: Arc::clone(&candidate.name),
-                ints,
-                strs,
-                pooled_bits: pooled
-                    .iter()
-                    .fold(0, |bits, (address, _)| bits | address_bit(*address)),
-                pooled: pooled.into_boxed_slice(),
+                if pooled.len() > TAGGED_POOLED_MAX {
+                    pooled.clear();
+                }
+                Some(TaggedPlan {
+                    key: PyString::intern(py, &candidate.name).unbind(),
+                    name: Arc::clone(&candidate.name),
+                    ints,
+                    strs,
+                    pooled_bits: pooled
+                        .iter()
+                        .fold(0, |bits, (address, _)| bits | address_bit(*address)),
+                    pooled: pooled.into_boxed_slice(),
+                })
             })
-        })
+    })
 }
 
-/// The pool positions of the constants a field is pinned to: one literal, or
-/// a union of nothing but literals.
-fn pinned_constants(schema: &Schema) -> Option<Vec<usize>> {
-    match schema {
-        Schema::Literal(index) => Some(vec![index.get()]),
-        Schema::Union(members) => members
+/// The first answer `read` gives for the fields of a record every value of
+/// `branch` belongs to: its own where it is a record, those of the record a
+/// refinement narrows, and those of each record among a meet's members.
+///
+/// `R & P` is inside `R` for any `P`, a meet being the intersection of its
+/// members' sets [FCB08, Def. 4.1], so a key `R` requires and pins, the branch
+/// does. pydantic reads a tag through a branch a validator wraps the same way.
+pub(crate) fn in_its_records<'s, T>(
+    branch: &'s Schema,
+    read: &mut impl FnMut(&'s [Field]) -> Option<T>,
+) -> Option<T> {
+    match branch {
+        Schema::KeyedMap { fields, .. } => read(fields),
+        Schema::Refine { base, .. } => in_its_records(base, read),
+        Schema::Intersection(members) => members
             .iter()
-            .map(|member| match member {
-                Schema::Literal(index) => Some(index.get()),
-                _ => None,
-            })
-            .collect(),
+            .find_map(|member| in_its_records(member, read)),
         _ => None,
     }
+}
+
+/// The constants every value of `schema` is one of, each a schema `is_constant`
+/// says is one: itself, a union of nothing else, or what a refinement or a meet
+/// narrows one of the two to, as `intersection(str, Literal["a"])` does. A
+/// narrowed one may hold fewer of them.
+pub(crate) fn pinned_to<'s>(
+    schema: &'s Schema,
+    is_constant: &impl Fn(&Schema) -> bool,
+) -> Option<&'s [Schema]> {
+    match schema {
+        one if is_constant(one) => Some(std::slice::from_ref(one)),
+        Schema::Union(members) => members.iter().all(is_constant).then_some(members),
+        Schema::Refine { base, .. } => pinned_to(base, is_constant),
+        Schema::Intersection(members) => members
+            .iter()
+            .find_map(|member| pinned_to(member, is_constant)),
+        _ => None,
+    }
+}
+
+/// The pool positions of the literals a field is pinned to ([`pinned_to`]).
+pub(crate) fn pinned_constants(schema: &Schema) -> Option<Vec<usize>> {
+    let literals = pinned_to(schema, &|one| matches!(one, Schema::Literal(_)))?;
+    let positions = literals.iter().filter_map(|literal| match literal {
+        Schema::Literal(index) => Some(index.get()),
+        _ => None,
+    });
+    Some(positions.collect())
 }
 
 #[cfg(test)]

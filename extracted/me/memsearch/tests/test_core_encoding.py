@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from codecs import BOM_UTF8
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from memsearch.core import MemSearch
+from memsearch.store import HEADING_MAX_BYTES
 
 
 class FakeEmbedder:
@@ -56,12 +58,46 @@ def make_memsearch() -> tuple[MemSearch, RecordingStore]:
 
 
 @pytest.mark.asyncio
-async def test_index_file_replaces_invalid_utf8_bytes(tmp_path: Path) -> None:
+@pytest.mark.parametrize("bom", [b"", BOM_UTF8], ids=["plain", "bom"])
+async def test_index_file_replaces_invalid_utf8_bytes(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, bom: bytes
+) -> None:
     note = tmp_path / "bad.md"
-    note.write_bytes(b"# Bad UTF-8\n\nThis line has an invalid byte: \xff.\n")
+    text = "# Bad UTF-8\n\nCafé\ufeff has an invalid byte: "
+    prefix = bom + text.encode("utf-8")
+    note.write_bytes(prefix + b"\xff.\n")
     ms, store = make_memsearch()
 
     indexed = await ms.index_file(note)
 
     assert indexed == 1
-    assert store.records[0]["content"] == "# Bad UTF-8\n\nThis line has an invalid byte: \ufffd."
+    assert store.records[0]["heading"] == "Bad UTF-8"
+    assert store.records[0]["content"] == text + "\ufffd."
+    assert f"invalid UTF-8 at byte {len(prefix)};" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_index_file_fits_long_heading_into_the_heading_field(tmp_path: Path) -> None:
+    title = "a" + "部署说明" * 100  # 1201 UTF-8 bytes; byte 1024 falls inside a character
+    note = tmp_path / "long.md"
+    note.write_text(f"# {title}\n\nbody\n", encoding="utf-8")
+    ms, store = make_memsearch()
+
+    assert await ms.index_file(note) == 1
+
+    record = store.records[0]
+    assert title.startswith(record["heading"])
+    assert 1021 <= len(record["heading"].encode()) <= HEADING_MAX_BYTES
+    assert title in record["content"]
+
+
+@pytest.mark.asyncio
+async def test_index_file_keeps_first_heading_after_utf8_bom(tmp_path: Path) -> None:
+    note = tmp_path / "bom.md"
+    note.write_bytes(BOM_UTF8 + b"# First\n\nalpha\n\n# Second\n\nbeta\n")
+    ms, store = make_memsearch()
+
+    assert await ms.index_file(note) == 2
+
+    assert [r["heading"] for r in store.records] == ["First", "Second"]
+    assert store.records[0]["content"].startswith("# First")

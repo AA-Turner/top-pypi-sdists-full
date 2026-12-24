@@ -7,8 +7,9 @@ Probe keeps files on the machine: the outbox (``PROBE_OUTBOX_DIR``, else
 process without a usable home takes -- ``probe-outbox-<uid>[-XXXX]`` (the
 outbox fallback, plan 1.5), ``probe-home-<uid>[-XXXX]`` (``~``, #2109, and
 capture state when HOME cannot be written) -- plus the hardware collector's
-election lock ``probe-hw-<run>-<host>.lock`` and the preemption watcher's
-election folder ``probe-preempt-notice-<uid>``.
+election lock ``probe-hw-<run>-<host>.lock``, the preemption watcher's
+election folder ``probe-preempt-notice-<uid>`` and a code snapshot's working
+folder ``probe-code-XXXX``.
 
 A run started in a folder that holds one of them -- ``$TMPDIR``
 (``docker run -w /tmp``), a HOME with the default state folder, a project
@@ -31,15 +32,22 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
+import time
 
 from ...foundation.durable import homedir
 
 #: Why a capture skipped a path under one of these folders (``skipped`` in a
 #: code manifest).
 REASON = "probe_state"
+#: Temporary files and folders of a code snapshot, in `$TMPDIR`.
+CODE_PREFIX = "probe-code-"
+
+#: A capture is done with its folder within minutes; one this old was left by a job that was killed.
+_OLD_CODE_FOLDER_SECONDS = 6 * 3600
 
 #: What every credential queue the SDK opens holds (`journal.Journal`): any one marks the folder a queue.
 _QUEUE_MARKS = (".append.lock", ".drain.lock", "producers", "progress.json", "status.json", "delivery-v1")
@@ -78,7 +86,29 @@ def _tmp_name(name: str) -> bool:
     for stem in (f"probe-outbox-{uid}", f"probe-home-{uid}", f"probe-preempt-notice-{uid}"):
         if name == stem or name.startswith(stem + "-"):
             return True
-    return name.startswith("probe-hw-") and name.endswith(".lock")
+    return name.startswith(CODE_PREFIX) or (name.startswith("probe-hw-") and name.endswith(".lock"))
+
+
+def delete_old_code_folders() -> None:
+    """Delete this user's `probe-code-*` left in `$TMPDIR` by killed jobs. Never raises. Off a run's thread: one can
+    hold a large repository's objects."""
+    before = time.time() - _OLD_CODE_FOLDER_SECONDS
+    try:
+        with os.scandir(tempfile.gettempdir()) as entries:
+            named = [entry for entry in entries if entry.name.startswith(CODE_PREFIX)]
+    except OSError:
+        return
+    for entry in named:
+        try:
+            info = entry.stat(follow_symlinks=False)
+            if info.st_mtime > before or (hasattr(os, "getuid") and info.st_uid != os.getuid()):
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path, ignore_errors=True)
+            else:
+                os.unlink(entry.path)
+        except OSError:
+            continue
 
 
 def _heads(path: str, *, whole: bool = False):

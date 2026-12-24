@@ -459,6 +459,8 @@ class Tweet(JSONTrait):
     possibly_sensitive: bool | None = None
     isQuoteStatus: bool = False
     isTranslatable: bool = False
+    # [start, end] of the part of rawContent X displays; None when X gives no range for
+    # rawContent, like a long tweet's note
     displayTextRange: list[int] | None = None
     inReplyToScreenName: str | None = None
     editControl: dict | None = None
@@ -483,6 +485,8 @@ class Tweet(JSONTrait):
 
         # x.com/i/status/{id} serves any tweet, for a placeholder author without username
         url = f"https://x.com/{tw_usr.username or 'i'}/status/{obj['id_str']}"
+        # a long tweet's text is its note; X's display_text_range is computed on the cut full_text
+        note_text = get_or(obj, "note_tweet.note_tweet_results.result.text", None)
         doc = Tweet(
             id=int(obj["id_str"]),
             id_str=obj["id_str"],
@@ -490,7 +494,7 @@ class Tweet(JSONTrait):
             date=email.utils.parsedate_to_datetime(obj["created_at"]),
             user=tw_usr,
             lang=obj["lang"],
-            rawContent=get_or(obj, "note_tweet.note_tweet_results.result.text", obj["full_text"]),
+            rawContent=note_text if note_text is not None else obj["full_text"],
             replyCount=obj["reply_count"],
             retweetCount=obj["retweet_count"],
             likeCount=obj["favorite_count"],
@@ -528,7 +532,7 @@ class Tweet(JSONTrait):
             possibly_sensitive=obj.get("possibly_sensitive"),
             isQuoteStatus=obj.get("is_quote_status", False),
             isTranslatable=obj.get("is_translatable", False),
-            displayTextRange=obj.get("display_text_range"),
+            displayTextRange=obj.get("display_text_range") if note_text is None else None,
             inReplyToScreenName=obj.get("in_reply_to_screen_name"),
             editControl=_parse_edit_control(obj),
             voiceInfo=obj.get("voice_info"),
@@ -541,6 +545,9 @@ class Tweet(JSONTrait):
             rt_msg = f"RT @{rt.user.username}: {rt.rawContent}"
             if doc.rawContent != rt_msg:
                 doc.rawContent = rt_msg
+                # issue #374 – X's range for a retweet covers its whole text, even what the
+                # retweeted tweet hides, which is in retweetedTweet.displayTextRange
+                doc.displayTextRange = [0, len(rt_msg)]
 
         return doc
 
@@ -548,17 +555,21 @@ class Tweet(JSONTrait):
 @dataclass(kw_only=True)
 class _MediaMeta(JSONTrait):
     # fields shared by photos, videos and gifs
-    # t.co link X puts in the tweet text for the media, distinct from the media file URL
-    shortUrl: str | None = None
-    # page the t.co link opens: the media on the tweet that uploaded it
-    expandedUrl: str | None = None
-    id: int | None = None
-    id_str: str | None = None
+    # the media ID: like a tweet's id_str, X sends it on every media
+    id: int
+    id_str: str
+    # t.co link X puts in the tweet text for the media, distinct from the media file URL.
+    # Empty on a unified card's media, as X sends it: not linked from the tweet text
+    shortUrl: str
+    # page the t.co link opens: the media on the tweet that uploaded it.
+    # Empty on a unified card's media, as X sends it: not linked from the tweet text
+    expandedUrl: str
     # tweet and author the media comes from, when the tweet reuses another tweet's media
     sourceTweetId: int | None = None
     sourceTweetIdStr: str | None = None
     sourceUserId: int | None = None
     sourceUserIdStr: str | None = None
+    sourceUsername: str | None = None
     altText: str | None = None
     width: int | None = None
     height: int | None = None
@@ -566,14 +577,15 @@ class _MediaMeta(JSONTrait):
     @staticmethod
     def parse_meta(obj: dict) -> dict[str, Any]:
         return {
-            "shortUrl": obj.get("url"),
-            "expandedUrl": obj.get("expanded_url"),
-            "id": int_or(obj, "id_str"),
-            "id_str": obj.get("id_str"),
+            "shortUrl": obj["url"],
+            "expandedUrl": obj["expanded_url"],
+            "id": int(obj["id_str"]),
+            "id_str": obj["id_str"],
             "sourceTweetId": int_or(obj, "source_status_id_str"),
             "sourceTweetIdStr": obj.get("source_status_id_str"),
             "sourceUserId": int_or(obj, "source_user_id_str"),
             "sourceUserIdStr": obj.get("source_user_id_str"),
+            "sourceUsername": get_or(obj, "source_user_results.result.core.screen_name"),
             "altText": obj.get("ext_alt_text"),
             "width": int_or(obj, "original_info.width"),
             "height": int_or(obj, "original_info.height"),
@@ -616,14 +628,11 @@ class MediaAnimated(_MediaMeta):
 
     @staticmethod
     def parse(obj: dict):
-        try:
-            return MediaAnimated(
-                thumbnailUrl=obj["media_url_https"],
-                videoUrl=obj["video_info"]["variants"][0]["url"],
-                **_MediaMeta.parse_meta(obj),
-            )
-        except KeyError:
-            return None
+        return MediaAnimated(
+            thumbnailUrl=obj["media_url_https"],
+            videoUrl=obj["video_info"]["variants"][0]["url"],
+            **_MediaMeta.parse_meta(obj),
+        )
 
 
 @dataclass
@@ -655,23 +664,35 @@ class Media(JSONTrait):
 
         for x in get_or(obj, "extended_entities.media", []):
             if x["type"] == "video":
-                if video := MediaVideo.parse(x):
-                    videos.append(video)
+                videos.append(MediaVideo.parse(x))
                 continue
 
             if x["type"] == "photo":
-                if photo := MediaPhoto.parse(x):
-                    photos.append(photo)
+                photos.append(MediaPhoto.parse(x))
                 continue
 
             if x["type"] == "animated_gif":
-                if animated_gif := MediaAnimated.parse(x):
-                    animated.append(animated_gif)
+                animated.append(MediaAnimated.parse(x))
                 continue
 
             logger.warning(f"Unknown media type: {x['type']}: {json.dumps(x)}")
 
         return Media(photos=photos, videos=videos, animated=animated)
+
+
+@dataclass
+class CardImage(JSONTrait):
+    # an image of a card's binding values (`image_value`): not a media entity, no ID nor t.co
+    url: str
+    width: int
+    height: int
+    alt: str | None = None
+
+    @staticmethod
+    def parse(obj: dict):
+        return CardImage(
+            url=obj["url"], width=obj["width"], height=obj["height"], alt=obj.get("alt")
+        )
 
 
 @dataclass
@@ -685,7 +706,8 @@ class SummaryCard(Card):
     description: str
     vanityUrl: str
     url: str
-    photo: MediaPhoto | None = None
+    # a unified card carries a media entity, the other summary cards a binding image
+    photo: MediaPhoto | CardImage | None = None
     video: MediaVideo | None = None
     _type: str = "summary"
 
@@ -702,7 +724,7 @@ class PollCard(Card):
     finished: bool
     videoUrl: str | None = None
     durationSeconds: int | None = None
-    photo: MediaPhoto | None = None
+    photo: CardImage | None = None
     _type: str = "poll"
 
 
@@ -710,7 +732,7 @@ class PollCard(Card):
 class BroadcastCard(Card):
     title: str
     url: str
-    photo: MediaPhoto | None = None
+    photo: CardImage | None = None
     _type: str = "broadcast"
 
 
@@ -745,7 +767,7 @@ class LiveEventCard(Card):
     eventId: str | None = None
     subtitle: str | None = None
     category: str | None = None
-    photo: MediaPhoto | None = None
+    photo: CardImage | None = None
     _type: str = "live_event"
 
 
@@ -757,7 +779,7 @@ class PromoVideoConvoCard(Card):
     videoUrl: str | None = None
     durationSeconds: int | None = None
     ctas: list[str] = field(default_factory=list)
-    photo: MediaPhoto | None = None
+    photo: CardImage | None = None
     _type: str = "promo_video_convo"
 
 
@@ -767,7 +789,7 @@ class PromoImageConvoCard(Card):
     thankYouText: str | None = None
     thankYouUrl: str | None = None
     ctas: list[str] = field(default_factory=list)
-    photo: MediaPhoto | None = None
+    photo: CardImage | None = None
     _type: str = "promo_image_convo"
 
 
@@ -778,7 +800,7 @@ class AppCard(Card):
     description: str | None = None
     starRating: float | None = None
     numRatings: int | None = None
-    photo: MediaPhoto | None = None
+    photo: CardImage | None = None
     _type: str = "app"
 
 
@@ -892,7 +914,7 @@ def _parse_card_get_num(
 def _parse_card_get_photo(values: list[dict], key: str):
     for x in values:
         if x["key"] == key and x["value"]["type"] == "IMAGE":
-            return MediaPhoto(url=x["value"]["image_value"]["url"])
+            return CardImage.parse(x["value"]["image_value"])
     return None
 
 
@@ -921,7 +943,7 @@ def _parse_card_extract_largest_photo(values: list[dict]):
     photos = sorted(photos, key=lambda x: x["value"]["image_value"]["height"], reverse=True)
     values = [x for x in values if x["value"]["type"] != "IMAGE"]
     if photos:
-        return MediaPhoto(url=photos[0]["value"]["image_value"]["url"]), values
+        return CardImage.parse(photos[0]["value"]["image_value"]), values
     else:
         return None, values
 
@@ -967,6 +989,10 @@ def _parse_card(obj: dict, url: str):
             logger.debug(f"[Card] Multiple media entities: {json.dumps(me, indent=2)}")
 
         me = me[0] if me else {}
+        # The media ID of a card is its `id`: on a trending card (media_with_details_horizontal,
+        # linking to x.com/i/trending/), X sends the image URL as `id_str`
+        if me:
+            me = {**me, "id_str": str(me["id"])}
 
         title = get_or(co, "details_1.data.title.content", "")
         description = get_or(co, "details_1.data.subtitle.content", "")
@@ -1324,7 +1350,7 @@ ParsedItem = TypeVar("ParsedItem", Tweet, User, Trend)
 
 
 def _parse_items(
-    rep: Response,
+    rep: Response | dict,
     kind: str,
     parser: Callable[[dict, dict], ParsedItem],
     limit: int = -1,
@@ -1393,7 +1419,7 @@ def _find_raw_tweet(res: dict, twid: int) -> Any | None:
     return result if result and not unavailable else find_obj(res, by_id)
 
 
-def parse_tweet(rep: Response, twid: int) -> Tweet | None:
+def parse_tweet(rep: Response | dict, twid: int) -> Tweet | None:
     # https://github.com/vladkens/twscrape/issues/348
     res = rep if isinstance(rep, dict) else rep.json()
     obj, errors = to_old_rep_partial(res)
@@ -1416,7 +1442,22 @@ def parse_tweet(rep: Response, twid: int) -> Tweet | None:
         raise ParseError(f"Failed to parse tweet {twid}: {e!r}") from e
 
 
-def parse_user(rep: Response) -> User | None:
+def parse_tweets_by_ids(rep: Response | dict, twids: list[int]) -> list[Tweet | None]:
+    # TweetResultsByRestIds answers one entry per requested ID, in request order, each shaped as
+    # a timeline entry's tweet_results: {} when not found, TweetUnavailable when protected.
+    # Parsed as the entry of the requested tweet: another tweet in its place raises
+    res = rep if isinstance(rep, dict) else rep.json()
+    results = get_or(res, "data.tweetResult", [])
+    if len(results) != len(twids):
+        raise ParseError(f"Failed to parse tweets: {len(results)} results for {len(twids)} IDs")
+
+    return [
+        parse_tweet({"entryId": f"tweet-{twid}", "tweet_results": x}, twid)
+        for twid, x in zip(twids, results)
+    ]
+
+
+def parse_user(rep: Response | dict) -> User | None:
     # Propagate parsing failures instead of treating them as missing users:
     # https://github.com/vladkens/twscrape/issues/346
     errors: list[Exception] = []
@@ -1433,6 +1474,13 @@ def parse_user(rep: Response) -> User | None:
             raise UserParseError(f"Failed to parse user {user.get('rest_id', '')}")
 
     return None
+
+
+def parse_users_by_ids(rep: Response | dict) -> list[User | None]:
+    # UsersByRestIds answers one entry per requested ID, in request order, each shaped as
+    # UserByRestId's data.user: {} when not found, UserUnavailable when suspended or deactivated
+    res = rep if isinstance(rep, dict) else rep.json()
+    return [parse_user({"data": {"user": x}}) for x in get_or(res, "data.users", [])]
 
 
 def parse_trend(rep: Response) -> Trend | None:

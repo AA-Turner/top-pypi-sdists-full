@@ -22,7 +22,10 @@ from sys import float_info
 import torch
 import torch.nn.functional as F
 
+from attn_gym._backends.autograd import apply_function
+from attn_gym._backends.device import on_tensor_device
 from attn_gym.linear.types import GateTransform, Impl, resolve_gate_transform, resolve_impl
+from attn_gym.types import BATCH_INVARIANT_OPTION_SPEC, BatchInvariantOptions, validate_kernel_options
 
 _SUPPORTED_FUSED_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 
@@ -30,8 +33,7 @@ _SUPPORTED_FUSED_DTYPES = (torch.float16, torch.bfloat16, torch.float32)
 # implementation.
 torch.library.define(
     "attn_gym::_gate_transform_fwd",
-    "(Tensor raw_gate, Tensor A_log, Tensor dt_bias, str kind, float lower_bound, bool fastmath)"
-    " -> Tensor",
+    "(Tensor raw_gate, Tensor A_log, Tensor dt_bias, str kind, float lower_bound, bool fastmath) -> Tensor",
 )
 torch.library.define(
     "attn_gym::_gate_transform_bwd",
@@ -44,23 +46,21 @@ def _triton_backend():
     try:
         return importlib.import_module("attn_gym.linear._delta_rule.triton.gate_transform")
     except ImportError as error:
-        raise ImportError(
-            "gate_transform(impl='fused') requires CUDA with Triton support"
-        ) from error
+        raise ImportError("gate_transform(impl='fused') requires CUDA with Triton support") from error
 
 
 # The Triton gate kernels serve every CUDA architecture, both kinds, both gate shapes and any
 # strides. They are imported inside the registered operator, so ``impl="reference"`` callers and
 # CPU-only installs never need Triton.
 def _gate_transform_fwd_cuda(raw_gate, A_log, dt_bias, kind, lower_bound, fastmath):
-    with torch.cuda.device(raw_gate.device):
+    with on_tensor_device(raw_gate):
         return _triton_backend()._gate_transform_fwd_cuda(
             raw_gate, A_log, dt_bias, lower_bound, fastmath, GateTransform(kind)
         )
 
 
 def _gate_transform_bwd_cuda(raw_gate, A_log, dt_bias, d_gate, kind, lower_bound, fastmath):
-    with torch.cuda.device(raw_gate.device):
+    with on_tensor_device(raw_gate):
         return _triton_backend()._gate_transform_bwd_cuda(
             raw_gate, A_log, dt_bias, d_gate, lower_bound, fastmath, GateTransform(kind)
         )
@@ -134,9 +134,7 @@ def _validate_lower_bound(kind: GateTransform, lower_bound: float | None) -> flo
         # Softplus has no floor; a fixed 0.0 keeps the fused compile-cache key stable.
         return 0.0
     if isinstance(lower_bound, bool) or not isinstance(lower_bound, Real):
-        raise TypeError(
-            f"kind='bounded' requires a real lower_bound, got {type(lower_bound).__name__}"
-        )
+        raise TypeError(f"kind='bounded' requires a real lower_bound, got {type(lower_bound).__name__}")
     lower_bound = float(lower_bound)
     if not -float_info.max <= lower_bound <= 0.0:
         raise ValueError(f"lower_bound must be finite and nonpositive, got {lower_bound}")
@@ -146,22 +144,16 @@ def _validate_lower_bound(kind: GateTransform, lower_bound: float | None) -> flo
 def _validate_gate_inputs(raw_gate: torch.Tensor, A_log: torch.Tensor, dt_bias: torch.Tensor):
     """Validate the backend-neutral contract shared by both gate shapes."""
     if raw_gate.ndim not in (3, 4):
-        raise ValueError(
-            f"raw_gate must have shape [B, T, H] or [B, T, H, D], got {tuple(raw_gate.shape)}"
-        )
+        raise ValueError(f"raw_gate must have shape [B, T, H] or [B, T, H, D], got {tuple(raw_gate.shape)}")
     if not raw_gate.dtype.is_floating_point:
         raise TypeError("raw_gate must use a floating-point dtype")
     heads = raw_gate.shape[2]
     if A_log.shape != (heads,) or A_log.dtype != torch.float32:
-        raise ValueError(
-            f"A_log must be float32 with shape {(heads,)}, "
-            f"got {tuple(A_log.shape)} and {A_log.dtype}"
-        )
+        raise ValueError(f"A_log must be float32 with shape {(heads,)}, got {tuple(A_log.shape)} and {A_log.dtype}")
     bias_shape = tuple(raw_gate.shape[2:])
     if dt_bias.shape != bias_shape or dt_bias.dtype != torch.float32:
         raise ValueError(
-            f"dt_bias must be float32 with shape {bias_shape}, "
-            f"got {tuple(dt_bias.shape)} and {dt_bias.dtype}"
+            f"dt_bias must be float32 with shape {bias_shape}, got {tuple(dt_bias.shape)} and {dt_bias.dtype}"
         )
     if not all(tensor.device == raw_gate.device for tensor in (A_log, dt_bias)):
         raise ValueError("gate_transform inputs must be on the same device")
@@ -191,6 +183,7 @@ def gate_transform(
     lower_bound: float | None = None,
     fastmath: bool = True,
     impl: Impl | str = Impl.FUSED,
+    kernel_options: BatchInvariantOptions | None = None,
 ) -> torch.Tensor:
     """Map raw gate projections to per-token natural-log decays.
 
@@ -215,10 +208,14 @@ def gate_transform(
         impl: ``"reference"`` uses ordinary PyTorch. ``"fused"`` uses Triton kernels for both
             kinds and gate shapes on every CUDA architecture and requires FP16, BF16, or FP32
             ``raw_gate``.
+        kernel_options: The fused forward and raw-gate gradient are already pointwise, so
+            ``"batch_invariant": True`` needs no schedule change. Parameter gradients sum over
+            the batch and are not covered. The reference validates but ignores this option.
 
     Raises:
         ValueError: On shape, ``lower_bound``, or unsupported fused configurations.
     """
+    validate_kernel_options(kernel_options, BATCH_INVARIANT_OPTION_SPEC, op_name="gate_transform")
     kind = resolve_gate_transform(kind)
     _validate_gate_inputs(raw_gate, A_log, dt_bias)
     lower_bound = _validate_lower_bound(kind, lower_bound)
@@ -231,7 +228,7 @@ def gate_transform(
         raise ValueError("gate_transform(impl='fused') requires CUDA FP16, BF16, or FP32 raw_gate")
     if min(raw_gate.shape) < 1:
         raise ValueError("gate_transform(impl='fused') requires nonzero raw_gate dimensions")
-    return _FusedGate.apply(raw_gate, A_log, dt_bias, kind.value, lower_bound, fastmath)
+    return apply_function(_FusedGate, raw_gate, A_log, dt_bias, kind.value, lower_bound, fastmath)
 
 
 __all__ = ["GateTransform", "gate_transform"]

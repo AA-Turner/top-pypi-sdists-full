@@ -568,6 +568,63 @@ fn a_workspace_active_mirror_follows_a_desktop_workspace_switch() {
     );
 }
 
+/// A mirror switched to a pane stopped inside an escape sequence or a
+/// character shows what the pane shows once the rest arrives.
+#[cfg(unix)]
+#[test]
+fn a_switch_to_a_pane_inside_a_split_sequence_draws_no_tail() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (dir, socket, _serving, mut control, _pane0) = daemon();
+    let server = streaming(&socket);
+    let session = mirror_session(&server, ACTIVE_WORKSPACE_SESSION_ID);
+    for (name, head, rest, shown) in [
+        ("osc", r"\033]2;ti", r"tle\007", "END"),
+        ("dcs", r"\033P1+bfo", r"o\033\\", "END"),
+        ("csi", r"\033[3", "1m", "END"),
+        ("utf8", r"\346\274", r"\242", "漢END"),
+    ] {
+        control
+            .send("select-workspace -t main")
+            .expect("back to main");
+        let script = dir.path().join(name);
+        std::fs::write(
+            &script,
+            format!(
+                "stty -echo\nprintf 'READY-{name}\\r\\n{head}'\nread x\n\
+                 printf '{rest}END\\r\\n'\nread x\n"
+            ),
+        )
+        .expect("script");
+        control
+            .send(&format!("new-workspace -d -n {name}"))
+            .expect("new-workspace");
+        let pane = control
+            .send("list-panes -F '#{pane_id} #{session_name}'")
+            .expect("list-panes")
+            .into_iter()
+            .find_map(|l| l.trim().strip_suffix(name).map(|id| id.trim().to_string()))
+            .expect("the new workspace's pane");
+        control
+            .send(&format!(
+                "send-keys -t {pane} 'sh {}' Enter",
+                script.display()
+            ))
+            .expect("send-keys");
+        let ready = format!("READY-{name}");
+        wait_pane(&mut control, &pane, &ready);
+        control
+            .send(&format!("select-workspace -t {name}"))
+            .expect("switch");
+        wait_mirror(&session, &ready);
+        control
+            .send(&format!("send-keys -t {pane} Enter"))
+            .expect("send-keys");
+        wait_pane(&mut control, &pane, shown);
+        wait_mirror(&session, shown);
+    }
+}
+
 /// Card 01a18391648f7679948a984246785911: a `workspace-active` dial's
 /// Connected handshake reports the RESOLVED pane id (`pane-N`), not the
 /// sentinel — at attach and again after a desktop workspace switch —
@@ -1059,7 +1116,12 @@ fn a_pane_resize_leaves_the_mirror_on_the_daemons_screen() {
         let term = session.terminal.read();
         // `MuxClient` drops a `\r` before each line feed.
         let mine = term.export_screen_restore_sequence().replace("\r\n", "\n");
-        (term.size() != size || mine.trim_end() != replay.trim_end()).then(|| {
+        // History wider than the pane wraps in a mirror that was replayed.
+        let wrapped = super::mirror::redrawn(&term, &replay).replace("\r\n", "\n");
+        let same = [&replay, &wrapped]
+            .iter()
+            .any(|shown| shown.trim_end() == mine.trim_end());
+        (term.size() != size || !same).then(|| {
             format!(
                 "pane {:?}, mirror {:?} {} bytes, daemon {} bytes\n{}",
                 pane_size(control, &pane),
@@ -1529,7 +1591,13 @@ fn a_client_upload_reaches_the_pane_as_a_bracket_pasted_path() {
             data: b"hello world".to_vec(),
         },
     ));
-    rt.block_on(send_msg(&mut phone, ClientMessage::UploadCommit));
+    rt.block_on(send_msg(
+        &mut phone,
+        ClientMessage::UploadCommit {
+            drop_col: None,
+            drop_row: None,
+        },
+    ));
     let path = match rt.block_on(async {
         next_wire_message(&mut phone, |m| {
             matches!(m, ServerMessage::UploadFinished { .. })
@@ -1816,6 +1884,155 @@ fn an_over_cap_upload_chunk_is_refused_without_closing_the_connection() {
     }
 }
 
+/// A drop cell reaches a pane that asked for drop reports as one report ahead
+/// of the path, while the connection that carries typed input is held back. A
+/// pane that did not ask, or a commit that names no valid cell, gets the path
+/// alone.
+#[cfg(unix)]
+#[test]
+fn an_uploads_drop_report_precedes_its_path_without_the_input_connection() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    let (_factory, server) = writable_server(&socket);
+    let session = mirror(&server, &pane);
+    let mut phone = attach_phone(&rt, &server, &session);
+    // The cell is past the pane's right edge in the first case.
+    for (mode, cell, report) in [
+        ("2032", Some((9999, 4)), "^[[?2032;80;4n"),
+        ("2032", None, ""),
+        ("2032", Some((0, 4)), ""),
+        ("1004", Some((3, 4)), ""),
+    ] {
+        control
+            .send(&format!(
+                "respawn-pane -k -t {pane} sh -c 'stty raw -echo; printf \"\\033[?{mode}hREADY:\"; exec cat -uv'"
+            ))
+            .expect("respawn");
+        control
+            .send(&format!("refresh-client -t {pane} -C 80x24"))
+            .expect("size");
+        let text = |control: &mut MuxClient| {
+            control
+                .send(&format!("capture-pane -t {pane}"))
+                .expect("capture")
+                .concat()
+        };
+        wait("the pane's reader", || {
+            let text = text(&mut control);
+            (!text.contains("READY:")).then_some(text)
+        });
+        phone_send(
+            &rt,
+            &mut phone,
+            PhoneMessage::UploadBegin {
+                filename: "dropped.txt".into(),
+                total_bytes: 2,
+            },
+        );
+        phone_send(
+            &rt,
+            &mut phone,
+            PhoneMessage::UploadChunk {
+                data: b"hi".to_vec(),
+            },
+        );
+        let input = session.pty_writer.read().as_ref().cloned().expect("input");
+        let held = input.lock();
+        phone_send(
+            &rt,
+            &mut phone,
+            PhoneMessage::UploadCommit {
+                drop_col: cell.map(|(col, _)| col),
+                drop_row: cell.map(|(_, row)| row),
+            },
+        );
+        let finished = rt.block_on(next_wire_message(&mut phone, |m| {
+            matches!(m, ServerMessage::UploadFinished { .. })
+        }));
+        let ServerMessage::UploadFinished {
+            path: Some(path), ..
+        } = finished
+        else {
+            panic!("the commit failed: {finished:?}");
+        };
+        std::fs::remove_file(&path).expect("test cleanup");
+        let want = format!("READY:{report}{path}");
+        wait(&want, || {
+            let text = text(&mut control);
+            (!text.contains(&want)).then_some(text)
+        });
+        drop(held);
+    }
+}
+
+/// The handshake claims drop-cell support only for a daemon that advertises
+/// it, and a mirror does not carry the claim over to an older daemon that
+/// takes the socket.
+#[test]
+fn the_handshake_claims_drop_cells_only_for_a_daemon_that_takes_them() {
+    use interprocess::TryClone as _;
+    use std::io::{BufRead, BufReader};
+
+    fn supported(session: &StreamSessionState, readonly: bool) -> Option<bool> {
+        let ServerMessage::Connected {
+            drop_cell_supported,
+            ..
+        } = session.build_connect_message("viewer", readonly, false)
+        else {
+            panic!("not a Connected message");
+        };
+        drop_cell_supported
+    }
+
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, serving, control, pane) = daemon();
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    assert_eq!(supported(&session, false), Some(true));
+    assert_eq!(
+        supported(&session, true),
+        Some(false),
+        "a read-only viewer cannot upload"
+    );
+
+    let id = session.id.clone();
+    drop(control);
+    drop(serving);
+    wait("the mirror to end with its daemon", || {
+        server
+            .get_session(&id)
+            .map(|_| "still registered".to_string())
+    });
+
+    let listener = crate::mux::ipc::bind_local_listener(&socket).expect("bind");
+    let older = std::thread::spawn(move || {
+        let (stream, _) = crate::mux::ipc::accept_connection(&listener).expect("accept");
+        let mut writer = stream.try_clone().expect("clone socket");
+        for (i, line) in BufReader::new(stream).lines().enumerate() {
+            let Ok(line) = line else { break };
+            let (body, ok) = match line.as_str() {
+                "version" => ("0.101.0", true),
+                "list-commands" => ("upload-begin\nupload-commit targeted", true),
+                "list-panes" => ("%0", true),
+                l if l.starts_with("pane-info") => ("%0 @1 80x24", true),
+                l if l.starts_with("refresh-client") => ("OLDER", true),
+                _ => ("unknown command", false),
+            };
+            let reply = crate::mux::emit_block(i as u32, body, ok);
+            if writer.write_all(reply.as_bytes()).is_err() {
+                break;
+            }
+        }
+    });
+    let session = mirror(&server, "%0");
+    assert!(has_line(&session.terminal.read().content(), "OLDER"));
+    assert_eq!(supported(&session, false), Some(false));
+    assert!(server.close_session(&session.id, "test cleanup".into()));
+    older.join().expect("older daemon thread");
+}
+
 /// ST-003: upload state belongs to the connection that received
 /// `upload_started`. A second viewer of the same pane can neither feed
 /// bytes into, nor commit, the first viewer's upload; the owner's
@@ -1901,7 +2118,14 @@ fn a_second_viewer_cannot_feed_or_seal_another_viewers_upload() {
     }
 
     // It cannot seal the owner's upload either.
-    phone_send(&rt, &mut other, PhoneMessage::UploadCommit);
+    phone_send(
+        &rt,
+        &mut other,
+        PhoneMessage::UploadCommit {
+            drop_col: None,
+            drop_row: None,
+        },
+    );
     match rt.block_on(next_wire_message(&mut other, |m| {
         matches!(m, ServerMessage::UploadFinished { .. })
     })) {
@@ -1917,7 +2141,14 @@ fn a_second_viewer_cannot_feed_or_seal_another_viewers_upload() {
 
     // The owner seals its own upload: the file holds exactly its bytes and
     // the settlement reaches the owner.
-    phone_send(&rt, &mut owner, PhoneMessage::UploadCommit);
+    phone_send(
+        &rt,
+        &mut owner,
+        PhoneMessage::UploadCommit {
+            drop_col: None,
+            drop_row: None,
+        },
+    );
     match rt.block_on(next_wire_message(&mut owner, |m| {
         matches!(m, ServerMessage::UploadFinished { .. })
     })) {
@@ -3515,4 +3746,30 @@ fn an_upload_file_name_cannot_inject_a_daemon_command() {
         .expect("list-sessions")
         .join("\n");
     assert!(!listed.contains("injected"), "{listed}");
+}
+
+/// The screen replay a mirror is seeded with carries no title, so a viewer
+/// that attaches after the program set one still has to be given it.
+#[cfg(unix)]
+#[test]
+fn a_mirror_attached_after_the_title_was_set_has_it() {
+    let rt = runtime();
+    let _entered = rt.enter();
+    let (_dir, socket, _serving, mut control, pane) = daemon();
+    control
+        .send(&format!(
+            "respawn-pane -k -t {pane} sh -c 'printf \"\\033]0;MUX-TITLE\\007\"; exec sleep 60'"
+        ))
+        .expect("respawn");
+    wait("the daemon to hold the title", || {
+        let title = control
+            .send(&format!("pane-title -t {pane}"))
+            .expect("pane-title")
+            .join("");
+        (title.trim() != "MUX-TITLE").then_some(title)
+    });
+
+    let server = streaming(&socket);
+    let session = mirror(&server, &pane);
+    assert_eq!(session.terminal.read().title(), "MUX-TITLE");
 }

@@ -85,7 +85,10 @@ class ProgressPrinter:
                 # read as the whole wait. The ready line reports the duration instead.
                 return f"{match['label'].rstrip('…')}…{match['suffix']}"
             return line
-        if line in _READY_LINES and self._wait_started_at is not None:
+        if (
+            (line in _READY_LINES or line.startswith("✓ Compute ready in "))
+            and self._wait_started_at is not None
+        ):
             waited = int(max(0.0, self._clock() - self._wait_started_at))
             self._wait_started_at = None
             return f"{line} after {waited}s" if waited else line
@@ -175,7 +178,8 @@ def _compact_compute_line(line: str) -> str:
             suffix += f" · position {queue[1]} in the queue{about}"
         return f"{labels[match['label']]}: {match['elapsed']}s elapsed{suffix}"
     if line.startswith("Compute is ready"):
-        return "✓ Compute ready"
+        rest = line.removeprefix("Compute is ready").rstrip(".")
+        return f"✓ Compute ready{rest}" if rest.startswith(" in ") else "✓ Compute ready"
     if line == "Connection interrupted while compute starts; retrying this session…":
         return "Reconnecting to compute…"
     retry = re.fullmatch(r"Retrying compute allocation in (\d+)s\.", line)

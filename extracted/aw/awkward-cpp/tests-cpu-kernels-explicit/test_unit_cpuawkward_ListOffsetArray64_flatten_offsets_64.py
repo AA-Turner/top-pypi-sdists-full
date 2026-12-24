@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -403,6 +403,20 @@ def test_unit_cpuawkward_ListOffsetArray64_flatten_offsets_64_28():
     funcC = getattr(lib, 'awkward_ListOffsetArray64_flatten_offsets_64')
     ret_pass = funcC(tooffsets, outeroffsets, outeroffsetslen, inneroffsets)
     pytest_tooffsets = [5, 5, 6, 10]
+    assert tooffsets[:len(pytest_tooffsets)] == pytest.approx(pytest_tooffsets)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArray64_flatten_offsets_64_29():
+    tooffsets = [123, 123, 123]
+    tooffsets = (ctypes.c_int64*len(tooffsets))(*tooffsets)
+    outeroffsets = [1, 1, 3]
+    outeroffsets = (ctypes.c_int64*len(outeroffsets))(*outeroffsets)
+    outeroffsetslen = 3
+    inneroffsets = [2, 4, 7, 9]
+    inneroffsets = (ctypes.c_int64*len(inneroffsets))(*inneroffsets)
+    funcC = getattr(lib, 'awkward_ListOffsetArray64_flatten_offsets_64')
+    ret_pass = funcC(tooffsets, outeroffsets, outeroffsetslen, inneroffsets)
+    pytest_tooffsets = [4, 4, 9]
     assert tooffsets[:len(pytest_tooffsets)] == pytest.approx(pytest_tooffsets)
     assert not ret_pass.str
 

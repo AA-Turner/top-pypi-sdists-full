@@ -185,6 +185,8 @@ class ArtifactsMixin:
         }
         if _is_project_preview(anchor, name):
             run_only.pop("meta")  # a data step's preview sample carries `meta.preview_of` (CONTRACT §6)
+        elif set(meta or ()) == {"kept"}:
+            run_only.pop("meta")  # sent as `kept_rules` (`presign_upload`)
         if anchor in _SCOPED_ANCHORS:
             offending = sorted(k for k, v in run_only.items() if v is not None)
             if offending:
@@ -245,11 +247,14 @@ class ArtifactsMixin:
         warn_notes_ignored(notes, FILE_NOTES_REMOVED)
         anchor = Anchor(anchor)
         if anchor in _SCOPED_ANCHORS:
+            from ...held_files import make_scoped_fields
+
             req = ScopedUploadRequest(
                 name=name,
                 content_hash=digest,
                 size_bytes=size,
                 content_type=content_type,
+                **make_scoped_fields(self, meta),
             )
         else:
             req = UploadRequest(

@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from trajectory import APIConnectionError, APIStatusError, BenchmarkSpec, Client, omit
+from trajectory._client_hints import build_client_hints
 from trajectory._exceptions import TrajectoryError
 from trajectory.lib._exceptions import FileUploadError
 from trajectory.lib.cli import assistants, auth_commands
@@ -430,7 +431,11 @@ class CLI:
         "config": WorkflowService.validate_diagnostic(config),
         "submitted": False,
       }
-    with Client(base_url=args.base_url, profile=args.profile) as client:
+    with Client(
+      base_url=args.base_url,
+      profile=args.profile,
+      default_headers=build_client_hints(cli=True),
+    ) as client:
       if not client.api_key:
         raise auth_commands.AuthError(
           "not_authenticated", "Run tj login or set TRAJECTORY_API_KEY."
@@ -462,7 +467,7 @@ class CLI:
       if args.action == "readiness":
         return client.specs.retrieve_readiness(args.id)
       if args.action == "results":
-        return client.diagnostics.get_diagnostics(args.id)
+        return client.specs.diagnostics.retrieve(args.id)
       if args.action == "cancel":
         return service.cancel_run(args.command, args.id)
       if args.action == "progress":

@@ -51,7 +51,6 @@ gate.
 from __future__ import annotations
 
 import csv
-import platform
 import statistics
 import subprocess
 import sys
@@ -59,7 +58,7 @@ from pathlib import Path
 from typing import Union
 
 from doppler.tests._repo import build_dir, exe, repo_root
-from doppler.tests._validation_common import Report, cli
+from doppler.tests._validation_common import Report, cli, parse_blocks
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
@@ -133,7 +132,14 @@ def _blocks(
     source: str,
     names: tuple[str, ...] = ("dropout",),
 ) -> Blocks:
-    blocks = _parse(out)
+    # The shared strict reader (#3801): a row whose field count differs from
+    # its header is refused rather than zipped into a misnamed row, as the
+    # lock harness's failing-case line once was, into data/ramp.csv. Read
+    # as text, then typed here, so `held` stays a bit string.
+    blocks = {
+        name: [{k: _num(k, v) for k, v in row.items()} for row in rows]
+        for name, rows in parse_blocks(out, source, numeric=False).items()
+    }
     for name in names:
         if not blocks.get(name):
             raise SystemExit(
@@ -153,28 +159,6 @@ def _num(k: str, v: str) -> float | str:
         return float(v)
     except ValueError:
         return v
-
-
-def _parse(out: str) -> Blocks:
-    """One run's stdout into its `# <name>` CSV blocks."""
-    blocks: Blocks = {}
-    name, header = "", []
-    for line in out.splitlines():
-        line = line.strip()
-        if line.startswith("# "):
-            name, header = line[2:].split()[0], []
-            blocks[name] = []
-        elif not line:
-            name = ""
-        elif not name:
-            continue
-        elif not header:
-            header = line.split(",")
-        else:
-            blocks[name].append(
-                {k: _num(k, v) for k, v in zip(header, line.split(","))}
-            )
-    return blocks
 
 
 def _sweep() -> Blocks:
@@ -1076,6 +1060,13 @@ if __name__ == "__main__":
         SWEEP.write_text(_run(["--emit"]), encoding="utf-8")
         BER_SWEEP.write_text(_run(["--emit"], BER_HARNESS), encoding="utf-8")
         LOSS_SWEEP.write_text(_run(["--emit"], LOSS_HARNESS), encoding="utf-8")
+        # The machine by its CPU model, the string the record stamps and
+        # the benchmark labels use, never its hostname: both files written
+        # below are tracked (#3858).
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from bench_levels import cpu_model
+
+        machine = cpu_model()
         sha = subprocess.run(
             ["git", "rev-parse", "--short=9", "HEAD"],
             capture_output=True,
@@ -1095,10 +1086,8 @@ if __name__ == "__main__":
         PULLIN_WINDOWS.write_text(
             "# bank coverage: validate_async_dsss_receiver_pullin --fc "
             f"{{2.2,2.8}} {' '.join(PULLIN_ARGS)}, at {sha} on "
-            f"{platform.node()}\n" + "\n".join(rows) + "\n",
+            f"{machine}\n" + "\n".join(rows) + "\n",
             encoding="utf-8",
         )
-        SWEEP_PROVENANCE.write_text(
-            f"{platform.node()} at {sha}\n", encoding="utf-8"
-        )
+        SWEEP_PROVENANCE.write_text(f"{machine} at {sha}\n", encoding="utf-8")
     sys.exit(cli(build, HERE))

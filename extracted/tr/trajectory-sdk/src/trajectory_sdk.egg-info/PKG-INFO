@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: trajectory-sdk
-Version: 0.11.14
+Version: 0.11.19
 Summary: Generated Trajectory API client and high-level workflows
 Project-URL: Homepage, https://www.trajectory.ai/
 Project-URL: Documentation, https://docs.trajectory.ai
@@ -167,6 +167,29 @@ full messages. Once the runtime is ready, follow the SDK spec guide's diagnostic
 the tasks. Start evaluation or training with `agent_name` and `benchmark_name`
 to select the latest version, or `bench_id` to select a specific version.
 Run this registration code with your organization's API key.
+
+## Request metadata
+
+The Python SDK and CLI send `User-Agent: trajectory-sdk/<version>` and the
+following optional headers on API requests.
+
+| Header | Value |
+| --- | --- |
+| `Trajectory-Client` | `python_sdk` or `cli` |
+| `Trajectory-CI` | `1` when `CI` is enabled, otherwise `0` |
+| `Trajectory-Agent` | A recognized coding agent name, such as `codex`, `claude-code` or `cursor` |
+| `Trajectory-Agent-Source` | `declared` for `AI_AGENT` or `environment` for local detection |
+
+A recognized `AI_AGENT` takes precedence over local detection. If the name is
+unrecognized, the SDK uses a detected agent when available and otherwise sends
+`unknown`. Without either signal, it omits both agent headers. These hints use
+fixed labels and never include session IDs or arbitrary environment values.
+
+Set `TRAJECTORY_DISABLE_TELEMETRY=1` or `DO_NOT_TRACK=1` before creating a client
+or starting the CLI to omit all four hints. The SDK version stays in `User-Agent`,
+and the platform still records normal API usage. The SDK also skips automatic
+hints when you supply a custom `User-Agent` and strips the hints when a redirect
+or client copy changes origins.
 
 ## Development
 

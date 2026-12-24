@@ -39,9 +39,7 @@ def test_mask_inactive_tokens_fullgraph_autograd():
     (gradient,) = torch.autograd.grad(actual.sum(), values)
 
     expected = torch.tensor([[[0, 1], [2, 3], [0, 0], [0, 0]]], device="cuda", dtype=torch.float32)
-    expected_gradient = torch.tensor(
-        [[[1, 1], [1, 1], [0, 0], [0, 0]]], device="cuda", dtype=torch.float32
-    )
+    expected_gradient = torch.tensor([[[1, 1], [1, 1], [0, 0], [0, 0]]], device="cuda", dtype=torch.float32)
     torch.testing.assert_close(actual, expected)
     torch.testing.assert_close(gradient, expected_gradient)
 
@@ -148,7 +146,7 @@ def test_active_token_mask_validates_packed_metadata():
         active_token_mask(values.expand(2, -1, -1), cu_seqlens)
     with pytest.raises(ValueError, match=r"shape \[num_sequences \+ 1\]"):
         active_token_mask(values, cu_seqlens[:1])
-    with pytest.raises(ValueError, match="dtype torch.int32"):
+    with pytest.raises(ValueError, match="contiguous int32"):
         active_token_mask(values, cu_seqlens.to(torch.int64))
     with pytest.raises(ValueError, match="same device"):
         active_token_mask(values, cu_seqlens.cpu())

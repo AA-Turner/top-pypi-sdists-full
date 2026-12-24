@@ -7,9 +7,12 @@ from typing import TYPE_CHECKING
 from comtypes import GUID, HRESULT
 
 if TYPE_CHECKING:
-    from ctypes import _Pointer
+    from _ctypes import _CField
+    from ctypes import _Pointer, _SimpleCData
+    from typing import TypeVar
 
-    from comtypes import hints  # type: ignore
+    _CIntLikeT = TypeVar("_CIntLikeT", bound=_SimpleCData[int])
+    _CIntLikeField = _CField[_CIntLikeT, int, _CIntLikeT | int]
 
 ################################################################
 # if __debug__:
@@ -34,6 +37,10 @@ class tagSAFEARRAYBOUND(Structure):
         ("cElements", DWORD),
         ("lLbound", LONG),
     ]
+
+    if TYPE_CHECKING:
+        cElements: _CIntLikeField[DWORD]
+        lLbound: _CIntLikeField[LONG]
 
 
 SAFEARRAYBOUND = tagSAFEARRAYBOUND
@@ -84,26 +91,12 @@ def SafeArrayGetVartype(pa):
     return result.value
 
 
-_SafeArrayGetRecordInfo = _oleaut32.SafeArrayGetRecordInfo
-_SafeArrayGetRecordInfo.restype = HRESULT
-_SafeArrayGetRecordInfo.argtypes = [POINTER(SAFEARRAY), POINTER(c_void_p)]
-
-
-def SafeArrayGetRecordInfo(pa: "_Pointer[tagSAFEARRAY]") -> "hints.IRecordInfo":
-    # Defined here to avoid a circular import
-    from comtypes.typeinfo import IRecordInfo
-
-    result = POINTER(IRecordInfo)()
-    _SafeArrayGetRecordInfo(pa, byref(result))
-    return result  # type: ignore
-
-
 _SafeArrayCopy = _oleaut32.SafeArrayCopy
 _SafeArrayCopy.restype = HRESULT
 _SafeArrayCopy.argtypes = [POINTER(SAFEARRAY), POINTER(POINTER(SAFEARRAY))]
 
 
-def SafeArrayCopy(pa: "_Pointer[SAFEARRAY]") -> "hints.LP_SAFEARRAY":
+def SafeArrayCopy(pa: "_Pointer[SAFEARRAY]") -> "_Pointer[SAFEARRAY]":
     result = POINTER(SAFEARRAY)()
     _SafeArrayCopy(pa, byref(result))
     return result  # type: ignore

@@ -578,14 +578,15 @@ class ControlPlaneClient:
             return None
         return body if isinstance(body, dict) else None
 
-    async def delete_session(self, session_id: str) -> None:
+    async def delete_session(self, session_id: str, *, scope: str | None = None) -> None:
         # DELETE is idempotent and 404 means already closed, so a gateway error or a
         # dropped connection is safe to retry. A close that never lands leaves the
         # session open (billing) and its deployment locked.
+        params = {"scope": scope} if scope else None
         for attempt in range(_DELETE_ATTEMPTS):
             last = attempt == _DELETE_ATTEMPTS - 1
             try:
-                resp = await self._client.delete(f"/v1/sessions/{session_id}")
+                resp = await self._client.delete(f"/v1/sessions/{session_id}", params=params)
             except httpx.TransportError:
                 if last:
                     raise
@@ -606,8 +607,15 @@ class ControlPlaneClient:
         _raise_for_status(resp)
         return resp.json()
 
-    async def list_sessions(self) -> list[dict]:
-        resp = await self._client.get("/v1/sessions")
+    async def list_sessions(
+        self, *, scope: str | None = None, deployment_id: str | None = None
+    ) -> list[dict]:
+        params: dict[str, str] = {}
+        if scope:
+            params["scope"] = scope
+        if deployment_id:
+            params["deployment_id"] = deployment_id
+        resp = await self._client.get("/v1/sessions", params=params or None)
         _raise_for_auth(resp)
         _raise_for_status(resp)
         return resp.json()["sessions"]
@@ -737,9 +745,15 @@ class ControlPlaneClient:
         _raise_for_status(resp)
         return resp.json()
 
-    async def list_checkpoints(self, model: str | None = None) -> dict[str, Any]:
-        params = {"model": model} if model else None
-        return await self._deployment_call("GET", params=params)
+    async def list_checkpoints(
+        self, model: str | None = None, *, include_archived: bool = False
+    ) -> dict[str, Any]:
+        params: dict[str, str] = {}
+        if model:
+            params["model"] = model
+        if include_archived:
+            params["include_archived"] = "true"
+        return await self._deployment_call("GET", params=params or None)
 
     async def get_checkpoint(self, checkpoint_id: str) -> dict[str, Any]:
         return await self._deployment_call("GET", f"/{checkpoint_id}")
@@ -846,6 +860,99 @@ class ControlPlaneClient:
             raise errors.catalog("region_fallback_unavailable")
         return _deployment_response(resp)
 
+    async def set_deployment_region(
+        self, checkpoint_id: str, region: str
+    ) -> dict[str, Any]:
+        """Move a deployment to another live region without rebuilding."""
+        resp = await self._client.patch(
+            f"{DEPLOYMENTS_PATH}/{checkpoint_id}", json={"region": region}
+        )
+        _raise_for_auth(resp)
+        return _deployment_response(resp)
+
+    async def set_deployment_archived(
+        self, checkpoint_id: str, archived: bool
+    ) -> dict[str, Any]:
+        """Soft-archive or unarchive a deployment."""
+        resp = await self._client.patch(
+            f"{DEPLOYMENTS_PATH}/{checkpoint_id}", json={"archived": archived}
+        )
+        _raise_for_auth(resp)
+        return _deployment_response(resp)
+
+    async def list_deployment_sessions(self, checkpoint_id: str) -> list[dict[str, Any]]:
+        """List active sessions and live telemetry for one deployment."""
+        resp = await self._client.get(f"{DEPLOYMENTS_PATH}/{checkpoint_id}/sessions")
+        _raise_for_auth(resp)
+        return _deployment_response(resp)
+
+    async def list_deployment_revisions(self, checkpoint_id: str) -> dict[str, Any]:
+        """List immutable checkpoint revisions for one deployment, newest first."""
+        resp = await self._client.get(f"{DEPLOYMENTS_PATH}/{checkpoint_id}/revisions")
+        _raise_for_auth(resp)
+        return _deployment_response(resp)
+
+    async def promote_deployment(
+        self,
+        checkpoint_id: str,
+        *,
+        repo: str | None = None,
+        revision: str | None = None,
+        source_path: str | None = None,
+        source_format: str | None = None,
+        upload_id: str | None = None,
+        hf_token: str | None = None,
+        training_run_id: str | None = None,
+        step: int | None = None,
+        from_deployment_id: str | None = None,
+        embodiment: dict[str, Any] | None = None,
+        rtc_method: str | None = None,
+        rtc_max_delay: int | None = None,
+        note: str | None = None,
+        auto_activate: bool = True,
+    ) -> dict[str, Any]:
+        """Promote a new checkpoint onto an existing deployment without downtime."""
+        body: dict[str, Any] = {"auto_activate": auto_activate}
+        for key, value in (
+            ("repo", repo),
+            ("revision", revision),
+            ("source_path", source_path),
+            ("source_format", source_format),
+            ("upload_id", upload_id),
+            ("hf_token", hf_token),
+            ("training_run_id", training_run_id),
+            ("step", step),
+            ("from_deployment_id", from_deployment_id),
+            ("embodiment", embodiment),
+            ("rtc_method", rtc_method),
+            ("rtc_max_delay", rtc_max_delay),
+            ("note", note),
+        ):
+            if value is not None:
+                body[key] = value
+        resp = await self._client.post(f"{DEPLOYMENTS_PATH}/{checkpoint_id}/revisions", json=body)
+        _raise_for_auth(resp)
+        return _deployment_response(resp)
+
+    async def activate_deployment_revision(
+        self, checkpoint_id: str, revision_id: str | int
+    ) -> dict[str, Any]:
+        """Activate a specific ready or previous revision on a deployment."""
+        resp = await self._client.post(
+            f"{DEPLOYMENTS_PATH}/{checkpoint_id}/revisions/{revision_id}/activate"
+        )
+        _raise_for_auth(resp)
+        return _deployment_response(resp)
+
+    async def rollback_deployment(
+        self, checkpoint_id: str, *, revision: str | int | None = None
+    ) -> dict[str, Any]:
+        """Roll back a deployment to its previous ready revision (or an explicit one)."""
+        body = {"revision": revision} if revision is not None else {}
+        resp = await self._client.post(f"{DEPLOYMENTS_PATH}/{checkpoint_id}/rollback", json=body)
+        _raise_for_auth(resp)
+        return _deployment_response(resp)
+
     async def rename_deployment(
         self, checkpoint_id: str, name: str | None = None, *, slug: str | None = None
     ) -> dict[str, Any]:
@@ -935,10 +1042,12 @@ class ControlPlaneClient:
     async def deploy_training(
         self, run_id: str, *, step: int | None = None, region: str | None = None,
         region_fallback: bool | None = None, executed_actions: int | None = None,
+        into: str | None = None, note: str | None = None,
     ) -> dict[str, Any]:
         """A Deployment of one of the run's checkpoints (default the latest); 1-based step.
         ``region_fallback`` as for ``add_checkpoint`` (None: the server's default, on).
-        ``executed_actions``: the rows the robot executes per chunk (None: the run's)."""
+        ``executed_actions``: the rows the robot executes per chunk (None: the run's).
+        ``into``: promote into an existing deployment in-place instead of creating a new one."""
         body: dict[str, Any] = {
             key: value for key, value in (("step", step), ("region", region)) if value
         }
@@ -946,6 +1055,10 @@ class ControlPlaneClient:
             body["region_fallback"] = region_fallback
         if executed_actions is not None:
             body["executed_actions"] = executed_actions
+        if into is not None:
+            body["into"] = into
+        if note is not None:
+            body["note"] = note
         return await self._training_call(
             "POST", f"{TRAININGS_PATH}/{run_id}/deploy", run_id=run_id, json=body
         )

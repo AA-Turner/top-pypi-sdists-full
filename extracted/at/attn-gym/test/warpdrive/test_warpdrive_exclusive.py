@@ -17,6 +17,7 @@ pytest.importorskip("cutlass.cute")
 import cutlass
 from cutlass import cute
 from probe_kernels import probe_kernel
+from protocol_probe import compile_probe
 
 from attn_gym.testing.warpdrive import alias_section, status
 from attn_gym.testing.warpdrive import raises_protocol as _raises_protocol
@@ -30,6 +31,7 @@ from attn_gym.warpdrive import (
     Ring,
     Sharing,
     Slots,
+    SmemPlan,
     StaticPersistent,
     Threads,
     Tmem,
@@ -61,7 +63,6 @@ def exclusive(n=4, consumer=Threads, **kw):
         consumer,
         consumer_roles=("a", "b"),
         consumer_sharing=Sharing.EXCLUSIVE,
-        payload=(cutlass.Int32, (N,)),
         **kw,
     )
 
@@ -74,7 +75,7 @@ class Toy(WarpSpecialized):
 
     @cute.kernel
     def kernel(self, out: cute.Tensor, n: cutlass.Int32, da: cutlass.Int64, db: cutlass.Int64):
-        self.begin_roles()
+        self.begin_roles(layouts={"words": cute.make_layout((N, self.kv.n))})
         self.run_roles(SimpleNamespace(out=out, n=n, delay_a=da, delay_b=db))
 
     @cute.jit
@@ -201,9 +202,7 @@ def test_overrides_apply_to_exclusive_rings():
     text = op.describe()
     assert "empty     1 x2" in text
     assert "empty counts overridden: each owner's release must supply them (unverified)" in text
-    op = probe_kernel(
-        {"kv": lambda: exclusive(2, override={"full_counts": 1})}, {"p": _P, "a": _A, "b": _B}
-    )
+    op = probe_kernel({"kv": lambda: exclusive(2, override={"full_counts": 1})}, {"p": _P, "a": _A, "b": _B})
     text = op.describe()
     assert "override  full_counts 32 x2 -> 1 x2  (differs from derived)" in text
     assert "counts are one consumer's" in text
@@ -224,7 +223,9 @@ class Static(Toy):
     def __init__(self, mode: str = "ok"):
         self.mode = mode
         self.label = f"static_{mode}"
-        self.kv = exclusive(3)
+        self.smem_plan = SmemPlan()
+        words = self.smem_plan.buffer("words", cutlass.Int32)
+        self.kv = exclusive(3, buffer=words)
         self.join = Ring(2, Threads, Threads)
 
     @role(warps=0)
@@ -417,15 +418,8 @@ class PerItem(WarpSpecialized):
         self.kernel(bound).launch(**self.launch_config(bound), stream=stream)
 
 
-@jit_cache
-def compile_items(op):
-    unused = make_fake_compact_tensor(cutlass.Int32, (1,), assumed_align=4)
-    name = f"warpdrive_exclusive_items_{op.mode}_{op.work.get_key()}"
-    return compile_tvm_ffi(op, unused, cutlass.Int32(1), name=name)
-
-
 def _compile(op):
-    return compile_items(op) if isinstance(op, PerItem) else compile_toy(op)
+    return compile_probe(op) if isinstance(op, PerItem) else compile_toy(op)
 
 
 @pytest.mark.parametrize(
@@ -549,7 +543,9 @@ class Grouped(Toy):
     def __init__(self, stages: int, group: int):
         self.group = group
         self.label = f"grouped_{stages}_{group}"
-        self.kv = exclusive(stages)
+        self.smem_plan = SmemPlan()
+        words = self.smem_plan.buffer("words", cutlass.Int32)
+        self.kv = exclusive(stages, buffer=words)
         self.a_done = NamedBarrier(threads=64)
         self.b_done = NamedBarrier(threads=64)
 
@@ -610,7 +606,9 @@ class Halves(Toy):
     label = "halves"
 
     def __init__(self):
-        self.kv = exclusive(4, override={"empty_counts": 1})
+        self.smem_plan = SmemPlan()
+        words = self.smem_plan.buffer("words", cutlass.Int32)
+        self.kv = exclusive(4, buffer=words, override={"empty_counts": 1})
         self.a_done = NamedBarrier(threads=96)
         self.b_read = NamedBarrier(threads=64)
 
@@ -670,9 +668,7 @@ def test_unequal_owners_with_overridden_counts_and_dynamic_skip(requires_blackwe
 def test_grouped_owners_with_rendezvous(requires_blackwell, stages, group):
     op = Grouped(stages, group)
     fn = compile_toy(op)
-    assert "epochs    unverified (prod's acquire runs inside a dynamic loop or branch)" in (
-        op.describe()
-    )
+    assert "epochs    unverified (prod's acquire runs inside a dynamic loop or branch)" in (op.describe())
     period = group + 1
     ns = [(n, period * n) for n in (0, 1, 5, 11)]
     check_owners(fn, ns, lambda e, n: 2 if e % period == group else 1)
@@ -745,22 +741,64 @@ class AliasModel(WarpSpecialized):
         self.kernel(n).launch(grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream)
 
 
-@jit_cache
-def compile_model(op):
-    unused = make_fake_compact_tensor(cutlass.Int32, (1,), assumed_align=4)
-    return compile_tvm_ffi(
-        op, unused, cutlass.Int32(1), name=f"warpdrive_exclusive_alias_{op.mode}"
-    )
-
-
-@pytest.mark.parametrize(
-    "mode, expected", [("join", "no hazard found"), ("exclusive", "unverified")]
-)
+@pytest.mark.parametrize("mode, expected", [("join", "no hazard found"), ("exclusive", "unverified")])
 def test_alias_through_an_exclusive_ring_is_unverified(mode, expected):
     op = AliasModel(mode)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        compile_model(op)
+        compile_probe(op)
     assert status(op, "P ~ S") == expected
     if mode == "exclusive":
         assert "kv: exclusive ring, epoch owners follow runtime skips" in alias_section(op)
+
+
+class RetireSecondSlot(PerItem):
+    def __init__(self, schedule, rounds=1):
+        super().__init__(schedule, "retire")
+        self.rounds = rounds
+
+    @role(warps=0)
+    @cute.jit
+    def prod(self, ctx, *, kv: Producer, work: WorkCursor):
+        while work.valid:
+            for _ in cutlass.range_constexpr(self.rounds):
+                kv.acquire().commit()
+                kv.acquire().retire()
+            work.advance()
+        return kv, work
+
+    @role(warps=1)
+    @cute.jit
+    def a(self, ctx, *, kv: Consumer, work: WorkCursor):
+        while work.valid:
+            for _ in cutlass.range_constexpr(self.rounds):
+                kv.wait().release()
+                kv.skip(1)
+            work.advance()
+        return kv, work
+
+    @role(warps=2)
+    @cute.jit
+    def b(self, ctx, *, kv: Consumer, work: WorkCursor):
+        while work.valid:
+            kv.skip(2 * self.rounds)
+            work.advance()
+        return kv, work
+
+
+@pytest.mark.parametrize("schedule, rounds", [(StaticPersistent(), 1), (OneShot(), 2)], ids=["next_item", "same_item"])
+def test_ring_needs_an_empty_arrival_to_reuse_a_retired_slot(schedule, rounds):
+    op = RetireSecondSlot(schedule, rounds)
+    _raises_protocol("retired epoch 1.*slot 1", lambda: compile_probe(op))
+
+
+def test_one_shot_ring_may_retire_a_slot_it_does_not_reuse():
+    op = RetireSecondSlot(OneShot())
+    compile_probe(op)
+    assert op.checks().channels["kv"].epochs == "verified"
+
+
+def test_epoch_checks_expose_unobserved_parity_rendezvous():
+    op = Wide()
+    compile_toy(op)
+    assert op.checks().channels["kv"].epochs == "requires rendezvous"

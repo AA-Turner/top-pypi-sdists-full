@@ -247,8 +247,8 @@ class FileLogHandler(System.Object, QuantConnect.Logging.ILogHandler):
         Initializes a new instance of the FileLogHandler class to write messages to the specified file path.
         The file will be opened using FileMode.Append
         
-        :param filepath: The file path use to save the log messages
-        :param use_timestamp_prefix: True to prefix each line in the log which the UTC timestamp, false otherwise
+        :param filepath: The file path used to save the log messages
+        :param use_timestamp_prefix: True to prefix each line in the log with the UTC timestamp, false otherwise
         """
         ...
 
@@ -265,7 +265,7 @@ class FileLogHandler(System.Object, QuantConnect.Logging.ILogHandler):
         This Class is protected.
         
         :param text: The text to be logged
-        :param level: The logging leel
+        :param level: The logging level
         """
         ...
 
@@ -381,7 +381,7 @@ class Log(System.Object):
     """Gets the job user id"""
 
     project_id: int
-    """Gets the ob project id"""
+    """Gets the job project id"""
 
     job_id: str
     """Gets the job id (algorithm, live or optimization id)"""
@@ -449,7 +449,7 @@ class Log(System.Object):
 
     @staticmethod
     def initialize(user_id: int, project_id: int, job_id: str) -> None:
-        """Initialized the Log class"""
+        """Initializes the Log class"""
         ...
 
     @staticmethod

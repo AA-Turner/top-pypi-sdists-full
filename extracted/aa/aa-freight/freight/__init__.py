@@ -1,7 +1,6 @@
-"""An Alliance Auth app for running a freight service."""
+"""Run a freight service for your alliance or corporation. Built for Alliance Auth."""
 
-# pylint: disable = invalid-name
 default_app_config = "freight.apps.FreightConfig"
 
-__version__ = "3.1.0"
+__version__ = "3.2.0"
 __title__ = "Freight"

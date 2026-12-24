@@ -1,5 +1,4 @@
 import io
-from typing import Optional
 
 from comtypes.tools import typedesc
 from comtypes.tools.codegenerator import typeannotator
@@ -22,7 +21,7 @@ class StructureHeadWriter:
             print(f"# {head.struct.location}", file=self.stream)
         if isinstance(head.struct, typedesc.Structure):
             print(f"class {head.struct.name}(Structure):", file=self.stream)
-            if hasattr(head.struct, "_recordinfo_"):
+            if head.struct._recordinfo_ is not None:
                 print(
                     f"    _recordinfo_ = {head.struct._recordinfo_!r}", file=self.stream
                 )
@@ -60,7 +59,7 @@ class LibraryHeadWriter:
 
 
 class CoClassHeadWriter:
-    def __init__(self, stream: io.StringIO, filename: Optional[str]) -> None:
+    def __init__(self, stream: io.StringIO, filename: str | None) -> None:
         self.stream = stream
         self.filename = filename
 

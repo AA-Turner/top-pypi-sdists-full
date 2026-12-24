@@ -22,10 +22,10 @@ class FilingMixin:
         in access logs); one past the server's cap is left out. ``match`` narrows by words
         in the slug, name and description."""
         # Here, not at import: the code-capture package is large, and every Client loads this module.
-        from ....capture.code.git_remote import _scrub_remote
+        from ....capture.code.git_remote import clean_remote
 
         query: dict[str, Any] = {}
-        scrubbed = _scrub_remote(remote)
+        scrubbed = clean_remote(remote)
         if scrubbed and len(scrubbed) <= REMOTE_MAX_LENGTH:
             query["remote"] = scrubbed
         if match and match.strip():

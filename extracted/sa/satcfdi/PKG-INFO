@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: satcfdi
-Version: 26.12.2
+Version: 26.12.3
 Summary: The best open-source python library to generate and process SAT's CFDI
 Home-page: https://github.com/SAT-CFDI/python-satcfdi
 Author: satcfdi@outlook.com
@@ -25,7 +25,7 @@ Requires-Dist: jinja2>=3.0.0
 Requires-Dist: lxml>=4.9.0
 Requires-Dist: requests>=2.0.0
 Requires-Dist: cryptography>=43.0.3
-Requires-Dist: pytz>=2022.5
+Requires-Dist: pytz>=2022.7
 Requires-Dist: xlsxwriter>=3.0.0
 Requires-Dist: pyOpenSSL>=22.0.0
 Requires-Dist: qrcode[pil]>=8.2

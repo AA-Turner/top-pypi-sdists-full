@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: mysql_mcp_server
-Version: 0.5.0
+Version: 0.5.1
 Summary: A Model Context Protocol (MCP) server that enables secure interaction with MySQL databases. This server allows AI assistants to list tables, read data, and execute SQL queries through a controlled interface, making database exploration and analysis safer and more structured.
 Project-URL: Homepage, https://github.com/designcomputer/mysql_mcp_server
 Project-URL: Repository, https://github.com/designcomputer/mysql_mcp_server
@@ -54,6 +54,14 @@ A Model Context Protocol (MCP) implementation that enables secure interaction wi
 - Comprehensive logging
 
 ## Installation
+### Recommended: create a read-only user
+```sql
+CREATE USER 'mcp_user'@'localhost' IDENTIFIED BY 'your_password';
+GRANT SELECT ON your_database.* TO 'mcp_user'@'localhost';
+```
+
+Use this account for `MYSQL_USER` and `MYSQL_PASSWORD`. Only grant `INSERT`, `UPDATE` or `DELETE` if you want the AI to modify data. See [SECURITY.md](SECURITY.md) for details.
+
 ### Manual Installation
 ```bash
 pip install mysql-mcp-server

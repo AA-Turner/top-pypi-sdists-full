@@ -9,12 +9,14 @@ import torch
 import triton
 import triton.language as tl
 
+from attn_gym._backends.arch import SM100_KERNELS_REQUIREMENT, get_device_properties, runs_sm100_kernels
+from attn_gym._backends.device import on_tensor_device
 from attn_gym._backends.triton.utils import (
     _document_ids,
     can_use_tma,
+    launch_addressed,
     offset_strides,
     ptr_offset,
-    requires_int64_offsets,
 )
 
 
@@ -27,14 +29,14 @@ def paged_candidate_bounds(
     sequences,
     RATIO: tl.constexpr,
     EXPLICIT: tl.constexpr,
-    WIDE: tl.constexpr,
+    USE_INT64_OFFSETS: tl.constexpr,
     Bounds=None,
     CAUSAL: tl.constexpr = True,
     TILE_AXIS: tl.constexpr = 1,
 ):
     """Find the query's sequence and completed prefix; optionally record it for selection."""
-    sequence = _document_ids(CuQ, row, sequences, WIDE)
-    if WIDE:
+    sequence = _document_ids(CuQ, row, sequences, USE_INT64_OFFSETS)
+    if USE_INT64_OFFSETS:
         sequence = sequence.to(tl.int64)
     active = sequence < sequences
     length = tl.load(Lengths + sequence, active, 0)
@@ -116,22 +118,33 @@ def paged_score_kernel(
     TOPK: tl.constexpr,
     RATIO: tl.constexpr,
     EXPLICIT: tl.constexpr,
-    WIDE: tl.constexpr,
     BN: tl.constexpr,
     BH: tl.constexpr,
     BD: tl.constexpr,
     Q_UNIT_D: tl.constexpr,
     K_UNIT_D: tl.constexpr,
+    USE_INT64_OFFSETS: tl.constexpr,
     KeyOffsets=None,
     CAUSAL: tl.constexpr = True,
     TILE_AXIS: tl.constexpr = 1,
 ):
     """Gather a tile of candidate keys from arbitrary strided pages and score it."""
-    local = tl.program_id(1 - TILE_AXIS).to(tl.int64 if WIDE else tl.int32)
-    tile = tl.program_id(TILE_AXIS)
+    offset_type: tl.constexpr = tl.int64 if USE_INT64_OFFSETS else tl.int32
+    local = tl.program_id(1 - TILE_AXIS).to(offset_type)
+    tile = tl.program_id(TILE_AXIS).to(offset_type)
     row = row_start + local
     sequence, visible = paged_candidate_bounds(
-        CuQ, Lengths, Positions, row, sequences, RATIO, EXPLICIT, WIDE, Bounds, CAUSAL, TILE_AXIS
+        CuQ,
+        Lengths,
+        Positions,
+        row,
+        sequences,
+        RATIO,
+        EXPLICIT,
+        USE_INT64_OFFSETS,
+        Bounds,
+        CAUSAL,
+        TILE_AXIS,
     )
     if visible <= TOPK or tile * BN >= visible:
         return
@@ -143,7 +156,7 @@ def paged_score_kernel(
         key_start = 0 if KeyOffsets is None else tl.load(KeyOffsets + sequence)
         slots = candidates + key_start
     else:
-        table_strides = offset_strides((stride_table_seq, stride_table_page), WIDE)
+        table_strides = offset_strides((stride_table_seq, stride_table_page), USE_INT64_OFFSETS)
         pages = tl.load(
             Table + ptr_offset((sequence, candidates // PAGE), table_strides),
             candidates < visible,
@@ -151,18 +164,14 @@ def paged_score_kernel(
         )
         page = pages[:, None]
         slots = candidates % PAGE
-    k_strides = offset_strides(
-        (stride_k_page, stride_k_slot, 1 if K_UNIT_D else stride_k_dim), WIDE
-    )
-    q_strides = offset_strides(
-        (stride_q_token, stride_q_head, 1 if Q_UNIT_D else stride_q_dim), WIDE
-    )
-    w_strides = offset_strides((stride_w_token, stride_w_head), WIDE)
+    k_strides = offset_strides((stride_k_page, stride_k_slot, 1 if K_UNIT_D else stride_k_dim), USE_INT64_OFFSETS)
+    q_strides = offset_strides((stride_q_token, stride_q_head, 1 if Q_UNIT_D else stride_q_dim), USE_INT64_OFFSETS)
+    w_strides = offset_strides((stride_w_token, stride_w_head), USE_INT64_OFFSETS)
     if Table is None and KeyOffsets is None:
         # Unpacked [B, T] queries keep their batch and token strides (a head-major batch cannot
         # flatten without a copy). Each batch is one sequence of seq_len rows.
         token = row - sequence * seq_len
-        batch_strides = offset_strides((stride_q_batch, stride_w_batch), WIDE)
+        batch_strides = offset_strides((stride_q_batch, stride_w_batch), USE_INT64_OFFSETS)
         q_row = Q + sequence * batch_strides[0] + token * q_strides[0]
         w_row = W + sequence * batch_strides[1] + token * w_strides[0]
     else:
@@ -217,24 +226,25 @@ def paged_score_tma_kernel(
     TOPK: tl.constexpr,
     RATIO: tl.constexpr,
     EXPLICIT: tl.constexpr,
-    WIDE: tl.constexpr,
     BN: tl.constexpr,
     BH: tl.constexpr,
     BD: tl.constexpr,
     TILES: tl.constexpr,
+    USE_INT64_OFFSETS: tl.constexpr,
 ):
     """Score page-aligned TMA tiles, reusing the query across tiles in this CTA."""
-    local = tl.program_id(0).to(tl.int64 if WIDE else tl.int32)
+    offset_type: tl.constexpr = tl.int64 if USE_INT64_OFFSETS else tl.int32
+    local = tl.program_id(0).to(offset_type)
     row = row_start + local
     sequence, visible = paged_candidate_bounds(
-        CuQ, Lengths, Positions, row, sequences, RATIO, EXPLICIT, WIDE, Bounds
+        CuQ, Lengths, Positions, row, sequences, RATIO, EXPLICIT, USE_INT64_OFFSETS, Bounds
     )
-    start = tl.program_id(1) * BN * TILES
+    start = tl.program_id(1).to(offset_type) * BN * TILES
     if visible <= TOPK or start >= visible:
         return
     heads = tl.arange(0, BH)
-    w_strides = offset_strides((stride_w_token, stride_w_head), WIDE)
-    table_strides = offset_strides((stride_table_seq, stride_table_page), WIDE)
+    w_strides = offset_strides((stride_w_token, stride_w_head), USE_INT64_OFFSETS)
+    table_strides = offset_strides((stride_table_seq, stride_table_page), USE_INT64_OFFSETS)
     # Descriptor coordinates are int32; Q and K retain their full byte strides in the descriptors.
     query = Q.load([row.to(tl.int32), 0, 0]).reshape(BH, BD)
     weights = tl.load(W + ptr_offset((row, heads), w_strides), heads < H, 0).to(tl.float32)
@@ -243,9 +253,7 @@ def paged_score_tma_kernel(
         keys = K.load([page, (begin % PAGE).to(tl.int32), 0]).reshape(BN, BD)
         scores = weighted_relu_scores(keys, query, weights, H, D)
         candidates = begin + tl.arange(0, BN)
-        tl.store(
-            Scores + ptr_offset((local, candidates), (capacity, 1)), scores, candidates < visible
-        )
+        tl.store(Scores + ptr_offset((local, candidates), (capacity, 1)), scores, candidates < visible)
 
 
 @triton.jit
@@ -268,15 +276,15 @@ def paged_radix_topk_kernel(
     TOPK: tl.constexpr,
     RATIO: tl.constexpr,
     EXPLICIT: tl.constexpr,
-    WIDE: tl.constexpr,
     BLOCK: tl.constexpr,
+    USE_INT64_OFFSETS: tl.constexpr,
     CAUSAL: tl.constexpr = True,
 ):
     """Select one row's Top-K IDs by radix threshold, keeping lower IDs at the boundary."""
-    local = tl.program_id(0).to(tl.int64 if WIDE else tl.int32)
+    local = tl.program_id(0).to(tl.int64 if USE_INT64_OFFSETS else tl.int32)
     row = row_start + local
     _, visible = paged_candidate_bounds(
-        CuQ, Lengths, Positions, row, sequences, RATIO, EXPLICIT, WIDE, CAUSAL=CAUSAL
+        CuQ, Lengths, Positions, row, sequences, RATIO, EXPLICIT, USE_INT64_OFFSETS, CAUSAL=CAUSAL
     )
     offsets = tl.arange(0, BLOCK)
     # Slab scores and the output are allocated contiguous, unlike caller-owned inputs.
@@ -304,9 +312,7 @@ def paged_radix_topk_kernel(
     for start in range(0, visible, BLOCK):
         indices = start + offsets
         scores = tl.load(row_scores + start, indices < visible, 0)
-        strict += tl.sum(
-            ((indices < visible) & (float_radix_keys(scores) > prefix)).to(tl.int32), 0
-        )
+        strict += tl.sum(((indices < visible) & (float_radix_keys(scores) > prefix)).to(tl.int32), 0)
     need -= strict
     # need is the number of equal boundary scores to retain. Prefix scans break
     # those ties toward lower IDs, and write selected IDs in sequence order.
@@ -318,9 +324,7 @@ def paged_radix_topk_kernel(
         keys = float_radix_keys(scores)
         ties = (indices < visible) & (keys == prefix)
         tie_rank = tl.cumsum(ties.to(tl.int32))
-        selected = (indices < visible) & (
-            (keys > prefix) | (ties & (ties_seen + tie_rank <= need))
-        )
+        selected = (indices < visible) & ((keys > prefix) | (ties & (ties_seen + tie_rank <= need)))
         rank = written + tl.cumsum(selected.to(tl.int32)) - 1
         tl.store(row_out + rank, indices.to(tl.int32), selected & (rank < TOPK))
         written += tl.sum(selected.to(tl.int32), 0)
@@ -398,26 +402,17 @@ def launch(
     causal=True,
 ):
     """Score paged keys in slabs and return sequence-local Top-K IDs with -1 padding."""
-    capability = torch.cuda.get_device_capability(query.device)
+    properties = get_device_properties(query.device)
+    capability = (properties.major, properties.minor)
     if torch.version.hip or capability[0] < 8:
         raise ValueError("paged_lightning_indexer requires an SM80+ NVIDIA GPU.")
-    mxfp8 = q_scale is not None or k_scale is not None
+    # The operator's check_paged_indexer owns precision: scales come in pairs, with E4M3FN Q/K.
+    mxfp8 = q_scale is not None
     if mxfp8:
-        from ..validation import validate_precision
-
-        validate_precision(
-            query, key_cache, weights, q_scale, k_scale, batch_invariant=batch_invariant
-        )
-        if backend != "cute" or capability not in ((10, 0), (10, 3)):
-            raise ValueError(
-                "fused paged MXFP8 scoring requires the CuTe backend on SM100 or SM103."
-            )
-        if not compact_mxfp8_layout(
-            query, key_cache, weights, block_table, seqused_k, query_positions
-        ):
-            raise ValueError(
-                "fused paged MXFP8 requires compact H4/D128 inputs, aligned Q/K, and 64-candidate pages."
-            )
+        if backend != "cute" or not runs_sm100_kernels(capability):
+            raise ValueError(f"fused paged MXFP8 scoring requires the CuTe backend on {SM100_KERNELS_REQUIREMENT}.")
+        if not compact_mxfp8_layout(query, key_cache, weights, block_table, seqused_k, query_positions):
+            raise ValueError("fused paged MXFP8 requires compact H4/D128 inputs, aligned Q/K, and 64-candidate pages.")
         if (
             q_scale.stride() != (16, 4, 1)
             or k_scale.stride() != (256, 4, 1)
@@ -427,9 +422,7 @@ def launch(
     elif query.dtype == torch.float8_e4m3fn:
         raise ValueError("fused E4M3FN scoring requires both q_scale and k_scale.")
     elif query.dtype not in (torch.float16, torch.bfloat16):
-        raise TypeError(
-            "the fused paged indexer requires FP16, BF16 or explicit-scale MXFP8 inputs."
-        )
+        raise TypeError("the fused paged indexer requires FP16, BF16 or explicit-scale MXFP8 inputs.")
     if block_table is None:
         batch, seq_len, heads, dim = query.shape
         tokens = batch * seq_len
@@ -437,11 +430,14 @@ def launch(
         tokens, heads, dim = query.shape
     if heads > 128 or dim > 256:
         raise ValueError("the fused paged indexer requires heads <= 128 and head_dim <= 256.")
+    page_count = 1 if block_table is None else block_table.shape[1]
+    capacity = page_count * key_cache.shape[1]
+    block = min(4096, max(256, triton.next_power_of_2(capacity)))
+    if topk > 2**31 - block:
+        raise ValueError("The paged indexer's block-rounded topk must fit in int32.")
     output = query.new_empty((tokens, topk), dtype=torch.int32)
     if topk == 0 or tokens == 0:
         return output
-    page_count = 1 if block_table is None else block_table.shape[1]
-    capacity = page_count * key_cache.shape[1]
     if capacity == 0 or seqused_k.numel() == 0 or key_cache.shape[0] == 0:
         return output.fill_(-1)
     if capacity > 2**22:
@@ -452,16 +448,13 @@ def launch(
     # Pair-shaped scratch shares the existing cached CuTe radix kernel's ABI.
     pairs = min(triton.cdiv(tokens, 2), (32 * 1024 * 1024) // (8 * capacity))
     slab = 2 * pairs
-    scores = query.new_empty(
-        (pairs, 2, capacity) if capacity > topk else (0,), dtype=torch.float32
-    )
+    scores = query.new_empty((pairs, 2, capacity) if capacity > topk else (0,), dtype=torch.float32)
     use_cute = backend == "cute" and capacity > topk
     bounds = query.new_empty((tokens, 2), dtype=torch.int32) if use_cute else None
     warpdrive_score = None
     if use_cute:
         import cutlass
 
-        from attn_gym._backends.arch import runs_sm100_kernels
         from attn_gym._backends.cute.utils import requires_int64_abi
         from attn_gym.warpdrive.cache.target import compile_target_scope, detect_compile_target
 
@@ -493,8 +486,7 @@ def launch(
                 paged=True,
             )
             if mxfp8 or (
-                not batch_invariant
-                and can_use_warpdrive_score(query, key_cache, block_table, target.gpu_arch)
+                not batch_invariant and can_use_warpdrive_score(query, key_cache, block_table, target.gpu_arch)
             ):
                 if mxfp8:
                     from .paged_score_mxfp8 import get_paged_mxfp8_score_runner as prepare_score
@@ -533,17 +525,6 @@ def launch(
                     *scales,
                 )
         integer = cutlass.Int64 if select_wide else cutlass.Int32
-    if warpdrive_score is None:
-        # The absolute row index can exceed int32 even with broadcast query and weights.
-        shared_wide = tokens > 2**31 or requires_int64_offsets(
-            scores, cu_seqlens_q, seqused_k, query_positions
-        )
-        score_wide = capacity > topk and (
-            shared_wide
-            or requires_int64_offsets(query, key_cache, weights, block_table, bounds, key_offsets)
-        )
-        if not use_cute:
-            select_wide = shared_wide or requires_int64_offsets(output)
     tma = (
         not batch_invariant
         and warpdrive_score is None
@@ -563,13 +544,14 @@ def launch(
         bh, bd = max(16, triton.next_power_of_2(heads)), max(16, triton.next_power_of_2(dim))
         query_desc = TensorDescriptor.from_tensor(query, [1, bh, bd])
         key_desc = TensorDescriptor.from_tensor(key_cache, [1, bn, bd])
-    with torch.cuda.device(query.device):
+    with on_tensor_device(query):
         for start in range(0, tokens, slab):
             rows = min(slab, tokens - start)
             if warpdrive_score is not None:
                 warpdrive_score(start, rows)
             elif tma:
-                paged_score_tma_kernel[(rows, triton.cdiv(capacity, bn * tiles))](
+                launch_addressed(
+                    paged_score_tma_kernel[(rows, triton.cdiv(capacity, bn * tiles))],
                     query_desc,
                     key_desc,
                     weights,
@@ -590,7 +572,6 @@ def launch(
                     topk,
                     compress_ratio,
                     query_positions is not None,
-                    score_wide,
                     bn,
                     bh,
                     bd,
@@ -613,7 +594,8 @@ def launch(
                 # A slab holds at most 32 MiB: where tile count exceeds grid Y, its row count fits.
                 large_pool = tiles_per_row > 65535
                 grid = (tiles_per_row, rows) if large_pool else (rows, tiles_per_row)
-                paged_score_kernel[grid](
+                launch_addressed(
+                    paged_score_kernel[grid],
                     query,
                     key_cache,
                     weights,
@@ -639,12 +621,13 @@ def launch(
                     topk,
                     compress_ratio,
                     query_positions is not None,
-                    score_wide,
                     bn,
                     max(16, triton.next_power_of_2(heads)),
                     max(16, triton.next_power_of_2(dim)),
                     query.stride(-1) == 1,
                     key_cache.stride(-1) == 1,
+                    # The slab's absolute row is not a storage offset on broadcast inputs.
+                    int64_offsets=tokens >= 2**31,
                     num_warps=4,
                     TILE_AXIS=0 if large_pool else 1,
                     **fixed,
@@ -657,8 +640,8 @@ def launch(
                     bounds,
                 )
             else:
-                block = min(4096, max(256, triton.next_power_of_2(capacity)))
-                paged_radix_topk_kernel[(rows,)](
+                launch_addressed(
+                    paged_radix_topk_kernel[(rows,)],
                     scores,
                     output,
                     cu_seqlens_q,
@@ -670,7 +653,6 @@ def launch(
                     topk,
                     compress_ratio,
                     query_positions is not None,
-                    select_wide,
                     block,
                     CAUSAL=causal,
                     num_warps=4,

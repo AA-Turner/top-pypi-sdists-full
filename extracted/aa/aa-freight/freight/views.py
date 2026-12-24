@@ -9,7 +9,7 @@ from django.db.models import Count, Q, Sum
 from django.forms import HiddenInput
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.utils.html import format_html
+from django.utils.html import escape, format_html
 from django.utils.text import format_lazy
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as __
@@ -33,7 +33,7 @@ from .models import Contract, ContractHandler, EveEntity, Location, Pricing
 
 logger = get_extension_logger(__name__)
 
-ADD_LOCATION_TOKEN_TAG = "freight_add_location_token"
+ADD_LOCATION_TOKEN_TAG = "freight_add_location_token"  # noqa: S105
 
 
 def add_common_context(request, context: dict) -> dict:
@@ -48,12 +48,10 @@ def add_common_context(request, context: dict) -> dict:
         "{setup} {operation_mode}", setup=setup_str, operation_mode=my_mode
     )
     new_context = {
-        **{
-            "app_title": FREIGHT_APP_NAME,
-            "pending_all_count": Contract.objects.all().pending_count(),
-            "pending_user_count": pending_user_count,
-            "setup_contract_handler_label": button_label,
-        },
+        "app_title": FREIGHT_APP_NAME,
+        "pending_all_count": Contract.objects.all().pending_count(),
+        "pending_user_count": pending_user_count,
+        "setup_contract_handler_label": button_label,
         **context,
     }
     return new_context
@@ -101,6 +99,8 @@ def contract_list_all(request):
 @permission_required("freight.basic_access")
 def contract_list_data(request, category: str) -> JsonResponse:
     """Return list of outstanding contracts for contract_list AJAX call."""
+    # Names must be escaped here, because the filter dropdowns use the raw data
+    # and ignore any DataTables renderer.
     contracts_data = []
     contracts_qs = Contract.objects.select_related(
         "acceptor",
@@ -130,7 +130,7 @@ def contract_list_data(request, category: str) -> JsonResponse:
         contracts_data.append(
             {
                 "contract_id": contract.contract_id,
-                "status": str(contract.status),
+                "status": contract.get_status_display(),
                 "start_location": {
                     "display": start_location_html,
                     "sort": contract.start_location.name,
@@ -144,17 +144,17 @@ def contract_list_data(request, category: str) -> JsonResponse:
                 "volume": contract.volume,
                 "date_issued": contract.date_issued.isoformat(),
                 "date_expired": contract.date_expired.isoformat(),
-                "issuer": contract.issuer.character_name,
+                "issuer": escape(contract.issuer.character_name),
                 "date_accepted": (
                     contract.date_accepted.isoformat()
                     if contract.date_accepted
                     else None
                 ),
-                "acceptor": contract.acceptor_name,
+                "acceptor": escape(contract.acceptor_name or ""),
                 "has_pricing": contract.has_pricing,
                 "has_pricing_errors": contract.has_pricing_errors,
                 "pricing_check": pricing_check,
-                "route_name": route_name,
+                "route_name": escape(route_name),
                 "is_in_progress": contract.is_in_progress,
                 "is_failed": contract.is_failed,
                 "is_completed": contract.is_completed,
@@ -203,7 +203,11 @@ def _fetch_pricing_infos(contract):
         pricing_check = icon_html
     else:
         route_name = ""
-        pricing_check = "-"
+        pricing_check = format_html(
+            '<span class="{}"><i class="fas fa-minus" title="{}"></i></span>',
+            "text-secondary",
+            __("No pricing found for this route"),
+        )
     return route_name, pricing_check
 
 
@@ -219,7 +223,7 @@ def calculator(request, pricing_pk=None):
         collateral = None
     else:
         form = CalculatorForm(request.POST)
-        request.POST._mutable = True  # pylint: disable=protected-access
+        request.POST._mutable = True
         pricing_pk = form.data.get("pricing")
         pricing = Pricing.objects.get_or_default(pricing_pk)
         volume, collateral, price = form.get_calculated_data(pricing)
@@ -407,7 +411,7 @@ def add_location_2(request):
 def statistics(request):
     """View for rendering the statistics page."""
     context = {
-        "page_title": "Statistics",
+        "page_title": __("Statistics"),
         "max_days": FREIGHT_STATISTICS_MAX_DAYS,
     }
     return render(
@@ -444,7 +448,7 @@ def statistics_routes_data(request):
     )
     totals = [
         {
-            "name": route.name,
+            "name": escape(route.name),
             "contracts": route.contracts_count,
             "rewards": route.rewards,
             "collaterals": route.collaterals,
@@ -479,8 +483,8 @@ def statistics_pilots_data(request):
     )
     totals = [
         {
-            "name": pilot.character_name,
-            "corporation": pilot.corporation_name,
+            "name": escape(pilot.character_name),
+            "corporation": escape(pilot.corporation_name),
             "contracts": pilot.contracts_count,
             "rewards": pilot.rewards,
             "collaterals": pilot.collaterals,
@@ -533,8 +537,8 @@ def statistics_pilot_corporations_data(request):
             )
             totals.append(
                 {
-                    "name": corporation.corporation_name,
-                    "alliance": alliance,
+                    "name": escape(corporation.corporation_name),
+                    "alliance": escape(alliance),
                     "contracts": corporation.contracts_count,
                     "rewards": corporation.rewards,
                     "collaterals": corporation.collaterals,
@@ -561,17 +565,16 @@ def statistics_customer_data(request):
         )
         .annotate(volume=Sum("contracts_issuer__volume", filter=finished_contracts))
     )
-    totals = []
-    for customer in customer_totals:
-        if customer.contracts_count > 0:
-            totals.append(
-                {
-                    "name": customer.character_name,
-                    "corporation": customer.corporation_name,
-                    "contracts": customer.contracts_count,
-                    "rewards": customer.rewards,
-                    "collaterals": customer.collaterals,
-                    "volume": customer.volume,
-                }
-            )
+    totals = [
+        {
+            "name": escape(customer.character_name),
+            "corporation": escape(customer.corporation_name),
+            "contracts": customer.contracts_count,
+            "rewards": customer.rewards,
+            "collaterals": customer.collaterals,
+            "volume": customer.volume,
+        }
+        for customer in customer_totals
+        if customer.contracts_count > 0
+    ]
     return JsonResponse({"data": totals})

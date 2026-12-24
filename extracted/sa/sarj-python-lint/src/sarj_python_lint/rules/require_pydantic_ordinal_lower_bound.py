@@ -19,6 +19,7 @@ from sarj_python_lint.rule_base import (
     Severity,
     is_suppressed,
 )
+from sarj_python_lint.rules._ast_index import children as child_nodes
 from sarj_python_lint.rules._ast_names import root_name as _root_name
 from sarj_python_lint.rules._inert_model_annotation import inert_direct_model_body
 from sarj_python_lint.rules._numeric_proof import numeric_value as _numeric_value
@@ -252,7 +253,7 @@ def _module_binding_counts(tree: ast.Module) -> Counter[str]:
             counts.update(alias.asname or alias.name.partition(".")[0] for alias in node.names)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
             counts[node.id] += 1
-        stack.extend(reversed(list(ast.iter_child_nodes(node))))
+        stack.extend(reversed(list(child_nodes(node))))
     return counts
 
 
@@ -425,8 +426,7 @@ def _effective_annotation_status(
 
 
 def _call_bound_status(call: ast.Call, minimum: int, imports: ImportIndex) -> bool | None:
-    updates = _bound_updates(call, imports)
-    if updates is None:
+    if (updates := _bound_updates(call, imports)) is None:
         return None
     if not updates.ge_specified and not updates.gt_specified:
         return False

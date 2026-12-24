@@ -31,7 +31,7 @@ from .records import (
 
 SAVED, PREFERRED, UNCHANGED, DROPPED = "saved", "preferred", "unchanged", "dropped"
 #: The fields of a version's log line that an assembly keeps beside its words (``assembly.py``): each later version carries them forward, whoever saves it, so a person's ordinary save never loses them.
-CARRIED = ("stories", "removed", "leftOut")
+CARRIED = ("stories", "removed", "leftOut", "closing")
 EDITABLE_STATES = (DRAFTED, READY, BLOCKED)
 
 
@@ -309,6 +309,21 @@ class Versions:
         if not entry.get(thread.POSTS) and thread.plan_of(row) is None:
             raise RecordError(f"{row['id']} is a single post, not a thread: its words are saved with papyrus announcements save-revision.")
         return thread.posts_in(row, entry, self.text_of_version(row, number))
+
+    def relink_thread(self, delivery_id: str, *, replaces: int, link: str, by: str, now: str | None = None) -> Saved:
+        """Save the thread as the next version with the Story's link in its last post replaced by ``link``, as a machine's change. Every other word, picture and pin stays as it was: the link is the
+        Story's address, not anyone's words, so a pinned link post keeps its pin and only its address changes."""
+        def compose(row: dict[str, Any], head: dict[str, Any] | None, head_text: str, number: int) -> Composed:
+            posts = thread.posts_in(row, head, head_text)
+            carried = thread.canonical_link(posts)
+            if carried is None:
+                raise RecordError(f"{row['id']} has no Story link in its last post to replace.")
+            relinked = [*posts[:-1], replace(posts[-1], text=posts[-1].text.replace(carried, link))]
+            text = thread.words_of(relinked)
+            texts = dt.split_blocks(text)
+            return Composed(texts, dt.flags_of(head, texts), head.get("imageKey") if head else row.get("imageKey"), text=text, posts=thread.structure_of(relinked))
+
+        return self._write(delivery_id, replaces=replaces, by=by, owner=dt.MACHINE, compose=compose, note="relinked to the Story's canonical address", now=now)
 
     def seed_blocks(self, row: Mapping[str, Any]) -> list[str]:
         """The blocks of a thread's seed: the one post threads create writes when no posts are given (the Story's link alone, version 1). It is nobody's words, so it is never a person's pin,

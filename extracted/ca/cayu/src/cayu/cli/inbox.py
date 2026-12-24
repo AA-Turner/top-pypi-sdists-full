@@ -24,6 +24,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from cayu.cli._cloud_actor import (
+    actor_headers,
+    add_acting_agent_argument,
+    add_actor_filter_arguments,
+)
 from cayu.cli._inbox_client import (
     _KINDS,
     DECISION_OUTCOMES,
@@ -52,7 +57,11 @@ CLI_SCHEMA_VERSION = "1"
 _DEFAULT_PURPOSE = "approvals"
 #: The longest Idempotency-Key Cayu Cloud's inbox settle route takes.
 _IDEMPOTENCY_KEY_MAX_CHARS = 128
+#: The commands that decide an item, and so say who decides it.
+_DECIDING = frozenset({"approve", "deny", "answer", "recover", "dismiss", "acknowledge"})
 _CELL_MAX_CHARS = 60
+# An answer is one model call, seconds long, and each read on Cloud goes to the Agent.
+_ANSWER_POLL_SECONDS = 1.0
 _DISMISSABLE = frozenset({"recovery", "approval", "question"})
 #: The Runtime's bound on one inbox page, and the page --cursor alone reads.
 _MAX_PAGE_LIMIT = 200
@@ -167,9 +176,40 @@ def add_inbox_parser(subparsers: Any) -> None:
         )
         _add_continuation_options(command)
         if decision == "approve":
+            command.add_argument(
+                "--knowledge-seen",
+                metavar="DIGEST",
+                help=(
+                    "Approve only what you were shown: the knowledge digest `cayu inbox show` "
+                    "printed. Refused with knowledge_changed, and the call keeps waiting, "
+                    "when what it rests on has changed since."
+                ),
+            )
             _add_grant_options(command)
         _add_review_options(command)
         _add_target_options(command)
+        add_acting_agent_argument(command)
+
+    ask = commands.add_parser(
+        "ask",
+        help="Ask the agent about an approval or question before you decide it.",
+        description=(
+            "Ask the agent about an approval or question it is waiting on, and print its "
+            "answer. The question goes to a side conversation that starts from the paused "
+            "session and has no tools: it can explain and can't act, and the item stays as it "
+            "is until you decide it. Ask again to go on with the conversation. Without "
+            "QUESTION it prints what was said so far, which also works once the item is "
+            "settled. An answer is one turn on the paused session's budget."
+        ),
+    )
+    _add_item_options(ask)
+    ask.add_argument(
+        "question",
+        metavar="QUESTION",
+        nargs="?",
+        help="What to ask. With --session, the only positional argument.",
+    )
+    _add_target_options(ask)
 
     answer = commands.add_parser(
         "answer",
@@ -202,6 +242,7 @@ def add_inbox_parser(subparsers: Any) -> None:
     _add_continuation_options(answer)
     _add_review_options(answer)
     _add_target_options(answer)
+    add_acting_agent_argument(answer)
 
     recover = commands.add_parser(
         "recover",
@@ -227,6 +268,7 @@ def add_inbox_parser(subparsers: Any) -> None:
     add_recovery_evidence_arguments(recover)
     _add_continuation_options(recover, claim=False)
     _add_target_options(recover)
+    add_acting_agent_argument(recover)
 
     dismiss = commands.add_parser(
         "dismiss",
@@ -249,6 +291,7 @@ def add_inbox_parser(subparsers: Any) -> None:
         help=f"Why, recorded with the abandonment (at most {REASON_MAX_CHARS} characters).",
     )
     _add_target_options(dismiss)
+    add_acting_agent_argument(dismiss)
 
     acknowledge = commands.add_parser(
         "acknowledge",
@@ -275,6 +318,7 @@ def add_inbox_parser(subparsers: Any) -> None:
         ),
     )
     _add_target_options(acknowledge)
+    add_acting_agent_argument(acknowledge)
 
     decisions = commands.add_parser(
         "decisions",
@@ -308,6 +352,7 @@ def add_inbox_parser(subparsers: Any) -> None:
     decisions.add_argument(
         "--session", metavar="SESSION_ID", help="Only decisions on this session's items."
     )
+    add_actor_filter_arguments(decisions)
     decisions.add_argument(
         "--limit",
         type=_limit(_MAX_DECISIONS),
@@ -564,6 +609,11 @@ async def _run(args: argparse.Namespace) -> int:
                 raise ValueError(
                     "--idempotency-key must be printable ASCII without surrounding whitespace."
                 )
+        if getattr(args, "acting_agent", None) is not None and args.application is None:
+            raise ValueError(
+                "--acting-agent applies to a Cayu Cloud Agent (--application); the local inbox "
+                "records only its reviewer."
+            )
         if args.as_subject is not None and (
             args.application is not None or args.reviewer is not None
         ):
@@ -573,6 +623,8 @@ async def _run(args: argparse.Namespace) -> int:
             )
         if args.inbox_command == "answer":
             _answer_arguments(args)
+        if args.inbox_command == "ask":
+            _ask_arguments(args)
         if args.inbox_command == "recover":
             args.recover_evidence = recovery_evidence(args)
         if args.inbox_command != "list" and (args.item_id is None) == (args.session is None):
@@ -587,6 +639,8 @@ async def _run(args: argparse.Namespace) -> int:
                 return await _list(args, inbox)
             if args.inbox_command == "show":
                 return await _show(args, inbox)
+            if args.inbox_command == "ask":
+                return await _ask(args, inbox)
             return await _decide(args, inbox)
     except InboxClientError as exc:
         message = str(exc)
@@ -620,12 +674,11 @@ async def _inbox(
         client = cloud_client(context=args.context, timeout_seconds=args.timeout_seconds)
         application_id = await asyncio.to_thread(resolve_application_id, client, args.application)
         given = getattr(args, "idempotency_key", None)
-        where = _where(args)
-        yield (
-            CloudInbox(client, application_id, where=where)
-            if given is None
-            else CloudInbox(client, application_id, where=where, idempotency_key=lambda: given)
-        )
+        options: dict[str, Any] = {} if given is None else {"idempotency_key": lambda: given}
+        # Only a decision says who makes it: a read, and `cayu grants`, name nobody.
+        if getattr(args, "inbox_command", None) in _DECIDING:
+            options["actor"] = actor_headers(args.acting_agent)
+        yield CloudInbox(client, application_id, where=_where(args), **options)
         return
     project = resolve_project(args.target, command=command)
     with project_context(project.root):
@@ -641,13 +694,15 @@ async def _inbox(
             if service is None
             else service.cayu_app
         )
-        deciding = getattr(args, "inbox_command", None) in _CONTINUING
+        command_name = getattr(args, "inbox_command", None)
+        deciding = command_name in _CONTINUING
+        asking = command_name == "ask" and args.question is not None
         local: LocalInbox | None = None
         try:
             as_subject = args.as_subject
             reviewer = as_subject or args.reviewer or _local_reviewer()
-            if deciding:
-                # A decision runs the agent here, so start what a server starts first;
+            if deciding or asking:
+                # A decision or a question runs the agent here, so start what a server starts first;
                 # closing the app stops it.
                 await app.start_model_slots()
                 # A demonstration session continues here as under `cayu serve --dev`.
@@ -753,6 +808,8 @@ async def _decisions(args: argparse.Namespace, inbox: InboxClient) -> int:
             ("outcome", args.outcome),
             ("item_id", args.item),
             ("session_id", args.session),
+            ("actor_type", args.actor_type),
+            ("acting_agent", args.acting_agent),
         )
         if value is not None
     }
@@ -781,7 +838,11 @@ async def _decisions(args: argparse.Namespace, inbox: InboxClient) -> int:
                     "kind": row.get("item_kind"),
                     "item": row.get("item_id"),
                     "session": row.get("session_id"),
-                    "by": row.get("decided_by"),
+                    "by": (
+                        f"{row.get('decided_by')} via {row['acting_agent']}"
+                        if row.get("acting_agent")
+                        else row.get("decided_by")
+                    ),
                 }
                 for row in records.items
             ],
@@ -902,6 +963,39 @@ async def _show(args: argparse.Namespace, inbox: InboxClient) -> int:
     return 0
 
 
+async def _ask(args: argparse.Namespace, inbox: InboxClient) -> int:
+    item_id = await _resolve_item_id(args, inbox, frozenset({"approval", "question"}))
+    told = (
+        await inbox.conversation(item_id)
+        if args.question is None
+        else await inbox.ask(item_id, args.question)
+    )
+    # A person waits here for the answer; Ctrl-C stops waiting, not the agent.
+    while told.get("answering") is True:
+        await asyncio.sleep(_ANSWER_POLL_SECONDS)
+        told = await inbox.conversation(item_id)
+    failed = told.get("failed") is True
+    if args.output_format == "json":
+        _print_json({"where": inbox.where, "conversation": told})
+        return 1 if failed else 0
+    messages = [one for one in told.get("messages") or () if isinstance(one, dict)]
+    if args.question is not None:
+        # Only the answer: the person just typed the question.
+        messages = [] if failed else messages[-1:]
+    elif not messages:
+        print("You haven't asked the agent about this item.")
+    for index, message in enumerate(messages):
+        if index:
+            print()
+        who = "Agent" if message.get("sender") == "agent" else "You"
+        # Later lines are indented, so an answer can't print one that looks like the person's.
+        print(f"{who}: {_plain(message.get('text')).replace(chr(10), chr(10) + '    ')}")
+    if failed:
+        print("error: the agent didn't answer; ask again.", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _recovery_hint(args: argparse.Namespace, item: dict[str, Any]) -> str:
     """What recovering a recovery item takes, and the command that does it."""
 
@@ -986,6 +1080,8 @@ async def _decide(args: argparse.Namespace, inbox: InboxClient) -> int:
         body["reason"] = args.reason
     if decision == "recover":
         body.update(args.recover_evidence)
+    if getattr(args, "knowledge_seen", None) is not None:
+        body["knowledge_seen"] = args.knowledge_seen
     if getattr(args, "claim_task", False):
         body["task_continuation"] = "claim"
     if getattr(args, "adopt_profile", False):
@@ -1159,6 +1255,17 @@ async def _decision_reference(
     return reference
 
 
+def _ask_arguments(args: argparse.Namespace) -> None:
+    """Sort out ITEM_ID and QUESTION: with --session, the one positional is the question."""
+
+    if args.session is not None and args.item_id is not None and args.question is None:
+        args.item_id, args.question = None, args.item_id
+    if args.question is not None and not args.question.strip():
+        raise ValueError("The question must not be blank.")
+    if args.as_subject is not None:
+        raise ValueError("--as can't ask the agent: a person's own inbox has no conversation.")
+
+
 def _answer_arguments(args: argparse.Namespace) -> None:
     """Sort out ITEM_ID and TEXT: with --session, the one positional is the answer."""
 
@@ -1235,6 +1342,7 @@ def _print_state(state: dict[str, Any]) -> None:
             ("title", item.get("title")),
             ("severity", (item.get("notice") or {}).get("severity")),
             ("tool", item.get("tool_name")),
+            ("command", _command_summary_text(item.get("command_summary"))),
             *_approval_rows(item),
             ("detail", item.get("detail")),
             ("question", item.get("question")),
@@ -1245,7 +1353,10 @@ def _print_state(state: dict[str, Any]) -> None:
         deadline = item.get("execution_deadline")
         if isinstance(deadline, dict):
             rows.append(("deadline", deadline.get("expires_at")))
-        rows.append(("relies on", _relied_on_text(state.get("knowledge_relied_on"))))
+        relied = state.get("knowledge_relied_on")
+        rows.append(("relies on", _relied_on_text(relied)))
+        if isinstance(relied, dict):
+            rows.append(("knowledge digest", relied.get("digest")))
     settlement = state.get("settlement")
     if isinstance(settlement, dict):
         decided_by = settlement.get("decided_by") or {}
@@ -1268,6 +1379,19 @@ def _print_state(state: dict[str, Any]) -> None:
         if value is not None:
             # A value of several lines (the numbered options) keeps its column.
             print(f"{name.ljust(width)}  " + _plain(value).replace("\n", "\n" + " " * (width + 2)))
+
+
+def _command_summary_text(summary: Any) -> str | None:
+    """A recovery item's commands: ``sleep, git (push)``, and whether names are withheld."""
+
+    if not isinstance(summary, dict):
+        return None
+    programs = ", ".join(summary.get("programs") or ())
+    effect_class = summary.get("effect_class")
+    text = f"{programs} ({effect_class})" if programs else str(effect_class)
+    if summary.get("programs_withheld") is True:
+        text += ", more withheld" if programs else ", programs withheld"
+    return text
 
 
 def _relied_on_text(relied: Any) -> str | None:
@@ -1393,12 +1517,24 @@ def _approval_rows(item: dict[str, Any]) -> list[tuple[str, object]]:
     ]
 
 
+def _about(item: dict[str, Any]) -> str | None:
+    """What an approval is about, as the reviewer's own review says it in one line."""
+
+    review = item.get("review")
+    if not isinstance(review, dict) or not review.get("text"):
+        return None
+    calls = review.get("calls")
+    # First, where a long line can't push it out of the cell.
+    more = f"1 of {calls} calls: " if isinstance(calls, int) and calls > 1 else ""
+    return f"{more}{review['text']}"
+
+
 def _summary(item: dict[str, Any]) -> str:
     kind = item.get("kind")
     if kind in {"approval", "recovery"} and item.get("tool_name"):
         marks = _approval_marks(item)
         tool = f"{item['tool_name']} {marks}" if marks else item["tool_name"]
-        text = f"{tool}: {item.get('detail') or item.get('title') or ''}"
+        text = f"{tool}: {_about(item) or item.get('detail') or item.get('title') or ''}"
     elif kind == "question" and item.get("question"):
         text = str(item["question"])
     else:

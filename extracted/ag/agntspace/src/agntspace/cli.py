@@ -17892,6 +17892,9 @@ def _runs_call(fn, path: str, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003,
         else:
             console.print(f"{exc.response.status_code} {detail}", markup=False)
         raise typer.Exit(1) from exc
+    except httpx.TimeoutException as exc:
+        typer.echo(f"Agent runs request timed out ({type(exc).__name__}).", err=True)
+        raise typer.Exit(1) from exc
     except httpx.ConnectError as exc:
         console.print(f"[red]Server not running at {_get_base_url()}[/red]")
         raise typer.Exit(1) from exc
@@ -18692,7 +18695,7 @@ def runs_protect(
             body = {"repo": repo, "task": task, "paths": paths, "tree": tree}
             if isinstance(adoption, str) and adoption:
                 body["adoption"] = adoption
-            plan = _runs_call(_post, endpoint, body, timeout=3 if hook else 30)
+            plan = _runs_call(_post, endpoint, body, timeout=15 if hook else 30)
             profiles = set()
             for item in plan["items"]:
                 typer.echo(f"Review [{item['category']}] {item['rule']}", err=True)
@@ -18705,7 +18708,7 @@ def runs_protect(
                 raise ValueError("The Git index changed. Run again.")
             try:
                 data = _runs_call(_post, endpoint, {**body, "receipt": plan["receipt"], "results": results},
-                                  timeout=3 if hook else 30)
+                                  timeout=15 if hook else 30)
             except typer.Exit as exc:
                 if hook and plan["items"]:
                     raise typer.Exit(42) from exc

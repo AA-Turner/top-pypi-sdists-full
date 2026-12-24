@@ -47,14 +47,14 @@
 //! use iceoryx2::prelude::*;
 //! # use core::time::Duration;
 //! # fn main() -> Result<(), Box<dyn core::error::Error>> {
-//! # let node = NodeBuilder::new().create::<ipc::Service>()?;
+//! let node = NodeBuilder::new().create::<ipc::Service>()?;
 //! # let event = node.service_builder(&"MyEventName_1".try_into()?)
 //! #     .event()
 //! #     .open_or_create()?;
 //!
 //! let mut listener = event.listener_builder().create()?;
 //!
-//! let waitset = WaitSetBuilder::new().create::<ipc::Service>()?;
+//! let waitset = node.waitset_builder().create()?;
 //! let guard = waitset.attach_notification(&listener)?;
 //!
 //! let on_event = |attachment_id: WaitSetAttachmentId<ipc::Service>| {
@@ -78,7 +78,7 @@
 //! use iceoryx2::prelude::*;
 //! # use core::time::Duration;
 //! # fn main() -> Result<(), Box<dyn core::error::Error>> {
-//! # let node = NodeBuilder::new().create::<ipc::Service>()?;
+//! let node = NodeBuilder::new().create::<ipc::Service>()?;
 //! # let event = node.service_builder(&"MyEventName_1".try_into()?)
 //! #     .event()
 //! #     .open_or_create()?;
@@ -86,7 +86,7 @@
 //! let mut listener = event.listener_builder().create()?;
 //!
 //! let listener_deadline = Duration::from_secs(1);
-//! let waitset = WaitSetBuilder::new().create::<ipc::Service>()?;
+//! let waitset = node.waitset_builder().create()?;
 //! let guard = waitset.attach_deadline(&listener, listener_deadline)?;
 //!
 //! let on_event = |attachment_id: WaitSetAttachmentId<ipc::Service>| {
@@ -112,7 +112,7 @@
 //! use iceoryx2::prelude::*;
 //! # use core::time::Duration;
 //! # fn main() -> Result<(), Box<dyn core::error::Error>> {
-//! # let node = NodeBuilder::new().create::<ipc::Service>()?;
+//! let node = NodeBuilder::new().create::<ipc::Service>()?;
 //! # let pubsub = node.service_builder(&"MyServiceName".try_into()?)
 //! #     .publish_subscribe::<u64>()
 //! #     .open_or_create()?;
@@ -123,7 +123,7 @@
 //! let pub_1_period = Duration::from_millis(250);
 //! let pub_2_period = Duration::from_millis(718);
 //!
-//! let waitset = WaitSetBuilder::new().create::<ipc::Service>()?;
+//! let waitset = node.waitset_builder().create()?;
 //! let guard_1 = waitset.attach_interval(pub_1_period)?;
 //! let guard_2 = waitset.attach_interval(pub_2_period)?;
 //!
@@ -150,7 +150,7 @@
 //! use iceoryx2::port::listener::Listener;
 //! # use core::time::Duration;
 //! # fn main() -> Result<(), Box<dyn core::error::Error>> {
-//! # let node = NodeBuilder::new().create::<ipc::Service>()?;
+//! let node = NodeBuilder::new().create::<ipc::Service>()?;
 //! # let event_1 = node.service_builder(&"MyEventName_1".try_into()?)
 //! #     .event()
 //! #     .open_or_create()?;
@@ -162,7 +162,7 @@
 //! let listener_2 = event_2.listener_builder().create()?;
 //!
 //! let mut listeners: BTreeMap<WaitSetAttachmentId<ipc::Service>, &Listener<ipc::Service>> = BTreeMap::new();
-//! let waitset = WaitSetBuilder::new().create::<ipc::Service>()?;
+//! let waitset = node.waitset_builder().create()?;
 //!
 //! // attach all listeners to the waitset
 //! let guard_1 = waitset.attach_notification(&listener_1)?;
@@ -199,9 +199,10 @@
 //! # use core::time::Duration;
 //! # fn main() -> Result<(), Box<dyn core::error::Error>> {
 //!
-//! let waitset = WaitSetBuilder::new()
+//! let node = NodeBuilder::new().create::<ipc::Service>()?;
+//! let waitset = node.waitset_builder()
 //!                 .signal_handling_mode(SignalHandlingMode::Disabled)
-//!                 .create::<ipc::Service>()?;
+//!                 .create()?;
 //!
 //! let on_event = |_| {
 //!     // your event handling
@@ -213,6 +214,7 @@
 //! # Ok(())
 //! # }
 
+use alloc::sync::Arc;
 use core::{fmt::Debug, hash::Hash, marker::PhantomData, time::Duration};
 
 use alloc::collections::BTreeMap;
@@ -224,11 +226,12 @@ use iceoryx2_bb_concurrency::atomic::Ordering;
 use iceoryx2_bb_concurrency::cell::RefCell;
 use iceoryx2_bb_elementary::CallbackProgression;
 use iceoryx2_bb_posix::{
-    deadline_queue::{DeadlineQueue, DeadlineQueueBuilder, DeadlineQueueGuard, DeadlineQueueIndex},
+    deadline_queue::{DeadlineQueue, DeadlineQueueGuard, DeadlineQueueIndex},
     file_descriptor::FileDescriptor,
     file_descriptor_set::SynchronousMultiplexing,
     signal::SignalHandler,
 };
+use iceoryx2_cal::clock::ClockReactorSchedule;
 use iceoryx2_cal::reactor::*;
 use iceoryx2_log::fail;
 
@@ -278,6 +281,14 @@ pub enum WaitSetRunError {
     InternalError,
     /// Waiting on an empty [`WaitSet`] would lead to a deadlock therefore it causes an error.
     NoAttachments,
+    /// The schedule capacity of the used clock was exceeded.
+    ClockScheduleCapacityExceeded,
+    /// The [`WaitSet`]s capacity is exceeded.
+    InsufficientCapacity,
+    /// Insufficient resources to add another attachment to the [`WaitSet`].
+    InsufficientResources,
+    /// An attachment failed.
+    AttachmentFailed,
 }
 
 impl core::fmt::Display for WaitSetRunError {
@@ -473,15 +484,20 @@ impl<Service: crate::service::Service> Drop for WaitSetGuard<'_, '_, Service> {
 }
 
 /// The builder for the [`WaitSet`].
-#[derive(Default, Debug, Clone)]
-pub struct WaitSetBuilder {
+#[derive(Debug, Clone)]
+pub struct WaitSetBuilder<Service: crate::service::Service> {
     signal_handling_mode: SignalHandlingMode,
+    clock: Arc<dyn ClockReactorSchedule>,
+    _data: PhantomData<Service>,
 }
 
-impl WaitSetBuilder {
-    /// Creates a new [`WaitSetBuilder`].
-    pub fn new() -> Self {
-        Self::default()
+impl<Service: crate::service::Service> WaitSetBuilder<Service> {
+    pub(crate) fn new(clock: Arc<dyn ClockReactorSchedule>) -> Self {
+        Self {
+            signal_handling_mode: SignalHandlingMode::default(),
+            clock,
+            _data: PhantomData,
+        }
     }
 
     /// Defines the [`SignalHandlingMode`] for the [`WaitSet`]. It affects the
@@ -494,20 +510,20 @@ impl WaitSetBuilder {
     }
 
     /// Creates the [`WaitSet`].
-    pub fn create<Service: crate::service::Service>(
-        self,
-    ) -> Result<WaitSet<Service>, WaitSetCreateError> {
+    pub fn create(self) -> Result<WaitSet<Service>, WaitSetCreateError> {
         let msg = "Unable to create WaitSet";
-        let deadline_queue = fail!(from self, when DeadlineQueueBuilder::new().create(),
-                with WaitSetCreateError::InternalError,
-                "{msg} since the underlying Timer could not be created.");
+        let now = fail!(from self, when self.clock.now(), with WaitSetCreateError::InternalError,
+                "{msg} since the current time could not be acquired.");
+        let deadline_queue = DeadlineQueue::new(now);
 
-        match <Service::Reactor as Reactor>::Builder::new().create() {
+        match <Service::Reactor as Reactor>::Builder::new().create(self.clock.clone()) {
             Ok(reactor) => Ok(WaitSet {
                 reactor,
+                clock: self.clock,
                 deadline_queue,
                 attachment_to_deadline: RefCell::new(BTreeMap::new()),
                 deadline_to_attachment: RefCell::new(BTreeMap::new()),
+                triggered_file_descriptors: RefCell::new(vec![]),
                 attachment_counter: AtomicUsize::new(0),
                 signal_handling_mode: self.signal_handling_mode,
             }),
@@ -537,9 +553,11 @@ impl WaitSetBuilder {
 #[derive(Debug)]
 pub struct WaitSet<Service: crate::service::Service> {
     reactor: Service::Reactor,
+    clock: Arc<dyn ClockReactorSchedule>,
     deadline_queue: DeadlineQueue,
     attachment_to_deadline: RefCell<BTreeMap<i32, DeadlineQueueIndex>>,
     deadline_to_attachment: RefCell<BTreeMap<DeadlineQueueIndex, i32>>,
+    triggered_file_descriptors: RefCell<Vec<i32>>,
     attachment_counter: AtomicUsize,
     signal_handling_mode: SignalHandlingMode,
 }
@@ -556,6 +574,9 @@ impl<Service: crate::service::Service> WaitSet<Service> {
         }
 
         self.attachment_counter.fetch_add(1, Ordering::Relaxed);
+        self.triggered_file_descriptors
+            .borrow_mut()
+            .reserve(self.len());
         Ok(())
     }
 
@@ -568,20 +589,15 @@ impl<Service: crate::service::Service> WaitSet<Service> {
             .remove(&deadline_queue_idx);
     }
 
-    fn reset_deadline(
-        &self,
-        reactor_idx: i32,
-    ) -> Result<Option<DeadlineQueueIndex>, WaitSetRunError> {
+    fn reset_deadline(&self, reactor_idx: i32) -> Result<(), WaitSetRunError> {
         let msg = "Unable to reset deadline";
         if let Some(deadline_queue_idx) = self.attachment_to_deadline.borrow().get(&reactor_idx) {
-            fail!(from self,
-                  when self.deadline_queue.reset(*deadline_queue_idx),
-                  with WaitSetRunError::InternalError,
-                  "{msg} since the deadline_queue guard could not be reset for the attachment {reactor_idx}. Continuing operations will lead to invalid deadline failures.");
-            Ok(Some(*deadline_queue_idx))
-        } else {
-            Ok(None)
+            let now = fail!(from self, when self.clock.now(), with WaitSetRunError::InternalError,
+                "{msg} since the current time could not be acquired.");
+            self.deadline_queue.reset(*deadline_queue_idx, now);
         }
+
+        Ok(())
     }
 
     fn handle_deadlines<F: FnMut(WaitSetAttachmentId<Service>) -> CallbackProgression>(
@@ -605,26 +621,23 @@ impl<Service: crate::service::Service> WaitSet<Service> {
             progression
         };
 
-        fail!(from self,
-                  when self.deadline_queue.missed_deadlines(call),
-                  with WaitSetRunError::InternalError,
-                  "{error_msg} since the missed deadlines could not be acquired.");
+        let now = fail!(from self, when self.clock.now(), with WaitSetRunError::InternalError,
+            "{error_msg} since the current time could not be acquired.");
+        self.deadline_queue.missed_deadlines(now, call);
 
         Ok(result)
     }
 
     fn handle_all_attachments<F: FnMut(WaitSetAttachmentId<Service>) -> CallbackProgression>(
         &self,
-        triggered_file_descriptors: &Vec<i32>,
+        triggered_file_descriptors: &[i32],
         fn_call: &mut F,
         error_msg: &str,
     ) -> Result<WaitSetRunResult, WaitSetRunError> {
         // we need to reset the deadlines first, otherwise a long fn_call may extend the
         // deadline unintentionally
-        let mut fd_and_deadline_queue_idx = Vec::with_capacity(triggered_file_descriptors.len());
-
         for fd in triggered_file_descriptors {
-            fd_and_deadline_queue_idx.push((fd, self.reset_deadline(*fd)?));
+            self.reset_deadline(*fd)?;
         }
 
         // must be called after the deadlines have been reset, in the case that the
@@ -743,14 +756,14 @@ impl<Service: crate::service::Service> WaitSet<Service> {
     /// use iceoryx2::prelude::*;
     /// # use core::time::Duration;
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-    /// # let node = NodeBuilder::new().create::<ipc::Service>()?;
+    /// let node = NodeBuilder::new().create::<ipc::Service>()?;
     /// # let event = node.service_builder(&"MyEventName_1".try_into()?)
     /// #     .event()
     /// #     .open_or_create()?;
     ///
     /// # let mut listener = event.listener_builder().create()?;
     ///
-    /// let waitset = WaitSetBuilder::new().create::<ipc::Service>()?;
+    /// let waitset = node.waitset_builder().create()?;
     /// # let guard = waitset.attach_notification(&listener)?;
     ///
     /// let on_event = |attachment_id: WaitSetAttachmentId<ipc::Service>| {
@@ -820,12 +833,12 @@ impl<Service: crate::service::Service> WaitSet<Service> {
     /// use iceoryx2::prelude::*;
     /// # use core::time::Duration;
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-    /// # let node = NodeBuilder::new().create::<ipc::Service>()?;
+    /// let node = NodeBuilder::new().create::<ipc::Service>()?;
     /// # let event = node.service_builder(&"MyEventName_1".try_into()?)
     /// #     .event()
     /// #     .open_or_create()?;
     ///
-    /// let waitset = WaitSetBuilder::new().create::<ipc::Service>()?;
+    /// let waitset = node.waitset_builder().create()?;
     ///
     /// let on_event = |attachment_id: WaitSetAttachmentId<ipc::Service>| {
     ///     // do some event processing
@@ -886,12 +899,12 @@ impl<Service: crate::service::Service> WaitSet<Service> {
     /// use iceoryx2::prelude::*;
     /// # use core::time::Duration;
     /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
-    /// # let node = NodeBuilder::new().create::<ipc::Service>()?;
+    /// let node = NodeBuilder::new().create::<ipc::Service>()?;
     /// # let event = node.service_builder(&"MyEventName_1".try_into()?)
     /// #     .event()
     /// #     .open_or_create()?;
     ///
-    /// let waitset = WaitSetBuilder::new().create::<ipc::Service>()?;
+    /// let waitset = node.waitset_builder().create()?;
     ///
     /// let on_event = |attachment_id: WaitSetAttachmentId<ipc::Service>| {
     ///     // do some event processing
@@ -932,16 +945,15 @@ impl<Service: crate::service::Service> WaitSet<Service> {
                 "{msg} since the WaitSet has no attachments, therefore the call would end up in a deadlock.");
         }
 
-        let next_timeout = fail!(from self,
-                                 when self.deadline_queue.duration_until_next_deadline(),
-                                 with WaitSetRunError::InternalError,
-                                 "{msg} since the next timeout could not be acquired.");
+        let now = fail!(from self, when self.clock.now(), with WaitSetRunError::InternalError,
+            "{msg} since the current time could not be acquired.");
+        let next_timeout = self.deadline_queue.duration_until_next_deadline(now);
         let next_timeout = next_timeout.min(timeout);
 
-        let mut triggered_file_descriptors = vec![];
+        self.triggered_file_descriptors.borrow_mut().clear();
         let collect_triggered_fds = |fd: &FileDescriptor| {
             let fd = unsafe { fd.native_handle() };
-            triggered_file_descriptors.push(fd);
+            self.triggered_file_descriptors.borrow_mut().push(fd);
         };
 
         // Collect all triggered file descriptors. We need to collect them first, then reset
@@ -955,7 +967,14 @@ impl<Service: crate::service::Service> WaitSet<Service> {
 
         match reactor_wait_result {
             Ok(0) => self.handle_deadlines(&mut fn_call, msg),
-            Ok(_) => self.handle_all_attachments(&triggered_file_descriptors, &mut fn_call, msg),
+            Ok(_) => {
+                let triggered_file_descriptors =
+                    core::mem::take(&mut *self.triggered_file_descriptors.borrow_mut());
+                let result =
+                    self.handle_all_attachments(&triggered_file_descriptors, &mut fn_call, msg);
+                *self.triggered_file_descriptors.borrow_mut() = triggered_file_descriptors;
+                result
+            }
             Err(ReactorWaitError::Interrupt) => Ok(WaitSetRunResult::Interrupt),
             Err(ReactorWaitError::InsufficientPermissions) => {
                 fail!(from self, with WaitSetRunError::InsufficientPermissions,
@@ -964,6 +983,22 @@ impl<Service: crate::service::Service> WaitSet<Service> {
             Err(ReactorWaitError::InternalError) => {
                 fail!(from self, with WaitSetRunError::InternalError,
                     "{msg} due to an internal error.");
+            }
+            Err(ReactorWaitError::ClockScheduleCapacityExceeded) => {
+                fail!(from self, with WaitSetRunError::ClockScheduleCapacityExceeded,
+                    "{msg} since the clocks schedule capacity was exceeded.");
+            }
+            Err(ReactorWaitError::InsufficientResources) => {
+                fail!(from self, with WaitSetRunError::InsufficientResources,
+                    "{msg} since the resources of the underlying reactor were exceeded.");
+            }
+            Err(ReactorWaitError::CapacityExceeded) => {
+                fail!(from self, with WaitSetRunError::InsufficientCapacity,
+                    "{msg} since the capacity of the underlying reactor is insufficient.");
+            }
+            Err(ReactorWaitError::ListenerAttachmentError) => {
+                fail!(from self, with WaitSetRunError::AttachmentFailed,
+                    "{msg} since a listener could not be attached.");
             }
         }
     }
@@ -1023,12 +1058,8 @@ impl<Service: crate::service::Service> WaitSet<Service> {
     ) -> Result<DeadlineQueueGuard<'_>, WaitSetAttachmentError> {
         let msg = "Unable to attach timeout to underlying Timer";
 
-        match self.deadline_queue.add_deadline_interval(timeout) {
-            Ok(guard) => Ok(guard),
-            Err(e) => {
-                fail!(from self, with WaitSetAttachmentError::InternalError,
-                    "{msg} since the timeout could not be attached to the underlying deadline_queue due to ({:?}).", e);
-            }
-        }
+        let now = fail!(from self, when self.clock.now(), with WaitSetAttachmentError::InternalError,
+                "{msg} since the current time could not be acquired.");
+        Ok(self.deadline_queue.add_deadline_interval(timeout, now))
     }
 }

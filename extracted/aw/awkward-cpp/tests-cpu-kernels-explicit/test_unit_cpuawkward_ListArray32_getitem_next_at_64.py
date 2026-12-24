@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -817,4 +817,52 @@ def test_unit_cpuawkward_ListArray32_getitem_next_at_64_54():
     pytest_tocarry = [9]
     assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
     assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray32_getitem_next_at_64_55():
+    tocarry = [123, 123, 123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    fromstarts = [0, 2, 5]
+    fromstarts = (ctypes.c_int32*len(fromstarts))(*fromstarts)
+    fromstops = [2, 2, 7]
+    fromstops = (ctypes.c_int32*len(fromstops))(*fromstops)
+    lenstarts = 3
+    at = 0
+    funcC = getattr(lib, 'awkward_ListArray32_getitem_next_at_64')
+    assert funcC(tocarry, fromstarts, fromstops, lenstarts, at).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_ListArray32_getitem_next_at_64_56():
+    tocarry = [123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    fromstarts = [2]
+    fromstarts = (ctypes.c_int32*len(fromstarts))(*fromstarts)
+    fromstops = [1]
+    fromstops = (ctypes.c_int32*len(fromstops))(*fromstops)
+    lenstarts = 1
+    at = 0
+    funcC = getattr(lib, 'awkward_ListArray32_getitem_next_at_64')
+    assert funcC(tocarry, fromstarts, fromstops, lenstarts, at).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_ListArray32_getitem_next_at_64_57():
+    tocarry = [123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    fromstarts = [0]
+    fromstarts = (ctypes.c_int32*len(fromstarts))(*fromstarts)
+    fromstops = [2]
+    fromstops = (ctypes.c_int32*len(fromstops))(*fromstops)
+    lenstarts = 1
+    at = -9223372036854775808
+    funcC = getattr(lib, 'awkward_ListArray32_getitem_next_at_64')
+    assert funcC(tocarry, fromstarts, fromstops, lenstarts, at).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_ListArray32_getitem_next_at_64_58():
+    tocarry = [123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    fromstarts = [0]
+    fromstarts = (ctypes.c_int32*len(fromstarts))(*fromstarts)
+    fromstops = [2]
+    fromstops = (ctypes.c_int32*len(fromstops))(*fromstops)
+    lenstarts = 1
+    at = 9223372036854775807
+    funcC = getattr(lib, 'awkward_ListArray32_getitem_next_at_64')
+    assert funcC(tocarry, fromstarts, fromstops, lenstarts, at).str.decode('utf-8') == "index out of range"
 

@@ -2,8 +2,20 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "copy",
+    "decimal",
+    "math",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers",
+    "singer_sdk.helpers._compat",
+    "singer_sdk.helpers.conform",
+    "uuid",
+    "warnings",
+}
+
 import copy
-import datetime
+import datetime as dt
 import decimal
 import logging
 import math
@@ -26,7 +38,7 @@ _MAX_TIMESTAMP = "9999-12-31 23:59:59.999999"
 _MAX_TIME = "23:59:59.999999"
 JSONSCHEMA_ANNOTATION_SECRET = "secret"  # noqa: S105
 JSONSCHEMA_ANNOTATION_WRITEONLY = "writeOnly"
-UTC = datetime.timezone.utc
+UTC = dt.timezone.utc
 
 logger = logging.getLogger(__name__)
 
@@ -63,14 +75,14 @@ def __getattr__(name: str) -> t.Any:  # noqa: ANN401
 
 def to_json_compatible(val: t.Any) -> t.Any:  # noqa: ANN401
     """Return as string if datetime. JSON does not support proper datetime types."""
-    if isinstance(val, (datetime.datetime,)):
+    if isinstance(val, (dt.datetime,)):
         return _datetime_to_json_compatible(val)
     if isinstance(val, (uuid.UUID,)):
         return str(val)
     return val
 
 
-def _datetime_to_json_compatible(val: datetime.datetime) -> str:
+def _datetime_to_json_compatible(val: dt.datetime) -> str:
     if val.tzinfo is None:  # Make naive datetimes UTC
         val = val.replace(tzinfo=UTC)
     return val.isoformat("T", timespec="microseconds")
@@ -189,8 +201,12 @@ def is_date_or_datetime_type(type_dict: dict) -> bool:
         True if date or date-time, else False.
 
     Raises:
-        ValueError: If type is empty or null.
+        EmptySchemaTypeError: If type is empty.
+        ValueError: If type is otherwise not valid.
     """
+    if not type_dict:
+        raise EmptySchemaTypeError
+
     if "anyOf" in type_dict:
         return any(is_date_or_datetime_type(option) for option in type_dict["anyOf"])
 
@@ -244,18 +260,18 @@ def handle_invalid_timestamp_in_record(
     """Apply treatment or raise an error for invalid time values."""
     treatment = treatment or conform.DatetimeErrorTreatmentEnum.ERROR
     msg = (
-        f"Could not parse value '{invalid_value}' for "
-        f"field '{':'.join(key_breadcrumb)}'."
+        f"Could not parse value '{invalid_value!r}' for "
+        f"field '{'.'.join(key_breadcrumb)}'"
     )
     if treatment == conform.DatetimeErrorTreatmentEnum.MAX:
-        logger.warning("%s. Replacing with MAX value.\n%s\n", msg, ex)
+        logger.warning("%s: %s. Replacing with MAX value.", msg, ex)
         return _MAX_TIMESTAMP if datelike_typename != "time" else _MAX_TIME
 
     if treatment == conform.DatetimeErrorTreatmentEnum.NULL:
-        logger.warning("%s. Replacing with NULL.\n%s\n", msg, ex)
+        logger.warning("%s: %s. Replacing with NULL.", msg, ex)
         return None
 
-    raise ValueError(msg)
+    raise ValueError(msg) from ex
 
 
 def is_string_array_type(type_dict: dict) -> bool:
@@ -399,7 +415,7 @@ def conform_record_data_types(
     record: dict[str, t.Any],
     schema: dict,
     level: conform.TypeConformanceLevel,
-    logger: logging.Logger,
+    logger: logging.Logger | logging.LoggerAdapter,
 ) -> dict[str, t.Any]:
     """Translate values in record dictionary to singer-compatible data types.
 
@@ -522,17 +538,17 @@ def _conform_primitive_property(  # noqa: PLR0911
     property_schema: dict,
 ) -> t.Any:  # noqa: ANN401
     """Converts a primitive (i.e. not object or array) to a json compatible type."""
-    if isinstance(elem, (datetime.datetime,)):
+    if isinstance(elem, (dt.datetime,)):
         return _datetime_to_json_compatible(elem)
-    if isinstance(elem, datetime.date):
+    if isinstance(elem, dt.date):
         return elem.isoformat()
-    if isinstance(elem, datetime.timedelta):
-        epoch = datetime.datetime.fromtimestamp(0, UTC)
+    if isinstance(elem, dt.timedelta):
+        epoch = dt.datetime.fromtimestamp(0, UTC)
         timedelta_from_epoch = epoch + elem
         if timedelta_from_epoch.tzinfo is None:
             timedelta_from_epoch = timedelta_from_epoch.replace(tzinfo=UTC)
         return timedelta_from_epoch.isoformat()
-    if isinstance(elem, datetime.time):
+    if isinstance(elem, dt.time):
         return str(elem)
     if isinstance(elem, bytes):
         # for BIT value, treat 0 as False and anything else as True

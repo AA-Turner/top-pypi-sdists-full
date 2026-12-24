@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Union
 
+from bitfab.livekit_usage import ImportedUsage, cloud_usage, report_usage
 from bitfab.tts_markup import strip_tts_markup
 from bitfab.voice_turn import parse_json, turn_output
 
@@ -62,6 +63,7 @@ class ImportedTurn:
     interrupted: bool = False
     ended_at: float | None = None
     history_end: int = 0
+    usage: list[dict[str, Any]] = field(default_factory=list)
 
     def output(self) -> dict[str, Any]:
         return turn_output(
@@ -84,6 +86,7 @@ class ImportedCall:
     opening_tool_calls: list[ImportedToolCall]
     turns: list[ImportedTurn]
     history: list[dict[str, Any]] = field(default_factory=list)
+    usage: list[dict[str, Any]] = field(default_factory=list)
 
     def history_before(self, turn: ImportedTurn) -> list[dict[str, Any]]:
         return [dict(item) for item in self.history[: turn.history_end]]
@@ -243,6 +246,7 @@ def cloud_session_report(
     transcript: Mapping[str, Any],
     session: Mapping[str, Any],
     metrics: Mapping[str, Any] | None = None,
+    token_metrics: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     detail = session.get("detail")
     detail = detail if isinstance(detail, Mapping) else {}
@@ -265,6 +269,7 @@ def cloud_session_report(
         "timestamp": cloud_timestamp(detail.get("endedAt") or summary.get("endedAt")),
         ENDED_BY_KEY: cloud_ended_by(detail),
         "chat_history": {"items": list(transcript.get("items") or [])},
+        "usage": cloud_usage(token_metrics),
     }
 
 
@@ -417,6 +422,23 @@ def _ended_by(details: Mapping[str, Any]) -> str | None:
     return ENDED_BY_CLOSE_REASON.get(str(details.get("close_reason")), "agent")
 
 
+def _place_usage(
+    used: list[ImportedUsage], turns: list[ImportedTurn]
+) -> list[dict[str, Any]]:
+    outside_turns: list[dict[str, Any]] = []
+    for usage in used:
+        started = [
+            turn
+            for turn in turns
+            if usage.at is not None
+            and turn.started_at is not None
+            and turn.started_at <= usage.at
+        ]
+        target = started[-1].usage if started else outside_turns
+        target.append(usage.context)
+    return outside_turns
+
+
 def read_report(report: Any) -> ImportedCall:
     plain = _report_dict(report)
     items = _chat_items(plain)
@@ -447,6 +469,7 @@ def read_report(report: Any) -> ImportedCall:
         opening_tool_calls=reader.opening_tool_calls,
         turns=reader.turns,
         history=reader.history,
+        usage=_place_usage(report_usage(details), reader.turns),
     )
 
 

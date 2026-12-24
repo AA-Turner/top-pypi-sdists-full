@@ -340,6 +340,7 @@ def held_credentials(ops, *, here: "set[str] | frozenset[str]") -> list[dict]:
             fp, {"fingerprint": fp, "source": stamp.get("source"), "writes": 0, "refusal": None}
         )
         entry["writes"] += 1
+        entry["has_ended_token"] = bool(entry.get("has_ended_token") or op.get(RUN_TOKEN_ENDED_KEY))
         if "account" not in entry and stamp_identity(stamp) is not None:
             entry["account"] = stamp_identity(stamp)
         refusal = op_refusal(op)

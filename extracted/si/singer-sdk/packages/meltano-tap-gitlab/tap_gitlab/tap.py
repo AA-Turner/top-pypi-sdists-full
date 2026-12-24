@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import sys
 import typing as t
 
 from singer_sdk import Tap
+from singer_sdk.helpers.capabilities import CapabilitiesEnum, TapCapabilities
 from singer_sdk.typing import (
     ArrayType,
-    DateTimeType,
     PropertiesList,
     Property,
     StringType,
@@ -20,6 +21,12 @@ from tap_gitlab.streams import (
     ProjectsStream,
     ReleasesStream,
 )
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
+
 
 if t.TYPE_CHECKING:
     from singer_sdk import Stream
@@ -39,7 +46,11 @@ class TapGitlab(Tap):
     """Sample tap for Gitlab."""
 
     name: str = "tap-gitlab"
-    package_name: str = "meltano-tap-gitlab"
+    package_name = "meltano-tap-gitlab"
+    capabilities: t.ClassVar[t.Sequence[CapabilitiesEnum]] = [
+        *Tap.capabilities,
+        TapCapabilities.START_DATE,
+    ]
     config_jsonschema = PropertiesList(
         Property(
             "auth_token",
@@ -63,12 +74,6 @@ class TapGitlab(Tap):
             title="Group IDs",
         ),
         Property(
-            "start_date",
-            DateTimeType,
-            required=True,
-            title="Start Date",
-        ),
-        Property(
             "url_base",
             StringType,
             required=False,
@@ -77,6 +82,7 @@ class TapGitlab(Tap):
         ),
     ).to_dict()
 
+    @override
     def discover_streams(self) -> list[Stream]:
         """Return a list of discovered streams."""
         return [stream_class(tap=self) for stream_class in STREAM_TYPES]

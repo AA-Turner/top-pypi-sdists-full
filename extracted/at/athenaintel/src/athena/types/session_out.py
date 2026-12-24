@@ -37,6 +37,16 @@ class SessionOut(UniversalBaseModel):
     Application identifier the session belongs to, when set
     """
 
+    attention: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    What the session asks of the calling user, derived by the server: 'needs_you', 'working', 'ready', 'watching', 'done' or 'error'
+    """
+
+    attention_source: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    What produced `attention`: 'interrupt' (an approval or a question the run is paused on), 'run', 'pull_request', 'follow_up', 'termination', 'wake' or 'handoff' (the agent's closing next step), or null when nothing did
+    """
+
     collab_agent_id: typing.Optional[str] = pydantic.Field(default=None)
     """
     Asset ID of the collab agent the session was created with, when one was bound; null for stock-agent sessions
@@ -62,6 +72,11 @@ class SessionOut(UniversalBaseModel):
     Unique identifier of the session asset (e.g., 'asset_abc123')
     """
 
+    is_favorited: typing.Optional[bool] = pydantic.Field(default=None)
+    """
+    Whether the calling user pinned the session
+    """
+
     is_sub_session: typing.Optional[bool] = pydantic.Field(default=None)
     """
     Whether this is a branched sub-session of another session
@@ -80,6 +95,11 @@ class SessionOut(UniversalBaseModel):
     model: typing.Optional[str] = pydantic.Field(default=None)
     """
     Model the session ran with, when set
+    """
+
+    next_action: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    What a session that asks for something needs next, in plain words of at most 80 characters, or null when it asks for nothing
     """
 
     num_messages: typing.Optional[int] = pydantic.Field(default=None)
@@ -104,7 +124,7 @@ class SessionOut(UniversalBaseModel):
 
     session_type: typing.Optional[str] = pydantic.Field(default=None)
     """
-    Kind of session: 'session' (chat), 'video_session', 'desktop_session', or 'mobile_session'
+    Kind of session: 'session' (chat), 'video_session', or 'desktop_session'
     """
 
     source_channel: typing.Optional[str] = pydantic.Field(default=None)
@@ -129,7 +149,7 @@ class SessionOut(UniversalBaseModel):
 
     total_cost_usd: typing.Optional[float] = pydantic.Field(default=None)
     """
-    Total LLM cost of the session in USD, when tracked. Null unless the caller is Athena staff or an owner or manager of the session's workspace
+    Total LLM cost of the session in USD, when tracked. Null unless the caller is Athena staff or an owner or manager of the session's workspace. Already includes the workspace's LLM cost multiplier, applied once to the provider's rate; never apply it again. Sessions priced before the in-house token ledger carry their legacy figure, without it. See docs/SESSION_TOKEN_USAGE_AND_TOKEN_COST_GUIDE.md#which-cost-field-do-i-sum.
     """
 
     trigger_type: typing.Optional[str] = pydantic.Field(default=None)

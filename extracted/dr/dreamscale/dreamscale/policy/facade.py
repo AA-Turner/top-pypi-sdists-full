@@ -44,6 +44,7 @@ from dreamscale_transport.errors import (
 
 from dreamscale import errors
 from dreamscale.config import warn_engine_ignored, warn_provider_deprecated
+from dreamscale.franka import FrankaObservation
 from dreamscale.libero import LiberoObservation
 from dreamscale.model_names import aresolve_model, internal_model, public_model
 from dreamscale.policy.connection import (
@@ -375,7 +376,7 @@ def _cancelled_by_someone_else() -> bool:
 
 
 def robot_kind(contract: RuntimeContract) -> str | None:
-    """The robot an observation must come from: so101, yam, libero, or None (unchecked)."""
+    """The robot an observation must come from: so101, yam, franka, libero, or None."""
     if contract.action_space == "libero_delta_eef":
         return "libero"
     if contract.action_space == "model_defined":
@@ -384,6 +385,10 @@ def robot_kind(contract: RuntimeContract) -> str | None:
         return "so101"
     if contract.joint_unit == "rad" and contract.action_dim == 14:
         return "yam"
+    if contract.action_space == "droid_joint_velocity" or (
+        contract.joint_unit == "rad" and contract.action_dim == 8
+    ):
+        return "franka"
     return None
 
 
@@ -391,12 +396,20 @@ _OBSERVATION_KINDS: dict[type, str] = {
     So101Observation: "so101",
     YamObservation: "yam",
     YamEndEffectorObservation: "yam",
+    FrankaObservation: "franka",
     LiberoObservation: "libero",
 }
 _OBSERVE_HELPERS = {
     "so101": "dreamscale.so101.observation",
     "yam": "dreamscale.yam.observation",
+    "franka": "dreamscale.franka.observation",
     "libero": "dreamscale.libero.observation",
+}
+_SHARED_ROBOT_METADATA: dict[str, tuple[int, tuple[str, ...]]] = {
+    "so101": (6, ("side", "wrist")),
+    "yam": (14, ("top", "left_wrist", "right_wrist")),
+    "franka": (8, ("exterior_1", "wrist")),
+    "libero": (8, ("agentview", "wrist")),
 }
 
 
@@ -488,12 +501,17 @@ def policy_contract(
         # (build_dynamic_full_horizon_rtc_request's reserve).
         max_prefix_rows = guided_rows_cap(contract)
     state_dim = getattr(deployment, "state_dim", None)
+    camera_keys = tuple(getattr(deployment, "camera_keys", ()) or ())
+    if deployment is None and state_dim is None:
+        kind = robot_kind(contract)
+        if kind in _SHARED_ROBOT_METADATA:
+            state_dim, _ = _SHARED_ROBOT_METADATA[kind]
     return PolicyContract(
         action_hz=float(contract.native_hz),
         chunk_size=int(contract.chunk_size),
         action_dim=None if contract.action_dim is None else int(contract.action_dim),
         state_dim=None if state_dim is None else int(state_dim),
-        camera_keys=tuple(getattr(deployment, "camera_keys", ()) or ()),
+        camera_keys=camera_keys,
         rtc=rtc,
         max_prefix_rows=max_prefix_rows,
         past_observations=history_ticks(history),
@@ -678,10 +696,28 @@ atexit.register(_close_open_policies_at_exit)
 class _LogProgress:
     """Progress on the ``dreamscale`` logger: lines at INFO, faults (a lost session, a
     reconnect given up) at WARNING, which Python prints on stderr even when the script
-    configured no logging."""
+    configured no logging. Key queueing/connection milestones also write to stderr when
+    no logging handlers are configured so non-TTY scripts never appear silently hung."""
+
+    _VISIBLE_PREFIXES = (
+        "Waiting for",
+        "Starting",
+        "Compute is ready",
+        "Reconnecting",
+        "Retrying",
+    )
 
     def __call__(self, line: str) -> None:
         log.info("%s", line)
+        if (
+            not log.handlers
+            and not logging.getLogger().handlers
+            and line.startswith(self._VISIBLE_PREFIXES)
+        ):
+            stderr = getattr(sys, "stderr", None)
+            if stderr is not None:
+                with contextlib.suppress(Exception):
+                    print(f"[dreamscale] {line}", file=stderr, flush=True)
 
     def warn(self, line: str) -> None:
         log.warning("%s", line)

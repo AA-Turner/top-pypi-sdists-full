@@ -10,7 +10,7 @@
  *
  * Usage: on_Snapshot__22_dns.daemon.bg.js --url=<url>
  * Output: Writes dns.jsonl with one line per DNS resolution record, including
- * the configured nameservers available to Chrome's resolver on this system
+ * the configured nameservers, plus an optional capture-wide resolver observation.
  */
 
 
@@ -60,6 +60,8 @@ let primaryIp = "";
 let firstResolvedIp = "";
 let keepAliveTimer = null;
 let configuredNameservers = [];
+let diagnostics;
+const observedOrigins = new Set();
 let lastProgressLine = "";
 
 function emitProgress(line) {
@@ -103,6 +105,7 @@ function writeDnsRecord({ hostname, ip, port = null, url = "", requestId = null,
   }
   if (!primaryIp && hostname === primaryHostname) {
     primaryIp = ip;
+    if (isIPv6) sendDiagnostic("AAAA");
   }
 
   const dnsRecord = {
@@ -174,7 +177,11 @@ async function setupListener(targetUrl) {
 
   // Listen for request events to track URLs
   client.on("Network.requestWillBeSent", (params) => {
-    requestUrls.set(params.requestId, params.request.url);
+    const url = params.request.url;
+    requestUrls.set(params.requestId, url);
+    // Slow subresources may finish only moments before shutdown. Start the
+    // DNS work on the request, while still counting answers only on response.
+    if (/^https?:\/\//i.test(url)) sendDiagnostic(url);
   });
 
   // Listen for response events which contain remoteIPAddress (the resolved IP)
@@ -274,12 +281,26 @@ async function setupListener(targetUrl) {
   await client.send("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 });
   fs.writeFileSync(outputPath, "");
 
+  // A missing helper, a rejected lookup or a parser exception must never
+  // take down the Chrome listener. Publish readiness first so loading
+  // optional modules never competes with attaching to Chrome.
+  try {
+    const { Worker } = require("node:worker_threads");
+    diagnostics = new Worker(require.resolve("./records.js"), {
+      workerData: { url: targetUrl, hostname: primaryHostname, nameservers: configuredNameservers },
+      resourceLimits: { maxOldGenerationSizeMb: 32 },
+    });
+    diagnostics.on("error", error => console.warn("DNS diagnostics:", error?.message));
+    diagnostics.once("exit", () => { diagnostics = null; });
+    diagnostics.unref();
+  } catch (error) {
+    console.warn("DNS diagnostics:", error.message);
+  }
+
   return { browser, page, client, seenResolutions };
 }
 
 function emitResult(status = "succeeded") {
-  if (shuttingDown) return;
-  shuttingDown = true;
   const outputPath = path.join(OUTPUT_DIR, OUTPUT_FILE);
   let resolvedIp = primaryIp || firstResolvedIp || "";
 
@@ -304,12 +325,51 @@ function emitResult(status = "succeeded") {
   emitArchiveResultRecord(status, resolvedIp);
 }
 
+function sendDiagnostic(message) {
+  if (!diagnostics || shuttingDown) return;
+  try {
+    // Avoid sending resource paths or duplicate origins across threads.
+    if (message !== "AAAA") {
+      const origin = URL.parse(message)?.origin;
+      if (!origin || observedOrigins.has(origin)) return;
+      observedOrigins.add(origin);
+      message = origin;
+    }
+    diagnostics.postMessage(message);
+  } catch (error) {
+    console.warn("DNS diagnostics:", error.message);
+  }
+}
+
+async function saveDiagnostics() {
+  if (!diagnostics) return;
+  // Ask only for results already available. Bound the handoff even if the
+  // worker stalls, and keep the optional append separate from answer writes.
+  let timer;
+  try {
+    const line = await new Promise(resolve => {
+      timer = setTimeout(resolve, 20);
+      diagnostics.once("message", resolve);
+      diagnostics.once("exit", () => resolve());
+      diagnostics.postMessage(null);
+    });
+    if (line) fs.appendFileSync(OUTPUT_FILE, line);
+  } catch (error) {
+    console.warn("DNS diagnostics:", error.message);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.error(`\nReceived ${signal}, emitting final results...`);
   if (keepAliveTimer) {
     clearInterval(keepAliveTimer);
     keepAliveTimer = null;
   }
+  await saveDiagnostics();
   emitResult("succeeded");
   if (browser) {
     try {

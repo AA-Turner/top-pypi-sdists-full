@@ -161,6 +161,38 @@ pub const MAX_CODE_POINT_LEN: usize = {max_code_point_len};"#
 	)
 	.unwrap();
 
+	let mut first_chars: Vec<char> = code_points
+		.iter()
+		.map(|code_point| code_point.chars().next().expect("an emoji is not empty"))
+		.collect();
+	first_chars.sort_unstable();
+	first_chars.dedup();
+	writeln!(
+		&mut file,
+		r#"/// The distinct first characters of entries in [`CODE_POINTS`], in order.
+pub const EMOJI_FIRST_CHARS: &[char] = &{first_chars:?};"#
+	)
+	.unwrap();
+
+	// Text is read a byte at a time, and this is all it takes to know where an emoji could begin
+	// without going through every one of them.
+	let mut code_point_starts: Vec<[u8; 2]> = code_points
+		.iter()
+		.map(|code_point| match *code_point.as_bytes() {
+			[first, second, ..] => [first, second],
+			_ => panic!("{code_point:?} is shorter than two bytes"),
+		})
+		.collect();
+	code_point_starts.sort_unstable();
+	code_point_starts.dedup();
+	writeln!(
+		&mut file,
+		r#"/// The first two bytes of every entry in [`CODE_POINTS`], each pair once, in order.
+pub const CODE_POINT_STARTS: [[u8; 2]; {}] = {code_point_starts:?};"#,
+		code_point_starts.len()
+	)
+	.unwrap();
+
 	let emoji_code_points = code_points
 		.into_iter()
 		.fold(Set::new(), |mut acc, code_point| {

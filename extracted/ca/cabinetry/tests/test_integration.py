@@ -1,5 +1,6 @@
 import logging
 
+from click.testing import CliRunner
 import numpy as np
 import pytest
 
@@ -22,7 +23,8 @@ def test_integration(tmp_path, ntuple_creator, caplog):
     """The purpose of this integration test is to check whether the
     steps run without error and whether the fit result is as expected.
     """
-    ntuple_creator(str(tmp_path))
+    runner = CliRunner()
+    runner.invoke(ntuple_creator, ["--output_directory", str(tmp_path)])
 
     cabinetry_config = cabinetry.configuration.load("config_example.yml")
 
@@ -277,10 +279,10 @@ def test_integration(tmp_path, ntuple_creator, caplog):
 
     # discovery significance
     significance_results = cabinetry.fit.significance(model, data)
-    np.allclose(significance_results.observed_p_value, 0.03583662)
-    np.allclose(significance_results.observed_significance, 1.80118813)
-    np.allclose(significance_results.expected_p_value, 0.14775040)
-    np.allclose(significance_results.expected_significance, 1.04613046)
+    assert np.allclose(significance_results.observed_p_value, 0.03583662)
+    assert np.allclose(significance_results.observed_significance, 1.80118813)
+    assert np.allclose(significance_results.expected_p_value, 0.14775040)
+    assert np.allclose(significance_results.expected_significance, 1.04613046)
 
 
 @pytest.mark.no_cover

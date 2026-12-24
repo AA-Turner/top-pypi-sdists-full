@@ -594,7 +594,7 @@ class ValuationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def tangible_book_value_per_share(self) -> float:
-        """The company's total book value less the value of any intangible assets dividend by number of shares."""
+        """The company's total book value less the value of any intangible assets divided by number of shares."""
         ...
 
     @property
@@ -629,12 +629,12 @@ class ValuationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def ev_to_ebitda(self) -> float:
-        """Indicates what is a company being valued per each dollar of EBITDA generated."""
+        """Indicates what a company is being valued per each dollar of EBITDA generated."""
         ...
 
     @property
     def buy_back_yield(self) -> float:
-        """The net repurchase of shares outstanding over the market capital of the company. It is a measure of shareholder return."""
+        """The net repurchase of shares outstanding over the market capitalization of the company. It is a measure of shareholder return."""
         ...
 
     @property
@@ -729,27 +729,27 @@ class ValuationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def ev_to_revenue(self) -> float:
-        """Indicates what is a company being valued per each dollar of revenue generated."""
+        """Indicates what a company is being valued per each dollar of revenue generated."""
         ...
 
     @property
     def ev_to_pre_tax_income(self) -> float:
-        """Indicates what is a company being valued per each dollar of Pretax Income generated."""
+        """Indicates what a company is being valued per each dollar of Pretax Income generated."""
         ...
 
     @property
     def ev_to_total_assets(self) -> float:
-        """Indicates what is a company being valued per each dollar of asset value; should be the default EV multiple used in an asset driven business."""
+        """Indicates what a company is being valued per each dollar of asset value; should be the default EV multiple used in an asset driven business."""
         ...
 
     @property
     def ev_to_fcf(self) -> float:
-        """Indicates what is a company being valued per each dollar of free cash flow generated."""
+        """Indicates what a company is being valued per each dollar of free cash flow generated."""
         ...
 
     @property
     def ev_to_ebit(self) -> float:
-        """Indicates what is a company being valued per each dollar of EBIT generated."""
+        """Indicates what a company is being valued per each dollar of EBIT generated."""
         ...
 
     @property
@@ -764,17 +764,17 @@ class ValuationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def ev_to_forward_ebitda(self) -> float:
-        """Indicates what is a company being valued per each dollar of estimated EBITDA."""
+        """Indicates what a company is being valued per each dollar of estimated EBITDA."""
         ...
 
     @property
     def ev_to_forward_revenue(self) -> float:
-        """Indicates what is a company being valued per each dollar of estimated revenue."""
+        """Indicates what a company is being valued per each dollar of estimated revenue."""
         ...
 
     @property
     def ev_to_forward_ebit(self) -> float:
-        """Indicates what is a company being valued per each dollar of estimated EBIT."""
+        """Indicates what a company is being valued per each dollar of estimated EBIT."""
         ...
 
     @property
@@ -1084,12 +1084,12 @@ class ValuationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def two_yrs_ev_to_forward_ebit(self) -> float:
-        """Indicates what is a company being valued per each dollar of estimated EBIT in year 2."""
+        """Indicates what a company is being valued per each dollar of estimated EBIT in year 2."""
         ...
 
     @property
     def two_yrs_ev_to_forward_ebitda(self) -> float:
-        """Indicates what is a company being valued per each dollar of estimated EBITDA in year 2."""
+        """Indicates what a company is being valued per each dollar of estimated EBITDA in year 2."""
         ...
 
     @property
@@ -3571,7 +3571,7 @@ class DilutedEPS(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
 
 
 class BasicAverageShares(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The shares outstanding used to calculate Basic EPS, which is the weighted average common share outstanding through the whole accounting PeriodAsByte. Note: If Basic Average Shares are not presented by the firm in the Income Statement, this data point will be null."""
+    """The shares outstanding used to calculate Basic EPS, which is the weighted average common shares outstanding through the whole accounting period. Note: If Basic Average Shares are not presented by the firm in the Income Statement, this data point will be null."""
 
     @property
     def default_period(self) -> str:
@@ -3652,7 +3652,7 @@ class BasicAverageShares(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
 
 
 class DilutedAverageShares(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The shares outstanding used to calculate the diluted EPS, assuming the conversion of all convertible securities and the exercise of warrants or stock options. It is the weighted average diluted share outstanding through the whole accounting PeriodAsByte. Note: If Diluted Average Shares are not presented by the firm in the Income Statement and Basic Average Shares are presented, Diluted Average Shares will equal Basic Average Shares. However, if neither value is presented by the firm, Diluted Average Shares will be null."""
+    """The shares outstanding used to calculate the diluted EPS, assuming the conversion of all convertible securities and the exercise of warrants or stock options. It is the weighted average diluted shares outstanding through the whole accounting period. Note: If Diluted Average Shares are not presented by the firm in the Income Statement and Basic Average Shares are presented, Diluted Average Shares will equal Basic Average Shares. However, if neither value is presented by the firm, Diluted Average Shares will be null."""
 
     @property
     def default_period(self) -> str:
@@ -5569,12 +5569,12 @@ class EarningReports(QuantConnect.Data.Fundamental.FundamentalTimeDependentPrope
 
     @property
     def basic_average_shares(self) -> QuantConnect.Data.Fundamental.BasicAverageShares:
-        """The shares outstanding used to calculate Basic EPS, which is the weighted average common share outstanding through the whole accounting period. Note: If Basic Average Shares are not presented by the firm in the Income Statement, this data point will be null."""
+        """The shares outstanding used to calculate Basic EPS, which is the weighted average common shares outstanding through the whole accounting period. Note: If Basic Average Shares are not presented by the firm in the Income Statement, this data point will be null."""
         ...
 
     @property
     def diluted_average_shares(self) -> QuantConnect.Data.Fundamental.DilutedAverageShares:
-        """The shares outstanding used to calculate the diluted EPS, assuming the conversion of all convertible securities and the exercise of warrants or stock options. It is the weighted average diluted share outstanding through the whole accounting period. Note: If Diluted Average Shares are not presented by the firm in the Income Statement and Basic Average Shares are presented, Diluted Average Shares will equal Basic Average Shares. However, if neither value is presented by the firm, Diluted Average Shares will be null."""
+        """The shares outstanding used to calculate the diluted EPS, assuming the conversion of all convertible securities and the exercise of warrants or stock options. It is the weighted average diluted shares outstanding through the whole accounting period. Note: If Diluted Average Shares are not presented by the firm in the Income Statement and Basic Average Shares are presented, Diluted Average Shares will equal Basic Average Shares. However, if neither value is presented by the firm, Diluted Average Shares will be null."""
         ...
 
     @property
@@ -9110,7 +9110,7 @@ class GrossMargin5YrAvg(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
 
 
 class PostTaxMargin5YrAvg(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """This is the simple average of the company's Annual Post Tax Margin over the last 5 years. Post tax margin is Post tax divided by total revenue for the same PeriodAsByte."""
+    """This is the simple average of the company's Annual Post Tax Margin over the last 5 years. Post tax margin is Post tax income divided by total revenue for the same period."""
 
     @property
     def default_period(self) -> str:
@@ -9166,7 +9166,7 @@ class PostTaxMargin5YrAvg(QuantConnect.Data.Fundamental.MultiPeriodField[float])
 
 
 class PreTaxMargin5YrAvg(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """This is the simple average of the company's Annual Pre Tax Margin over the last 5 years. Pre tax margin is Pre tax divided by total revenue for the same PeriodAsByte."""
+    """This is the simple average of the company's Annual Pre Tax Margin over the last 5 years. Pre tax margin is Pre tax income divided by total revenue for the same period."""
 
     @property
     def default_period(self) -> str:
@@ -9222,7 +9222,7 @@ class PreTaxMargin5YrAvg(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
 
 
 class ProfitMargin5YrAvg(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """This is the simple average of the company's Annual Net Profit Margin over the last 5 years. Net profit margin is post tax income divided by total revenue for the same PeriodAsByte."""
+    """This is the simple average of the company's Annual Net Profit Margin over the last 5 years. Net profit margin is post tax income divided by total revenue for the same period."""
 
     @property
     def default_period(self) -> str:
@@ -9334,7 +9334,7 @@ class ROE5YrAvg(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
 
 
 class ROA5YrAvg(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """This is the simple average of the company's ROA over the last 5 years. Return on asset is calculated by dividing a company's annual earnings by its average total assets."""
+    """This is the simple average of the company's ROA over the last 5 years. Return on assets is calculated by dividing a company's annual earnings by its average total assets."""
 
     @property
     def default_period(self) -> str:
@@ -9644,7 +9644,7 @@ class CashRatio(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
 
 
 class CashtoTotalAssets(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Represents the percentage of a company's total assets is in cash."""
+    """Represents the percentage of a company's total assets that is in cash."""
 
     @property
     def default_period(self) -> str:
@@ -9705,7 +9705,7 @@ class CashtoTotalAssets(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
 
 
 class CapitalExpendituretoEBITDA(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Measures the amount a company is investing in its business relative to EBITDA generated in a given PeriodAsByte."""
+    """Measures the amount a company is investing in its business relative to EBITDA generated in a given period."""
 
     @property
     def default_period(self) -> str:
@@ -9761,7 +9761,7 @@ class CapitalExpendituretoEBITDA(QuantConnect.Data.Fundamental.MultiPeriodField[
 
 
 class FCFtoCFO(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Indicates the percentage of a company's operating cash flow is free to be invested in its business after capital expenditures."""
+    """Indicates the percentage of a company's operating cash flow that is free to be invested in its business after capital expenditures."""
 
     @property
     def default_period(self) -> str:
@@ -10909,7 +10909,7 @@ class NormalizedReturnOnAsset(QuantConnect.Data.Fundamental.MultiPeriodField[flo
 
 
 class EquityMultiplierRatio(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """This ratio represents the value of company's total assets relative to its total equity. This can be used to measure a company's financial leverage and is often referred to as the Financial Leverage Ratio. This is calculated using Total Assets divided by Total Equity."""
+    """This ratio represents the value of a company's total assets relative to its total equity. This can be used to measure a company's financial leverage and is often referred to as the Financial Leverage Ratio. This is calculated using Total Assets divided by Total Equity."""
 
     @property
     def default_period(self) -> str:
@@ -11255,7 +11255,7 @@ class LongTermDebtToAssetsRatio(QuantConnect.Data.Fundamental.MultiPeriodField[f
 
 
 class InterestAsAPercentOfInvestedCapitalRatio(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """This ratio represents the value of a company's interest expense relative to the sum of it's Total Debt and Total Equity. This can be used to measure cost of borrowing in proportion to all capital invested in the company. This is calculated using Interest expenses divided by Invested Capital."""
+    """This ratio represents the value of a company's interest expense relative to the sum of its Total Debt and Total Equity. This can be used to measure cost of borrowing in proportion to all capital invested in the company. This is calculated using Interest expenses divided by Invested Capital."""
 
     @property
     def default_period(self) -> str:
@@ -12353,7 +12353,7 @@ class DegreeOfOperatingLeverage(QuantConnect.Data.Fundamental.MultiPeriodField[f
 
 
 class FreeCashFlowToAssetsRatio(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """This ratio represents the value of a company's free cash flow relative to its total assets. This can be used to measure a company's ability to transfer each dollar worth of assets into cash. This is calculated using the Free Cash Flow (TTM) divided by Average Total Assets."""
+    """This ratio represents the value of a company's free cash flow relative to its total assets. This can be used to measure a company's ability to transfer each dollar's worth of assets into cash. This is calculated using the Free Cash Flow (TTM) divided by Average Total Assets."""
 
     @property
     def default_period(self) -> str:
@@ -12577,7 +12577,7 @@ class NetDebtToEBITDARatio(QuantConnect.Data.Fundamental.MultiPeriodField[float]
 
 
 class FreeCashFlowToEquityRatio(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """This ratio represents the value of a company's free cash flow relative to its total equity. This can be used to measure the amount of cash available for distribution for each dollar worth of equity. This is calculated using the Free Cash Flow (TTM) divided by Average Total Equity."""
+    """This ratio represents the value of a company's free cash flow relative to its total equity. This can be used to measure the amount of cash available for distribution for each dollar's worth of equity. This is calculated using the Free Cash Flow (TTM) divided by Average Total Equity."""
 
     @property
     def default_period(self) -> str:
@@ -13421,12 +13421,12 @@ class OperationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def post_tax_margin_5_yr_avg(self) -> QuantConnect.Data.Fundamental.PostTaxMargin5YrAvg:
-        """This is the simple average of the company's Annual Post Tax Margin over the last 5 years. Post tax margin is Post tax divided by total revenue for the same period."""
+        """This is the simple average of the company's Annual Post Tax Margin over the last 5 years. Post tax margin is Post tax income divided by total revenue for the same period."""
         ...
 
     @property
     def pre_tax_margin_5_yr_avg(self) -> QuantConnect.Data.Fundamental.PreTaxMargin5YrAvg:
-        """This is the simple average of the company's Annual Pre Tax Margin over the last 5 years. Pre tax margin is Pre tax divided by total revenue for the same period."""
+        """This is the simple average of the company's Annual Pre Tax Margin over the last 5 years. Pre tax margin is Pre tax income divided by total revenue for the same period."""
         ...
 
     @property
@@ -13441,7 +13441,7 @@ class OperationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def roa_5_yr_avg(self) -> QuantConnect.Data.Fundamental.ROA5YrAvg:
-        """This is the simple average of the company's ROA over the last 5 years. Return on asset is calculated by dividing a company's annual earnings by its average total assets."""
+        """This is the simple average of the company's ROA over the last 5 years. Return on assets is calculated by dividing a company's annual earnings by its average total assets."""
         ...
 
     @property
@@ -13471,7 +13471,7 @@ class OperationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def cashto_total_assets(self) -> QuantConnect.Data.Fundamental.CashtoTotalAssets:
-        """Represents the percentage of a company's total assets is in cash."""
+        """Represents the percentage of a company's total assets that is in cash."""
         ...
 
     @property
@@ -13481,7 +13481,7 @@ class OperationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def fc_fto_cfo(self) -> QuantConnect.Data.Fundamental.FCFtoCFO:
-        """Indicates the percentage of a company's operating cash flow is free to be invested in its business after capital expenditures."""
+        """Indicates the percentage of a company's operating cash flow that is free to be invested in its business after capital expenditures."""
         ...
 
     @property
@@ -13571,7 +13571,7 @@ class OperationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def equity_multiplier_ratio(self) -> QuantConnect.Data.Fundamental.EquityMultiplierRatio:
-        """This ratio represents the value of company's total assets relative to its total equity. This can be used to measure a company's financial leverage and is often referred to as the Financial Leverage Ratio. This is calculated using Total Assets divided by Total Equity."""
+        """This ratio represents the value of a company's total assets relative to its total equity. This can be used to measure a company's financial leverage and is often referred to as the Financial Leverage Ratio. This is calculated using Total Assets divided by Total Equity."""
         ...
 
     @property
@@ -13601,7 +13601,7 @@ class OperationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def interest_as_a_percent_of_invested_capital_ratio(self) -> QuantConnect.Data.Fundamental.InterestAsAPercentOfInvestedCapitalRatio:
-        """This ratio represents the value of a company's interest expense relative to the sum of it's Total Debt and Total Equity. This can be used to measure cost of borrowing in proportion to all capital invested in the company. This is calculated using Interest expenses divided by Invested Capital."""
+        """This ratio represents the value of a company's interest expense relative to the sum of its Total Debt and Total Equity. This can be used to measure cost of borrowing in proportion to all capital invested in the company. This is calculated using Interest expenses divided by Invested Capital."""
         ...
 
     @property
@@ -13691,7 +13691,7 @@ class OperationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def free_cash_flow_to_assets_ratio(self) -> QuantConnect.Data.Fundamental.FreeCashFlowToAssetsRatio:
-        """This ratio represents the value of a company's free cash flow relative to its total assets. This can be used to measure a company's ability to transfer each dollar worth of assets into cash. This is calculated using the Free Cash Flow (TTM) divided by Average Total Assets."""
+        """This ratio represents the value of a company's free cash flow relative to its total assets. This can be used to measure a company's ability to transfer each dollar's worth of assets into cash. This is calculated using the Free Cash Flow (TTM) divided by Average Total Assets."""
         ...
 
     @property
@@ -13711,7 +13711,7 @@ class OperationRatios(QuantConnect.Data.Fundamental.FundamentalTimeDependentProp
 
     @property
     def free_cash_flow_to_equity_ratio(self) -> QuantConnect.Data.Fundamental.FreeCashFlowToEquityRatio:
-        """This ratio represents the value of a company's free cash flow relative to its total equity. This can be used to measure the amount of cash available for distribution for each dollar worth of equity. This is calculated using the Free Cash Flow (TTM) divided by Average Total Equity."""
+        """This ratio represents the value of a company's free cash flow relative to its total equity. This can be used to measure the amount of cash available for distribution for each dollar's worth of equity. This is calculated using the Free Cash Flow (TTM) divided by Average Total Equity."""
         ...
 
     @property
@@ -14588,7 +14588,7 @@ class FinancialStatementsPeriodType(QuantConnect.Data.Fundamental.MultiPeriodFie
 
 
 class TotalRiskBasedCapital(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The sum of Tier 1 and Tier 2 Capital. Tier 1 capital consists of common shareholders equity, perpetual preferred shareholders equity with non-cumulative dividends, retained earnings, and minority interests in the equity accounts of consolidated subsidiaries. Tier 2 capital consists of subordinated debt, intermediate-term preferred stock, cumulative and long-term preferred stock, and a portion of a bank's allowance for loan and lease losses."""
+    """The sum of Tier 1 and Tier 2 Capital. Tier 1 capital consists of common shareholders' equity, perpetual preferred shareholders' equity with non-cumulative dividends, retained earnings, and minority interests in the equity accounts of consolidated subsidiaries. Tier 2 capital consists of subordinated debt, intermediate-term preferred stock, cumulative and long-term preferred stock, and a portion of a bank's allowance for loan and lease losses."""
 
     @property
     def default_period(self) -> str:
@@ -14983,7 +14983,7 @@ class SecuritiesAmortizationIncomeStatement(QuantConnect.Data.Fundamental.MultiP
 
 
 class CostOfRevenueIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The aggregate cost of goods produced and sold and services rendered during the reporting PeriodAsByte. It excludes all operating expenses such as depreciation, depletion, amortization, and SG&A. For the must have cost industry, if the number is not reported by the company, it will be calculated based on accounting equation. Cost of Revenue = Revenue - Operating Expenses - Operating Profit."""
+    """The aggregate cost of goods produced and sold and services rendered during the reporting period. It excludes all operating expenses such as depreciation, depletion, amortization, and SG&A. For the must have cost industry, if the number is not reported by the company, it will be calculated based on accounting equation. Cost of Revenue = Revenue - Operating Expenses - Operating Profit."""
 
     @property
     def default_period(self) -> str:
@@ -15135,7 +15135,7 @@ class DepletionIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[fl
 
 
 class DepreciationIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The current period non-cash expense recognized on tangible assets used in the normal course of business, by allocating the cost of assets over their useful lives, in the Income Statement. Examples of tangible asset include buildings, production and equipment."""
+    """The current period non-cash expense recognized on tangible assets used in the normal course of business, by allocating the cost of assets over their useful lives, in the Income Statement. Examples of tangible assets include buildings, production and equipment."""
 
     @property
     def default_period(self) -> str:
@@ -15373,7 +15373,7 @@ class DepreciationAmortizationDepletionIncomeStatement(QuantConnect.Data.Fundame
 
 
 class NetIncomeDiscontinuousOperationsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """To be classified as discontinued operations, if both of the following conditions are met: 1: The operations and cash flow of the component have been or will be removed from the ongoing operations of the entity as a result of the disposal transaction, and 2: The entity will have no significant continuing involvement in the operations of the component after the disposal transaction. The discontinued operation is reported net of tax. Gains/Loss on Disposal of Discontinued Operations: Any gains or loss recognized on disposal of discontinued operations, which is the difference between the carrying value of the division and its fair value less costs to sell. Provision for Gain/Loss on Disposal: The amount of current expense charged in order to prepare for the disposal of discontinued operations."""
+    """To be classified as discontinued operations, if both of the following conditions are met: 1: The operations and cash flow of the component have been or will be removed from the ongoing operations of the entity as a result of the disposal transaction, and 2: The entity will have no significant continuing involvement in the operations of the component after the disposal transaction. The discontinued operation is reported net of tax. Gains/Loss on Disposal of Discontinued Operations: Any gain or loss recognized on disposal of discontinued operations, which is the difference between the carrying value of the division and its fair value less costs to sell. Provision for Gain/Loss on Disposal: The amount of current expense charged in order to prepare for the disposal of discontinued operations."""
 
     @property
     def default_period(self) -> str:
@@ -16791,7 +16791,7 @@ class NetInvestmentIncomeIncomeStatement(QuantConnect.Data.Fundamental.MultiPeri
 
 
 class TotalRevenueIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """All sales, business revenues and income that the company makes from its business operations, net of excise taxes. This applies for all companies and can be used as comparison for all industries. For Normal, Mining, Transportation and Utility templates companies, this is the sum of Operating Revenues, Excise Taxes and Fees. For Bank template companies, this is the sum of Net Interest Income and Non-Interest Income. For Insurance template companies, this is the sum of Premiums, Interest Income, Fees, Investment and Other Income."""
+    """All sales, business revenues and income that the company makes from its business operations, net of excise taxes. This applies for all companies and can be used as comparison for all industries. For Normal, Mining, Transportation and Utility template companies, this is the sum of Operating Revenues, Excise Taxes and Fees. For Bank template companies, this is the sum of Net Interest Income and Non-Interest Income. For Insurance template companies, this is the sum of Premiums, Interest Income, Fees, Investment and Other Income."""
 
     @property
     def default_period(self) -> str:
@@ -16872,7 +16872,7 @@ class TotalRevenueIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField
 
 
 class NonInterestExpenseIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Any expenses that not related to interest. It includes labor and related expense, occupancy and equipment, commission, professional expense and contract services expenses, selling, general and administrative, research and development depreciation, amortization and depletion, and any other special income/charges."""
+    """Any expenses that are not related to interest. It includes labor and related expense, occupancy and equipment, commission, professional expense and contract services expenses, selling, general and administrative, research and development depreciation, amortization and depletion, and any other special income/charges."""
 
     @property
     def default_period(self) -> str:
@@ -17520,7 +17520,7 @@ class NetPolicyholderBenefitsAndClaimsIncomeStatement(QuantConnect.Data.Fundamen
 
 
 class PreferredStockDividendsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The amount of dividends declared or paid in the period to preferred shareholders, or the amount for which the obligation to pay them dividends arose in the PeriodAsByte. Preferred dividends are the amount required for the current year only, and not for any amount required in past years."""
+    """The amount of dividends declared or paid in the period to preferred shareholders, or the amount for which the obligation to pay them dividends arose in the period. Preferred dividends are the amount required for the current year only, and not for any amount required in past years."""
 
     @property
     def default_period(self) -> str:
@@ -17753,7 +17753,7 @@ class PretaxIncomeIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField
 
 
 class TaxProvisionIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Include any taxes on income, net of any investment tax credits for the current accounting PeriodAsByte."""
+    """Include any taxes on income, net of any investment tax credits for the current accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -18072,7 +18072,7 @@ class SellingAndMarketingExpenseIncomeStatement(QuantConnect.Data.Fundamental.Mu
 
 
 class SellingGeneralAndAdministrationIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The aggregate total costs related to selling a firm's product and services, as well as all other general and administrative expenses. Selling expenses are those directly related to the company's efforts to generate sales (e.g., sales salaries, commissions, advertising, delivery expenses). General and administrative expenses are expenses related to general administration of the company's operation (e.g., officers and office salaries, office supplies, telephone, accounting and legal services, and business licenses and fees)."""
+    """The aggregate total costs related to selling a firm's products and services, as well as all other general and administrative expenses. Selling expenses are those directly related to the company's efforts to generate sales (e.g., sales salaries, commissions, advertising, delivery expenses). General and administrative expenses are expenses related to general administration of the company's operation (e.g., officers and office salaries, office supplies, telephone, accounting and legal services, and business licenses and fees)."""
 
     @property
     def default_period(self) -> str:
@@ -18153,7 +18153,7 @@ class SellingGeneralAndAdministrationIncomeStatement(QuantConnect.Data.Fundament
 
 
 class SpecialIncomeChargesIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Earnings or losses attributable to occurrences or actions by the firm that is either infrequent or unusual."""
+    """Earnings or losses attributable to occurrences or actions by the firm that are either infrequent or unusual."""
 
     @property
     def default_period(self) -> str:
@@ -18629,7 +18629,7 @@ class NetIncomeContinuousOperationsNetMinorityInterestIncomeStatement(QuantConne
 
 
 class CededPremiumsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The amount of premiums paid and payable to another insurer as a result of reinsurance arrangements in order to exchange for that company accepting all or part of insurance on a risk or exposure. This item is usually only available for insurance industry."""
+    """The amount of premiums paid and payable to another insurer as a result of reinsurance arrangements in exchange for that company accepting all or part of insurance on a risk or exposure. This item is usually only available for insurance industry."""
 
     @property
     def default_period(self) -> str:
@@ -19394,7 +19394,7 @@ class FuelIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float])
 
 
 class FuelAndPurchasePowerIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Cost of fuel, purchase power and gas associated with revenue generation. This item is usually only available for utility industry."""
+    """Cost of fuel, purchased power and gas associated with revenue generation. This item is usually only available for utility industry."""
 
     @property
     def default_period(self) -> str:
@@ -19774,7 +19774,7 @@ class GrossPremiumsWrittenIncomeStatement(QuantConnect.Data.Fundamental.MultiPer
 
 
 class ImpairmentOfCapitalAssetsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Impairments are considered to be permanent, which is a downward revaluation of fixed assets. If the sum of all estimated future cash flows is less than the carrying value of the asset, then the asset would be considered impaired and would have to be written down to its fair value. Once an asset is written down, it may only be written back up under very few circumstances. Usually the company uses the sum of undiscounted future cash flows to determine if the impairment should occur, and uses the sum of discounted future cash flows to make the impairment judgment. The impairment decision emphasizes on capital assets' future profit collection ability."""
+    """Impairments are considered to be permanent, which is a downward revaluation of fixed assets. If the sum of all estimated future cash flows is less than the carrying value of the asset, then the asset would be considered impaired and would have to be written down to its fair value. Once an asset is written down, it may only be written back up under very few circumstances. Usually the company uses the sum of undiscounted future cash flows to determine if the impairment should occur, and uses the sum of discounted future cash flows to make the impairment judgment. The impairment decision emphasizes capital assets' future profit collection ability."""
 
     @property
     def default_period(self) -> str:
@@ -20605,7 +20605,7 @@ class InterestIncomeFromLoansIncomeStatement(QuantConnect.Data.Fundamental.Multi
 
 
 class InterestIncomeFromLoansAndLeaseIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Total interest and fee income generated by loans and lease. This item is usually only available for bank industry."""
+    """Total interest and fee income generated by loans and leases. This item is usually only available for bank industry."""
 
     @property
     def default_period(self) -> str:
@@ -21127,7 +21127,7 @@ class NetPremiumsWrittenIncomeStatement(QuantConnect.Data.Fundamental.MultiPerio
 
 
 class NetRealizedGainLossOnInvestmentsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Gain or loss realized during the period of time for all kinds of investment securities. In might include trading, available-for-sale, or held-to-maturity securities. This item is usually only available for insurance industry."""
+    """Gain or loss realized during the period of time for all kinds of investment securities. It might include trading, available-for-sale, or held-to-maturity securities. This item is usually only available for insurance industry."""
 
     @property
     def default_period(self) -> str:
@@ -21269,7 +21269,7 @@ class OccupancyAndEquipmentIncomeStatement(QuantConnect.Data.Fundamental.MultiPe
 
 
 class OperationAndMaintenanceIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The aggregate amount of operation and maintenance expenses, which is the one important operating expense for the utility industry. It includes any costs related to production and maintenance cost of the property during the revenue generation process. This item is usually only available for mining and utility industries."""
+    """The aggregate amount of operation and maintenance expenses, which is one important operating expense for the utility industry. It includes any costs related to production and maintenance cost of the property during the revenue generation process. This item is usually only available for mining and utility industries."""
 
     @property
     def default_period(self) -> str:
@@ -21350,7 +21350,7 @@ class OperationAndMaintenanceIncomeStatement(QuantConnect.Data.Fundamental.Multi
 
 
 class OtherCustomerServicesIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Represents fees and commissions earned from provide other services. This item is usually only available for bank industry."""
+    """Represents fees and commissions earned from providing other services. This item is usually only available for bank industry."""
 
     @property
     def default_period(self) -> str:
@@ -21953,7 +21953,7 @@ class PolicyholderBenefitsGrossIncomeStatement(QuantConnect.Data.Fundamental.Mul
 
 
 class PolicyholderDividendsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Payments made or credits extended to the insured by the company, usually at the end of a policy year results in reducing the net insurance cost to the policyholder. Such dividends may be paid in cash to the insured or applied by the insured as reductions of the premiums due for the next policy year. This item is usually only available for insurance industry."""
+    """Payments made or credits extended to the insured by the company, usually at the end of a policy year resulting in reducing the net insurance cost to the policyholder. Such dividends may be paid in cash to the insured or applied by the insured as reductions of the premiums due for the next policy year. This item is usually only available for insurance industry."""
 
     @property
     def default_period(self) -> str:
@@ -22176,7 +22176,7 @@ class ProfessionalExpenseAndContractServicesExpenseIncomeStatement(QuantConnect.
 
 
 class ProvisionForDoubtfulAccountsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Amount of the current period expense charged against operations, the offset which is generally to the allowance for doubtful accounts for the purpose of reducing receivables, including notes receivable, to an amount that approximates their net realizable value (the amount expected to be collected). The category includes provision for loan losses, provision for any doubtful account receivable, and bad debt expenses. This item is usually not available for bank and insurance industries."""
+    """Amount of the current period expense charged against operations, the offset of which is generally to the allowance for doubtful accounts for the purpose of reducing receivables, including notes receivable, to an amount that approximates their net realizable value (the amount expected to be collected). The category includes provision for loan losses, provision for any doubtful account receivable, and bad debt expenses. This item is usually not available for bank and insurance industries."""
 
     @property
     def default_period(self) -> str:
@@ -22252,7 +22252,7 @@ class ProvisionForDoubtfulAccountsIncomeStatement(QuantConnect.Data.Fundamental.
 
 
 class RentAndLandingFeesIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Rent fees are the cost of occupying space during the accounting PeriodAsByte. Landing fees are a change paid to an airport company for landing at a particular airport. This item is not available for insurance industry."""
+    """Rent fees are the cost of occupying space during the accounting period. Landing fees are a charge paid to an airport company for landing at a particular airport. This item is not available for insurance industry."""
 
     @property
     def default_period(self) -> str:
@@ -22333,7 +22333,7 @@ class RentAndLandingFeesIncomeStatement(QuantConnect.Data.Fundamental.MultiPerio
 
 
 class RestructuringAndMergernAcquisitionIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Expenses are related to restructuring, merger, or acquisitions. Restructuring expenses are charges associated with the consolidation and relocation of operations, disposition or abandonment of operations or productive assets. Merger and acquisition expenses are the amount of costs of a business combination including legal, accounting, and other costs that were charged to expense during the PeriodAsByte."""
+    """Expenses are related to restructuring, merger, or acquisitions. Restructuring expenses are charges associated with the consolidation and relocation of operations, disposition or abandonment of operations or productive assets. Merger and acquisition expenses are the amount of costs of a business combination including legal, accounting, and other costs that were charged to expense during the period."""
 
     @property
     def default_period(self) -> str:
@@ -22616,7 +22616,7 @@ class SecuritiesActivitiesIncomeStatement(QuantConnect.Data.Fundamental.MultiPer
 
 
 class ServiceChargeOnDepositorAccountsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Includes any service charges on following accounts: Demand Deposit; Checking account; Savings account; Deposit in foreign offices; ESCROW accounts; Money Market Certificates & Deposit accounts, CDs (Negotiable Certificates of Deposits); NOW Accounts (Negotiable Order of Withdrawal); IRAs (Individual Retirement Accounts). This item is usually only available for bank industry."""
+    """Includes any service charges on the following accounts: Demand Deposit; Checking account; Savings account; Deposit in foreign offices; ESCROW accounts; Money Market Certificates & Deposit accounts, CDs (Negotiable Certificates of Deposit); NOW Accounts (Negotiable Order of Withdrawal); IRAs (Individual Retirement Accounts). This item is usually only available for bank industry."""
 
     @property
     def default_period(self) -> str:
@@ -22697,7 +22697,7 @@ class ServiceChargeOnDepositorAccountsIncomeStatement(QuantConnect.Data.Fundamen
 
 
 class TradingGainLossIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """A broker-dealer or other financial entity may buy and sell securities exclusively for its own account, sometimes referred to as proprietary trading. The profit or loss is measured by the difference between the acquisition cost and the selling price or current market or fair value. The net gain or loss, includes both realized and unrealized, from trading cash instruments, equities and derivative contracts (including commodity contracts) that has been recognized during the accounting period for the broker dealer or other financial entity's own account. This item is typically available for bank industry."""
+    """A broker-dealer or other financial entity may buy and sell securities exclusively for its own account, sometimes referred to as proprietary trading. The profit or loss is measured by the difference between the acquisition cost and the selling price or current market or fair value. The net gain or loss, including both realized and unrealized, from trading cash instruments, equities and derivative contracts (including commodity contracts) that has been recognized during the accounting period for the broker dealer or other financial entity's own account. This item is typically available for bank industry."""
 
     @property
     def default_period(self) -> str:
@@ -22773,7 +22773,7 @@ class TradingGainLossIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodFi
 
 
 class TrustFeesbyCommissionsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Bank manages funds on behalf of its customers through the operation of various trust accounts. Any fees earned through managing those funds are called trust fees, which are recognized when earned. This item is typically available for bank industry."""
+    """A bank manages funds on behalf of its customers through the operation of various trust accounts. Any fees earned through managing those funds are called trust fees, which are recognized when earned. This item is typically available for bank industry."""
 
     @property
     def default_period(self) -> str:
@@ -23224,7 +23224,7 @@ class NetIncomeFromContinuingAndDiscontinuedOperationIncomeStatement(QuantConnec
 
 
 class NetIncomeFromTaxLossCarryforwardIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Occurs if a company has had a net loss from operations on a previous year that can be carried forward to reduce net income for tax purposes."""
+    """Occurs if a company has had a net loss from operations in a previous year that can be carried forward to reduce net income for tax purposes."""
 
     @property
     def default_period(self) -> str:
@@ -23902,7 +23902,7 @@ class GainLossonSaleofAssetsIncomeStatement(QuantConnect.Data.Fundamental.MultiP
 
 
 class GainonSaleofLoansIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Gain on sale of any loans investment."""
+    """Gain on sale of any loan investment."""
 
     @property
     def default_period(self) -> str:
@@ -24201,7 +24201,7 @@ class EarningsfromEquityInterestNetOfTaxIncomeStatement(QuantConnect.Data.Fundam
 
 
 class NetIncomeIncludingNoncontrollingInterestsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Net income of the group after the adjustment of all expenses and benefit."""
+    """Net income of the group after the adjustment of all expenses and benefits."""
 
     @property
     def default_period(self) -> str:
@@ -24647,7 +24647,7 @@ class OtherOperatingIncomeTotalIncomeStatement(QuantConnect.Data.Fundamental.Mul
 
 
 class IncomefromAssociatesandOtherParticipatingInterestsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Total income from the associates and joint venture via investment, accounted for in the Non-Operating section."""
+    """Total income from the associates and joint ventures via investment, accounted for in the Non-Operating section."""
 
     @property
     def default_period(self) -> str:
@@ -24855,7 +24855,7 @@ class GrossDividendPaymentIncomeStatement(QuantConnect.Data.Fundamental.MultiPer
 
 
 class FeesandCommissionIncomeIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Fees and commission income earned by bank and insurance companies on the rendering services."""
+    """Fees and commission income earned by bank and insurance companies on the rendering of services."""
 
     @property
     def default_period(self) -> str:
@@ -25058,7 +25058,7 @@ class NetTradingIncomeIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodF
 
 
 class OtherStaffCostsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Other costs in incurred in lieu of the employees that cannot be identified by other specific items in the Staff Costs section."""
+    """Other costs incurred in lieu of the employees that cannot be identified by other specific items in the Staff Costs section."""
 
     @property
     def default_period(self) -> str:
@@ -25438,7 +25438,7 @@ class GainLossonDerecognitionofAvailableForSaleFinancialAssetsIncomeStatement(Qu
 
 
 class NegativeGoodwillImmediatelyRecognizedIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Negative Goodwill recognized in the Income Statement. Negative Goodwill arises where the net assets at the date of acquisition, fairly valued, falls below the cost of acquisition."""
+    """Negative Goodwill recognized in the Income Statement. Negative Goodwill arises where the net assets at the date of acquisition, fairly valued, fall below the cost of acquisition."""
 
     @property
     def default_period(self) -> str:
@@ -25590,7 +25590,7 @@ class GainsLossesonFinancialInstrumentsDuetoFairValueAdjustmentsinHedgeAccountin
 
 
 class ImpairmentLossesReversalsFinancialInstrumentsNetIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Impairment or reversal of impairment on financial instrument such as derivative. This is a contra account under Total Revenue in banks."""
+    """Impairment or reversal of impairment on financial instruments such as derivatives. This is a contra account under Total Revenue in banks."""
 
     @property
     def default_period(self) -> str:
@@ -26618,7 +26618,7 @@ class TaxRateForCalcsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodFi
 
 
 class TaxEffectOfUnusualItemsIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Tax effect of the usual items"""
+    """Tax effect of the unusual items"""
 
     @property
     def default_period(self) -> str:
@@ -27723,7 +27723,7 @@ class OtherCostofRevenueIncomeStatement(QuantConnect.Data.Fundamental.MultiPerio
 
 
 class RentandLandingFeesCostofRevenueIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Costs paid to use the facilities necessary to generate revenue during the accounting PeriodAsByte."""
+    """Costs paid to use the facilities necessary to generate revenue during the accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -27865,7 +27865,7 @@ class DDACostofRevenueIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodF
 
 
 class RentExpenseSupplementalIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The sum of all rent expenses incurred by the company for operating leases during the year, it is a supplemental value which would be reported outside consolidated statements or consolidated statement's footnotes."""
+    """The sum of all rent expenses incurred by the company for operating leases during the year, it is a supplemental value which would be reported outside consolidated statements or consolidated statements' footnotes."""
 
     @property
     def default_period(self) -> str:
@@ -28078,7 +28078,7 @@ class ResearchAndDevelopmentExpensesSupplementalIncomeStatement(QuantConnect.Dat
 
 
 class DepreciationSupplementalIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The current period expense charged against earnings on tangible asset over its useful life. It is a supplemental value which would be reported outside consolidated statements."""
+    """The current period expense charged against earnings on a tangible asset over its useful life. It is a supplemental value which would be reported outside consolidated statements."""
 
     @property
     def default_period(self) -> str:
@@ -28149,7 +28149,7 @@ class DepreciationSupplementalIncomeStatement(QuantConnect.Data.Fundamental.Mult
 
 
 class AmortizationSupplementalIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The current period expense charged against earnings on intangible asset over its useful life. It is a supplemental value which would be reported outside consolidated statements."""
+    """The current period expense charged against earnings on an intangible asset over its useful life. It is a supplemental value which would be reported outside consolidated statements."""
 
     @property
     def default_period(self) -> str:
@@ -29072,7 +29072,7 @@ class OperatingExpenseAsReportedIncomeStatement(QuantConnect.Data.Fundamental.Mu
 
 
 class NormalizedIncomeAsReportedIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Earnings adjusted for items that are irregular or unusual in nature, and/or are non-recurring. This can be used to fairly measure a company's profitability. This is as reported by the company, may be the same or not the same as Morningstar's standardized definition."""
+    """Earnings adjusted for items that are irregular or unusual in nature, and/or are non-recurring. This can be used to fairly measure a company's profitability. This is as reported by the company, and may be the same or not the same as Morningstar's standardized definition."""
 
     @property
     def default_period(self) -> str:
@@ -29143,7 +29143,7 @@ class NormalizedIncomeAsReportedIncomeStatement(QuantConnect.Data.Fundamental.Mu
 
 
 class NormalizedEBITDAAsReportedIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """EBITDA less Total Unusual Items. This is as reported by the company, may be the same or not the same as Morningstar's standardized definition."""
+    """EBITDA less Total Unusual Items. This is as reported by the company, and may be the same or not the same as Morningstar's standardized definition."""
 
     @property
     def default_period(self) -> str:
@@ -29214,7 +29214,7 @@ class NormalizedEBITDAAsReportedIncomeStatement(QuantConnect.Data.Fundamental.Mu
 
 
 class NormalizedEBITAsReportedIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """EBIT less Total Unusual Items. This is as reported by the company, may be the same or not the same as Morningstar's standardized definition."""
+    """EBIT less Total Unusual Items. This is as reported by the company, and may be the same or not the same as Morningstar's standardized definition."""
 
     @property
     def default_period(self) -> str:
@@ -29285,7 +29285,7 @@ class NormalizedEBITAsReportedIncomeStatement(QuantConnect.Data.Fundamental.Mult
 
 
 class NormalizedOperatingProfitAsReportedIncomeStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Operating profit adjusted for items that are irregular or unusual in nature, and/or are non-recurring. This can be used to fairly measure a company's profitability. This is as reported by the company, may be the same or not the same as Morningstar's standardized definition."""
+    """Operating profit adjusted for items that are irregular or unusual in nature, and/or are non-recurring. This can be used to fairly measure a company's profitability. This is as reported by the company, and may be the same or not the same as Morningstar's standardized definition."""
 
     @property
     def default_period(self) -> str:
@@ -31576,7 +31576,7 @@ class IncomeStatement:
 
     @property
     def depreciation(self) -> QuantConnect.Data.Fundamental.DepreciationIncomeStatement:
-        """The current period non-cash expense recognized on tangible assets used in the normal course of business, by allocating the cost of assets over their useful lives, in the Income Statement. Examples of tangible asset include buildings, production and equipment."""
+        """The current period non-cash expense recognized on tangible assets used in the normal course of business, by allocating the cost of assets over their useful lives, in the Income Statement. Examples of tangible assets include buildings, production and equipment."""
         ...
 
     @property
@@ -31591,7 +31591,7 @@ class IncomeStatement:
 
     @property
     def net_income_discontinuous_operations(self) -> QuantConnect.Data.Fundamental.NetIncomeDiscontinuousOperationsIncomeStatement:
-        """To be classified as discontinued operations, if both of the following conditions are met: 1: The operations and cash flow of the component have been or will be removed from the ongoing operations of the entity as a result of the disposal transaction, and 2: The entity will have no significant continuing involvement in the operations of the component after the disposal transaction. The discontinued operation is reported net of tax. Gains/Loss on Disposal of Discontinued Operations: Any gains or loss recognized on disposal of discontinued operations, which is the difference between the carrying value of the division and its fair value less costs to sell. Provision for Gain/Loss on Disposal: The amount of current expense charged in order to prepare for the disposal of discontinued operations."""
+        """To be classified as discontinued operations, if both of the following conditions are met: 1: The operations and cash flow of the component have been or will be removed from the ongoing operations of the entity as a result of the disposal transaction, and 2: The entity will have no significant continuing involvement in the operations of the component after the disposal transaction. The discontinued operation is reported net of tax. Gains/Loss on Disposal of Discontinued Operations: Any gain or loss recognized on disposal of discontinued operations, which is the difference between the carrying value of the division and its fair value less costs to sell. Provision for Gain/Loss on Disposal: The amount of current expense charged in order to prepare for the disposal of discontinued operations."""
         ...
 
     @property
@@ -31681,12 +31681,12 @@ class IncomeStatement:
 
     @property
     def total_revenue(self) -> QuantConnect.Data.Fundamental.TotalRevenueIncomeStatement:
-        """All sales, business revenues and income that the company makes from its business operations, net of excise taxes. This applies for all companies and can be used as comparison for all industries. For Normal, Mining, Transportation and Utility templates companies, this is the sum of Operating Revenues, Excise Taxes and Fees. For Bank template companies, this is the sum of Net Interest Income and Non-Interest Income. For Insurance template companies, this is the sum of Premiums, Interest Income, Fees, Investment and Other Income."""
+        """All sales, business revenues and income that the company makes from its business operations, net of excise taxes. This applies for all companies and can be used as comparison for all industries. For Normal, Mining, Transportation and Utility template companies, this is the sum of Operating Revenues, Excise Taxes and Fees. For Bank template companies, this is the sum of Net Interest Income and Non-Interest Income. For Insurance template companies, this is the sum of Premiums, Interest Income, Fees, Investment and Other Income."""
         ...
 
     @property
     def non_interest_expense(self) -> QuantConnect.Data.Fundamental.NonInterestExpenseIncomeStatement:
-        """Any expenses that not related to interest. It includes labor and related expense, occupancy and equipment, commission, professional expense and contract services expenses, selling, general and administrative, research and development depreciation, amortization and depletion, and any other special income/charges."""
+        """Any expenses that are not related to interest. It includes labor and related expense, occupancy and equipment, commission, professional expense and contract services expenses, selling, general and administrative, research and development depreciation, amortization and depletion, and any other special income/charges."""
         ...
 
     @property
@@ -31766,12 +31766,12 @@ class IncomeStatement:
 
     @property
     def selling_general_and_administration(self) -> QuantConnect.Data.Fundamental.SellingGeneralAndAdministrationIncomeStatement:
-        """The aggregate total costs related to selling a firm's product and services, as well as all other general and administrative expenses. Selling expenses are those directly related to the company's efforts to generate sales (e.g., sales salaries, commissions, advertising, delivery expenses). General and administrative expenses are expenses related to general administration of the company's operation (e.g., officers and office salaries, office supplies, telephone, accounting and legal services, and business licenses and fees)."""
+        """The aggregate total costs related to selling a firm's products and services, as well as all other general and administrative expenses. Selling expenses are those directly related to the company's efforts to generate sales (e.g., sales salaries, commissions, advertising, delivery expenses). General and administrative expenses are expenses related to general administration of the company's operation (e.g., officers and office salaries, office supplies, telephone, accounting and legal services, and business licenses and fees)."""
         ...
 
     @property
     def special_income_charges(self) -> QuantConnect.Data.Fundamental.SpecialIncomeChargesIncomeStatement:
-        """Earnings or losses attributable to occurrences or actions by the firm that is either infrequent or unusual."""
+        """Earnings or losses attributable to occurrences or actions by the firm that are either infrequent or unusual."""
         ...
 
     @property
@@ -31801,7 +31801,7 @@ class IncomeStatement:
 
     @property
     def ceded_premiums(self) -> QuantConnect.Data.Fundamental.CededPremiumsIncomeStatement:
-        """The amount of premiums paid and payable to another insurer as a result of reinsurance arrangements in order to exchange for that company accepting all or part of insurance on a risk or exposure. This item is usually only available for insurance industry."""
+        """The amount of premiums paid and payable to another insurer as a result of reinsurance arrangements in exchange for that company accepting all or part of insurance on a risk or exposure. This item is usually only available for insurance industry."""
         ...
 
     @property
@@ -31851,7 +31851,7 @@ class IncomeStatement:
 
     @property
     def fuel_and_purchase_power(self) -> QuantConnect.Data.Fundamental.FuelAndPurchasePowerIncomeStatement:
-        """Cost of fuel, purchase power and gas associated with revenue generation. This item is usually only available for utility industry."""
+        """Cost of fuel, purchased power and gas associated with revenue generation. This item is usually only available for utility industry."""
         ...
 
     @property
@@ -31876,7 +31876,7 @@ class IncomeStatement:
 
     @property
     def impairment_of_capital_assets(self) -> QuantConnect.Data.Fundamental.ImpairmentOfCapitalAssetsIncomeStatement:
-        """Impairments are considered to be permanent, which is a downward revaluation of fixed assets. If the sum of all estimated future cash flows is less than the carrying value of the asset, then the asset would be considered impaired and would have to be written down to its fair value. Once an asset is written down, it may only be written back up under very few circumstances. Usually the company uses the sum of undiscounted future cash flows to determine if the impairment should occur, and uses the sum of discounted future cash flows to make the impairment judgment. The impairment decision emphasizes on capital assets' future profit collection ability."""
+        """Impairments are considered to be permanent, which is a downward revaluation of fixed assets. If the sum of all estimated future cash flows is less than the carrying value of the asset, then the asset would be considered impaired and would have to be written down to its fair value. Once an asset is written down, it may only be written back up under very few circumstances. Usually the company uses the sum of undiscounted future cash flows to determine if the impairment should occur, and uses the sum of discounted future cash flows to make the impairment judgment. The impairment decision emphasizes capital assets' future profit collection ability."""
         ...
 
     @property
@@ -31931,7 +31931,7 @@ class IncomeStatement:
 
     @property
     def interest_income_from_loans_and_lease(self) -> QuantConnect.Data.Fundamental.InterestIncomeFromLoansAndLeaseIncomeStatement:
-        """Total interest and fee income generated by loans and lease. This item is usually only available for bank industry."""
+        """Total interest and fee income generated by loans and leases. This item is usually only available for bank industry."""
         ...
 
     @property
@@ -31966,7 +31966,7 @@ class IncomeStatement:
 
     @property
     def net_realized_gain_loss_on_investments(self) -> QuantConnect.Data.Fundamental.NetRealizedGainLossOnInvestmentsIncomeStatement:
-        """Gain or loss realized during the period of time for all kinds of investment securities. In might include trading, available-for-sale, or held-to-maturity securities. This item is usually only available for insurance industry."""
+        """Gain or loss realized during the period of time for all kinds of investment securities. It might include trading, available-for-sale, or held-to-maturity securities. This item is usually only available for insurance industry."""
         ...
 
     @property
@@ -31976,12 +31976,12 @@ class IncomeStatement:
 
     @property
     def operation_and_maintenance(self) -> QuantConnect.Data.Fundamental.OperationAndMaintenanceIncomeStatement:
-        """The aggregate amount of operation and maintenance expenses, which is the one important operating expense for the utility industry. It includes any costs related to production and maintenance cost of the property during the revenue generation process. This item is usually only available for mining and utility industries."""
+        """The aggregate amount of operation and maintenance expenses, which is one important operating expense for the utility industry. It includes any costs related to production and maintenance cost of the property during the revenue generation process. This item is usually only available for mining and utility industries."""
         ...
 
     @property
     def other_customer_services(self) -> QuantConnect.Data.Fundamental.OtherCustomerServicesIncomeStatement:
-        """Represents fees and commissions earned from provide other services. This item is usually only available for bank industry."""
+        """Represents fees and commissions earned from providing other services. This item is usually only available for bank industry."""
         ...
 
     @property
@@ -32021,7 +32021,7 @@ class IncomeStatement:
 
     @property
     def policyholder_dividends(self) -> QuantConnect.Data.Fundamental.PolicyholderDividendsIncomeStatement:
-        """Payments made or credits extended to the insured by the company, usually at the end of a policy year results in reducing the net insurance cost to the policyholder. Such dividends may be paid in cash to the insured or applied by the insured as reductions of the premiums due for the next policy year. This item is usually only available for insurance industry."""
+        """Payments made or credits extended to the insured by the company, usually at the end of a policy year resulting in reducing the net insurance cost to the policyholder. Such dividends may be paid in cash to the insured or applied by the insured as reductions of the premiums due for the next policy year. This item is usually only available for insurance industry."""
         ...
 
     @property
@@ -32036,12 +32036,12 @@ class IncomeStatement:
 
     @property
     def provision_for_doubtful_accounts(self) -> QuantConnect.Data.Fundamental.ProvisionForDoubtfulAccountsIncomeStatement:
-        """Amount of the current period expense charged against operations, the offset which is generally to the allowance for doubtful accounts for the purpose of reducing receivables, including notes receivable, to an amount that approximates their net realizable value (the amount expected to be collected). The category includes provision for loan losses, provision for any doubtful account receivable, and bad debt expenses. This item is usually not available for bank and insurance industries."""
+        """Amount of the current period expense charged against operations, the offset of which is generally to the allowance for doubtful accounts for the purpose of reducing receivables, including notes receivable, to an amount that approximates their net realizable value (the amount expected to be collected). The category includes provision for loan losses, provision for any doubtful account receivable, and bad debt expenses. This item is usually not available for bank and insurance industries."""
         ...
 
     @property
     def rent_and_landing_fees(self) -> QuantConnect.Data.Fundamental.RentAndLandingFeesIncomeStatement:
-        """Rent fees are the cost of occupying space during the accounting period. Landing fees are a change paid to an airport company for landing at a particular airport. This item is not available for insurance industry."""
+        """Rent fees are the cost of occupying space during the accounting period. Landing fees are a charge paid to an airport company for landing at a particular airport. This item is not available for insurance industry."""
         ...
 
     @property
@@ -32071,17 +32071,17 @@ class IncomeStatement:
 
     @property
     def service_charge_on_depositor_accounts(self) -> QuantConnect.Data.Fundamental.ServiceChargeOnDepositorAccountsIncomeStatement:
-        """Includes any service charges on following accounts: Demand Deposit; Checking account; Savings account; Deposit in foreign offices; ESCROW accounts; Money Market Certificates & Deposit accounts, CDs (Negotiable Certificates of Deposits); NOW Accounts (Negotiable Order of Withdrawal); IRAs (Individual Retirement Accounts). This item is usually only available for bank industry."""
+        """Includes any service charges on the following accounts: Demand Deposit; Checking account; Savings account; Deposit in foreign offices; ESCROW accounts; Money Market Certificates & Deposit accounts, CDs (Negotiable Certificates of Deposit); NOW Accounts (Negotiable Order of Withdrawal); IRAs (Individual Retirement Accounts). This item is usually only available for bank industry."""
         ...
 
     @property
     def trading_gain_loss(self) -> QuantConnect.Data.Fundamental.TradingGainLossIncomeStatement:
-        """A broker-dealer or other financial entity may buy and sell securities exclusively for its own account, sometimes referred to as proprietary trading. The profit or loss is measured by the difference between the acquisition cost and the selling price or current market or fair value. The net gain or loss, includes both realized and unrealized, from trading cash instruments, equities and derivative contracts (including commodity contracts) that has been recognized during the accounting period for the broker dealer or other financial entity's own account. This item is typically available for bank industry."""
+        """A broker-dealer or other financial entity may buy and sell securities exclusively for its own account, sometimes referred to as proprietary trading. The profit or loss is measured by the difference between the acquisition cost and the selling price or current market or fair value. The net gain or loss, including both realized and unrealized, from trading cash instruments, equities and derivative contracts (including commodity contracts) that has been recognized during the accounting period for the broker dealer or other financial entity's own account. This item is typically available for bank industry."""
         ...
 
     @property
     def trust_feesby_commissions(self) -> QuantConnect.Data.Fundamental.TrustFeesbyCommissionsIncomeStatement:
-        """Bank manages funds on behalf of its customers through the operation of various trust accounts. Any fees earned through managing those funds are called trust fees, which are recognized when earned. This item is typically available for bank industry."""
+        """A bank manages funds on behalf of its customers through the operation of various trust accounts. Any fees earned through managing those funds are called trust fees, which are recognized when earned. This item is typically available for bank industry."""
         ...
 
     @property
@@ -32112,7 +32112,7 @@ class IncomeStatement:
     @property
     def net_income_from_tax_loss_carryforward(self) -> QuantConnect.Data.Fundamental.NetIncomeFromTaxLossCarryforwardIncomeStatement:
         """
-        Occurs if a company has had a net loss from operations on a previous year that can be carried forward to reduce net income for tax purposes.
+        Occurs if a company has had a net loss from operations in a previous year that can be carried forward to reduce net income for tax purposes.
         
         
         NetIncomeFromTaxLossCarryforward was retired by Morningstar in 2026 for all periods; no replacement is available.
@@ -32156,7 +32156,7 @@ class IncomeStatement:
 
     @property
     def gainon_saleof_loans(self) -> QuantConnect.Data.Fundamental.GainonSaleofLoansIncomeStatement:
-        """Gain on sale of any loans investment."""
+        """Gain on sale of any loan investment."""
         ...
 
     @property
@@ -32176,7 +32176,7 @@ class IncomeStatement:
 
     @property
     def net_income_including_noncontrolling_interests(self) -> QuantConnect.Data.Fundamental.NetIncomeIncludingNoncontrollingInterestsIncomeStatement:
-        """Net income of the group after the adjustment of all expenses and benefit."""
+        """Net income of the group after the adjustment of all expenses and benefits."""
         ...
 
     @property
@@ -32211,7 +32211,7 @@ class IncomeStatement:
 
     @property
     def incomefrom_associatesand_other_participating_interests(self) -> QuantConnect.Data.Fundamental.IncomefromAssociatesandOtherParticipatingInterestsIncomeStatement:
-        """Total income from the associates and joint venture via investment, accounted for in the Non-Operating section."""
+        """Total income from the associates and joint ventures via investment, accounted for in the Non-Operating section."""
         ...
 
     @property
@@ -32226,7 +32226,7 @@ class IncomeStatement:
 
     @property
     def feesand_commission_income(self) -> QuantConnect.Data.Fundamental.FeesandCommissionIncomeIncomeStatement:
-        """Fees and commission income earned by bank and insurance companies on the rendering services."""
+        """Fees and commission income earned by bank and insurance companies on the rendering of services."""
         ...
 
     @property
@@ -32246,7 +32246,7 @@ class IncomeStatement:
 
     @property
     def other_staff_costs(self) -> QuantConnect.Data.Fundamental.OtherStaffCostsIncomeStatement:
-        """Other costs in incurred in lieu of the employees that cannot be identified by other specific items in the Staff Costs section."""
+        """Other costs incurred in lieu of the employees that cannot be identified by other specific items in the Staff Costs section."""
         ...
 
     @property
@@ -32282,7 +32282,7 @@ class IncomeStatement:
     @property
     def negative_goodwill_immediately_recognized(self) -> QuantConnect.Data.Fundamental.NegativeGoodwillImmediatelyRecognizedIncomeStatement:
         """
-        Negative Goodwill recognized in the Income Statement. Negative Goodwill arises where the net assets at the date of acquisition, fairly valued, falls below the cost of acquisition.
+        Negative Goodwill recognized in the Income Statement. Negative Goodwill arises where the net assets at the date of acquisition, fairly valued, fall below the cost of acquisition.
         
         
         NegativeGoodwillImmediatelyRecognized was retired by Morningstar in 2026 for all periods; no replacement is available.
@@ -32297,7 +32297,7 @@ class IncomeStatement:
     @property
     def impairment_losses_reversals_financial_instruments_net(self) -> QuantConnect.Data.Fundamental.ImpairmentLossesReversalsFinancialInstrumentsNetIncomeStatement:
         """
-        Impairment or reversal of impairment on financial instrument such as derivative. This is a contra account under Total Revenue in banks.
+        Impairment or reversal of impairment on financial instruments such as derivatives. This is a contra account under Total Revenue in banks.
         
         
         ImpairmentLossesReversalsFinancialInstrumentsNet was retired by Morningstar in 2026 for all periods; no replacement is available.
@@ -32381,7 +32381,7 @@ class IncomeStatement:
 
     @property
     def tax_effect_of_unusual_items(self) -> QuantConnect.Data.Fundamental.TaxEffectOfUnusualItemsIncomeStatement:
-        """Tax effect of the usual items"""
+        """Tax effect of the unusual items"""
         ...
 
     @property
@@ -32471,7 +32471,7 @@ class IncomeStatement:
 
     @property
     def rent_expense_supplemental(self) -> QuantConnect.Data.Fundamental.RentExpenseSupplementalIncomeStatement:
-        """The sum of all rent expenses incurred by the company for operating leases during the year, it is a supplemental value which would be reported outside consolidated statements or consolidated statement's footnotes."""
+        """The sum of all rent expenses incurred by the company for operating leases during the year, it is a supplemental value which would be reported outside consolidated statements or consolidated statements' footnotes."""
         ...
 
     @property
@@ -32486,12 +32486,12 @@ class IncomeStatement:
 
     @property
     def depreciation_supplemental(self) -> QuantConnect.Data.Fundamental.DepreciationSupplementalIncomeStatement:
-        """The current period expense charged against earnings on tangible asset over its useful life. It is a supplemental value which would be reported outside consolidated statements."""
+        """The current period expense charged against earnings on a tangible asset over its useful life. It is a supplemental value which would be reported outside consolidated statements."""
         ...
 
     @property
     def amortization_supplemental(self) -> QuantConnect.Data.Fundamental.AmortizationSupplementalIncomeStatement:
-        """The current period expense charged against earnings on intangible asset over its useful life. It is a supplemental value which would be reported outside consolidated statements."""
+        """The current period expense charged against earnings on an intangible asset over its useful life. It is a supplemental value which would be reported outside consolidated statements."""
         ...
 
     @property
@@ -32556,22 +32556,22 @@ class IncomeStatement:
 
     @property
     def normalized_income_as_reported(self) -> QuantConnect.Data.Fundamental.NormalizedIncomeAsReportedIncomeStatement:
-        """Earnings adjusted for items that are irregular or unusual in nature, and/or are non-recurring. This can be used to fairly measure a company's profitability. This is as reported by the company, may be the same or not the same as Morningstar's standardized definition."""
+        """Earnings adjusted for items that are irregular or unusual in nature, and/or are non-recurring. This can be used to fairly measure a company's profitability. This is as reported by the company, and may be the same or not the same as Morningstar's standardized definition."""
         ...
 
     @property
     def normalized_ebitda_as_reported(self) -> QuantConnect.Data.Fundamental.NormalizedEBITDAAsReportedIncomeStatement:
-        """EBITDA less Total Unusual Items. This is as reported by the company, may be the same or not the same as Morningstar's standardized definition."""
+        """EBITDA less Total Unusual Items. This is as reported by the company, and may be the same or not the same as Morningstar's standardized definition."""
         ...
 
     @property
     def normalized_ebit_as_reported(self) -> QuantConnect.Data.Fundamental.NormalizedEBITAsReportedIncomeStatement:
-        """EBIT less Total Unusual Items. This is as reported by the company, may be the same or not the same as Morningstar's standardized definition."""
+        """EBIT less Total Unusual Items. This is as reported by the company, and may be the same or not the same as Morningstar's standardized definition."""
         ...
 
     @property
     def normalized_operating_profit_as_reported(self) -> QuantConnect.Data.Fundamental.NormalizedOperatingProfitAsReportedIncomeStatement:
-        """Operating profit adjusted for items that are irregular or unusual in nature, and/or are non-recurring. This can be used to fairly measure a company's profitability. This is as reported by the company, may be the same or not the same as Morningstar's standardized definition."""
+        """Operating profit adjusted for items that are irregular or unusual in nature, and/or are non-recurring. This can be used to fairly measure a company's profitability. This is as reported by the company, and may be the same or not the same as Morningstar's standardized definition."""
         ...
 
     @property
@@ -33595,7 +33595,7 @@ class AdditionalPaidInCapitalBalanceSheet(QuantConnect.Data.Fundamental.MultiPer
 
 
 class AllowanceForLoansAndLeaseLossesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """A contra account sets aside as an allowance for bad loans (e.g. customer defaults)."""
+    """A contra account set aside as an allowance for bad loans (e.g. customer defaults)."""
 
     @property
     def default_period(self) -> str:
@@ -33671,7 +33671,7 @@ class AllowanceForLoansAndLeaseLossesBalanceSheet(QuantConnect.Data.Fundamental.
 
 
 class AvailableForSaleSecuritiesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """For an unclassified balance sheet, this item represents equity securities categorized neither as held-to-maturity nor trading. Equity securities represent ownership interests or the right to acquire ownership interests in corporations and other legal entities which ownership interest is represented by shares of common or preferred stock (which is not mandatory redeemable or redeemable at the option of the holder), convertible securities, stock rights, or stock warrants. This category includes preferred stocks, available- for-sale and common stock, available-for-sale."""
+    """For an unclassified balance sheet, this item represents equity securities categorized neither as held-to-maturity nor trading. Equity securities represent ownership interests or the right to acquire ownership interests in corporations and other legal entities whose ownership interest is represented by shares of common or preferred stock (which is not mandatorily redeemable or redeemable at the option of the holder), convertible securities, stock rights, or stock warrants. This category includes preferred stocks, available- for-sale and common stock, available-for-sale."""
 
     @property
     def default_period(self) -> str:
@@ -34879,7 +34879,7 @@ class CurrentLiabilitiesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodFi
 
 
 class CurrentCapitalLeaseObligationBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Represents the total amount of long-term capital leases that must be paid within the next accounting PeriodAsByte. Capital lease obligations are contractual obligations that arise from obtaining the use of property or equipment via a capital lease contract."""
+    """Represents the total amount of long-term capital leases that must be paid within the next accounting period. Capital lease obligations are contractual obligations that arise from obtaining the use of property or equipment via a capital lease contract."""
 
     @property
     def default_period(self) -> str:
@@ -35405,7 +35405,7 @@ class DeferredPolicyAcquisitionCostsBalanceSheet(QuantConnect.Data.Fundamental.M
 
 
 class CurrentDeferredRevenueBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Represents collections of cash or other assets related to revenue producing activity for which revenue has not yet been recognized. Generally, an entity records deferred revenue when it receives consideration from a customer before achieving certain criteria that must be met for revenue to be recognized in conformity with GAAP. It can be either current or non-current item. Also called unearned revenue."""
+    """Represents collections of cash or other assets related to revenue producing activity for which revenue has not yet been recognized. Generally, an entity records deferred revenue when it receives consideration from a customer before achieving certain criteria that must be met for revenue to be recognized in conformity with GAAP. It can be either a current or non-current item. Also called unearned revenue."""
 
     @property
     def default_period(self) -> str:
@@ -35501,7 +35501,7 @@ class CurrentDeferredRevenueBalanceSheet(QuantConnect.Data.Fundamental.MultiPeri
 
 
 class NonCurrentDeferredRevenueBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The non-current portion of deferred revenue amount as of the balance sheet date. Deferred revenue is a liability related to revenue producing activity for which revenue has not yet been recognized, and is not expected be recognized in the next twelve months."""
+    """The non-current portion of deferred revenue amount as of the balance sheet date. Deferred revenue is a liability related to revenue producing activity for which revenue has not yet been recognized, and is not expected to be recognized in the next twelve months."""
 
     @property
     def default_period(self) -> str:
@@ -35840,7 +35840,7 @@ class CurrentDeferredTaxesLiabilitiesBalanceSheet(QuantConnect.Data.Fundamental.
 
 
 class NonCurrentDeferredTaxesAssetsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """A result of timing differences between taxable incomes reported on the income statement and taxable income from the company's tax return. Depending on the positioning of deferred income taxes, the field may be either current (within current assets) or non- current (below total current assets). Typically a company will have two deferred income taxes fields."""
+    """A result of timing differences between taxable income reported on the income statement and taxable income from the company's tax return. Depending on the positioning of deferred income taxes, the field may be either current (within current assets) or non- current (below total current assets). Typically a company will have two deferred income taxes fields."""
 
     @property
     def default_period(self) -> str:
@@ -35936,7 +35936,7 @@ class NonCurrentDeferredTaxesAssetsBalanceSheet(QuantConnect.Data.Fundamental.Mu
 
 
 class NonCurrentDeferredTaxesLiabilitiesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The estimated future tax obligations, which usually arise when different accounting methods are used for financial statements and tax statement It is also an add-back to the cash flow statement. Deferred income taxes include accumulated tax deferrals due to accelerated depreciation and investment credit."""
+    """The estimated future tax obligations, which usually arise when different accounting methods are used for financial statements and tax statements It is also an add-back to the cash flow statement. Deferred income taxes include accumulated tax deferrals due to accelerated depreciation and investment credit."""
 
     @property
     def default_period(self) -> str:
@@ -36255,7 +36255,7 @@ class FederalFundsSoldAndSecuritiesPurchaseUnderAgreementsToResellBalanceSheet(Q
 
 
 class FixedMaturityInvestmentsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """This asset refers to types of investments that may be contained within the fixed maturity category which securities are having a stated final repayment date. Examples of items within this category may include bonds, including convertibles and bonds with warrants, and redeemable preferred stocks."""
+    """This asset refers to types of investments that may be contained within the fixed maturity category which are securities having a stated final repayment date. Examples of items within this category may include bonds, including convertibles and bonds with warrants, and redeemable preferred stocks."""
 
     @property
     def default_period(self) -> str:
@@ -36554,7 +36554,7 @@ class GoodwillBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]
 
 
 class GoodwillAndOtherIntangibleAssetsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Rights or economic benefits, such as patents and goodwill, that is not physical in nature. They are those that are neither physical nor financial in nature, nevertheless, have value to the company. Intangibles are listed net of accumulated amortization."""
+    """Rights or economic benefits, such as patents and goodwill, that are not physical in nature. They are those that are neither physical nor financial in nature, nevertheless, have value to the company. Intangibles are listed net of accumulated amortization."""
 
     @property
     def default_period(self) -> str:
@@ -36979,7 +36979,7 @@ class IncomeTaxPayableBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodFiel
 
 
 class InterestBearingDepositsLiabilitiesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The aggregate of all domestic and foreign deposits in the bank that earns interests."""
+    """The aggregate of all domestic and foreign deposits in the bank that earn interest."""
 
     @property
     def default_period(self) -> str:
@@ -37677,7 +37677,7 @@ class LongTermDebtAndCapitalLeaseObligationBalanceSheet(QuantConnect.Data.Fundam
 
 
 class LongTermInvestmentsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Often referred to simply as "investments". Long-term investments are to be held for many years and are not intended to be disposed in the near future. This group usually consists of four types of investments."""
+    """Often referred to simply as "investments". Long-term investments are to be held for many years and are not intended to be disposed of in the near future. This group usually consists of four types of investments."""
 
     @property
     def default_period(self) -> str:
@@ -38259,7 +38259,7 @@ class NonInterestBearingDepositsBalanceSheet(QuantConnect.Data.Fundamental.Multi
 
 
 class CurrentNotesPayableBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Written promises to pay a stated sum at one or more specified dates in the future, within the accounting PeriodAsByte."""
+    """Written promises to pay a stated sum at one or more specified dates in the future, within the accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -38689,7 +38689,7 @@ class OtherIntangibleAssetsBalanceSheet(QuantConnect.Data.Fundamental.MultiPerio
 
 
 class OtherShortTermInvestmentsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The aggregate amount of short term investments, which will be expired within one year that are not specifically classified as Available-for-Sale, Held-to-Maturity, nor Trading investments."""
+    """The aggregate amount of short term investments, which will be expired within one year that are not specifically classified as Available-for-Sale, Held-to-Maturity, or Trading investments."""
 
     @property
     def default_period(self) -> str:
@@ -38775,7 +38775,7 @@ class OtherShortTermInvestmentsBalanceSheet(QuantConnect.Data.Fundamental.MultiP
 
 
 class PayablesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The sum of all payables owed and expected to be paid within one year or one operating cycle, including accounts payables, taxes payable, dividends payable and all other current payables."""
+    """The sum of all payables owed and expected to be paid within one year or one operating cycle, including accounts payable, taxes payable, dividends payable and all other current payables."""
 
     @property
     def default_period(self) -> str:
@@ -41394,7 +41394,7 @@ class InvestedCapitalBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField
 
 
 class CurrentDeferredAssetsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Payments that will be assigned as expenses with one accounting period, but that are paid in advance and temporarily set up as current assets on the balance sheet."""
+    """Payments that will be assigned as expenses within one accounting period, but that are paid in advance and temporarily set up as current assets on the balance sheet."""
 
     @property
     def default_period(self) -> str:
@@ -41763,7 +41763,7 @@ class TotalLiabilitiesNetMinorityInterestBalanceSheet(QuantConnect.Data.Fundamen
 
 
 class TotalNonCurrentLiabilitiesNetMinorityInterestBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Total obligations, net minority interest, incurred as part of normal operations that is expected to be repaid beyond the following twelve months or one business cycle; excludes minority interest."""
+    """Total obligations, net minority interest, incurred as part of normal operations that are expected to be repaid beyond the following twelve months or one business cycle; excludes minority interest."""
 
     @property
     def default_period(self) -> str:
@@ -43020,7 +43020,7 @@ class CommonStockEquityBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodFie
 
 
 class ConstructionInProgressBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """It represents carrying amount of long-lived asset under construction that includes construction costs to date on capital projects. Assets constructed, but not completed."""
+    """It represents the carrying amount of a long-lived asset under construction that includes construction costs to date on capital projects. Assets constructed, but not completed."""
 
     @property
     def default_period(self) -> str:
@@ -43846,7 +43846,7 @@ class FederalFundsSoldBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodFiel
 
 
 class FederalHomeLoanBankStockBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Federal Home Loan Bank stock represents an equity interest in a FHLB. It does not have a readily determinable fair value because its ownership is restricted and it lacks a market (liquidity). This item is typically available for the bank industry."""
+    """Federal Home Loan Bank stock represents an equity interest in an FHLB. It does not have a readily determinable fair value because its ownership is restricted and it lacks a market (liquidity). This item is typically available for the bank industry."""
 
     @property
     def default_period(self) -> str:
@@ -44292,7 +44292,7 @@ class ForeclosedAssetsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodFiel
 
 
 class ForeignCurrencyTranslationAdjustmentsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Changes to accumulated comprehensive income that results from the process of translating subsidiary financial statements and foreign equity investments into functional currency of the reporting company."""
+    """Changes to accumulated comprehensive income that result from the process of translating subsidiary financial statements and foreign equity investments into the functional currency of the reporting company."""
 
     @property
     def default_period(self) -> str:
@@ -45771,7 +45771,7 @@ class OtherCurrentBorrowingsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeri
 
 
 class OtherEquityAdjustmentsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Other adjustments to stockholders' equity that is not otherwise classified, including other reserves."""
+    """Other adjustments to stockholders' equity that are not otherwise classified, including other reserves."""
 
     @property
     def default_period(self) -> str:
@@ -45933,7 +45933,7 @@ class OtherInventoriesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodFiel
 
 
 class OtherInvestedAssetsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """An item represents all the other investments or/and securities that cannot be defined into any category above. This item is typically available for the insurance industry."""
+    """An item that represents all the other investments or/and securities that cannot be defined into any category above. This item is typically available for the insurance industry."""
 
     @property
     def default_period(self) -> str:
@@ -46642,7 +46642,7 @@ class PropertiesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[floa
 
 
 class CurrentProvisionsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Provisions are created to protect the interests of one or both parties named in a contract or legal document which is a preparatory action or measure. Current provision is expired within one accounting PeriodAsByte."""
+    """Provisions are created to protect the interests of one or both parties named in a contract or legal document which is a preparatory action or measure. Current provision is expired within one accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -46718,7 +46718,7 @@ class CurrentProvisionsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodFie
 
 
 class LongTermProvisionsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Provisions are created to protect the interests of one or both parties named in a contract or legal document which is a preparatory action or measure. Long-term provision is expired beyond one accounting PeriodAsByte."""
+    """Provisions are created to protect the interests of one or both parties named in a contract or legal document which is a preparatory action or measure. Long-term provision is expired beyond one accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -46794,7 +46794,7 @@ class LongTermProvisionsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodFi
 
 
 class RawMaterialsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Carrying amount as of the balance sheet data of unprocessed items to be consumed in the manufacturing or production process. This item is available for manufacturing and mining industries."""
+    """Carrying amount as of the balance sheet date of unprocessed items to be consumed in the manufacturing or production process. This item is available for manufacturing and mining industries."""
 
     @property
     def default_period(self) -> str:
@@ -47012,7 +47012,7 @@ class RegulatoryAssetsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodFiel
 
 
 class RegulatoryLiabilitiesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The amount for the individual regulatory noncurrent liability as itemized in a table of regulatory noncurrent liabilities as of the end of the PeriodAsByte. Such things as the costs of energy efficiency programs and low-income energy assistance programs and deferred fuel. This item is usually only available for utility industry."""
+    """The amount for the individual regulatory noncurrent liability as itemized in a table of regulatory noncurrent liabilities as of the end of the period. Such things as the costs of energy efficiency programs and low-income energy assistance programs and deferred fuel. This item is usually only available for utility industry."""
 
     @property
     def default_period(self) -> str:
@@ -48753,7 +48753,7 @@ class TotalDebtBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float
 
 
 class CommonUtilityPlantBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The amount for the other plant related to the utility industry fix assets."""
+    """The amount for the other plant related to the utility industry fixed assets."""
 
     @property
     def default_period(self) -> str:
@@ -48946,7 +48946,7 @@ class NaturalGasFuelAndOtherBalanceSheet(QuantConnect.Data.Fundamental.MultiPeri
 
 
 class NetUtilityPlantBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Net utility plant might include water production, electric utility plan, natural gas, fuel and other, common utility plant and accumulated depreciation. This item is usually only available for utility industry."""
+    """Net utility plant might include water production, electric utility plant, natural gas, fuel and other, common utility plant and accumulated depreciation. This item is usually only available for utility industry."""
 
     @property
     def default_period(self) -> str:
@@ -49017,7 +49017,7 @@ class NetUtilityPlantBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField
 
 
 class WaterProductionBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The amount for a facility and plant that provides water which might include wells, reservoirs, pumping stations, and control facilities; and waste water systems which includes the waste treatment and disposal facility and equipment. This item is usually only available for utility industry."""
+    """The amount for a facility and plant that provides water which might include wells, reservoirs, pumping stations, and control facilities; and waste water systems which include the waste treatment and disposal facility and equipment. This item is usually only available for utility industry."""
 
     @property
     def default_period(self) -> str:
@@ -49728,7 +49728,7 @@ class DuetoRelatedPartiesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodF
 
 
 class DuetoRelatedPartiesCurrentBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Amounts owed by the company to a non-arm's length entity that has to be repaid within the company's current operating cycle."""
+    """Amounts owed by the company to a non-arm's length entity that have to be repaid within the company's current operating cycle."""
 
     @property
     def default_period(self) -> str:
@@ -49789,7 +49789,7 @@ class DuetoRelatedPartiesCurrentBalanceSheet(QuantConnect.Data.Fundamental.Multi
 
 
 class DuetoRelatedPartiesNonCurrentBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Amounts owed by the company to a non-arm's length entity that has to be repaid after the company's current operating cycle."""
+    """Amounts owed by the company to a non-arm's length entity that have to be repaid after the company's current operating cycle."""
 
     @property
     def default_period(self) -> str:
@@ -50033,7 +50033,7 @@ class InvestmentsinAssociatesatCostBalanceSheet(QuantConnect.Data.Fundamental.Mu
 
 
 class InvestmentsinJointVenturesatCostBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """A 50% stake in any company in which remaining 50% belongs to other company."""
+    """A 50% stake in any company in which the remaining 50% belongs to another company."""
 
     @property
     def default_period(self) -> str:
@@ -50165,7 +50165,7 @@ class InvestmentinFinancialAssetsBalanceSheet(QuantConnect.Data.Fundamental.Mult
 
 
 class FinanceLeaseReceivablesBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Accounts owed to the bank in relation to capital leases. Capital/ finance lease obligation are contractual obligations that arise from obtaining the use of property or equipment via a capital lease contract."""
+    """Accounts owed to the bank in relation to capital leases. Capital/ finance lease obligations are contractual obligations that arise from obtaining the use of property or equipment via a capital lease contract."""
 
     @property
     def default_period(self) -> str:
@@ -50490,7 +50490,7 @@ class AccruedandDeferredIncomeBalanceSheet(QuantConnect.Data.Fundamental.MultiPe
 
 
 class BankLoansNonCurrentBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """A debt financing obligation issued by a bank or similar financial institution to a company, that entitles the lender or holder of the instrument to interest payments and the repayment of principal at a specified time beyond the current accounting PeriodAsByte."""
+    """A debt financing obligation issued by a bank or similar financial institution to a company, that entitles the lender or holder of the instrument to interest payments and the repayment of principal at a specified time beyond the current accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -50815,7 +50815,7 @@ class LoansandAdvancestoCustomerBalanceSheet(QuantConnect.Data.Fundamental.Multi
 
 
 class TreasuryBillsandOtherEligibleBillsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Investments backed by the central government, it usually carries less risk than other investments."""
+    """Investments backed by the central government, they usually carry less risk than other investments."""
 
     @property
     def default_period(self) -> str:
@@ -51191,7 +51191,7 @@ class TradingandFinancialLiabilitiesBalanceSheet(QuantConnect.Data.Fundamental.M
 
 
 class DebtSecuritiesinIssueBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Any debt financial instrument issued instead of cash loan."""
+    """Any debt financial instrument issued instead of a cash loan."""
 
     @property
     def default_period(self) -> str:
@@ -51323,7 +51323,7 @@ class SubordinatedLiabilitiesBalanceSheet(QuantConnect.Data.Fundamental.MultiPer
 
 
 class ProvisionsTotalBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Provisions are created to protect the interests of one or both parties named in a contract or legal document, which is a preparatory action or measure. Current provision is expired within one accounting PeriodAsByte."""
+    """Provisions are created to protect the interests of one or both parties named in a contract or legal document, which is a preparatory action or measure. Current provision is expired within one accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -51516,7 +51516,7 @@ class ClaimsOutstandingBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodFie
 
 
 class LiabilitiesHeldforSaleCurrentBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Liabilities due within the next 12 months related from an asset classified as Held for Sale."""
+    """Liabilities due within the next 12 months related to an asset classified as Held for Sale."""
 
     @property
     def default_period(self) -> str:
@@ -51577,7 +51577,7 @@ class LiabilitiesHeldforSaleCurrentBalanceSheet(QuantConnect.Data.Fundamental.Mu
 
 
 class LiabilitiesHeldforSaleNonCurrentBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Liabilities related to an asset classified as held for sale excluding the portion due the next 12 months or operating cycle."""
+    """Liabilities related to an asset classified as held for sale excluding the portion due in the next 12 months or operating cycle."""
 
     @property
     def default_period(self) -> str:
@@ -51882,7 +51882,7 @@ class AccruedandDeferredIncomeNonCurrentBalanceSheet(QuantConnect.Data.Fundament
 
 
 class FinanceLeaseReceivablesCurrentBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Accounts owed to the bank in relation to capital leases to be received within the next accounting PeriodAsByte. Capital/ finance lease obligations are contractual obligations that arise from obtaining the use of property or equipment via a capital lease contract."""
+    """Accounts owed to the bank in relation to capital leases to be received within the next accounting period. Capital/ finance lease obligations are contractual obligations that arise from obtaining the use of property or equipment via a capital lease contract."""
 
     @property
     def default_period(self) -> str:
@@ -51953,7 +51953,7 @@ class FinanceLeaseReceivablesCurrentBalanceSheet(QuantConnect.Data.Fundamental.M
 
 
 class FinanceLeaseReceivablesNonCurrentBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Accounts owed to the bank in relation to capital leases to be received beyond the next accounting PeriodAsByte. Capital/ finance lease obligations are contractual obligations that arise from obtaining the use of property or equipment via a capital lease contract."""
+    """Accounts owed to the bank in relation to capital leases to be received beyond the next accounting period. Capital/ finance lease obligations are contractual obligations that arise from obtaining the use of property or equipment via a capital lease contract."""
 
     @property
     def default_period(self) -> str:
@@ -52695,7 +52695,7 @@ class OtherLoanAssetsBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField
 
 
 class AssetsPledgedasCollateralSubjecttoSaleorRepledgingTotalBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Total value collateral assets pledged to the bank that can be sold or used as collateral for other loans."""
+    """Total value of collateral assets pledged to the bank that can be sold or used as collateral for other loans."""
 
     @property
     def default_period(self) -> str:
@@ -53193,7 +53193,7 @@ class FinancialLiabilitiesMeasuredatAmortizedCostTotalBalanceSheet(QuantConnect.
 
 
 class AccruedLiabilitiesTotalBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Liabilities which have occurred, but have not been paid or logged under accounts payable during an accounting PeriodAsByte. In other words, obligations for goods and services provided to a company for which invoices have not yet been received; on a Non- Differentiated Balance Sheet."""
+    """Liabilities which have occurred, but have not been paid or logged under accounts payable during an accounting period. In other words, obligations for goods and services provided to a company for which invoices have not yet been received; on a Non- Differentiated Balance Sheet."""
 
     @property
     def default_period(self) -> str:
@@ -55281,7 +55281,7 @@ class DebtDueInYear2BalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[
 
 
 class DebtDueInYear5BalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Debt due within 5 year if the company provide maturity schedule in range e.g. 1-5 years, 2-5 years. Debt due under 5 years according to the debt maturity schedule reported by the company. If a range is reported by the company, the value will be collected under the maximum number of years (eg. 1-5 years, 3-5 years or 5 years will all be collected under this data point.)"""
+    """Debt due within 5 years if the company provides a maturity schedule in range e.g. 1-5 years, 2-5 years. Debt due under 5 years according to the debt maturity schedule reported by the company. If a range is reported by the company, the value will be collected under the maximum number of years (eg. 1-5 years, 3-5 years or 5 years will all be collected under this data point.)"""
 
     @property
     def default_period(self) -> str:
@@ -56389,7 +56389,7 @@ class OtherReceivablesCurrentBalanceSheet(QuantConnect.Data.Fundamental.MultiPer
 
 
 class LeasedPropertyPlantAndEquipmentBalanceSheet(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Cost of tangible assets held by the company under a lease arrangement that cannot be delineated under its respective category in the above. Includes: Net book value if accumulated depreciation is not reported"""
+    """Cost of tangible assets held by the company under a lease arrangement that cannot be delineated under their respective categories in the above. Includes: Net book value if accumulated depreciation is not reported"""
 
     @property
     def default_period(self) -> str:
@@ -56626,13 +56626,13 @@ class BalanceSheet:
 
     @property
     def allowance_for_loans_and_lease_losses(self) -> QuantConnect.Data.Fundamental.AllowanceForLoansAndLeaseLossesBalanceSheet:
-        """A contra account sets aside as an allowance for bad loans (e.g. customer defaults)."""
+        """A contra account set aside as an allowance for bad loans (e.g. customer defaults)."""
         ...
 
     @property
     def available_for_sale_securities(self) -> QuantConnect.Data.Fundamental.AvailableForSaleSecuritiesBalanceSheet:
         """
-        For an unclassified balance sheet, this item represents equity securities categorized neither as held-to-maturity nor trading. Equity securities represent ownership interests or the right to acquire ownership interests in corporations and other legal entities which ownership interest is represented by shares of common or preferred stock (which is not mandatory redeemable or redeemable at the option of the holder), convertible securities, stock rights, or stock warrants. This category includes preferred stocks, available- for-sale and common stock, available-for-sale.
+        For an unclassified balance sheet, this item represents equity securities categorized neither as held-to-maturity nor trading. Equity securities represent ownership interests or the right to acquire ownership interests in corporations and other legal entities whose ownership interest is represented by shares of common or preferred stock (which is not mandatorily redeemable or redeemable at the option of the holder), convertible securities, stock rights, or stock warrants. This category includes preferred stocks, available- for-sale and common stock, available-for-sale.
         
         
         AvailableForSaleSecurities was retired by Morningstar in 2026 for all periods; no replacement is available.
@@ -56736,12 +56736,12 @@ class BalanceSheet:
 
     @property
     def current_deferred_revenue(self) -> QuantConnect.Data.Fundamental.CurrentDeferredRevenueBalanceSheet:
-        """Represents collections of cash or other assets related to revenue producing activity for which revenue has not yet been recognized. Generally, an entity records deferred revenue when it receives consideration from a customer before achieving certain criteria that must be met for revenue to be recognized in conformity with GAAP. It can be either current or non-current item. Also called unearned revenue."""
+        """Represents collections of cash or other assets related to revenue producing activity for which revenue has not yet been recognized. Generally, an entity records deferred revenue when it receives consideration from a customer before achieving certain criteria that must be met for revenue to be recognized in conformity with GAAP. It can be either a current or non-current item. Also called unearned revenue."""
         ...
 
     @property
     def non_current_deferred_revenue(self) -> QuantConnect.Data.Fundamental.NonCurrentDeferredRevenueBalanceSheet:
-        """The non-current portion of deferred revenue amount as of the balance sheet date. Deferred revenue is a liability related to revenue producing activity for which revenue has not yet been recognized, and is not expected be recognized in the next twelve months."""
+        """The non-current portion of deferred revenue amount as of the balance sheet date. Deferred revenue is a liability related to revenue producing activity for which revenue has not yet been recognized, and is not expected to be recognized in the next twelve months."""
         ...
 
     @property
@@ -56761,12 +56761,12 @@ class BalanceSheet:
 
     @property
     def non_current_deferred_taxes_assets(self) -> QuantConnect.Data.Fundamental.NonCurrentDeferredTaxesAssetsBalanceSheet:
-        """A result of timing differences between taxable incomes reported on the income statement and taxable income from the company's tax return. Depending on the positioning of deferred income taxes, the field may be either current (within current assets) or non- current (below total current assets). Typically a company will have two deferred income taxes fields."""
+        """A result of timing differences between taxable income reported on the income statement and taxable income from the company's tax return. Depending on the positioning of deferred income taxes, the field may be either current (within current assets) or non- current (below total current assets). Typically a company will have two deferred income taxes fields."""
         ...
 
     @property
     def non_current_deferred_taxes_liabilities(self) -> QuantConnect.Data.Fundamental.NonCurrentDeferredTaxesLiabilitiesBalanceSheet:
-        """The estimated future tax obligations, which usually arise when different accounting methods are used for financial statements and tax statement It is also an add-back to the cash flow statement. Deferred income taxes include accumulated tax deferrals due to accelerated depreciation and investment credit."""
+        """The estimated future tax obligations, which usually arise when different accounting methods are used for financial statements and tax statements It is also an add-back to the cash flow statement. Deferred income taxes include accumulated tax deferrals due to accelerated depreciation and investment credit."""
         ...
 
     @property
@@ -56791,7 +56791,7 @@ class BalanceSheet:
 
     @property
     def fixed_maturity_investments(self) -> QuantConnect.Data.Fundamental.FixedMaturityInvestmentsBalanceSheet:
-        """This asset refers to types of investments that may be contained within the fixed maturity category which securities are having a stated final repayment date. Examples of items within this category may include bonds, including convertibles and bonds with warrants, and redeemable preferred stocks."""
+        """This asset refers to types of investments that may be contained within the fixed maturity category which are securities having a stated final repayment date. Examples of items within this category may include bonds, including convertibles and bonds with warrants, and redeemable preferred stocks."""
         ...
 
     @property
@@ -56811,7 +56811,7 @@ class BalanceSheet:
 
     @property
     def goodwill_and_other_intangible_assets(self) -> QuantConnect.Data.Fundamental.GoodwillAndOtherIntangibleAssetsBalanceSheet:
-        """Rights or economic benefits, such as patents and goodwill, that is not physical in nature. They are those that are neither physical nor financial in nature, nevertheless, have value to the company. Intangibles are listed net of accumulated amortization."""
+        """Rights or economic benefits, such as patents and goodwill, that are not physical in nature. They are those that are neither physical nor financial in nature, nevertheless, have value to the company. Intangibles are listed net of accumulated amortization."""
         ...
 
     @property
@@ -56836,7 +56836,7 @@ class BalanceSheet:
 
     @property
     def interest_bearing_deposits_liabilities(self) -> QuantConnect.Data.Fundamental.InterestBearingDepositsLiabilitiesBalanceSheet:
-        """The aggregate of all domestic and foreign deposits in the bank that earns interests."""
+        """The aggregate of all domestic and foreign deposits in the bank that earn interest."""
         ...
 
     @property
@@ -56876,7 +56876,7 @@ class BalanceSheet:
 
     @property
     def long_term_investments(self) -> QuantConnect.Data.Fundamental.LongTermInvestmentsBalanceSheet:
-        """Often referred to simply as "investments". Long-term investments are to be held for many years and are not intended to be disposed in the near future. This group usually consists of four types of investments."""
+        """Often referred to simply as "investments". Long-term investments are to be held for many years and are not intended to be disposed of in the near future. This group usually consists of four types of investments."""
         ...
 
     @property
@@ -56936,12 +56936,12 @@ class BalanceSheet:
 
     @property
     def other_short_term_investments(self) -> QuantConnect.Data.Fundamental.OtherShortTermInvestmentsBalanceSheet:
-        """The aggregate amount of short term investments, which will be expired within one year that are not specifically classified as Available-for-Sale, Held-to-Maturity, nor Trading investments."""
+        """The aggregate amount of short term investments, which will be expired within one year that are not specifically classified as Available-for-Sale, Held-to-Maturity, or Trading investments."""
         ...
 
     @property
     def payables(self) -> QuantConnect.Data.Fundamental.PayablesBalanceSheet:
-        """The sum of all payables owed and expected to be paid within one year or one operating cycle, including accounts payables, taxes payable, dividends payable and all other current payables."""
+        """The sum of all payables owed and expected to be paid within one year or one operating cycle, including accounts payable, taxes payable, dividends payable and all other current payables."""
         ...
 
     @property
@@ -57111,7 +57111,7 @@ class BalanceSheet:
 
     @property
     def current_deferred_assets(self) -> QuantConnect.Data.Fundamental.CurrentDeferredAssetsBalanceSheet:
-        """Payments that will be assigned as expenses with one accounting period, but that are paid in advance and temporarily set up as current assets on the balance sheet."""
+        """Payments that will be assigned as expenses within one accounting period, but that are paid in advance and temporarily set up as current assets on the balance sheet."""
         ...
 
     @property
@@ -57131,7 +57131,7 @@ class BalanceSheet:
 
     @property
     def total_non_current_liabilities_net_minority_interest(self) -> QuantConnect.Data.Fundamental.TotalNonCurrentLiabilitiesNetMinorityInterestBalanceSheet:
-        """Total obligations, net minority interest, incurred as part of normal operations that is expected to be repaid beyond the following twelve months or one business cycle; excludes minority interest."""
+        """Total obligations, net minority interest, incurred as part of normal operations that are expected to be repaid beyond the following twelve months or one business cycle; excludes minority interest."""
         ...
 
     @property
@@ -57216,7 +57216,7 @@ class BalanceSheet:
 
     @property
     def construction_in_progress(self) -> QuantConnect.Data.Fundamental.ConstructionInProgressBalanceSheet:
-        """It represents carrying amount of long-lived asset under construction that includes construction costs to date on capital projects. Assets constructed, but not completed."""
+        """It represents the carrying amount of a long-lived asset under construction that includes construction costs to date on capital projects. Assets constructed, but not completed."""
         ...
 
     @property
@@ -57271,7 +57271,7 @@ class BalanceSheet:
 
     @property
     def federal_home_loan_bank_stock(self) -> QuantConnect.Data.Fundamental.FederalHomeLoanBankStockBalanceSheet:
-        """Federal Home Loan Bank stock represents an equity interest in a FHLB. It does not have a readily determinable fair value because its ownership is restricted and it lacks a market (liquidity). This item is typically available for the bank industry."""
+        """Federal Home Loan Bank stock represents an equity interest in an FHLB. It does not have a readily determinable fair value because its ownership is restricted and it lacks a market (liquidity). This item is typically available for the bank industry."""
         ...
 
     @property
@@ -57301,7 +57301,7 @@ class BalanceSheet:
 
     @property
     def foreign_currency_translation_adjustments(self) -> QuantConnect.Data.Fundamental.ForeignCurrencyTranslationAdjustmentsBalanceSheet:
-        """Changes to accumulated comprehensive income that results from the process of translating subsidiary financial statements and foreign equity investments into functional currency of the reporting company."""
+        """Changes to accumulated comprehensive income that result from the process of translating subsidiary financial statements and foreign equity investments into the functional currency of the reporting company."""
         ...
 
     @property
@@ -57396,7 +57396,7 @@ class BalanceSheet:
 
     @property
     def other_equity_adjustments(self) -> QuantConnect.Data.Fundamental.OtherEquityAdjustmentsBalanceSheet:
-        """Other adjustments to stockholders' equity that is not otherwise classified, including other reserves."""
+        """Other adjustments to stockholders' equity that are not otherwise classified, including other reserves."""
         ...
 
     @property
@@ -57406,7 +57406,7 @@ class BalanceSheet:
 
     @property
     def other_invested_assets(self) -> QuantConnect.Data.Fundamental.OtherInvestedAssetsBalanceSheet:
-        """An item represents all the other investments or/and securities that cannot be defined into any category above. This item is typically available for the insurance industry."""
+        """An item that represents all the other investments or/and securities that cannot be defined into any category above. This item is typically available for the insurance industry."""
         ...
 
     @property
@@ -57461,7 +57461,7 @@ class BalanceSheet:
 
     @property
     def raw_materials(self) -> QuantConnect.Data.Fundamental.RawMaterialsBalanceSheet:
-        """Carrying amount as of the balance sheet data of unprocessed items to be consumed in the manufacturing or production process. This item is available for manufacturing and mining industries."""
+        """Carrying amount as of the balance sheet date of unprocessed items to be consumed in the manufacturing or production process. This item is available for manufacturing and mining industries."""
         ...
 
     @property
@@ -57581,7 +57581,7 @@ class BalanceSheet:
 
     @property
     def common_utility_plant(self) -> QuantConnect.Data.Fundamental.CommonUtilityPlantBalanceSheet:
-        """The amount for the other plant related to the utility industry fix assets."""
+        """The amount for the other plant related to the utility industry fixed assets."""
         ...
 
     @property
@@ -57596,12 +57596,12 @@ class BalanceSheet:
 
     @property
     def net_utility_plant(self) -> QuantConnect.Data.Fundamental.NetUtilityPlantBalanceSheet:
-        """Net utility plant might include water production, electric utility plan, natural gas, fuel and other, common utility plant and accumulated depreciation. This item is usually only available for utility industry."""
+        """Net utility plant might include water production, electric utility plant, natural gas, fuel and other, common utility plant and accumulated depreciation. This item is usually only available for utility industry."""
         ...
 
     @property
     def water_production(self) -> QuantConnect.Data.Fundamental.WaterProductionBalanceSheet:
-        """The amount for a facility and plant that provides water which might include wells, reservoirs, pumping stations, and control facilities; and waste water systems which includes the waste treatment and disposal facility and equipment. This item is usually only available for utility industry."""
+        """The amount for a facility and plant that provides water which might include wells, reservoirs, pumping stations, and control facilities; and waste water systems which include the waste treatment and disposal facility and equipment. This item is usually only available for utility industry."""
         ...
 
     @property
@@ -57656,12 +57656,12 @@ class BalanceSheet:
 
     @property
     def dueto_related_parties_current(self) -> QuantConnect.Data.Fundamental.DuetoRelatedPartiesCurrentBalanceSheet:
-        """Amounts owed by the company to a non-arm's length entity that has to be repaid within the company's current operating cycle."""
+        """Amounts owed by the company to a non-arm's length entity that have to be repaid within the company's current operating cycle."""
         ...
 
     @property
     def dueto_related_parties_non_current(self) -> QuantConnect.Data.Fundamental.DuetoRelatedPartiesNonCurrentBalanceSheet:
-        """Amounts owed by the company to a non-arm's length entity that has to be repaid after the company's current operating cycle."""
+        """Amounts owed by the company to a non-arm's length entity that have to be repaid after the company's current operating cycle."""
         ...
 
     @property
@@ -57681,7 +57681,7 @@ class BalanceSheet:
 
     @property
     def investmentsin_joint_venturesat_cost(self) -> QuantConnect.Data.Fundamental.InvestmentsinJointVenturesatCostBalanceSheet:
-        """A 50% stake in any company in which remaining 50% belongs to other company."""
+        """A 50% stake in any company in which the remaining 50% belongs to another company."""
         ...
 
     @property
@@ -57692,7 +57692,7 @@ class BalanceSheet:
     @property
     def finance_lease_receivables(self) -> QuantConnect.Data.Fundamental.FinanceLeaseReceivablesBalanceSheet:
         """
-        Accounts owed to the bank in relation to capital leases. Capital/ finance lease obligation are contractual obligations that arise from obtaining the use of property or equipment via a capital lease contract.
+        Accounts owed to the bank in relation to capital leases. Capital/ finance lease obligations are contractual obligations that arise from obtaining the use of property or equipment via a capital lease contract.
         
         
         FinanceLeaseReceivables was retired by Morningstar in 2026 for all periods; no replacement is available.
@@ -57766,7 +57766,7 @@ class BalanceSheet:
 
     @property
     def treasury_billsand_other_eligible_bills(self) -> QuantConnect.Data.Fundamental.TreasuryBillsandOtherEligibleBillsBalanceSheet:
-        """Investments backed by the central government, it usually carries less risk than other investments."""
+        """Investments backed by the central government, they usually carry less risk than other investments."""
         ...
 
     @property
@@ -57802,7 +57802,7 @@ class BalanceSheet:
     @property
     def debt_securitiesin_issue(self) -> QuantConnect.Data.Fundamental.DebtSecuritiesinIssueBalanceSheet:
         """
-        Any debt financial instrument issued instead of cash loan.
+        Any debt financial instrument issued instead of a cash loan.
         
         
         DebtSecuritiesinIssue was retired by Morningstar in 2026 for all periods; no replacement is available.
@@ -57836,12 +57836,12 @@ class BalanceSheet:
 
     @property
     def liabilities_heldfor_sale_current(self) -> QuantConnect.Data.Fundamental.LiabilitiesHeldforSaleCurrentBalanceSheet:
-        """Liabilities due within the next 12 months related from an asset classified as Held for Sale."""
+        """Liabilities due within the next 12 months related to an asset classified as Held for Sale."""
         ...
 
     @property
     def liabilities_heldfor_sale_non_current(self) -> QuantConnect.Data.Fundamental.LiabilitiesHeldforSaleNonCurrentBalanceSheet:
-        """Liabilities related to an asset classified as held for sale excluding the portion due the next 12 months or operating cycle."""
+        """Liabilities related to an asset classified as held for sale excluding the portion due in the next 12 months or operating cycle."""
         ...
 
     @property
@@ -57941,7 +57941,7 @@ class BalanceSheet:
 
     @property
     def assets_pledgedas_collateral_subjectto_saleor_repledging_total(self) -> QuantConnect.Data.Fundamental.AssetsPledgedasCollateralSubjecttoSaleorRepledgingTotalBalanceSheet:
-        """Total value collateral assets pledged to the bank that can be sold or used as collateral for other loans."""
+        """Total value of collateral assets pledged to the bank that can be sold or used as collateral for other loans."""
         ...
 
     @property
@@ -58166,7 +58166,7 @@ class BalanceSheet:
 
     @property
     def debt_due_in_year_5(self) -> QuantConnect.Data.Fundamental.DebtDueInYear5BalanceSheet:
-        """Debt due within 5 year if the company provide maturity schedule in range e.g. 1-5 years, 2-5 years. Debt due under 5 years according to the debt maturity schedule reported by the company. If a range is reported by the company, the value will be collected under the maximum number of years (eg. 1-5 years, 3-5 years or 5 years will all be collected under this data point.)"""
+        """Debt due within 5 years if the company provides a maturity schedule in range e.g. 1-5 years, 2-5 years. Debt due under 5 years according to the debt maturity schedule reported by the company. If a range is reported by the company, the value will be collected under the maximum number of years (eg. 1-5 years, 3-5 years or 5 years will all be collected under this data point.)"""
         ...
 
     @property
@@ -58261,7 +58261,7 @@ class BalanceSheet:
 
     @property
     def leased_property_plant_and_equipment(self) -> QuantConnect.Data.Fundamental.LeasedPropertyPlantAndEquipmentBalanceSheet:
-        """Cost of tangible assets held by the company under a lease arrangement that cannot be delineated under its respective category in the above. Includes: Net book value if accumulated depreciation is not reported"""
+        """Cost of tangible assets held by the company under a lease arrangement that cannot be delineated under their respective categories in the above. Includes: Net book value if accumulated depreciation is not reported"""
         ...
 
     @property
@@ -58594,7 +58594,7 @@ class CapitalExpenditureCashFlowStatement(QuantConnect.Data.Fundamental.MultiPer
 
 
 class CashDividendsPaidCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Payments for the cash dividends declared by an entity to shareholders during the PeriodAsByte. This element includes paid and unpaid dividends declared during the period for both common and preferred stock."""
+    """Payments for the cash dividends declared by an entity to shareholders during the period. This element includes paid and unpaid dividends declared during the period for both common and preferred stock."""
 
     @property
     def default_period(self) -> str:
@@ -58974,7 +58974,7 @@ class CashFlowFromDiscontinuedOperationCashFlowStatement(QuantConnect.Data.Funda
 
 
 class FinancingCashFlowCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The net cash inflow (outflow) from financing activity for the period, which involve changes to the long-term liabilities and stockholders' equity."""
+    """The net cash inflow (outflow) from financing activity for the period, which involves changes to the long-term liabilities and stockholders' equity."""
 
     @property
     def default_period(self) -> str:
@@ -59450,7 +59450,7 @@ class CashFromDiscontinuedFinancingActivitiesCashFlowStatement(QuantConnect.Data
 
 
 class CashFromDiscontinuedInvestingActivitiesCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The net cash inflow (outflow) from discontinued investing activities over the designated time PeriodAsByte."""
+    """The net cash inflow (outflow) from discontinued investing activities over the designated time period."""
 
     @property
     def default_period(self) -> str:
@@ -59521,7 +59521,7 @@ class CashFromDiscontinuedInvestingActivitiesCashFlowStatement(QuantConnect.Data
 
 
 class ChangeInAccountPayableCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The increase or decrease between periods of the account payables."""
+    """The increase or decrease between periods of the accounts payable."""
 
     @property
     def default_period(self) -> str:
@@ -60757,7 +60757,7 @@ class ChangeInPrepaidAssetsCashFlowStatement(QuantConnect.Data.Fundamental.Multi
 
 
 class ChangeInReceivablesCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The increase or decrease between periods of the receivables. Receivables are amounts due to be paid to the company from clients and other."""
+    """The increase or decrease between periods of the receivables. Receivables are amounts due to be paid to the company from clients and others."""
 
     @property
     def default_period(self) -> str:
@@ -61122,7 +61122,7 @@ class ChangeInWorkingCapitalCashFlowStatement(QuantConnect.Data.Fundamental.Mult
 
 
 class DeferredIncomeTaxCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The component of income tax expense for the period representing the net change in the entities deferred tax assets and liabilities pertaining to continuing operations."""
+    """The component of income tax expense for the period representing the net change in the entity's deferred tax assets and liabilities pertaining to continuing operations."""
 
     @property
     def default_period(self) -> str:
@@ -62454,7 +62454,7 @@ class PaymentForLoansCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriod
 
 
 class CommonStockPaymentsCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The cash outflow to reacquire common stock during the PeriodAsByte."""
+    """The cash outflow to reacquire common stock during the period."""
 
     @property
     def default_period(self) -> str:
@@ -62535,7 +62535,7 @@ class CommonStockPaymentsCashFlowStatement(QuantConnect.Data.Fundamental.MultiPe
 
 
 class PreferredStockPaymentsCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The cash outflow to reacquire preferred stock during the PeriodAsByte."""
+    """The cash outflow to reacquire preferred stock during the period."""
 
     @property
     def default_period(self) -> str:
@@ -62925,7 +62925,7 @@ class ProceedsFromStockOptionExercisedCashFlowStatement(QuantConnect.Data.Fundam
 
 
 class CommonStockIssuanceCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The cash inflow from offering common stock, which is the additional capital contribution to the entity during the PeriodAsByte."""
+    """The cash inflow from offering common stock, which is the additional capital contribution to the entity during the period."""
 
     @property
     def default_period(self) -> str:
@@ -63320,7 +63320,7 @@ class NetProceedsPaymentForLoanCashFlowStatement(QuantConnect.Data.Fundamental.M
 
 
 class ProceedsPaymentInInterestBearingDepositsInBankCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The net change on interest-bearing deposits in other financial institutions for relatively short periods of time including, for example, certificates of deposits."""
+    """The net change on interest-bearing deposits in other financial institutions for relatively short periods of time including, for example, certificates of deposit."""
 
     @property
     def default_period(self) -> str:
@@ -63634,7 +63634,7 @@ class PurchaseOfPPECashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodFi
 
 
 class PurchaseOfBusinessCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """All the purchases of business including business acquisitions, investment in subsidiary; investing in affiliated companies, and join venture."""
+    """All the purchases of business including business acquisitions, investment in subsidiary; investing in affiliated companies, and joint ventures."""
 
     @property
     def default_period(self) -> str:
@@ -64196,7 +64196,7 @@ class SaleOfIntangiblesCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeri
 
 
 class SaleOfInvestmentCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Proceeds received from selling all kind of investments, including both long term and short term."""
+    """Proceeds received from selling all kinds of investments, including both long term and short term."""
 
     @property
     def default_period(self) -> str:
@@ -64358,7 +64358,7 @@ class SaleOfPPECashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[
 
 
 class ChangesInAccountReceivablesCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The increase or decrease between periods of the accounts receivables."""
+    """The increase or decrease between periods of the accounts receivable."""
 
     @property
     def default_period(self) -> str:
@@ -65330,7 +65330,7 @@ class EarningsLossesFromEquityInvestmentsCashFlowStatement(QuantConnect.Data.Fun
 
 
 class ExcessTaxBenefitFromStockBasedCompensationCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Reductions in the entity's income taxes that arise when compensation cost (from non-qualified share-based compensation) recognized on the entities tax return exceeds compensation cost from share-based compensation recognized in financial statements. This element reduces net cash provided by operating activities."""
+    """Reductions in the entity's income taxes that arise when compensation cost (from non-qualified share-based compensation) recognized on the entity's tax return exceeds compensation cost from share-based compensation recognized in financial statements. This element reduces net cash provided by operating activities."""
 
     @property
     def default_period(self) -> str:
@@ -65406,7 +65406,7 @@ class ExcessTaxBenefitFromStockBasedCompensationCashFlowStatement(QuantConnect.D
 
 
 class GainLossOnInvestmentSecuritiesCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """This item represents the net total realized gain (loss) included in earnings for the period as a result of selling or holding marketable securities categorized as trading, available-for-sale, or held-to-maturity, including the unrealized holding gain or loss of held-to- maturity securities transferred to the trading security category and the cumulative unrealized gain or loss which was included in other comprehensive income (a separate component of shareholders' equity) for available-for-sale securities transferred to trading securities during the PeriodAsByte. Additionally, this item would include any losses recognized for other than temporary impairments of the subject investments in debt and equity securities."""
+    """This item represents the net total realized gain (loss) included in earnings for the period as a result of selling or holding marketable securities categorized as trading, available-for-sale, or held-to-maturity, including the unrealized holding gain or loss of held-to- maturity securities transferred to the trading security category and the cumulative unrealized gain or loss which was included in other comprehensive income (a separate component of shareholders' equity) for available-for-sale securities transferred to trading securities during the period. Additionally, this item would include any losses recognized for other than temporary impairments of the subject investments in debt and equity securities."""
 
     @property
     def default_period(self) -> str:
@@ -65487,7 +65487,7 @@ class GainLossOnInvestmentSecuritiesCashFlowStatement(QuantConnect.Data.Fundamen
 
 
 class GainLossOnSaleOfBusinessCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The difference between the sale price or salvage price and the book value of an asset that was sold or retired during the reporting PeriodAsByte. This element refers to the gain (loss) and not to the cash proceeds of the business. This element is a non-cash adjustment to net income when calculating net cash generated by operating activities using the indirect method."""
+    """The difference between the sale price or salvage price and the book value of an asset that was sold or retired during the reporting period. This element refers to the gain (loss) and not to the cash proceeds of the business. This element is a non-cash adjustment to net income when calculating net cash generated by operating activities using the indirect method."""
 
     @property
     def default_period(self) -> str:
@@ -65568,7 +65568,7 @@ class GainLossOnSaleOfBusinessCashFlowStatement(QuantConnect.Data.Fundamental.Mu
 
 
 class GainLossOnSaleOfPPECashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The difference between the sale price or salvage price and the book value of the property, plant and equipment that was sold or retired during the reporting PeriodAsByte. Includes the amount received from selling any fixed assets such as property, plant and equipment. Usually this section also includes any retirement of equipment. Such as Sale of business segments; Sale of credit and receivables; Property disposition; Proceeds from sale or disposition of business or investment; Decrease in excess of purchase price over acquired net assets; Abandoned project (expenditures) credit; Allowances for other funds during construction."""
+    """The difference between the sale price or salvage price and the book value of the property, plant and equipment that was sold or retired during the reporting period. Includes the amount received from selling any fixed assets such as property, plant and equipment. Usually this section also includes any retirement of equipment. Such as Sale of business segments; Sale of credit and receivables; Property disposition; Proceeds from sale or disposition of business or investment; Decrease in excess of purchase price over acquired net assets; Abandoned project (expenditures) credit; Allowances for other funds during construction."""
 
     @property
     def default_period(self) -> str:
@@ -66034,7 +66034,7 @@ class NetOtherInvestingChangesCashFlowStatement(QuantConnect.Data.Fundamental.Mu
 
 
 class OtherNonCashItemsCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Items which adjusted back from net income but without real cash outflow or inflow."""
+    """Items which are adjusted back from net income but without real cash outflow or inflow."""
 
     @property
     def default_period(self) -> str:
@@ -66115,7 +66115,7 @@ class OtherNonCashItemsCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeri
 
 
 class PensionAndEmployeeBenefitExpenseCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The amount of pension and other (such as medical, dental and life insurance) postretirement benefit costs recognized during the PeriodAsByte."""
+    """The amount of pension and other (such as medical, dental and life insurance) postretirement benefit costs recognized during the period."""
 
     @property
     def default_period(self) -> str:
@@ -66196,7 +66196,7 @@ class PensionAndEmployeeBenefitExpenseCashFlowStatement(QuantConnect.Data.Fundam
 
 
 class PreferredStockDividendPaidCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Pay for the amount of dividends declared or paid in the period to preferred shareholders or the amount for which the obligation to pay them dividends rose in the PeriodAsByte."""
+    """Pay for the amount of dividends declared or paid in the period to preferred shareholders or the amount for which the obligation to pay them dividends arose in the period."""
 
     @property
     def default_period(self) -> str:
@@ -66348,7 +66348,7 @@ class ProceedsPaymentFederalFundsSoldAndSecuritiesPurchasedUnderAgreementToResel
 
 
 class ProvisionForLoanLeaseAndOtherLossesCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The sum of the periodic provision charged to earnings, based on an assessment of uncollectible from the counterparty on account of loan, lease or other credit losses, to reduce these accounts to the amount that approximates their net realizable value. This item is usually only available for bank industry."""
+    """The sum of the periodic provision charged to earnings, based on an assessment of uncollectibility from the counterparty on account of loan, lease or other credit losses, to reduce these accounts to the amount that approximates their net realizable value. This item is usually only available for bank industry."""
 
     @property
     def default_period(self) -> str:
@@ -66419,7 +66419,7 @@ class ProvisionForLoanLeaseAndOtherLossesCashFlowStatement(QuantConnect.Data.Fun
 
 
 class RealizedGainLossOnSaleOfLoansAndLeaseCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The gains and losses included in earnings that represent the difference between the sale price and the carrying value of loans and leases that were sold during the reporting PeriodAsByte. This element refers to the gain (loss) and not to the cash proceeds of the sales. This element is a non-cash adjustment to net income when calculating net cash generated by operating activities using the indirect method. This item is usually only available for bank industry."""
+    """The gains and losses included in earnings that represent the difference between the sale price and the carrying value of loans and leases that were sold during the reporting period. This element refers to the gain (loss) and not to the cash proceeds of the sales. This element is a non-cash adjustment to net income when calculating net cash generated by operating activities using the indirect method. This item is usually only available for bank industry."""
 
     @property
     def default_period(self) -> str:
@@ -66966,7 +66966,7 @@ class InterestPaidSupplementalDataCashFlowStatement(QuantConnect.Data.Fundamenta
 
 
 class IssuanceOfCapitalStockCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The cash inflow from offering common stock, which is the additional capital contribution to the entity during the PeriodAsByte."""
+    """The cash inflow from offering common stock, which is the additional capital contribution to the entity during the period."""
 
     @property
     def default_period(self) -> str:
@@ -67371,7 +67371,7 @@ class FreeCashFlowCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodFie
 
 
 class DecreaseInInterestBearingDepositsInBankCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The net change on interest-bearing deposits in other financial institutions for relatively short periods of time including, for example, certificates of deposits."""
+    """The net change on interest-bearing deposits in other financial institutions for relatively short periods of time including, for example, certificates of deposit."""
 
     @property
     def default_period(self) -> str:
@@ -68091,7 +68091,7 @@ class IncreaseInLeaseFinancingCashFlowStatement(QuantConnect.Data.Fundamental.Mu
 
 
 class RepaymentInLeaseFinancingCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The cash outflow to repay lease financing during the PeriodAsByte."""
+    """The cash outflow to repay lease financing during the period."""
 
     @property
     def default_period(self) -> str:
@@ -68253,7 +68253,7 @@ class ShareOfAssociatesCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeri
 
 
 class ProfitOnDisposalsCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """The difference between the sale price or salvage price and the book value of an asset that was sold or retired during the reporting PeriodAsByte."""
+    """The difference between the sale price or salvage price and the book value of an asset that was sold or retired during the reporting period."""
 
     @property
     def default_period(self) -> str:
@@ -68856,7 +68856,7 @@ class OtherCashReceiptsfromOperatingActivitiesCashFlowStatement(QuantConnect.Dat
 
 
 class ClassesofCashPaymentsCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Sum of total cash payment in the direct cash flow."""
+    """Sum of total cash payments in the direct cash flow."""
 
     @property
     def default_period(self) -> str:
@@ -69003,7 +69003,7 @@ class PaymentstoSuppliersforGoodsandServicesCashFlowStatement(QuantConnect.Data.
 
 
 class PaymentsonBehalfofEmployeesCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Cash paid in a form of salaries or other benefits to employees of the company, in the direct cash flow."""
+    """Cash paid in the form of salaries or other benefits to employees of the company, in the direct cash flow."""
 
     @property
     def default_period(self) -> str:
@@ -72405,7 +72405,7 @@ class CashPaidforInsuranceActivitiesCashFlowStatement(QuantConnect.Data.Fundamen
 
 
 class ClaimsPaidCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Cash paid out for claims by a insurance company during the period in operating cash flow, using the direct method. This item is usually only available for insurance industry"""
+    """Cash paid out for claims by an insurance company during the period in operating cash flow, using the direct method. This item is usually only available for insurance industry"""
 
     @property
     def default_period(self) -> str:
@@ -72902,7 +72902,7 @@ class FundFromOperationCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeri
 
 
 class NetInvestmentPropertiesPurchaseAndSaleCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Net increase or decrease in cash due to purchases or sales of investment properties during the accounting PeriodAsByte."""
+    """Net increase or decrease in cash due to purchases or sales of investment properties during the accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -72973,7 +72973,7 @@ class NetInvestmentPropertiesPurchaseAndSaleCashFlowStatement(QuantConnect.Data.
 
 
 class PurchaseOfInvestmentPropertiesCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Cash outflow for purchases of investment properties during the accounting PeriodAsByte."""
+    """Cash outflow for purchases of investment properties during the accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -73044,7 +73044,7 @@ class PurchaseOfInvestmentPropertiesCashFlowStatement(QuantConnect.Data.Fundamen
 
 
 class SaleOfInvestmentPropertiesCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Cash inflow from sale of investment properties during the accounting PeriodAsByte."""
+    """Cash inflow from sale of investment properties during the accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -73186,7 +73186,7 @@ class OtherCashAdjustIncludedIntoChangeinCashCashFlowStatement(QuantConnect.Data
 
 
 class OtherCashAdjustExcludeFromChangeinCashCashFlowStatement(QuantConnect.Data.Fundamental.MultiPeriodField[float]):
-    """Other changes to cash and cash equivalents during the accounting PeriodAsByte."""
+    """Other changes to cash and cash equivalents during the accounting period."""
 
     @property
     def default_period(self) -> str:
@@ -74726,7 +74726,7 @@ class CashFlowStatement:
 
     @property
     def financing_cash_flow(self) -> QuantConnect.Data.Fundamental.FinancingCashFlowCashFlowStatement:
-        """The net cash inflow (outflow) from financing activity for the period, which involve changes to the long-term liabilities and stockholders' equity."""
+        """The net cash inflow (outflow) from financing activity for the period, which involves changes to the long-term liabilities and stockholders' equity."""
         ...
 
     @property
@@ -74761,7 +74761,7 @@ class CashFlowStatement:
 
     @property
     def change_in_account_payable(self) -> QuantConnect.Data.Fundamental.ChangeInAccountPayableCashFlowStatement:
-        """The increase or decrease between periods of the account payables."""
+        """The increase or decrease between periods of the accounts payable."""
         ...
 
     @property
@@ -74841,7 +74841,7 @@ class CashFlowStatement:
 
     @property
     def change_in_receivables(self) -> QuantConnect.Data.Fundamental.ChangeInReceivablesCashFlowStatement:
-        """The increase or decrease between periods of the receivables. Receivables are amounts due to be paid to the company from clients and other."""
+        """The increase or decrease between periods of the receivables. Receivables are amounts due to be paid to the company from clients and others."""
         ...
 
     @property
@@ -74866,7 +74866,7 @@ class CashFlowStatement:
 
     @property
     def deferred_income_tax(self) -> QuantConnect.Data.Fundamental.DeferredIncomeTaxCashFlowStatement:
-        """The component of income tax expense for the period representing the net change in the entities deferred tax assets and liabilities pertaining to continuing operations."""
+        """The component of income tax expense for the period representing the net change in the entity's deferred tax assets and liabilities pertaining to continuing operations."""
         ...
 
     @property
@@ -75006,7 +75006,7 @@ class CashFlowStatement:
 
     @property
     def proceeds_payment_in_interest_bearing_deposits_in_bank(self) -> QuantConnect.Data.Fundamental.ProceedsPaymentInInterestBearingDepositsInBankCashFlowStatement:
-        """The net change on interest-bearing deposits in other financial institutions for relatively short periods of time including, for example, certificates of deposits."""
+        """The net change on interest-bearing deposits in other financial institutions for relatively short periods of time including, for example, certificates of deposit."""
         ...
 
     @property
@@ -75026,7 +75026,7 @@ class CashFlowStatement:
 
     @property
     def purchase_of_business(self) -> QuantConnect.Data.Fundamental.PurchaseOfBusinessCashFlowStatement:
-        """All the purchases of business including business acquisitions, investment in subsidiary; investing in affiliated companies, and join venture."""
+        """All the purchases of business including business acquisitions, investment in subsidiary; investing in affiliated companies, and joint ventures."""
         ...
 
     @property
@@ -75061,7 +75061,7 @@ class CashFlowStatement:
 
     @property
     def sale_of_investment(self) -> QuantConnect.Data.Fundamental.SaleOfInvestmentCashFlowStatement:
-        """Proceeds received from selling all kind of investments, including both long term and short term."""
+        """Proceeds received from selling all kinds of investments, including both long term and short term."""
         ...
 
     @property
@@ -75071,7 +75071,7 @@ class CashFlowStatement:
 
     @property
     def changes_in_account_receivables(self) -> QuantConnect.Data.Fundamental.ChangesInAccountReceivablesCashFlowStatement:
-        """The increase or decrease between periods of the accounts receivables."""
+        """The increase or decrease between periods of the accounts receivable."""
         ...
 
     @property
@@ -75136,7 +75136,7 @@ class CashFlowStatement:
 
     @property
     def excess_tax_benefit_from_stock_based_compensation(self) -> QuantConnect.Data.Fundamental.ExcessTaxBenefitFromStockBasedCompensationCashFlowStatement:
-        """Reductions in the entity's income taxes that arise when compensation cost (from non-qualified share-based compensation) recognized on the entities tax return exceeds compensation cost from share-based compensation recognized in financial statements. This element reduces net cash provided by operating activities."""
+        """Reductions in the entity's income taxes that arise when compensation cost (from non-qualified share-based compensation) recognized on the entity's tax return exceeds compensation cost from share-based compensation recognized in financial statements. This element reduces net cash provided by operating activities."""
         ...
 
     @property
@@ -75181,7 +75181,7 @@ class CashFlowStatement:
 
     @property
     def other_non_cash_items(self) -> QuantConnect.Data.Fundamental.OtherNonCashItemsCashFlowStatement:
-        """Items which adjusted back from net income but without real cash outflow or inflow."""
+        """Items which are adjusted back from net income but without real cash outflow or inflow."""
         ...
 
     @property
@@ -75191,7 +75191,7 @@ class CashFlowStatement:
 
     @property
     def preferred_stock_dividend_paid(self) -> QuantConnect.Data.Fundamental.PreferredStockDividendPaidCashFlowStatement:
-        """Pay for the amount of dividends declared or paid in the period to preferred shareholders or the amount for which the obligation to pay them dividends rose in the period."""
+        """Pay for the amount of dividends declared or paid in the period to preferred shareholders or the amount for which the obligation to pay them dividends arose in the period."""
         ...
 
     @property
@@ -75201,7 +75201,7 @@ class CashFlowStatement:
 
     @property
     def provision_for_loan_lease_and_other_losses(self) -> QuantConnect.Data.Fundamental.ProvisionForLoanLeaseAndOtherLossesCashFlowStatement:
-        """The sum of the periodic provision charged to earnings, based on an assessment of uncollectible from the counterparty on account of loan, lease or other credit losses, to reduce these accounts to the amount that approximates their net realizable value. This item is usually only available for bank industry."""
+        """The sum of the periodic provision charged to earnings, based on an assessment of uncollectibility from the counterparty on account of loan, lease or other credit losses, to reduce these accounts to the amount that approximates their net realizable value. This item is usually only available for bank industry."""
         ...
 
     @property
@@ -75266,7 +75266,7 @@ class CashFlowStatement:
 
     @property
     def decrease_in_interest_bearing_deposits_in_bank(self) -> QuantConnect.Data.Fundamental.DecreaseInInterestBearingDepositsInBankCashFlowStatement:
-        """The net change on interest-bearing deposits in other financial institutions for relatively short periods of time including, for example, certificates of deposits."""
+        """The net change on interest-bearing deposits in other financial institutions for relatively short periods of time including, for example, certificates of deposit."""
         ...
 
     @property
@@ -75391,7 +75391,7 @@ class CashFlowStatement:
 
     @property
     def classesof_cash_payments(self) -> QuantConnect.Data.Fundamental.ClassesofCashPaymentsCashFlowStatement:
-        """Sum of total cash payment in the direct cash flow."""
+        """Sum of total cash payments in the direct cash flow."""
         ...
 
     @property
@@ -75401,7 +75401,7 @@ class CashFlowStatement:
 
     @property
     def paymentson_behalfof_employees(self) -> QuantConnect.Data.Fundamental.PaymentsonBehalfofEmployeesCashFlowStatement:
-        """Cash paid in a form of salaries or other benefits to employees of the company, in the direct cash flow."""
+        """Cash paid in the form of salaries or other benefits to employees of the company, in the direct cash flow."""
         ...
 
     @property
@@ -75676,7 +75676,7 @@ class CashFlowStatement:
 
     @property
     def claims_paid(self) -> QuantConnect.Data.Fundamental.ClaimsPaidCashFlowStatement:
-        """Cash paid out for claims by a insurance company during the period in operating cash flow, using the direct method. This item is usually only available for insurance industry"""
+        """Cash paid out for claims by an insurance company during the period in operating cash flow, using the direct method. This item is usually only available for insurance industry"""
         ...
 
     @property
@@ -77885,7 +77885,7 @@ class SecurityReference(QuantConnect.Data.Fundamental.FundamentalTimeDependentPr
 
     @property
     def exchange_id(self) -> str:
-        """The Id representing the stock exchange that the particular share class is trading. See separate reference document for Exchange Mappings."""
+        """The Id representing the stock exchange that the particular share class is trading on. See separate reference document for Exchange Mappings."""
         ...
 
     @property
@@ -77939,7 +77939,7 @@ class SecurityReference(QuantConnect.Data.Fundamental.FundamentalTimeDependentPr
 
     @property
     def is_dividend_reinvest(self) -> bool:
-        """Shareholder election plan to re-invest cash dividend into additional shares."""
+        """Shareholder election plan to re-invest cash dividends into additional shares."""
         ...
 
     @property
@@ -77954,7 +77954,7 @@ class SecurityReference(QuantConnect.Data.Fundamental.FundamentalTimeDependentPr
 
     @property
     def ipo_offer_price(self) -> float:
-        """IPO offer price indicates the price at which an issuer sells its shares under an initial public offering (IPO). The offer price is set by issuer and its underwriters."""
+        """IPO offer price indicates the price at which an issuer sells its shares under an initial public offering (IPO). The offer price is set by the issuer and its underwriters."""
         ...
 
     @property
@@ -78081,7 +78081,7 @@ class CompanyReference(QuantConnect.Data.Fundamental.FundamentalTimeDependentPro
 
     @property
     def primary_exchange_id(self) -> str:
-        """The Id representing the stock exchange of the Primary Share of the company. See separate reference document for Exchange Mappings. The primary share of a company is defined as the first share that was traded publicly with and is still actively trading. If this share is no longer trading, the primary share will be the share with the highest volume."""
+        """The Id representing the stock exchange of the Primary Share of the company. See separate reference document for Exchange Mappings. The primary share of a company is defined as the first share that was traded publicly and is still actively trading. If this share is no longer trading, the primary share will be the share with the highest volume."""
         ...
 
     @property
@@ -78136,7 +78136,7 @@ class CompanyReference(QuantConnect.Data.Fundamental.FundamentalTimeDependentPro
 
     @property
     def is_limited_partnership(self) -> bool:
-        """Indicator to denote if the company is a limited partnership, which is a form of business structure comprised of a general partner and limited partners. 1 denotes it is a LP; otherwise 0."""
+        """Indicator to denote if the company is a limited partnership, which is a form of business structure comprised of a general partner and limited partners. 1 denotes it is an LP; otherwise 0."""
         ...
 
     @property
@@ -78171,7 +78171,7 @@ class CompanyReference(QuantConnect.Data.Fundamental.FundamentalTimeDependentPro
 
     @property
     def is_limited_liability_company(self) -> bool:
-        """Indicator to denote if the company is a limited liability company. 1 denotes it is a LLC; otherwise 0."""
+        """Indicator to denote if the company is a limited liability company. 1 denotes it is an LLC; otherwise 0."""
         ...
 
     @property
@@ -78226,58 +78226,58 @@ class CompanyProfile(QuantConnect.Data.Fundamental.FundamentalTimeDependentPrope
 
     @property
     def headquarter_address_line_1(self) -> str:
-        """The headquarter address as given in the latest report"""
+        """The headquarters address as given in the latest report"""
         ...
 
     @property
     def headquarter_address_line_2(self) -> str:
-        """The headquarter address as given in the latest report"""
+        """The headquarters address as given in the latest report"""
         ...
 
     @property
     def headquarter_address_line_3(self) -> str:
-        """The headquarter address as given in the latest report"""
+        """The headquarters address as given in the latest report"""
         ...
 
     @property
     def headquarter_address_line_4(self) -> str:
-        """The headquarter address as given in the latest report"""
+        """The headquarters address as given in the latest report"""
         ...
 
     @property
     def headquarter_address_line_5(self) -> str:
-        """The headquarter address as given in the latest report"""
+        """The headquarters address as given in the latest report"""
         ...
 
     @property
     def headquarter_city(self) -> str:
-        """The headquarter city as given in the latest report"""
+        """The headquarters city as given in the latest report"""
         ...
 
     @property
     def headquarter_province(self) -> str:
-        """The headquarter state or province as given in the latest report"""
+        """The headquarters state or province as given in the latest report"""
         ...
 
     @property
     def headquarter_country(self) -> str:
-        """The 3 character ISO code of the country of the company's headquarter, taken from its contact address."""
+        """The 3 character ISO code of the country of the company's headquarters, taken from its contact address."""
         ...
 
     @property
     def headquarter_postal_code(self) -> str:
-        """The headquarter postal code as given in the latest report"""
+        """The headquarters postal code as given in the latest report"""
         ...
 
     @property
     def headquarter_phone(self) -> str:
-        """The headquarter phone number as given in the latest report"""
+        """The headquarters phone number as given in the latest report"""
         ...
 
     @property
     def headquarter_fax(self) -> str:
         """
-        The headquarter fax number as given in the latest report
+        The headquarters fax number as given in the latest report
         
         
         HeadquarterFax was retired by Morningstar in 2026; no replacement is available.
@@ -78291,7 +78291,7 @@ class CompanyProfile(QuantConnect.Data.Fundamental.FundamentalTimeDependentPrope
 
     @property
     def total_employee_number(self) -> int:
-        """The number of employees as indicated on the latest Annual Report, 10-K filing, Form 20-F or equivalent report indicating the employee count at the end of latest fiscal year."""
+        """The number of employees as indicated on the latest Annual Report, 10-K filing, Form 20-F or equivalent report indicating the employee count at the end of the latest fiscal year."""
         ...
 
     @property
@@ -78401,7 +78401,7 @@ class CompanyProfile(QuantConnect.Data.Fundamental.FundamentalTimeDependentPrope
 
     @property
     def reasonof_shares_change(self) -> str:
-        """The reason for the change in a company's total shares outstanding from the previous record. Examples could be share issuances or share buy-back. This field will only be populated when total shares outstanding is collected from a press release."""
+        """The reason for the change in a company's total shares outstanding from the previous record. Examples could be share issuances or share buy-backs. This field will only be populated when total shares outstanding is collected from a press release."""
         ...
 
     @property
@@ -78525,7 +78525,7 @@ class AssetClassification(QuantConnect.Data.Fundamental.FundamentalTimeDependent
 
     @property
     def value_score(self) -> float:
-        """A high value score indicates that a stock's price is relatively low, given the anticipated per-sharing earnings, book value, revenues, cash flow, and dividends that the stock provides to investors. A high price relative to these measures indicates that a stock's value orientation is weak, but it does not necessarily mean that the stock is growth-oriented."""
+        """A high value score indicates that a stock's price is relatively low, given the anticipated per-share earnings, book value, revenues, cash flow, and dividends that the stock provides to investors. A high price relative to these measures indicates that a stock's value orientation is weak, but it does not necessarily mean that the stock is growth-oriented."""
         ...
 
     @property
@@ -78860,7 +78860,7 @@ class FundamentalUniverse(QuantConnect.Data.UniverseSelection.BaseDataCollection
         Creates a new fundamental universe for the USA market
         
         :param selector: The selector function
-        :param universe_settings: The universe settings to use, will default to algorithms if not provided
+        :param universe_settings: The universe settings to use, will default to algorithm's if not provided
         :returns: A configured new universe instance.
         """
         ...
@@ -78872,7 +78872,7 @@ class FundamentalUniverse(QuantConnect.Data.UniverseSelection.BaseDataCollection
         Creates a new fundamental universe for the USA market
         
         :param selector: The selector function
-        :param universe_settings: The universe settings to use, will default to algorithms if not provided
+        :param universe_settings: The universe settings to use, will default to algorithm's if not provided
         :returns: A configured new universe instance.
         """
         ...
@@ -78884,7 +78884,7 @@ class FundamentalUniverse(QuantConnect.Data.UniverseSelection.BaseDataCollection
         Creates a new fundamental universe for the USA market
         
         :param selector: The selector function
-        :param universe_settings: The universe settings to use, will default to algorithms if not provided
+        :param universe_settings: The universe settings to use, will default to algorithm's if not provided
         :returns: A configured new universe instance.
         """
         ...
@@ -79075,7 +79075,7 @@ class MorningstarSectorCode(System.Object):
     HEALTHCARE: int = 206
     """
     This sector includes biotechnology, pharmaceuticals, research services, home healthcare,
-    hospitals, long-term-care facilities, and medical equipment and supplies. Also include
+    hospitals, long-term-care facilities, and medical equipment and supplies. Also includes
     pharmaceutical retailers and companies which provide health information services.
     """
 
@@ -79087,7 +79087,7 @@ class MorningstarSectorCode(System.Object):
     Companies that provide communication services using fixed-line networks or
     those that provide wireless access and services. Also includes companies that provide
     advertising & marketing services, entertainment content and services, as well as
-    interactive media and content provider over internet or through software.
+    interactive media and content providers over the internet or through software.
     """
 
     ENERGY: int = 309
@@ -79608,7 +79608,7 @@ class MorningstarIndustryCode(System.Object):
     Self-administered real estate investment trusts engaged in the acquisition, management,
     and disposition of mortgage-backed securities. Also includes companies that provide
     financing for income-producing real estate by purchasing or originating mortgages and
-    mortgage-backed securities; and earns income from the interest on these investments.
+    mortgage-backed securities; and earn income from the interest on these investments.
     """
 
     REIT_SPECIALTY: int = 10420080
@@ -79829,14 +79829,14 @@ class MorningstarIndustryCode(System.Object):
     """
     Companies primarily operating with diversified holdings in movies, television, and other
     media-based entertainment. Also includes companies that produce and distribute motion
-    pictures, television programmers, video, and the operation of movie theaters; and
+    pictures, television programs, video, and the operation of movie theaters; and
     provide cable television services.
     """
 
     INTERNET_CONTENT_AND_INFORMATION: int = 30830010
     """
     Companies that provide content, Internet navigation services, and reference guide
-    information for the World Wide Web through its platforms, including social media, search
+    information for the World Wide Web through their platforms, including social media, search
     engines, and networking platform companies.
     """
 
@@ -79924,7 +79924,7 @@ class MorningstarIndustryCode(System.Object):
     STAFFING_AND_EMPLOYMENT_SERVICES: int = 31020050
     """
     Companies that provide staffing and employment services, including temporary staffing
-    and permanent placement, outsources workforce and other employment-related services to
+    and permanent placement, outsourced workforce and other employment-related services to
     businesses and government. Also includes companies providing online staffing services.
     """
 
@@ -80089,21 +80089,21 @@ class MorningstarIndustryCode(System.Object):
     COMPUTER_HARDWARE: int = 31120020
     """
     Companies that design, manufacture, and market computer systems, high mainframe servers,
-    supercomputer, and 3D printers and scanners. Also includes companies that manufacture
+    supercomputers, and 3D printers and scanners. Also includes companies that manufacture
     and market data storage products and other storage and backup devices for computers.
     """
 
     CONSUMER_ELECTRONICS: int = 31120030
     """
     Companies that manufacture and market mobile communication products and household audio
-    and video equipment, including radios, stereos, televisions, DVD player and personal use
+    and video equipment, including radios, stereos, televisions, DVD players and personal use
     Drones. Excludes electric household appliances.
     """
 
     ELECTRONIC_COMPONENTS: int = 31120040
     """
     Companies that design, develop, manufacture, and market electronic devices, including
-    electron tubes; electronic capacitors; electronic resistors; electronic coil and
+    electron tubes; electronic capacitors; electronic resistors; electronic coils and
     transformers; sensors; LED, TFT, and LCD displays; electronic connectors; printed
     circuit boards; circuit assemblies; and other general-purpose electronics components and products.
     """

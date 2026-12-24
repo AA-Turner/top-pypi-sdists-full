@@ -33,6 +33,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping
 
 from .. import errors
+from .pointers import drop_credential
+from .uri_credentials import strip_credential
 from .vocab import Role, SourceKind
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -130,86 +132,6 @@ def _client_for(client: "Client | None") -> "Client | None":
 # Sources and uses
 
 
-#: Query/fragment parameters carrying a secret (case-insensitive). The client's copy of the
-#: server's `app/catalog/uris.py` `CREDENTIAL_PARAMS` (held equal by `test_catalog_sdk.py`):
-#: refusing here keeps the token on this machine; the server refuses it too.
-CREDENTIAL_PARAMS: frozenset[str] = frozenset(
-    {
-        "x-amz-signature",
-        "x-amz-credential",
-        "x-amz-security-token",
-        "x-goog-signature",
-        "x-goog-credential",
-        "sig",
-        "signature",
-        "token",
-        "access_token",
-        "refresh_token",
-        "id_token",
-        "api_key",
-        "apikey",
-        "client_secret",
-        "password",
-        "secret",
-    }
-)
-#: Schemes whose userinfo is a plain name (server: `_NAME_ONLY_USERINFO_SCHEMES`); a password is refused on these too.
-NAME_ONLY_USERINFO_SCHEMES: frozenset[str] = frozenset(
-    {
-        "ssh",
-        "git+ssh",
-        "abfs",
-        "abfss",
-        "wasb",
-        "wasbs",
-        "postgres",
-        "postgresql",
-        "mysql",
-        "mariadb",
-        "mssql",
-        "sqlserver",
-        "redshift",
-        "snowflake",
-        "clickhouse",
-        "mongodb",
-        "mongodb+srv",
-    }
-)
-
-
-def credential_in_uri(uri: str) -> str | None:
-    """Why `uri` carries a credential (presigned signature, token, password, token before `@`), else None. The server's rule."""
-    from urllib.parse import parse_qsl, urlsplit
-
-    try:
-        parts = urlsplit(uri.strip())
-        username, password = parts.username, parts.password
-    except ValueError:
-        return None
-    scheme = parts.scheme.lower()
-    if password:
-        return "a password in the url (user:password@)"
-    if username and scheme not in NAME_ONLY_USERINFO_SCHEMES:
-        return "a user or token before @ in the url"
-    for section in (parts.query, parts.fragment):
-        for key, _ in parse_qsl(section, keep_blank_values=True):
-            if key.strip().lower() in CREDENTIAL_PARAMS:
-                return f"a `{key}` parameter (a signature or token)"
-    return None
-
-
-def _refuse_credential(uri: Any, field: str = "uri") -> None:
-    """Refuse a credential-bearing pointer before it leaves this machine (catalog pointers are shown to the team and agents)."""
-    if not isinstance(uri, str):
-        return
-    reason = credential_in_uri(uri)
-    if reason is not None:
-        raise CatalogRefused(
-            f"the {field} carries a credential ({reason}); a catalog pointer is shown to the "
-            "whole team, so give it without the secret"
-        )
-
-
 def source_body(
     uri: str,
     *,
@@ -221,12 +143,15 @@ def source_body(
     citation: str | None = None,
     retrieved_at: Any = None,
     description: str | None = None,
+    client: "Client | None" = None,
+    run: object = None,
 ) -> dict:
-    """The `POST /v1/sources` body. ``kind`` omitted is inferred by the server (Hub model repo: `model`, else `dataset`)."""
+    """The `POST /v1/sources` body. ``kind`` omitted is inferred by the server (Hub model repo: `model`, else `dataset`).
+    A credential in a uri is taken out and said (``client``, ``run``: `drop_credential`'s)."""
     if not isinstance(uri, str) or not uri.strip():
         raise CatalogRefused("a source needs a uri")
-    _refuse_credential(uri.strip())
-    _refuse_credential(homepage, "homepage")
+    uri = drop_credential(uri.strip(), client=client, run=run)
+    homepage = drop_credential(homepage, "homepage", client=client, run=run)
     if kind is not None:
         try:
             kind = SourceKind(str(kind)).value
@@ -237,7 +162,7 @@ def source_body(
     if retrieved_at is not None and hasattr(retrieved_at, "isoformat"):
         retrieved_at = retrieved_at.isoformat()
     fields = {
-        "uri": uri.strip(),
+        "uri": uri,
         "kind": kind,
         "revision": revision,
         "title": title,
@@ -270,20 +195,20 @@ def source(
     nothing) it sends nothing and builds no client."""
     unsent = SourceRef(uri=uri if isinstance(uri, str) else None, kind=kind, revision=revision)
     try:
-        body = source_body(
-            uri, kind=kind, revision=revision, title=title, license=license, homepage=homepage,
-            citation=citation, retrieved_at=retrieved_at, description=description,
-        )
         owner = _client_for(client)
         if owner is None:
             return unsent
+        body = source_body(
+            uri, kind=kind, revision=revision, title=title, license=license, homepage=homepage,
+            citation=citation, retrieved_at=retrieved_at, description=description, client=owner,
+        )
         from ..delivery.transport.deadlines import deadline_scope
 
         with deadline_scope(time.monotonic() + REQUEST_SECONDS):
             row = owner.create_source(body)
         return SourceRef.from_row(row or {}, uri=body["uri"])
     except Exception as exc:  # noqa: BLE001 - never into the job
-        _warn_failure(exc, f"probe.source({uri!r})")
+        _warn_failure(exc, f"probe.source({strip_credential(str(uri))!r})")
         return unsent
 
 
@@ -343,7 +268,7 @@ def record_use(
         if share is not None:
             extra["share"] = check_share(share)
         if isinstance(target, SourceRef) and not target.ref and target.uri:
-            wire = source_body(target.uri, kind=target.kind, revision=target.revision)
+            wire = source_body(target.uri, kind=target.kind, revision=target.revision, client=run._client, run=run.id)
             body: dict[str, Any] = {"source": wire, "roles": [_role(role)], **extra}
             return _post_use(run._client, f"/v1/runs/{run.id}/uses", body, should_queue=True)
         if isinstance(target, DatasetRef) and target.pending and not target.ref:
@@ -366,10 +291,8 @@ def record_use(
 def _use_label(target: Any, what: str) -> str:
     """`use_dataset(<ref>)` for a warning, never quoting a credential."""
     uri = getattr(target, "uri", None) if isinstance(target, SourceRef) else None
-    if isinstance(uri, str) and credential_in_uri(uri) is not None:
-        uri = "a uri carrying a credential"  # never into a warning
     named = ref_of(target) or uri or getattr(target, "name", None)
-    return f"{what}({named or repr(target)})"
+    return f"{what}({strip_credential(str(named or repr(target)))})"
 
 
 def _post_use(client: "Client", path: str, body: dict, *, should_queue: bool) -> UseResult:

@@ -4,7 +4,7 @@ requires = ["uv-build>=0.8"]
 
 [project]
 name = "click-extra"
-version = "10.6.0"
+version = "10.6.1"
 description = "🌈 Drop-in replacement for Click to make user-friendly and colorful CLI"
 readme = "readme.md"
 keywords = [
@@ -83,7 +83,7 @@ email = "kevin@deldycke.com"
 
 [project.optional-dependencies]
 all = ["click-extra[carapace,hjson,json5,mkdocs,pygments,pytest,sphinx,toml,yaml]"]
-carapace = ["pyyaml>=6.0.3"]
+carapace = ["pyyaml>=6.0.5"]
 hjson = ["hjson>=3.1"]
 json5 = ["json5>=0.12.1"]
 mkdocs = [
@@ -101,12 +101,12 @@ sphinx = [
     "sphinx>=8",
 ]
 toml = ["tomlrt>=2.2.10"]
-yaml = ["pyyaml>=6.0.3"]
+yaml = ["pyyaml>=6.0.5"]
 
 [project.urls]
 Changelog = "https://github.com/kdeldycke/click-extra/blob/main/changelog.md"
 Documentation = "https://kdeldycke.github.io/click-extra/"
-Download = "https://github.com/kdeldycke/click-extra/releases/tag/v10.6.0"
+Download = "https://github.com/kdeldycke/click-extra/releases/tag/v10.6.1"
 Funding = "https://github.com/sponsors/kdeldycke"
 Homepage = "https://github.com/kdeldycke/click-extra"
 Issues = "https://github.com/kdeldycke/click-extra/issues"
@@ -162,7 +162,7 @@ test = [
     "pytest-github-actions-annotate-failures>=0.2",
     "pytest-httpserver>=1.1",
     "pytest-randomly>=3",
-    "pyyaml>=6.0.3",
+    "pyyaml>=6.0.5",
     "requests>=2.34",
     "sphinx>=8",
     "tomlrt>=2.2.10",
@@ -178,7 +178,7 @@ docs = [
     "pygments>=2.18",
     "pymdown-extensions>=10",
     "pytest>=9",
-    "pyyaml>=6.0.3",
+    "pyyaml>=6.0.5",
     "sphinx>=8",
     "sphinx-autodoc-typehints>=3.4",
     "sphinx-copybutton>=0.5.2",
@@ -236,37 +236,18 @@ windows-icon-from-ico = "docs/assets/icon.ico"
 
 [tool.ruff]
 preview = true
-fix = true
-unsafe-fixes = false
-show-fixes = true
-output-prefer-rule-codes = true
-
-[tool.ruff.format]
-docstring-code-format = true
 
 [tool.ruff.lint]
-extend-select = [
-    "PLW1514",
-    "RUF100",
-    "RUF102",
-    "RUF103",
-    "RUF104",
-]
 ignore = [
-    "B008",
-    "D301",
-    "D400",
-    "ERA001",
-    "LOG015",
+    "escape-sequence-in-docstring",
+    "function-call-in-parameter-default",
+    "root-logger-call",
 ]
-future-annotations = true
-
-[tool.ruff.lint.isort]
-combine-as-imports = true
 
 [tool.typos.default]
 extend-ignore-re = [
     "(?s)<!-- typos:off -->.*?<!-- typos:on -->",
+    '\bContents\W{1,5}MacOS\b',
     'chalk\.ist',
 ]
 extend-ignore-identifiers-re = [
@@ -290,10 +271,12 @@ PyPi = "PyPI"
 Typescript = "TypeScript"
 
 [tool.typos.default.extend-words]
+arbitre = "arbitre"
 astroid = "astroid"
 certifi = "certifi"
 oject = "oject"
 sur = "sur"
+unparseable = "unparseable"
 
 [tool.typos.files]
 ignore-hidden = false
@@ -309,9 +292,6 @@ check-file = false
 [tool.typos.type.asciicast]
 extend-glob = ["*.cast"]
 check-file = false
-
-[tool.ty.rules]
-unsound-return = "error"
 
 [tool.ty.analysis]
 allowed-unresolved-imports = ["profiling.**"]
@@ -342,7 +322,7 @@ fail_under = 70
 precision = 2
 
 [tool.bumpversion]
-current_version = "10.6.0"
+current_version = "10.6.1"
 parse = '(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)(\.dev(?P<dev>\d+))?'
 serialize = [
     "{major}.{minor}.{patch}.dev{dev}",
@@ -438,6 +418,7 @@ exclude = [
     '^https://www\.virustotal\.com/gui/.*$',
     'bitdefender\.com',
     '^https://(www\.)?medium\.com(/.*)?$',
+    '^https://[a-z0-9-]+\.medium\.com(/.*)?$',
     '^https://www\.npmjs\.com/package/.*$',
     '^https://crates\.io/crates/.*$',
     '^https://www\.gnu\.org/.*$',
@@ -471,13 +452,6 @@ apidoc-extra-args = ["--separate"]
 "--cov-report=term" = "The matrix job of tests.yaml runs pytest under coverage run instead."
 "--dist=loadgroup" = "The suite is not pytest-xdist-safe."
 "--numprocesses=logical" = "The suite is not pytest-xdist-safe."
-
-[tool.repomatic.lint-repo.declined.ruff.lint.extend-select]
-D205 = "The existing findings need a clean-up pass of their own."
-D209 = "The existing findings need a clean-up pass of their own."
-E501 = "The existing findings need a clean-up pass of their own."
-PLC0415 = "Deferred imports keep heavy dependencies off the CLI startup path."
-TC = "The existing findings need a clean-up pass of their own."
 
 [tool.repomatic.manpages]
 script = "click_extra.cli:demo"
@@ -601,20 +575,6 @@ state = "unstable"
 os = "ubuntu-26.04-arm"
 python-version = "3.15t"
 click-version = "stable"
-cloup-version = "master"
-state = "unstable"
-
-[[tool.repomatic.test-matrix.full-include]]
-os = "ubuntu-26.04-arm"
-python-version = "3.15"
-click-version = "main"
-cloup-version = "master"
-state = "unstable"
-
-[[tool.repomatic.test-matrix.full-include]]
-os = "ubuntu-26.04-arm"
-python-version = "3.15t"
-click-version = "main"
 cloup-version = "master"
 state = "unstable"
 

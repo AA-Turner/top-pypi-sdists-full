@@ -64,7 +64,7 @@ class BrokerageConcurrentMessageHandler(typing.Generic[QuantConnect_Brokerages_B
 
     def handle_new_message(self, message: QuantConnect_Brokerages_BrokerageConcurrentMessageHandler_T) -> None:
         """
-        Will process or enqueue a message for later processing it
+        Will process or enqueue a message for later processing
         
         :param message: The new message
         """
@@ -188,7 +188,7 @@ class BrokerageMessageEvent(System.Object):
 
 
 class IBrokerageModel(metaclass=abc.ABCMeta):
-    """Models brokerage transactions, fees, and order"""
+    """Models brokerage transactions, fees, and orders"""
 
     @property
     @abc.abstractmethod
@@ -200,7 +200,7 @@ class IBrokerageModel(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def required_free_buying_power_percent(self) -> float:
         """
-        Gets the brokerages model percentage factor used to determine the required unused buying power for the account.
+        Gets the brokerage model percentage factor used to determine the required unused buying power for the account.
         From 1 to 0. Example: 0 means no unused buying power is required. 0.5 means 50% of the buying power should be left unused.
         """
         ...
@@ -252,7 +252,7 @@ class IBrokerageModel(metaclass=abc.ABCMeta):
         
         :param security: The security of the order
         :param order: The order to be updated
-        :param request: The requested updated to be made to the order
+        :param request: The requested update to be made to the order
         :param message: If this function returns false, a brokerage message detailing why the order may not be updated
         :returns: True if the brokerage would allow updating the order, false otherwise.
         """
@@ -298,7 +298,7 @@ class IBrokerageModel(metaclass=abc.ABCMeta):
         """
         Gets the brokerage's leverage for the specified security
         
-        :param security: The security's whose leverage we seek
+        :param security: The security whose leverage we seek
         :returns: The leverage for the specified security.
         """
         ...
@@ -391,7 +391,7 @@ class NewBrokerageOrderNotificationEventArgs(System.Object):
 
 class IBrokerageMessageHandler(metaclass=abc.ABCMeta):
     """
-    Provides an plugin point to allow algorithms to directly handle the messages
+    Provides a plugin point to allow algorithms to directly handle the messages
     that come from their brokerage
     """
 
@@ -405,7 +405,7 @@ class IBrokerageMessageHandler(metaclass=abc.ABCMeta):
 
     def handle_order(self, event_args: QuantConnect.Brokerages.NewBrokerageOrderNotificationEventArgs) -> bool:
         """
-        Handles a new order placed manually in the brokerage side
+        Handles a new order placed manually on the brokerage side
         
         :param event_args: The new order event
         :returns: Whether the order should be added to the transaction handler.
@@ -601,7 +601,7 @@ class WebSocketCloseData(System.Object):
         Initializes a new instance of the WebSocketCloseData class
         
         :param code: The status code for the connection close
-        :param reason: The reaspn for the connection close
+        :param reason: The reason for the connection close
         :param was_clean: True if the connection has been closed cleanly, false otherwise
         """
         ...
@@ -919,13 +919,13 @@ class BestBidAskUpdatedEventArgs(System.EventArgs):
 class IOrderBookUpdater(typing.Generic[QuantConnect_Brokerages_IOrderBookUpdater_K, QuantConnect_Brokerages_IOrderBookUpdater_V], metaclass=abc.ABCMeta):
     """
     Represents an orderbook updater interface for a security.
-    Provides the ability to update orderbook price level and to be alerted about updates
+    Provides the ability to update orderbook price levels and to be alerted about updates
     """
 
     @property
     @abc.abstractmethod
     def best_bid_ask_updated(self) -> _EventContainer[typing.Callable[[System.Object, QuantConnect.Brokerages.BestBidAskUpdatedEventArgs], typing.Any], typing.Any]:
-        """Event fired each time BestBidPrice or BestAskPrice are changed"""
+        """Event fired each time BestBidPrice or BestAskPrice is changed"""
         ...
 
     @best_bid_ask_updated.setter
@@ -1404,7 +1404,7 @@ class Brokerage(System.Object, QuantConnect.Interfaces.IBrokerage, metaclass=abc
 
     @property
     def orders_status_changed(self) -> _EventContainer[typing.Callable[[System.Object, typing.List[QuantConnect.Orders.OrderEvent]], typing.Any], typing.Any]:
-        """Event that fires each time the status for a list of orders change"""
+        """Event that fires each time the status for a list of orders changes"""
         ...
 
     @orders_status_changed.setter
@@ -1413,7 +1413,7 @@ class Brokerage(System.Object, QuantConnect.Interfaces.IBrokerage, metaclass=abc
 
     @property
     def order_updated(self) -> _EventContainer[typing.Callable[[System.Object, QuantConnect.Orders.OrderUpdateEvent], typing.Any], typing.Any]:
-        """Event that fires each time an order is updated in the brokerage side"""
+        """Event that fires each time an order is updated on the brokerage side"""
         ...
 
     @order_updated.setter
@@ -2157,7 +2157,7 @@ class DefaultOrderBook(System.Object, QuantConnect.Brokerages.IOrderBookUpdater[
 
     @property
     def best_bid_ask_updated(self) -> _EventContainer[typing.Callable[[System.Object, QuantConnect.Brokerages.BestBidAskUpdatedEventArgs], typing.Any], typing.Any]:
-        """Event fired each time best_bid_price or best_ask_price are changed"""
+        """Event fired each time best_bid_price or best_ask_price is changed"""
         ...
 
     @best_bid_ask_updated.setter
@@ -2256,7 +2256,7 @@ class DefaultBrokerageModel(System.Object, QuantConnect.Brokerages.IBrokerageMod
     @property
     def required_free_buying_power_percent(self) -> float:
         """
-        Gets the brokerages model percentage factor used to determine the required unused buying power for the account.
+        Gets the brokerage model percentage factor used to determine the required unused buying power for the account.
         From 1 to 0. Example: 0 means no unused buying power is required. 0.5 means 50% of the buying power should be left unused.
         """
         ...
@@ -2363,7 +2363,7 @@ class DefaultBrokerageModel(System.Object, QuantConnect.Brokerages.IBrokerageMod
         """
         Gets the brokerage's leverage for the specified security
         
-        :param security: The security's whose leverage we seek
+        :param security: The security whose leverage we seek
         :returns: The leverage for the specified security.
         """
         ...
@@ -2534,7 +2534,7 @@ class DowngradeErrorCodeToWarningBrokerageMessageHandler(System.Object, QuantCon
 
     def handle_order(self, event_args: QuantConnect.Brokerages.NewBrokerageOrderNotificationEventArgs) -> bool:
         """
-        Handles a new order placed manually in the brokerage side
+        Handles a new order placed manually on the brokerage side
         
         :param event_args: The new order event
         :returns: Whether the order should be added to the transaction handler.
@@ -2641,6 +2641,15 @@ class ClearStreetBrokerageModel(QuantConnect.Brokerages.DefaultBrokerageModel):
         :param order: The order to be processed
         :param message: If this function returns false, a brokerage message detailing why the order may not be submitted
         :returns: True if the brokerage could process the order, false otherwise.
+        """
+        ...
+
+    def get_fee_model(self, security: QuantConnect.Securities.Security) -> QuantConnect.Orders.Fees.IFeeModel:
+        """
+        Provides the Clear Street fee model
+        
+        :param security: Security
+        :returns: Clear Street fee model.
         """
         ...
 
@@ -2792,7 +2801,7 @@ class TradeStationBrokerageModel(QuantConnect.Brokerages.DefaultBrokerageModel):
 
     def can_update_order(self, security: QuantConnect.Securities.Security, order: QuantConnect.Orders.Order, request: QuantConnect.Orders.UpdateOrderRequest, message: typing.Optional[QuantConnect.Brokerages.BrokerageMessageEvent]) -> typing.Tuple[bool, QuantConnect.Brokerages.BrokerageMessageEvent]:
         """
-        TradeStation support Update Order
+        TradeStation supports Update Order
         
         :param security: Security
         :param order: Order that should be updated
@@ -3144,7 +3153,7 @@ class FTXBrokerageModel(QuantConnect.Brokerages.DefaultBrokerageModel):
         """
         Gets the brokerage's leverage for the specified security
         
-        :param security: The security's whose leverage we seek
+        :param security: The security whose leverage we seek
         :returns: The leverage for the specified security.
         """
         ...
@@ -3260,7 +3269,7 @@ class InteractiveBrokersBrokerageModel(QuantConnect.Brokerages.DefaultBrokerageM
         """
         Gets the brokerage's leverage for the specified security
         
-        :param security: The security's whose leverage we seek
+        :param security: The security whose leverage we seek
         :returns: The leverage for the specified security.
         """
         ...
@@ -3703,7 +3712,7 @@ class BrokerageExtensions(System.Object):
     @staticmethod
     def validate_market_on_open_order(security: QuantConnect.Securities.Security, order: QuantConnect.Orders.Order, get_market_on_open_allowed_window: typing.Callable[[QuantConnect.Securities.MarketHoursSegment], System.ValueTuple[System.TimeOnly, System.TimeOnly]], supported_security_types: System.Collections.Generic.IReadOnlySet[QuantConnect.SecurityType], message: typing.Optional[QuantConnect.Brokerages.BrokerageMessageEvent]) -> typing.Tuple[bool, QuantConnect.Brokerages.BrokerageMessageEvent]:
         """
-        Validates whether a OrderType.MARKET_ON_OPEN order.
+        Validates a OrderType.MARKET_ON_OPEN order.
         
         :param security: The security associated with the order.
         :param order: The order to validate.
@@ -3836,7 +3845,7 @@ class BrokerageName(IntEnum):
     """Binance Futures USDⓈ-Margined contracts are settled and collateralized in their quote cryptocurrency, USDT or BUSD"""
 
     BINANCE_COIN_FUTURES = 24
-    """Binance Futures COIN-Margined contracts are settled and collateralized in their based cryptocurrency."""
+    """Binance Futures COIN-Margined contracts are settled and collateralized in their base cryptocurrency."""
 
     RBI = 25
     """Transaction and submit/execution rules will use RBI models"""
@@ -3982,7 +3991,7 @@ class TDAmeritradeBrokerageModel(QuantConnect.Brokerages.DefaultBrokerageModel):
 
     def can_update_order(self, security: QuantConnect.Securities.Security, order: QuantConnect.Orders.Order, request: QuantConnect.Orders.UpdateOrderRequest, message: typing.Optional[QuantConnect.Brokerages.BrokerageMessageEvent]) -> typing.Tuple[bool, QuantConnect.Brokerages.BrokerageMessageEvent]:
         """
-        TDAmeritrade support Update Order
+        TDAmeritrade supports Update Order
         
         :param security: Security
         :param order: Order that should be updated
@@ -4004,7 +4013,7 @@ class TDAmeritradeBrokerageModel(QuantConnect.Brokerages.DefaultBrokerageModel):
 
 class DefaultBrokerageMessageHandler(System.Object, QuantConnect.Brokerages.IBrokerageMessageHandler):
     """
-    Provides a default implementation o IBrokerageMessageHandler that will forward
+    Provides a default implementation of IBrokerageMessageHandler that will forward
     messages as follows:
     Information -> IResultHandler.Debug
     Warning     -> IResultHandler.Error && IApi.SendUserEmail
@@ -4045,7 +4054,7 @@ class DefaultBrokerageMessageHandler(System.Object, QuantConnect.Brokerages.IBro
 
     def handle_order(self, event_args: QuantConnect.Brokerages.NewBrokerageOrderNotificationEventArgs) -> bool:
         """
-        Handles a new order placed manually in the brokerage side
+        Handles a new order placed manually on the brokerage side
         
         :param event_args: The new order event
         :returns: Whether the order should be added to the transaction handler.
@@ -4136,7 +4145,7 @@ class ExanteBrokerageModel(QuantConnect.Brokerages.DefaultBrokerageModel):
         """
         Exante global leverage rule
         
-        :param security: The security's whose leverage we seek
+        :param security: The security whose leverage we seek
         :returns: The leverage for the specified security.
         """
         ...
@@ -4618,7 +4627,7 @@ class AlpacaBrokerageModel(QuantConnect.Brokerages.DefaultBrokerageModel):
         
         :param security: The security of the order
         :param order: The order to be updated
-        :param request: The requested updated to be made to the order
+        :param request: The requested update to be made to the order
         :param message: If this function returns false, a brokerage message detailing why the order may not be updated
         :returns: True if the brokerage would allow updating the order, false otherwise.
         """
@@ -4855,7 +4864,7 @@ class AlphaStreamsBrokerageModel(QuantConnect.Brokerages.DefaultBrokerageModel):
         """
         Initializes a new instance of the AlphaStreamsBrokerageModel class
         
-        :param account_type: The type of account to be modeled, defaults to AccountType.MARGIN does not accept AccountType.CASH.
+        :param account_type: The type of account to be modeled, defaults to AccountType.MARGIN and does not accept AccountType.CASH.
         """
         ...
 
@@ -4872,7 +4881,7 @@ class AlphaStreamsBrokerageModel(QuantConnect.Brokerages.DefaultBrokerageModel):
         """
         Gets the brokerage's leverage for the specified security
         
-        :param security: The security's whose leverage we seek
+        :param security: The security whose leverage we seek
         :returns: The leverage for the specified security.
         """
         ...

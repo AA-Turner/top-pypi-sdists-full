@@ -35,7 +35,7 @@ class TestPatchProductUnitDto(unittest.TestCase):
         model = PatchProductUnitDto()
         if include_optional:
             return PatchProductUnitDto(
-                name = 'Q!&h808cmu-h<I {ljZ4 ',
+                name = 'h-r*L7LnPhUO HH5gEuX+',
                 description = '',
                 workspace_id = '',
                 type = 'Other',

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from cutlass import Int32, cute
 from cutlass._mlir import ir
 
+from attn_gym.warpdrive import bounds
 from attn_gym.warpdrive.alias import RoleEvents
 from attn_gym.warpdrive.channels import _named_arrive, _named_sync
 from attn_gym.warpdrive.protocol import ProtocolError, current_trace, fence_skip
@@ -28,6 +29,7 @@ from attn_gym.warpdrive.tracing import wait_range
 WARP_SIZE = 32
 MAX_THREADS = 1024  # CUDA's block limit
 # Named barrier ids owned by the layer; user code must not reuse them.
+CTA_SYNC_BARRIER_ID = 0  # sync_threads() / bar.sync 0
 TMEM_PTR_BARRIER_ID = 1
 TMEM_TEARDOWN_BARRIER_ID = 2
 # Named-barrier channels take IDs from the top down and declared NamedBarriers from the bottom
@@ -42,8 +44,17 @@ class NamedBarrier:
 
     ``sync()`` arrives and waits (``barrier.cta.sync``); ``arrive()`` does not wait
     (``barrier.cta.arrive``). Both default to unaligned forms, so lanes and warps may call
-    from different sites. ``aligned=True`` uses ``bar.sync``/``bar.arrive`` and requires
-    every thread of each participating warp to execute the same instruction convergently.
+    from different sites. ``aligned=True`` uses ``bar.sync``/``bar.arrive`` (the ``.aligned``
+    forms): every thread of each participating warp must execute the call convergently with
+    identical operands.
+
+    Note [aligned named barriers]: PTX's normative ``.aligned`` rule requires CTA-uniform
+    control flow, though its producer/consumer example and CUTLASS pair aligned
+    ``bar.arrive``/``bar.sync`` across converged warp subsets. Keep the unaligned default when
+    roles reach a barrier from different sites (``compute-sanitizer --tool synccheck`` flags
+    aligned multi-site ``bar.sync``). TODO: confirm per-warp ``.aligned``
+    ``bar.arrive``/``bar.sync`` semantics with NVIDIA (``NamedProbe("prod_cons")`` passes
+    ``compute-sanitizer --tool synccheck`` on GB300).
 
     ``id`` exposes the ID for native calls, which the layer cannot observe. Reading it
     during a kernel trace marks native participation as possible: incomplete observed
@@ -57,11 +68,7 @@ class NamedBarrier:
     _native_outside_roles: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self):
-        if (
-            type(self.threads) is not int
-            or not WARP_SIZE <= self.threads <= MAX_THREADS
-            or self.threads % WARP_SIZE
-        ):
+        if type(self.threads) is not int or not WARP_SIZE <= self.threads <= MAX_THREADS or self.threads % WARP_SIZE:
             raise ValueError(
                 f"NamedBarrier threads must be an int multiple of {WARP_SIZE} in "
                 f"[{WARP_SIZE}, {MAX_THREADS}] (bar.sync counts whole warps), got {self.threads!r}"
@@ -122,8 +129,8 @@ class NamedBarriers:
     the same participation checks as ``n`` separate ``NamedBarrier`` declarations. A runtime
     index that is the ``Instance`` of a shared-body role is checked as barrier ``i`` for
     instance ``i``; any other runtime index counts as native use of every barrier (see
-    ``NamedBarrier.id``), so short participation is unverified rather than an error. A runtime
-    index is not bounds-checked: one past the end names whatever ID follows.
+    ``NamedBarrier.id``), so short participation is unverified rather than an error. A
+    checked build traps on a runtime index outside ``[0, n)``.
     """
 
     n: int
@@ -142,9 +149,7 @@ class NamedBarriers:
     def __getitem__(self, index):
         if isinstance(index, int):
             if not 0 <= index < self.n:
-                raise ProtocolError(
-                    f"NamedBarriers {self.name}: index {index} not in [0, {self.n})"
-                )
+                raise ProtocolError(f"NamedBarriers {self.name}: index {index} not in [0, {self.n})")
             return self.barriers[index]
         return _IndexedBarrier(self, index)
 
@@ -164,7 +169,9 @@ class _IndexedBarrier:
         self._group, self._index = group, index
 
     def _id(self):
-        return Int32(self._group.barriers[0]._allocated_id()) + self._index
+        group = self._group
+        bounds.check_index(self._index, group.n, f"NamedBarriers {group.name} index")
+        return Int32(group.barriers[0]._allocated_id()) + self._index
 
     def sync(self, *, aligned: bool = False, skip_fence=None, reason=None):
         skip = fence_skip(skip_fence, reason, f"{self._group.name}[i].sync")
@@ -233,26 +240,24 @@ def check(kernel, roles: list[RoleEvents]) -> dict:
     rest, so short observed participation in a CTA where such code runs is only
     unverified; a count above the threads that run in that CTA still raises.
     """
-    taken = {
-        i: f"channel {name}" for name, ids in kernel._ws_named.items() for i in (*ids[0], *ids[1])
-    }
-    taken.update({TMEM_PTR_BARRIER_ID: "the layer", TMEM_TEARDOWN_BARRIER_ID: "the layer"})
+    taken = {i: f"channel {name}" for name, ids in kernel._ws_named.items() for i in (*ids[0], *ids[1])}
+    taken.update(
+        {
+            CTA_SYNC_BARRIER_ID: "CTA sync_threads()",
+            TMEM_PTR_BARRIER_ID: "the layer",
+            TMEM_TEARDOWN_BARRIER_ID: "the layer",
+        }
+    )
     taken.update(
         {
             nb._allocated_id(): f"NamedBarrier {name} (call {name}.sync() or {name}.arrive())"
             for name, nb in kernel._ws_named_bars.items()
         }
     )
-    users = {
-        name: {"sync": [], "arrive": [], "native": [], "unverified": []}
-        for name in kernel._ws_named_bars
-    }
-    channel_bars = {
-        nb.name: nb
-        for ch in kernel._ws_chans.values()
-        for nb in (*ch.full_barriers, *ch.empty_barriers)
-    }
+    users = {name: {"sync": [], "arrive": [], "native": [], "unverified": []} for name in kernel._ws_named_bars}
+    channel_bars = {nb.name: nb for ch in kernel._ws_chans.values() for nb in (*ch.full_barriers, *ch.empty_barriers)}
     ops = {"barrier": "sync", "barrier_arrive": "arrive", "barrier_native": "native"}
+    instances = {r.name: r for r in kernel._ws_roles}
     for role_events in roles:
         for ev in role_events.events:
             if ev.kind not in ops:
@@ -283,7 +288,6 @@ def check(kernel, roles: list[RoleEvents]) -> dict:
                     f"{role_events.name}: named_barrier({barrier_id}) at {ev.site} uses a "
                     f"barrier ID owned by {taken[barrier_id]}; pick an unused ID"
                 )
-    instances = {r.name: r for r in kernel._ws_roles}
     for name, nb in kernel._ws_named_bars.items():
         used = users[name]
         outside = nb._native_outside_roles  # kernel code every role's threads may run
@@ -292,11 +296,11 @@ def check(kernel, roles: list[RoleEvents]) -> dict:
         used_by = [instances[r] for r in dict.fromkeys(used["sync"] + used["arrive"])]
         native = [instances[r] for r in used["native"] if r in instances]
         for rank in range(kernel.cluster.size):
-            in_rank = [r for r in kernel._ws_roles if rank in kernel.cluster.ctas(r.cta)]
-            here = [r for r in used_by if r in in_rank]
+            view = kernel._cta_view(rank)
+            here = [r for r in used_by if r.name in view.role_names]
             total = sum(r.num_threads for r in here)
             where = f" in CTA rank {rank}" if kernel.cluster.size > 1 else ""
-            if not (outside or any(r in in_rank for r in native)):
+            if not (outside or any(r.name in view.role_names for r in native)):
                 if 0 < total < nb.threads:
                     raise ProtocolError(
                         f"NamedBarrier {name} counts {nb.threads} threads, but the roles "
@@ -305,7 +309,7 @@ def check(kernel, roles: list[RoleEvents]) -> dict:
                     )
                 continue
             # Native callers can be any thread that runs here (a role, or kernel code).
-            runs = kernel.num_threads if outside else sum(r.num_threads for r in in_rank)
+            runs = kernel.num_threads if outside else sum(r.num_threads for r in view.roles)
             if runs < nb.threads:
                 raise ProtocolError(
                     f"NamedBarrier {name} counts {nb.threads} threads, but only {runs} run "

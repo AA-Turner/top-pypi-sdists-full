@@ -4,6 +4,7 @@ import pymc as pm
 import pytensor
 import pytensor.tensor as pt
 import pytest
+import xarray as xr
 
 import pymc_extras.statespace.models.structural as st
 
@@ -14,7 +15,7 @@ from pymc_extras.statespace.core.fit_recovery import (
     exog_from_idata,
     verify_group,
 )
-from pymc_extras.statespace.utils.constants import MISSING_FILL
+from pymc_extras.statespace.utils.constants import MISSING_FILL, OBSERVED_LIKELIHOOD_NAME
 
 floatX = pytensor.config.floatX
 
@@ -180,6 +181,21 @@ def test_recovered_data_matches_the_fit(exog_fit):
     np.testing.assert_allclose(recovered.values, data.values)
 
 
+def test_recovering_data_leaves_the_idata_index_unchanged():
+    index = pd.date_range("2020-01-01", periods=5, freq="D")
+    index.freq = None
+    observed = xr.Dataset(
+        {OBSERVED_LIKELIHOOD_NAME: (("time", "observed_state"), np.zeros((5, 1)))},
+        coords={"time": index, "observed_state": ["y"]},
+    )
+    idata = xr.DataTree.from_dict({"observed_data": observed})
+
+    recovered = data_from_idata(idata, "observed_data")
+
+    assert recovered.index.freq == "D"
+    assert idata["observed_data"].indexes["time"].freq is None
+
+
 def test_recovered_exog_matches_the_fit(exog_fit):
     """The fixture registers its exogenous data without dims, so none should be recovered."""
     mod, idata, data, exog = exog_fit
@@ -228,6 +244,16 @@ def test_recovered_exog_can_be_registered(exog_fit):
         registered = {name: pm.Data(**entry) for name, entry in recovered.items()}
 
     assert registered["data_exog"].get_value().shape == exog.shape
+
+
+def test_constant_data_is_required_only_by_models_with_exogenous_data(exog_fit):
+    mod, idata, *_ = exog_fit
+    idata_without_constants = idata.filter(lambda node: node.name != "constant_data")
+    mod_without_exog = st.LevelTrend(order=2, innovations_order=1).build(verbose=False)
+
+    assert exog_from_idata(mod_without_exog, idata_without_constants, "constant_data") == {}
+    with pytest.raises(ValueError, match="no 'constant_data' group"):
+        exog_from_idata(mod, idata_without_constants, "constant_data")
 
 
 def test_missing_observed_data_names_what_the_group_holds(exog_fit):

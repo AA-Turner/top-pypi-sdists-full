@@ -69,6 +69,14 @@ FROZEN_LOCKFILE_WITHHELD = _entry(
     f"record what this install deployed in apm.lock.yaml ({_KEEP_SCOPE})",
     then="commit the deployed files and apm.lock.yaml",
 )
+# Printed after FROZEN_LOCKFILE_WITHHELD by the --frozen unrecorded-deployment refusal
+# and audit's lockfile-records-deployments check (#7678). Not a catalog entry: the
+# hash-drift tip reuses FROZEN_LOCKFILE_WITHHELD without it. It names no command, so it
+# holds at project, --root and -g scope alike (#7365).
+FROZEN_LOCKFILE_STILL_REPORTED = (
+    "If these paths are still reported after that, move them aside "
+    "(for a skill, its whole folder) and run that install again."
+)
 LOCAL_EDITS_EXPORT = _entry(
     "local-edits-export", "apm export-patch", "export the local edits as upstream patches"
 )
@@ -204,6 +212,7 @@ NATIVE_MCP_ENTRY_EDITED = _entry(
     before="undo your edit to each entry or remove the entry",
 )
 KEPT_MCP_CLAIM_STALE = _entry("kept-mcp-claim-stale", "apm install", "update apm.lock.yaml")
+MCP_ROW_UNCLAIMED = _entry("mcp-row-unclaimed", "apm install", "rewrite apm.lock.yaml")
 # The user-scope step an MCP skip notice prints (#6673); the call site binds the
 # command with its flags (mcp_env_reference.user_scope_remedy owns which shape).
 MCP_USER_SCOPE_INSTALL = _entry(
@@ -530,6 +539,14 @@ CONTENT_HASH_LOCK_RESTORE = _entry(
     "apm install",
     "verify the dependency against the committed lockfile",
     before="restore {lockfile} from version control (for example 'git checkout -- {lockfile}')",
+)
+# A package holding a nested package (its own subfolder, #7330) is fetched again
+# only with the nested one, so its folder is removed whole before the install.
+CONTENT_HASH_NESTED_COPY = _entry(
+    "content-hash-nested-copy",
+    "apm install",
+    "fetch it and the package nested in it again",
+    before="remove {package_dir}",
 )
 CONTENT_HASH_LOCK_RESTORE_GLOBAL = _entry(
     "content-hash-lock-restore-global",

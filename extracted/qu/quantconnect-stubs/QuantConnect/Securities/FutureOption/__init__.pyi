@@ -89,7 +89,7 @@ class FuturesOptionsUnderlyingMapper(System.Object):
     def get_underlying_future_from_future_option(future_option_ticker: str, market: str, future_option_expiration: typing.Union[datetime.datetime, datetime.date], date: typing.Optional[datetime.datetime] = None) -> QuantConnect.Symbol:
         """
         Gets the FOP's underlying Future. The underlying Future's contract month might not match
-        the contract month of the Future Option when providing CBOT or COMEX based FOPs contracts to this method.
+        the contract month of the Future Option when providing CBOT or COMEX based FOP contracts to this method.
         
         :param future_option_ticker: Future option ticker
         :param market: Market of the Future Option

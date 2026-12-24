@@ -83,6 +83,10 @@ VALID_CONSENT_TYPE_IDS = frozenset({"DI_CONNECT_UPLOAD"})
 CONSENT_LOCALE_REGEX = r"^[a-z]{2}-(?:[A-Z]{2}|\d{3})$"
 # Series accepted by usersummary-service/stats/daily?statsType=
 VALID_DAILY_STATS_TYPES = frozenset({"STEPS", "PUSHES", "CALORIES"})
+# Aggregations of fitnessstats-service/activity
+VALID_PROGRESS_SUMMARY_AGGREGATIONS = frozenset(
+    {"lifetime", "daily", "weekly", "monthly", "yearly"}
+)
 # Aggregations of fitnessstats/activity/exercises/{aggregation}/{activityType}
 VALID_EXERCISE_STATS_AGGREGATIONS = frozenset({"daily", "monthly"})
 
@@ -153,6 +157,18 @@ VALID_LIFESTYLE_BEHAVIOR_KEYS = frozenset({"name", "measurement_type", "sleep_re
 # Garmin rejects a logged amount outside 1-25 with HTTP 400.
 LIFESTYLE_AMOUNT_MIN = 1
 LIFESTYLE_AMOUNT_MAX = 25
+# Activity goals (goal-service/goal/goal): each type stores its target in one
+# field, in Garmin's units.
+GOAL_TARGET_FIELDS = {
+    "duration_accumulation": "durationInSeconds",
+    "distance_accumulation": "distanceInMeters",
+    "energy_accumulation": "caloriesInKiloCalories",
+    "count_accumulation": "numberOfActivities",
+}
+VALID_GOAL_PERIODS = frozenset({"seven_days", "thirty_days", "one_month", "annual"})
+# The web app refuses longer goal names.
+GOAL_NAME_MAX_LENGTH = 49
+VALID_USER_GOAL_PERIODS = frozenset({"DAILY", "SEVEN_DAYS"})
 UTC_OFFSET_REGEX = r"^([+-])(\d{2}):([0-5]\d)$"
 # Real UTC offsets run from -12:00 to +14:00.
 UTC_OFFSET_MIN_MINUTES = -12 * 60

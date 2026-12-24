@@ -33,7 +33,7 @@ class Cfd(QuantConnect.Securities.Security):
         
         :param symbol: The security's symbol
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
+        :param quote_currency: The cash object that represents the quote currency
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount
         instances into units of the account currency
@@ -49,7 +49,7 @@ class Cfd(QuantConnect.Securities.Security):
         
         :param symbol: The security's symbol
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
+        :param quote_currency: The cash object that represents the quote currency
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount
         instances into units of the account currency
@@ -64,7 +64,7 @@ class Cfd(QuantConnect.Securities.Security):
         Constructor for the CFD security
         
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
+        :param quote_currency: The cash object that represents the quote currency
         :param config: The subscription configuration for this security
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount
@@ -79,7 +79,7 @@ class Cfd(QuantConnect.Securities.Security):
         Constructor for the CFD security
         
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
+        :param quote_currency: The cash object that represents the quote currency
         :param config: The subscription configuration for this security
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount

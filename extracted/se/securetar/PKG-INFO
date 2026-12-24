@@ -1,12 +1,13 @@
 Metadata-Version: 2.4
 Name: securetar
-Version: 2026.12.0
+Version: 2026.12.2
 Summary: Python module to handle tarfile backups.
 Author-email: Pascal Vizeli <pvizeli@syshack.ch>
 License: Apache-2.0
 Project-URL: Homepage, https://github.com/home-assistant-libs/securetar
 Classifier: Intended Audience :: Developers
-Classifier: Operating System :: OS Independent
+Classifier: Operating System :: MacOS
+Classifier: Operating System :: POSIX
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
@@ -80,6 +81,13 @@ callback receives the archive-relative `PurePath` of each item and returns
 `True` to exclude it. Errors while adding a file raise `AddFileError`, which
 carries the offending path.
 
+Symlinks below the directory are added as symlinks and are never followed.
+The directory is walked by file descriptor, so this also holds if an item is
+replaced with a symlink while the directory is being added. If the directory
+passed in is itself a symlink to a directory, the directory it points to is
+added. This requires a POSIX platform and a `TarFile` which was not opened
+with `dereference=True`.
+
 Pass `create_version=2` to `SecureTarArchive` to write the legacy AES format.
 
 ## Reading an archive
@@ -111,6 +119,20 @@ with SecureTarArchive(Path("backup.tar"), "r", password="hunter2") as archive:
 Encrypted inner tar files are opened in stream mode because the ciphertext is
 not seekable. Random access to members, such as `getmember` followed by
 `extractfile`, is therefore not possible; read members sequentially.
+
+The `data` filter of `tarfile` does not restore ownership and resets
+permissions. To keep them, pass `backup_tar_filter` instead. It applies the
+`tar` filter of `tarfile` and additionally rejects hard links to a target
+outside of the destination:
+
+```python
+from securetar import backup_tar_filter
+
+inner_tar.extractall(Path("/restore"), filter=backup_tar_filter)
+```
+
+Symlinks are not restricted by this filter. Do not follow symlinks in the
+extracted data unless the archive is trusted.
 
 A wrong password raises `InvalidPasswordError` for version 3 files. For
 version 1 and 2 files, which carry no key check, a wrong password raises

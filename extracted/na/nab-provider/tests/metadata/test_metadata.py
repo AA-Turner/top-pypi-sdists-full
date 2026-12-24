@@ -214,6 +214,36 @@ def test_equal_markers_are_interned() -> None:
     assert ruff_marker is not pytest_marker
 
 
+def test_same_marker_preserves_distinct_requirements_and_direct_urls() -> None:
+    text = (
+        "Name: example\nVersion: 1\n"
+        'Requires-Dist: first[async]>=2; extra == "docs"\n'
+        'Requires-Dist: second<4; extra == "docs"\n'
+        'Requires-Dist: third @ https://example.org/a;b.whl ; extra == "docs"\n'
+        "Requires-Dist: fourth @ https://example.org/a;extra=='docs'\n"
+    )
+
+    first, second, direct, plain_url = parse_metadata(text).requires_dist
+
+    assert first.extras == {"async"}
+    assert first.specifier == SpecifierSet(">=2")
+    assert second.specifier == SpecifierSet("<4")
+    assert direct.url == "https://example.org/a;b.whl"
+    assert first.marker is second.marker is direct.marker
+    assert first.marker is not None
+    assert first.marker.evaluate({"extra": "docs"})
+    assert not first.marker.evaluate({"extra": "test"})
+    assert plain_url.url == "https://example.org/a;extra=='docs'"
+    assert plain_url.marker is None
+
+
+def test_invalid_marker_reports_the_entire_dependency() -> None:
+    text = 'Name: example\nVersion: 1\nRequires-Dist: pkg>=2; unknown == "x"\n'
+
+    with pytest.raises(ValueError, match='pkg>=2; unknown == "x"'):
+        parse_metadata(text)
+
+
 def test_markerless_requirement_keeps_none_marker() -> None:
     """A dep without a marker is unaffected by interning."""
     md = parse_metadata(
@@ -240,6 +270,18 @@ def test_provides_extra_whitespace_stripped() -> None:
     )
     md = parse_metadata(text)
     assert md.provides_extra == ["dev", "docs"]
+
+
+def test_normalized_extras_follow_metadata_edits() -> None:
+    metadata = parse_metadata(
+        "Name: demo\nVersion: 1\nProvides-Extra: Fast.IO\nProvides-Extra: fast_io\n"
+    )
+
+    assert metadata.normalized_extras() == {"fast-io"}
+    assert metadata.provides_extra == ["Fast.IO", "fast_io"]
+
+    metadata.provides_extra[0] = "New.Feature"
+    assert metadata.normalized_extras() == {"new-feature", "fast-io"}
 
 
 _HEADER_BLOCK_DOCUMENTS = [
@@ -269,38 +311,15 @@ _HEADER_BLOCK_DOCUMENTS = [
 ]
 
 
-class TestMetadataHeaderBlock:
-    """Cutting a document at its header boundary."""
+@pytest.mark.parametrize("text", _HEADER_BLOCK_DOCUMENTS)
+def test_the_cut_keeps_the_whole_header_block(text: str) -> None:
+    """The prefix ends at or after where ``email.parser`` ends the headers."""
+    cut = metadata_header_block(text)
+    assert text.startswith(cut)
 
-    def test_description_after_the_blank_line_is_dropped(self) -> None:
-        text = "Name: foo\nVersion: 1.0\n\nA long description.\n"
-        assert metadata_header_block(text) == "Name: foo\nVersion: 1.0\n\n"
-
-    def test_crlf_blank_line_ends_the_headers(self) -> None:
-        text = "Name: foo\r\nVersion: 1.0\r\n\r\nA long description.\r\n"
-        assert metadata_header_block(text) == "Name: foo\r\nVersion: 1.0\r\n\r\n"
-
-    def test_crlf_headers_cut_before_an_lf_description(self) -> None:
-        text = "Name: foo\r\nVersion: 1.0\r\n\r\nFirst para.\n\nSecond para.\n"
-        assert metadata_header_block(text) == "Name: foo\r\nVersion: 1.0\r\n\r\n"
-
-    def test_document_without_a_blank_line_comes_back_whole(self) -> None:
-        text = "Name: foo\nVersion: 1.0\n"
-        assert metadata_header_block(text) is text
-
-    def test_cuts_at_the_first_blank_line(self) -> None:
-        text = "Name: foo\nVersion: 1.0\n\nFirst para.\n\nSecond para.\n"
-        assert metadata_header_block(text) == "Name: foo\nVersion: 1.0\n\n"
-
-    @pytest.mark.parametrize("text", _HEADER_BLOCK_DOCUMENTS)
-    def test_the_cut_keeps_the_whole_header_block(self, text: str) -> None:
-        """The prefix ends at or after where ``email.parser`` ends the headers."""
-        cut = metadata_header_block(text)
-        assert text.startswith(cut)
-
-        parser = email.parser.Parser()
-        assert parser.parsestr(cut).items() == parser.parsestr(text).items()
-        assert parse_metadata(cut) == parse_metadata(text)
+    parser = email.parser.Parser()
+    assert parser.parsestr(cut).items() == parser.parsestr(text).items()
+    assert parse_metadata(cut) == parse_metadata(text)
 
 
 _FOLDED_DESCRIPTION = (

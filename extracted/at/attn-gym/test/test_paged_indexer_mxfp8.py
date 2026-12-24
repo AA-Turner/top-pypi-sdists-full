@@ -8,31 +8,22 @@ from attn_gym.testing.indexer import (
     assert_mxfp8_score_row,
     assert_paged_indexer_selection,
     make_paged_indexer_test_inputs,
+    random_block_scales,
+    require_mxfp8_cuda,
 )
 
 pytestmark = pytest.mark.usefixtures("native_paged_indexer_target")
-
-
-def require_native_mxfp8() -> None:
-    if not torch.cuda.is_available() or torch.cuda.get_device_capability() not in (
-        (10, 0),
-        (10, 3),
-    ):
-        pytest.skip("native paged MXFP8 requires SM100 or SM103")
-    pytest.importorskip("cutlass.cute")
 
 
 @pytest.fixture(params=["reference", "fused"])
 def route(request):
     if request.param == "reference":
         return "cpu", "reference"
-    require_native_mxfp8()
+    require_mxfp8_cuda()
     return "cuda", "fused"
 
 
-def paged_inputs(
-    weight_dtype=torch.bfloat16, device="cpu"
-) -> dict[str, torch.Tensor | BlockScales]:
+def paged_inputs(weight_dtype=torch.bfloat16, device="cpu") -> dict[str, torch.Tensor | BlockScales]:
     q = torch.zeros(4, 4, 128, device=device)
     q[:, 0, 0] = q[:, 0, 32] = q[:, 1, 64] = 1
     weights = torch.zeros(4, 4, dtype=weight_dtype, device=device)
@@ -70,7 +61,7 @@ def test_scales_follow_physical_pages_and_packed_queries(route):
 
 
 def test_fused_graph_replay_observes_scale_pages_and_query_offsets():
-    require_native_mxfp8()
+    require_mxfp8_cuda()
     operands = paged_inputs(device="cuda")
 
     def select():
@@ -121,7 +112,7 @@ def test_mxfp8_batch_invariant_is_reference_only(route):
     [({"backend": "triton"}, None, "CuTe backend"), ({}, "sm_100", "CUTE_DSL_ARCH=sm_100")],
 )
 def test_fused_rejects_unsupported_mxfp8_scorer(options, arch, message, monkeypatch):
-    require_native_mxfp8()
+    require_mxfp8_cuda()
     if arch:
         monkeypatch.setenv("CUTE_DSL_ARCH", arch)
     with pytest.raises(ValueError, match=message):
@@ -153,7 +144,7 @@ def test_unscaled_e4m3_reference_selects_raw_winner():
 
 
 def test_fused_unscaled_e4m3_rejected_before_empty_output():
-    require_native_mxfp8()
+    require_mxfp8_cuda()
     operands = paged_inputs(device="cuda")
     del operands["scales"]
     operands["weights"] = operands["weights"].to(operands["query"].dtype)
@@ -270,14 +261,8 @@ def test_reference_multiquery_suffix_uses_per_query_scales():
     assert ids[:, 0].tolist() == [i % 2 for i in range(n)]
 
 
-def random_block_scales(payload: torch.Tensor, rng: torch.Generator) -> torch.Tensor:
-    shape = (*payload.shape[:-1], payload.size(-1) // 32)
-    exponents = torch.randint(-4, 5, shape, generator=rng, device=payload.device)
-    return exponents.float().exp2().to(torch.float8_e8m0fnu)
-
-
 def test_checked_paged_mxfp8_score_ring_wrap(monkeypatch):
-    require_native_mxfp8()
+    require_mxfp8_cuda()
     from attn_gym.sparse.indexer.impl.paged_score_mxfp8 import (
         PagedMXFP8Score,
         get_paged_mxfp8_score_runner,
@@ -288,9 +273,7 @@ def test_checked_paged_mxfp8_score_ring_wrap(monkeypatch):
     # batch of shuffled physical page IDs on its final, ragged M128 tile.
     monkeypatch.setattr(PagedMXFP8Score, "resident_ctas", lambda self, device: 1)
     counts = (0, 33, 16 * 128 + 1)
-    q, keys, w, table, cu, lengths = make_paged_indexer_test_inputs(
-        (1, 1, 1), counts, compress_ratio=1
-    )
+    q, keys, w, table, cu, lengths = make_paged_indexer_test_inputs((1, 1, 1), counts, compress_ratio=1)
     q, keys = q.to(torch.float8_e4m3fn), keys.to(torch.float8_e4m3fn)
     rng = torch.Generator(device=q.device).manual_seed(91)
     qs, ks = random_block_scales(q, rng), random_block_scales(keys, rng)
@@ -326,7 +309,7 @@ def test_checked_paged_mxfp8_score_ring_wrap(monkeypatch):
 
 
 def test_paged_mxfp8_score_handoffs(tmp_path, monkeypatch):
-    require_native_mxfp8()
+    require_mxfp8_cuda()
     from cutlass import cute
 
     from attn_gym.sparse.indexer.impl.paged_score_mxfp8 import (
@@ -343,9 +326,7 @@ def test_paged_mxfp8_score_handoffs(tmp_path, monkeypatch):
         read_ptx,
     )
 
-    monkeypatch.setattr(
-        compat, "COMPILE_OPTIONS", (*compat.COMPILE_OPTIONS, cute.GenerateLineInfo(True))
-    )
+    monkeypatch.setattr(compat, "COMPILE_OPTIONS", (*compat.COMPILE_OPTIONS, cute.GenerateLineInfo(True)))
     op = PagedMXFP8Score("bfloat16", 4, 128, 64, False)
     with (
         compile_target_scope(detect_compile_target(torch.cuda.current_device())),
@@ -385,9 +366,7 @@ def test_fp64_dequantized_oracle(route):
     # Independently dequantize operands in FP64 before the oracle gathers logical keys.
     q64 = q.double() * qs.double().repeat_interleave(32, dim=-1)
     k64 = keys.double() * ks.double().repeat_interleave(32, dim=-1)
-    assert_paged_indexer_selection(
-        (q64, k64, weights, table, cu, lengths), actual, 7, positions=positions
-    )
+    assert_paged_indexer_selection((q64, k64, weights, table, cu, lengths), actual, 7, positions=positions)
 
 
 def test_key_scales_follow_physical_cache_shape():
@@ -398,8 +377,9 @@ def test_key_scales_follow_physical_cache_shape():
         paged_lightning_indexer(**operands, topk=1, impl="reference")
 
 
+@pytest.mark.usefixtures("fresh_compile_cache")
 def test_fullgraph_reuses_mxfp8_scorer_across_shapes():
-    require_native_mxfp8()
+    require_mxfp8_cuda()
     from attn_gym.sparse.indexer.impl.paged_score_mxfp8 import compile_paged_mxfp8_score
 
     compile_paged_mxfp8_score.cache_clear()

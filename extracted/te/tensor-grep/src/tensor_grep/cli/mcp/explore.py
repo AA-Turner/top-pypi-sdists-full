@@ -350,10 +350,16 @@ def tg_devices(json_output: bool = True) -> str:
         except Exception as exc:
             _log_tool_exception("tg_devices", exc)
             if json_output:
-                return _sanitized_tool_error_text("tg_devices", exc)
+                return _self._inject_mcp_contract_fields(
+                    json.dumps({"error": _sanitized_tool_error("tg_devices", exc)}, indent=2)
+                )
             return f"Error collecting device inventory: {_safe_exception_class_name(exc)}"
     except Exception as exc:
         _log_tool_exception("tg_devices", exc)
+        if json_output:
+            return _self._inject_mcp_contract_fields(
+                json.dumps({"error": _sanitized_tool_error("tg_devices", exc)}, indent=2)
+            )
         return _sanitized_tool_error_text("tg_devices", exc)
 
 
@@ -402,13 +408,10 @@ def tg_explore(
                 if not query or not query.strip():
                     return _meta_missing_param_error("tg_explore", action, "query")
                 from tensor_grep.cli.fast_context import run_fast_context_explore
+                from tensor_grep.cli.incompleteness import is_positive_finite_deadline
                 from tensor_grep.cli.repo_map import _deadline_monotonic_from_seconds
 
-                if deadline is not None and (
-                    isinstance(deadline, bool)
-                    or not isinstance(deadline, (int, float))
-                    or deadline <= 0
-                ):
+                if deadline is not None and not is_positive_finite_deadline(deadline):
                     return _meta_invalid_input_error(
                         "tg_explore", action, "deadline must be a positive number of seconds."
                     )

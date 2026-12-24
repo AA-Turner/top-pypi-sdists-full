@@ -28,6 +28,14 @@ def resolve_impl(impl: Impl | str) -> Impl:
         raise ValueError(f"unknown impl {impl!r}; expected one of {valid}") from None
 
 
+class BatchInvariantOptions(TypedDict, total=False):
+    """Control per-request reproducibility in optimized kernels."""
+
+    batch_invariant: bool
+    """Keep a request's forward results bitwise identical when its batch neighbors change.
+    Defaults to False. See the operation's contract for state, gradients and restrictions."""
+
+
 class TuningOptions(TypedDict, total=False):
     """Kernel tuning control shared by public operations that tune."""
 
@@ -43,6 +51,7 @@ KernelOptionSpec = Mapping[str, tuple[type | tuple[str, ...], object]]
 ``accepted`` is ``bool``, a tuple of allowed strings, or a class checked with ``isinstance``.
 """
 
+BATCH_INVARIANT_OPTION_SPEC: KernelOptionSpec = {"batch_invariant": (bool, False)}
 TUNING_OPTION_SPEC: KernelOptionSpec = {"autotune": (bool, True)}
 
 
@@ -68,9 +77,7 @@ def validate_kernel_options(
             if value not in accepted:
                 *leading, last = map(repr, accepted)
                 separator = ", or " if len(leading) > 1 else " or "
-                raise ValueError(
-                    f"kernel_options[{name!r}] must be {', '.join(leading)}{separator}{last}"
-                )
+                raise ValueError(f"kernel_options[{name!r}] must be {', '.join(leading)}{separator}{last}")
         elif not (type(value) is bool if accepted is bool else isinstance(value, accepted)):
             raise TypeError(f"kernel_options[{name!r}] must be a {accepted.__name__}")
     return {name: options.get(name, default) for name, (_, default) in spec.items()}

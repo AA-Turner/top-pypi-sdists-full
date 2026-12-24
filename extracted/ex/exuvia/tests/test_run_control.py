@@ -44,7 +44,7 @@ async def until(check, seconds=60):
         value = check()
         if value:
             return value
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0.02)
     raise AssertionError("timed out waiting")
 
 
@@ -54,11 +54,11 @@ def waits_for(tmp_path, name="slow", kw=""):
     body = f"""import time
     from pathlib import Path
     print("step 1: started", flush=True)
-    for _ in range(6000):
+    for _ in range(12000):
         if Path({str(gate)!r}).exists():
             break
-        time.sleep(0.1)
-    return pd.DataFrame({{'x': [1]}})"""
+        time.sleep(0.05)
+    return {{'x': [1]}}"""
     py(tmp_path, name, body=body, kw=kw)
     return gate
 
@@ -191,13 +191,13 @@ def test_cancelling_a_queued_run_skips_what_waits_for_it_but_not_what_it_waits_f
 
 
 def test_a_node_timeout_stops_a_hung_attempt(tmp_path):
-    waits_for(tmp_path, kw="timeout=3")
+    waits_for(tmp_path, kw="timeout=1")
     ws = Workspace(tmp_path)
     started = time.monotonic()
     res = run(ws, ["slow"])["slow"]
     assert time.monotonic() - started < 60
     assert res["status"] == "failed"
-    assert res["error"] == "timed out after 3s (the node's timeout)"
+    assert res["error"] == "timed out after 1s (the node's timeout)"
     assert "the attempt was stopped" in ws.store.run(res["id"])["log"]
 
 
@@ -207,28 +207,28 @@ def beats(tmp_path, wait):
     ``wait``: whether the node waits for it."""
     beat = tmp_path / "beat"
     child = f"""import time
-for _ in range(1200):
+for _ in range(2400):
     with open({str(beat)!r}, "a") as f:
         f.write(".")
-    time.sleep(0.1)
+    time.sleep(0.05)
 """
     body = f"""import subprocess, sys, time
     from pathlib import Path
     print("starting a child", flush=True)
     child = subprocess.Popen([sys.executable, "-c", {child!r}])
     while not Path({str(beat)!r}).exists():
-        time.sleep(0.05)
+        time.sleep(0.02)
     print("no newline at the end", end="", flush=True)
     {"child.wait()" if wait else ""}
-    return pd.DataFrame({{'x': [1]}})"""
-    py(tmp_path, "shell", body=body, kw="timeout=20" if wait else "timeout=600")
+    return {{'x': [1]}}"""
+    py(tmp_path, "shell", body=body, kw="timeout=3" if wait else "timeout=600")
     return beat
 
 
 def stopped(beat):
     """Whether the child is gone: nothing more is written for a while."""
     size = beat.stat().st_size
-    time.sleep(1.5)
+    time.sleep(0.4)
     return beat.stat().st_size == size
 
 
@@ -240,7 +240,7 @@ def test_a_timeout_ends_a_node_that_started_a_process_of_its_own(tmp_path):
     started = time.monotonic()
     res = run(ws, ["shell"])["shell"]
     assert time.monotonic() - started < 60
-    assert (res["status"], res["error"]) == ("failed", "timed out after 20s (the node's timeout)")
+    assert (res["status"], res["error"]) == ("failed", "timed out after 3s (the node's timeout)")
     assert "still running" not in ws.store.run(res["id"])["log"]  # its output ended: the child went with the runner
     assert stopped(beat)
 
@@ -271,7 +271,7 @@ def test_a_run_ends_with_its_node_not_with_a_process_the_node_left_running(tmp_p
             timers.append(self)
 
     monkeypatch.setattr(executor.threading, "Timer", Timer)
-    monkeypatch.setattr(executor, "LEFTOVER_S", 1.0)
+    monkeypatch.setattr(executor, "LEFTOVER_S", 0.3)
     beat = beats(tmp_path, wait=False)
     ws = Workspace(tmp_path)
     started = time.monotonic()
@@ -345,6 +345,26 @@ def test_cancelling_a_run_queued_behind_another_leaves_the_first_in_flight(tmp_p
 
     in_loop(agent, steps)
     assert not ws.busy and not ws._inflight and not ws._unfinished
+
+
+def test_a_workspace_is_busy_until_its_last_node_has_run(tmp_path, monkeypatch):
+    """The check before each node runs (is it fresh by now?) took the node out
+    of the runs in flight for a moment. Asked from another thread just then,
+    with nothing else left to run, a hub said it was idle."""
+    py(tmp_path, "src")
+    write(tmp_path, "doubled.sql", "select x * 2 as y from src")
+    ws = Workspace(tmp_path)
+    status, seen = ws.status, []
+
+    def looked_at(*args, **kwargs):
+        if ws._unfinished:
+            seen.append(ws.busy)
+        return status(*args, **kwargs)
+
+    monkeypatch.setattr(ws, "status", looked_at)
+    assert run(ws, ["doubled"])["doubled"]["status"] == "success"
+    assert seen and all(seen)
+    assert not ws.busy
 
 
 def test_timeout_parses_from_python_and_sql(tmp_path):

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from functools import cached_property
-from typing import Any, Iterable, Literal
+from typing import Any
 
 import httpx2
 
-from trajectory._base_client import SyncPage, make_request_options, path_template, serialize_header
+from trajectory._base_client import make_request_options, path_template, serialize_header
 from trajectory._resource import APIResource
 from trajectory._response import to_raw_response_wrapper
 from trajectory._types import Headers, NotGiven, Omit, not_given, omit
@@ -22,67 +22,6 @@ class Runs(APIResource):
   @cached_property
   def with_raw_response(self) -> RunsWithRawResponse:
     return RunsWithRawResponse(self)
-
-  def list(
-    self,
-    bench_id: str,
-    *,
-    status: Iterable[
-      Literal["pending", "registered", "running", "completed", "failed", "cancelled"]
-    ]
-    | None
-    | Omit = omit,
-    training_run_id: str | None | Omit = omit,
-    base_model_slug: str | None | Omit = omit,
-    cursor: str | None | Omit = omit,
-    limit: int | Omit = omit,
-    extra_headers: Headers | None = None,
-    extra_query: dict[str, Any] | None = None,
-    extra_body: dict[str, Any] | None = None,
-    timeout: float | httpx2.Timeout | None | NotGiven = not_given,
-  ) -> SyncPage[EvalRun]:
-    """List evaluation runs by creation time and ID, newest first. Cursors do not hold a
-    snapshot.
-
-    Args:
-      status: Return only runs in these statuses; repeat for each status.
-
-      training_run_id: Return only evaluations of this training run's checkpoints.
-
-      base_model_slug: Return only runs of this base model.
-
-      extra_headers: Send extra headers
-
-      extra_query: Add additional query parameters to the request
-
-      extra_body: Add additional JSON properties to the request
-
-      timeout: Override the client-level default timeout for this request, in seconds
-    """
-    if isinstance(bench_id, str) and not bench_id:
-      raise ValueError(f"Expected a non-empty value for `bench_id` but received {bench_id!r}")
-    return self._get(
-      path_template(
-        "/api/v1/eval/{bench_id}/runs",
-        bench_id=bench_id,
-      ),
-      cast_to=SyncPage[EvalRun],
-      options=make_request_options(
-        params=maybe_transform(
-          {
-            "status": status,
-            "training_run_id": training_run_id,
-            "base_model_slug": base_model_slug,
-            "cursor": omit if cursor is None else cursor,
-            "limit": limit,
-          }
-        ),
-        extra_headers=extra_headers,
-        extra_query=extra_query,
-        extra_body=extra_body,
-        timeout=timeout,
-      ),
-    )
 
   def retrieve(
     self,
@@ -340,7 +279,6 @@ class Runs(APIResource):
 class RunsWithRawResponse:
   def __init__(self, resource: Runs) -> None:
     self._resource = resource
-    self.list = to_raw_response_wrapper(resource.list)
     self.retrieve = to_raw_response_wrapper(resource.retrieve)
     self.delete = to_raw_response_wrapper(resource.delete)
     self.cancel = to_raw_response_wrapper(resource.cancel)

@@ -11,7 +11,8 @@ from probe.foundation.compat.compat import StrEnum
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.durable import durable
 from probe.sdk.delivery.outbox.drainers.detached import _own_credential_queue, maybe_spawn
-from probe.sdk.delivery.outbox.kept_key import list_unheld_kept_key_queues, use_kept_key
+from probe.sdk.delivery.outbox.kept_key import (
+    KeptKey, list_unheld_kept_key_queues, replace_with_kept_key, use_kept_key)
 from probe.sdk.delivery.outbox.lease import (WAITING_WAKE_NAME, WAKE_NAME, _asked_to_stop, _drop_caps, _lease_path,
                                              _stop_path, _write_caps)
 from probe.sdk.delivery.outbox.linger import LingerEnd, _linger, _work_arrived
@@ -314,7 +315,7 @@ def _run_episode(journal, episode: "_WorkerEpisode", drain) -> int:
             should_take_unreported=True,  # only this pass reports `outbox.drained` (D1)
         )
         episode.count(report)
-        released = episode.release_held_on_recovery(report)
+        released = episode.release_held_on_recovery(report) + episode.release_waiting()
         episode.handle_stalls(report)
         if released and not report.auth_stopped:
             continue  # what came back goes out in the next pass, not after a wait
@@ -500,6 +501,15 @@ class _WorkerEpisode:
         except OSError:
             return 0
 
+    def release_waiting(self) -> int:
+        """The writes that say a run's outputs, or all it still had here, are stored, once they are."""
+        from .held import release_all_sent, release_sweep_ends
+
+        try:
+            return release_sweep_ends(self.journal) + release_all_sent(self.journal)
+        except OSError:
+            return 0
+
     def handle_stalls(self, report) -> None:
         """After a pass: set aside what stalled (R12) and tell the server what it must hear (D5).
         Never raises: the next pass delivers either way."""
@@ -551,7 +561,11 @@ class _WorkerEpisode:
         if self.is_waiting_for_windows(report):
             self.wait_for_windows(report, before)
             return None
-        if self.is_held_for_credentials(report):
+        is_without_its_key = self.is_without_its_key(report)
+        if is_without_its_key and replace_with_kept_key(self.journal):
+            self.lanes.forget_all()
+            return None
+        if is_without_its_key or self.is_held_for_credentials(report):
             # Held ops of a RUN stall its lane; the branch below backs that run off while this
             # worker stays up for the rest (no fork per kick). What is left here names no run.
             # Everything left was queued with a credential this worker lacks (#2035; another
@@ -778,6 +792,15 @@ class _WorkerEpisode:
             asked=lambda: journal.paused
             or _stop_path(journal).exists()
             or _wake_stamp(journal) != woke_from,
+        )
+
+    def is_without_its_key(self, report) -> bool:
+        """This worker can send nothing its credential queue holds. It never stays then: a job that holds the key asks
+        for a drain, which starts only once this lease is free."""
+        return bool(
+            KeptKey.find(self.journal.dir) is not None
+            and 0 < report.remaining <= report.credential_held
+            and not (report.delivered or report.dead_lettered or report.held_back or report.stopped_transient)
         )
 
     def is_held_for_credentials(self, report) -> bool:

@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["iceoryx2-bb/lock-free/tests-common", "iceoryx2-bb/concurrency", "iceoryx2-bb/concurrency/tests-common", "iceoryx2-bb/container", "iceoryx2-bb/container/tests-common", "iceoryx2-bb/derive-macros", "iceoryx2-bb/derive-macros/tests-common", "iceoryx2-bb/elementary", "iceoryx2-bb/elementary/tests-common", "iceoryx2-bb/elementary-traits", "iceoryx2-bb/flatbuffers", "iceoryx2-bb/linux", "iceoryx2-bb/linux/tests-common", "iceoryx2-bb/memory", "iceoryx2-bb/memory/tests-common", "iceoryx2-bb/posix", "iceoryx2-bb/posix/tests-common", "iceoryx2-bb/system-types", "iceoryx2-bb/system-types/tests-common", "iceoryx2-bb/testing", "iceoryx2-ffi/python", "iceoryx2-cal", "iceoryx2-cal/tests-common", "iceoryx2", "iceoryx2/tests-common", "iceoryx2-pal/concurrency-sync", "iceoryx2-pal/os-api"]
+members = ["iceoryx2-log/log/", "iceoryx2-log/types/", "iceoryx2-bb/print/", "iceoryx2-bb/loggers/", "iceoryx2-bb/lock-free/", "iceoryx2-bb/lock-free/tests-common", "iceoryx2-bb/concurrency", "iceoryx2-bb/concurrency/tests-common", "iceoryx2-bb/container", "iceoryx2-bb/container/tests-common", "iceoryx2-bb/derive-macros", "iceoryx2-bb/derive-macros/tests-common", "iceoryx2-bb/elementary", "iceoryx2-bb/elementary/tests-common", "iceoryx2-bb/elementary-traits", "iceoryx2-bb/flatbuffers", "iceoryx2-bb/flatbuffers-reflection", "iceoryx2-bb/flatbuffers-dev-support", "iceoryx2-bb/linux", "iceoryx2-bb/linux/tests-common", "iceoryx2-bb/memory", "iceoryx2-bb/memory/tests-common", "iceoryx2-bb/posix", "iceoryx2-bb/posix/tests-common", "iceoryx2-bb/si-units", "iceoryx2-bb/si-units/tests-common", "iceoryx2-bb/system-types", "iceoryx2-bb/system-types/tests-common", "iceoryx2-bb/testing", "iceoryx2-bb/testing-macros/", "iceoryx2-ffi/python", "iceoryx2-ffi/service-types", "iceoryx2-cal", "iceoryx2-cal/tests-common", "iceoryx2", "iceoryx2/testing", "iceoryx2/tests-common", "iceoryx2-pal/concurrency-sync", "iceoryx2-pal/posix/", "iceoryx2-pal/print/", "iceoryx2-pal/configuration/", "iceoryx2-pal/testing/", "iceoryx2-pal/os-api"]
+exclude = [
+    "integrations/customization"
+]
 
 [workspace.package]
 categories = ["network-programming"]
@@ -18,51 +21,52 @@ license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/eclipse-iceoryx/iceoryx2"
 rust-version = "1.89"
-version = "0.10.1"
+version = "0.11.0"
 
 [workspace.dependencies]
-iceoryx2-log = { version = "0.10.1", path = "iceoryx2-log/log/" }
-iceoryx2-log-types = { version = "0.10.1", path = "iceoryx2-log/types/" }
-iceoryx2-bb-print = { version = "0.10.1", path = "iceoryx2-bb/print" }
-iceoryx2-bb-loggers = { version = "0.10.1", path = "iceoryx2-bb/loggers/" }
-iceoryx2-bb-threadsafe = { version = "0.10.1", path = "iceoryx2-bb/threadsafe/" }
-iceoryx2-bb-lock-free = { version = "0.10.1", path = "iceoryx2-bb/lock-free/" }
-iceoryx2-bb-concurrency = { version = "0.10.1", path = "iceoryx2-bb/concurrency/" }
-iceoryx2-bb-container = { version = "0.10.1", path = "iceoryx2-bb/container/" }
-iceoryx2-bb-derive-macros = { version = "0.10.1", path = "iceoryx2-bb/derive-macros/" }
-iceoryx2-bb-elementary = { version = "0.10.1", path = "iceoryx2-bb/elementary/" }
-iceoryx2-bb-elementary-traits = { version = "0.10.1", path = "iceoryx2-bb/elementary-traits/" }
-iceoryx2-bb-flatbuffers = { version = "0.10.1", path = "iceoryx2-bb/flatbuffers/" }
-iceoryx2-bb-linux = { version = "0.10.1", path = "iceoryx2-bb/linux/" }
-iceoryx2-bb-memory = { version = "0.10.1", path = "iceoryx2-bb/memory/" }
-iceoryx2-bb-posix = { version = "0.10.1", path = "iceoryx2-bb/posix/" }
-iceoryx2-bb-system-types = { version = "0.10.1", path = "iceoryx2-bb/system-types/" }
-iceoryx2-bb-testing = { version = "0.10.1", path = "iceoryx2-bb/testing/" }
-iceoryx2-bb-testing-macros = { version = "0.10.1", path = "iceoryx2-bb/testing-macros/" }
-iceoryx2-pal-concurrency-sync = { version = "0.10.1", path = "iceoryx2-pal/concurrency-sync/" }
-iceoryx2-pal-posix = { version = "0.10.1", path = "iceoryx2-pal/posix/" }
-iceoryx2-pal-print = { version = "0.10.1", path = "iceoryx2-pal/print/" }
-iceoryx2-pal-os-api = { version = "0.10.1", path = "iceoryx2-pal/os-api/" }
-iceoryx2-pal-configuration = { version = "0.10.1", path = "iceoryx2-pal/configuration/" }
-iceoryx2-pal-testing = { version = "0.10.1", path = "iceoryx2-pal/testing/" }
-iceoryx2-cal = { version = "0.10.1", path = "iceoryx2-cal" }
-iceoryx2-cal-conformance-tests = { version = "0.10.1", path = "iceoryx2-cal/conformance-tests"}
-iceoryx2 = { version = "0.10.1", path = "iceoryx2/", default-features = false }
-iceoryx2-testing = { version = "0.10.1", path = "iceoryx2/testing", default-features = false }
-iceoryx2-conformance-tests = { version = "0.10.1", path = "iceoryx2/conformance-tests"}
-iceoryx2-ffi-macros = { version = "0.10.1", path = "iceoryx2-ffi/ffi-macros" }
-iceoryx2-services-discovery = { version = "0.10.1", path = "iceoryx2-services/discovery", default-features = false }
-iceoryx2-gateway = { version = "0.10.1", path = "iceoryx2-gateway/gateway", default-features = false }
-iceoryx2-gateway-backend = { version = "0.10.1", path = "iceoryx2-gateway/backend", default-features = false }
-iceoryx2-gateway-conformance-tests = { version = "0.10.1", path = "iceoryx2-gateway/conformance-tests" }
-iceoryx2-link = { version = "0.10.1", path = "iceoryx2-link/link", default-features = false }
-iceoryx2-link-adapter = { version = "0.10.1", path = "iceoryx2-link/adapter", default-features = false }
-iceoryx2-link-backend = { version = "0.10.1", path = "iceoryx2-link/backend", default-features = false }
-iceoryx2-link-carrier = { version = "0.10.1", path = "iceoryx2-link/carrier", default-features = false }
-iceoryx2-link-tunnel = { version = "0.10.1", path = "iceoryx2-link/tunnel", default-features = false }
-iceoryx2-link-gateway = { version = "0.10.1", path = "iceoryx2-link/gateway", default-features = false }
-iceoryx2-link-conformance-tests = { version = "0.10.1", path = "iceoryx2-link/conformance-tests" }
-iceoryx2-userland-record-and-replay = { version = "0.10.1", path = "iceoryx2-userland/record-and-replay" }
+iceoryx2-log = { version = "0.11.0", path = "iceoryx2-log/log/" }
+iceoryx2-log-types = { version = "0.11.0", path = "iceoryx2-log/types/" }
+iceoryx2-bb-print = { version = "0.11.0", path = "iceoryx2-bb/print" }
+iceoryx2-bb-loggers = { version = "0.11.0", path = "iceoryx2-bb/loggers/" }
+iceoryx2-bb-threadsafe = { version = "0.11.0", path = "iceoryx2-bb/threadsafe/" }
+iceoryx2-bb-lock-free = { version = "0.11.0", path = "iceoryx2-bb/lock-free/" }
+iceoryx2-bb-concurrency = { version = "0.11.0", path = "iceoryx2-bb/concurrency/" }
+iceoryx2-bb-container = { version = "0.11.0", path = "iceoryx2-bb/container/" }
+iceoryx2-bb-derive-macros = { version = "0.11.0", path = "iceoryx2-bb/derive-macros/" }
+iceoryx2-bb-elementary = { version = "0.11.0", path = "iceoryx2-bb/elementary/" }
+iceoryx2-bb-elementary-traits = { version = "0.11.0", path = "iceoryx2-bb/elementary-traits/" }
+iceoryx2-bb-flatbuffers = { version = "0.11.0", path = "iceoryx2-bb/flatbuffers/" }
+iceoryx2-bb-flatbuffers-reflection = { version = "0.11.0", path = "iceoryx2-bb/flatbuffers-reflection/" }
+iceoryx2-bb-flatbuffers-dev-support = { version = "0.11.0", path = "iceoryx2-bb/flatbuffers-dev-support/" }
+iceoryx2-bb-linux = { version = "0.11.0", path = "iceoryx2-bb/linux/" }
+iceoryx2-bb-memory = { version = "0.11.0", path = "iceoryx2-bb/memory/" }
+iceoryx2-bb-posix = { version = "0.11.0", path = "iceoryx2-bb/posix/" }
+iceoryx2-bb-si-units = { version = "0.11.0", path = "iceoryx2-bb/si-units/" }
+iceoryx2-bb-system-types = { version = "0.11.0", path = "iceoryx2-bb/system-types/" }
+iceoryx2-bb-testing = { version = "0.11.0", path = "iceoryx2-bb/testing/" }
+iceoryx2-bb-testing-macros = { version = "0.11.0", path = "iceoryx2-bb/testing-macros/" }
+iceoryx2-pal-concurrency-sync = { version = "0.11.0", path = "iceoryx2-pal/concurrency-sync/" }
+iceoryx2-pal-posix = { version = "0.11.0", path = "iceoryx2-pal/posix/" }
+iceoryx2-pal-print = { version = "0.11.0", path = "iceoryx2-pal/print/" }
+iceoryx2-pal-os-api = { version = "0.11.0", path = "iceoryx2-pal/os-api/" }
+iceoryx2-pal-configuration = { version = "0.11.0", path = "iceoryx2-pal/configuration/" }
+iceoryx2-pal-testing = { version = "0.11.0", path = "iceoryx2-pal/testing/" }
+iceoryx2-cal = { version = "0.11.0", path = "iceoryx2-cal" }
+iceoryx2-cal-conformance-tests = { version = "0.11.0", path = "iceoryx2-cal/conformance-tests"}
+iceoryx2 = { version = "0.11.0", path = "iceoryx2/", default-features = false }
+iceoryx2-testing = { version = "0.11.0", path = "iceoryx2/testing", default-features = false }
+iceoryx2-conformance-tests = { version = "0.11.0", path = "iceoryx2/conformance-tests"}
+iceoryx2-ffi-macros = { version = "0.11.0", path = "iceoryx2-ffi/ffi-macros" }
+iceoryx2-ffi-service-types = { version = "0.11.0", path = "iceoryx2-ffi/service-types" }
+iceoryx2-services-discovery = { version = "0.11.0", path = "iceoryx2-services/discovery", default-features = false }
+iceoryx2-link = { version = "0.11.0", path = "iceoryx2-link/link", default-features = false }
+iceoryx2-link-adapter = { version = "0.11.0", path = "iceoryx2-link/adapter", default-features = false }
+iceoryx2-link-backend = { version = "0.11.0", path = "iceoryx2-link/backend", default-features = false }
+iceoryx2-link-carrier = { version = "0.11.0", path = "iceoryx2-link/carrier", default-features = false }
+iceoryx2-link-tunnel = { version = "0.11.0", path = "iceoryx2-link/tunnel", default-features = false }
+iceoryx2-link-gateway = { version = "0.11.0", path = "iceoryx2-link/gateway", default-features = false }
+iceoryx2-link-conformance-tests = { version = "0.11.0", path = "iceoryx2-link/conformance-tests" }
+iceoryx2-userland-record-and-replay = { version = "0.11.0", path = "iceoryx2-userland/record-and-replay" }
 
 ################################################################################
 # Not Published, No Version Number
@@ -78,20 +82,19 @@ iceoryx2-bb-memory-tests-common = { path = "iceoryx2-bb/memory/tests-common" }
 iceoryx2-bb-container-tests-common = { path = "iceoryx2-bb/container/tests-common" }
 iceoryx2-bb-derive-macros-tests-common = { path = "iceoryx2-bb/derive-macros/tests-common" }
 iceoryx2-bb-trait-tests-common = { path = "iceoryx2-bb/trait-tests/tests-common" }
+iceoryx2-bb-si-units-tests-common = { path = "iceoryx2-bb/si-units/tests-common" }
 iceoryx2-bb-system-types-tests-common = { path = "iceoryx2-bb/system-types/tests-common" }
 iceoryx2-bb-posix-tests-common = { path = "iceoryx2-bb/posix/tests-common" }
 iceoryx2-cal-conformance-tests-common = { path = "iceoryx2-cal/conformance-tests/tests-common" }
 iceoryx2-cal-tests-common = { path = "iceoryx2-cal/tests-common" }
 iceoryx2-conformance-tests-common = { path = "iceoryx2/conformance-tests/tests-common"}
 iceoryx2-tests-common = { path = "iceoryx2/tests-common" }
-iceoryx2-gateway-testing = { path = "iceoryx2-gateway/testing", default-features = false }
-iceoryx2-gateway-conformance-tests-common = { path = "iceoryx2-gateway/conformance-tests/tests-common", default-features = false }
 iceoryx2-link-testing = { path = "iceoryx2-link/testing", default-features = false }
 iceoryx2-link-conformance-tests-common = { path = "iceoryx2-link/conformance-tests/tests-common", default-features = false }
 
 ################################################################################
 
-anyhow = { version = "1.0.86" }
+anyhow = { version = "1.0.105" }
 cargo_metadata = { version = "0.18.1" }
 cbindgen = { version = "0.29.0" }
 clap = { version = "4.6.1", features = ["derive"] }
@@ -112,7 +115,7 @@ quote = { version = "1.0.36" }
 ron = { version = "0.11.0" }
 serde = { version = "1.0.203", default-features = false, features = ["alloc","derive"] }
 yaml_serde = { version = "0.10.4" }
-serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["alloc"] }
 serde_test = { version = "1.0.176" }
 sha1_smol = { version = "1.0.0" }
 syn = { version = "2.0.66", features = ["full"] }
@@ -163,4 +166,5 @@ incremental = false
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(loom)',
+  'cfg(kani)',
 ] }

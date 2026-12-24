@@ -3,18 +3,27 @@
 from __future__ import annotations
 
 import importlib
+from functools import partial
 
 import torch
 
+from attn_gym._backends.arch import get_device_properties
+from attn_gym._backends.autograd import apply_function
 from attn_gym._backends.autotune import should_autotune
-from attn_gym._backends.cute import get_device_properties
 from attn_gym.linear._delta_rule.chunk_ops import _plain_gate_scan_op
 from attn_gym.linear._delta_rule.chunk_schedule import prepare_ragged_chunk_metadata
-from attn_gym.linear._delta_rule.span import pack_dense_batch
+from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE as _CHUNK_SIZE
+from attn_gym.linear._delta_rule.recurrent_ops import (
+    recurrent_fwd_fake,
+    recurrent_fwd_no_state_fake,
+    recurrent_fwd_paged_fake,
+)
+from attn_gym.linear._delta_rule.replay import replay_chunk_capacity, replay_paged_chunk_forward
+from attn_gym.linear._delta_rule.span import pack_dense_batch, requires_packing
 from attn_gym.linear._delta_rule.state_checkpoints import state_checkpoint_op_args
-from attn_gym.linear._delta_rule.validation import require_inference_only
+from attn_gym.linear._delta_rule.validation import require_inference_only, validate_chunk_grid_y
 from attn_gym.linear._lazy import register_lazy_cuda_impls
-from attn_gym.linear.types import StateCheckpoints
+from attn_gym.linear.types import ReplayState, SpecDecodeCheckpoints, StateCheckpoints
 
 _CHUNK_ARGS = (
     "(Tensor q, Tensor k, Tensor v, Tensor cumulative_gate, Tensor beta, "
@@ -28,7 +37,7 @@ torch.library.define(
 _CHUNK_BWD_ARGS = (
     "(Tensor q, Tensor k, Tensor v, Tensor cumulative_gate, Tensor beta, Tensor inverse, "
     "Tensor d_output, Tensor? d_final_state, Tensor? initial_state, Tensor? cu_seqlens, "
-    "Tensor? chunk_offsets, float scale, bool autotune)"
+    "Tensor? chunk_offsets, float scale, bool autotune, bool batch_invariant=False)"
 )
 torch.library.define(
     "attn_gym::gdn_chunk_bwd",
@@ -57,7 +66,7 @@ torch.library.define(
     "Tensor(a!) state_cache, Tensor state_indices, Tensor? has_initial_state, "
     "Tensor cu_seqlens, Tensor chunk_offsets, SymInt capacity, float scale, bool autotune, "
     "Tensor(b!)? checkpoint_states=None, Tensor? checkpoint_positions=None, "
-    "Tensor? checkpoint_slots=None) "
+    "Tensor? checkpoint_slots=None, bool commit_boundary=False) "
     "-> Tensor",
 )
 _RECURRENT_ARGS = (
@@ -78,7 +87,13 @@ torch.library.define(
     "attn_gym::gdn_recurrent_decode",
     "(Tensor packed_qkv, Tensor raw_gate, Tensor raw_beta, Tensor A_log, Tensor dt_bias,"
     " Tensor(a!) state_cache, Tensor state_indices, Tensor? has_initial_state, Tensor(b!) out,"
-    " float scale) -> ()",
+    " float scale, bool batch_invariant=False) -> ()",
+)
+torch.library.define(
+    "attn_gym::gdn_recurrent_spec_decode",
+    "(Tensor packed_qkv, Tensor raw_gate, Tensor raw_beta, Tensor A_log, Tensor dt_bias,"
+    " Tensor(a!) state_cache, Tensor state_indices, Tensor cu_seqlens,"
+    " Tensor checkpoint_slots, Tensor(b!) out, float scale, bool batch_invariant=False) -> ()",
 )
 
 
@@ -93,9 +108,7 @@ def _recurrent_backend():
     try:
         return importlib.import_module("attn_gym.linear.gdn.impl.fused")
     except ImportError as error:
-        raise ImportError(
-            "recurrent_gdn(impl='fused') requires CUDA with Triton support"
-        ) from error
+        raise ImportError("recurrent_gdn(impl='fused') requires CUDA with Triton support") from error
 
 
 register_lazy_cuda_impls(
@@ -122,6 +135,7 @@ register_lazy_cuda_impls(
             "recurrent_fwd_no_state",
             "recurrent_fwd_paged",
             "recurrent_decode",
+            "recurrent_spec_decode",
         )
     },
 )
@@ -155,12 +169,8 @@ def _chunk_fwd_with_state_fake(
     scale: float,
     autotune: bool,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    output, inverse = _chunk_fwd_fake(
-        q, k, v, cumulative_gate, beta, initial_state, scale, autotune
-    )
-    final_state = q.new_empty(
-        q.shape[0], v.shape[2], v.shape[-1], q.shape[-1], dtype=torch.float32
-    )
+    output, inverse = _chunk_fwd_fake(q, k, v, cumulative_gate, beta, initial_state, scale, autotune)
+    final_state = q.new_empty(q.shape[0], v.shape[2], v.shape[-1], q.shape[-1], dtype=torch.float32)
     return output, final_state, inverse
 
 
@@ -239,6 +249,7 @@ def _chunk_fwd_packed_paged_fake(
     checkpoint_states: torch.Tensor | None = None,
     checkpoint_positions: torch.Tensor | None = None,
     checkpoint_slots: torch.Tensor | None = None,
+    commit_boundary: bool = False,
 ) -> torch.Tensor:
     return torch.empty(v.shape, dtype=q.dtype, device=v.device)
 
@@ -258,6 +269,7 @@ def _chunk_bwd_fake(
     chunk_offsets: torch.Tensor | None,
     scale: float,
     autotune: bool,
+    batch_invariant: bool = False,
 ) -> tuple[torch.Tensor, ...]:
     del inverse, d_output, d_final_state, initial_state, cu_seqlens, chunk_offsets, scale
     del autotune
@@ -279,6 +291,7 @@ def _chunk_bwd_with_state_grad_fake(
     chunk_offsets: torch.Tensor | None,
     scale: float,
     autotune: bool,
+    batch_invariant: bool = False,
 ) -> tuple[torch.Tensor, ...]:
     outputs = _chunk_bwd_fake(
         q,
@@ -294,74 +307,16 @@ def _chunk_bwd_with_state_grad_fake(
         chunk_offsets,
         scale,
         autotune,
+        batch_invariant,
     )
     state_batch = q.shape[0] if cu_seqlens is None else cu_seqlens.shape[0] - 1
-    d_initial_state = q.new_empty(
-        state_batch, v.shape[2], v.shape[-1], q.shape[-1], dtype=torch.float32
-    )
+    d_initial_state = q.new_empty(state_batch, v.shape[2], v.shape[-1], q.shape[-1], dtype=torch.float32)
     return *outputs, d_initial_state
 
 
-@torch.library.register_fake("attn_gym::gdn_recurrent_fwd")
-def _recurrent_fwd_fake(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    gate: torch.Tensor,
-    beta: torch.Tensor,
-    initial_state: torch.Tensor | None,
-    cu_seqlens: torch.Tensor | None,
-    scale: float,
-    autotune: bool,
-    batch_invariant: bool,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    del k, gate, beta, initial_state, scale, autotune, batch_invariant
-    num_sequences = q.shape[0] if cu_seqlens is None else cu_seqlens.shape[0] - 1
-    # The state carries one [V, K] slab per value head; grouped callers have v.shape[2] > HK.
-    final_state = q.new_empty(
-        num_sequences, v.shape[2], v.shape[-1], q.shape[3], dtype=torch.float32
-    )
-    return torch.empty_like(v, dtype=q.dtype), final_state
-
-
-@torch.library.register_fake("attn_gym::gdn_recurrent_fwd_no_state")
-def _recurrent_fwd_no_state_fake(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    gate: torch.Tensor,
-    beta: torch.Tensor,
-    initial_state: torch.Tensor | None,
-    cu_seqlens: torch.Tensor | None,
-    scale: float,
-    autotune: bool,
-    batch_invariant: bool,
-) -> torch.Tensor:
-    del k, gate, beta, initial_state, cu_seqlens, scale, autotune, batch_invariant
-    return torch.empty_like(v, dtype=q.dtype)
-
-
-@torch.library.register_fake("attn_gym::gdn_recurrent_fwd_paged")
-def _recurrent_fwd_paged_fake(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    gate: torch.Tensor,
-    beta: torch.Tensor,
-    state_cache: torch.Tensor,
-    state_indices: torch.Tensor,
-    has_initial_state: torch.Tensor | None,
-    cu_seqlens: torch.Tensor | None,
-    scale: float,
-    batch_invariant: bool,
-    checkpoint_states: torch.Tensor | None = None,
-    checkpoint_positions: torch.Tensor | None = None,
-    checkpoint_slots: torch.Tensor | None = None,
-) -> torch.Tensor:
-    del k, gate, beta, state_cache, state_indices, has_initial_state, cu_seqlens, scale
-    del batch_invariant, checkpoint_states, checkpoint_positions
-    del checkpoint_slots
-    return torch.empty_like(v, dtype=q.dtype)
+torch.library.register_fake("attn_gym::gdn_recurrent_fwd", recurrent_fwd_fake)
+torch.library.register_fake("attn_gym::gdn_recurrent_fwd_no_state", recurrent_fwd_no_state_fake)
+torch.library.register_fake("attn_gym::gdn_recurrent_fwd_paged", recurrent_fwd_paged_fake)
 
 
 @torch.library.register_fake("attn_gym::gdn_recurrent_decode")
@@ -376,8 +331,27 @@ def _recurrent_decode_fake(
     has_initial_state: torch.Tensor | None,
     out: torch.Tensor,
     scale: float,
+    batch_invariant: bool = False,
 ) -> None:
     """The decode op returns nothing and mutates preallocated buffers; no metadata to fake."""
+
+
+@torch.library.register_fake("attn_gym::gdn_recurrent_spec_decode")
+def _recurrent_spec_decode_fake(
+    packed_qkv: torch.Tensor,
+    raw_gate: torch.Tensor,
+    raw_beta: torch.Tensor,
+    A_log: torch.Tensor,
+    dt_bias: torch.Tensor,
+    state_cache: torch.Tensor,
+    state_indices: torch.Tensor,
+    cu_seqlens: torch.Tensor,
+    checkpoint_slots: torch.Tensor,
+    out: torch.Tensor,
+    scale: float,
+    batch_invariant: bool = False,
+) -> None:
+    """The speculative op mutates caller-owned state and output buffers."""
 
 
 chunk_fwd_op = torch.ops.attn_gym.gdn_chunk_fwd.default
@@ -391,6 +365,7 @@ recurrent_fwd_op = torch.ops.attn_gym.gdn_recurrent_fwd.default
 recurrent_fwd_no_state_op = torch.ops.attn_gym.gdn_recurrent_fwd_no_state.default
 recurrent_fwd_paged_op = torch.ops.attn_gym.gdn_recurrent_fwd_paged.default
 recurrent_decode_op = torch.ops.attn_gym.gdn_recurrent_decode.default
+recurrent_spec_decode_op = torch.ops.attn_gym.gdn_recurrent_spec_decode.default
 
 
 class _ChunkGDN(torch.autograd.Function):
@@ -410,11 +385,10 @@ class _ChunkGDN(torch.autograd.Function):
         capacity,
         scale,
         autotune,
+        batch_invariant,
         output_final_state,
     ):
-        cumulative_gate = _plain_gate_scan_op(
-            gate.unsqueeze(-1), cu_seqlens, chunk_offsets, False
-        ).squeeze(-1)
+        cumulative_gate = _plain_gate_scan_op(gate.unsqueeze(-1), cu_seqlens, chunk_offsets, False).squeeze(-1)
         if cu_seqlens is None:
             args = (q, k, v, cumulative_gate, beta, initial_state, scale, autotune)
             if output_final_state:
@@ -452,6 +426,7 @@ class _ChunkGDN(torch.autograd.Function):
         )
         ctx.scale = scale
         ctx.autotune = autotune
+        ctx.batch_invariant = batch_invariant
         ctx.set_materialize_grads(False)
         if output_final_state:
             return output, final_state
@@ -488,13 +463,14 @@ class _ChunkGDN(torch.autograd.Function):
             ctx.scale,
             # The mode can change between an eager forward and its backward.
             should_autotune(ctx.autotune),
+            ctx.batch_invariant,
         )
         if initial_state is not None:
             dq, dk, dv, d_gate, db, d_initial_state = chunk_bwd_with_state_grad_op(*args)
         else:
             dq, dk, dv, d_gate, db = chunk_bwd_op(*args)
             d_initial_state = None
-        return dq, dk, dv, d_gate, db, d_initial_state, None, None, None, None, None, None
+        return dq, dk, dv, d_gate, db, d_initial_state, None, None, None, None, None, None, None
 
 
 def _validate_fused_chunk_qkv(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> None:
@@ -516,12 +492,13 @@ def chunk_forward(
     v: torch.Tensor,
     gate: torch.Tensor,
     beta: torch.Tensor,
-    initial_state: torch.Tensor | None,
+    initial_state: torch.Tensor | None = None,
     *,
-    cu_seqlens: torch.Tensor | None,
+    cu_seqlens: torch.Tensor | None = None,
     scale: float,
-    output_final_state: bool,
+    output_final_state: bool = False,
     autotune: bool,
+    batch_invariant: bool,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Route dense inputs and invoke the fused scalar chunk forward operator.
 
@@ -532,19 +509,14 @@ def chunk_forward(
     batch, tokens = q.shape[:2]
     if cu_seqlens is not None and batch != 1:
         raise ValueError("explicit packed chunk_gdn requires batch size one")
-    # The dense kernels specialize for complete BT64 chunks. Flatten other dense inputs and
-    # synthesize one packed segment per batch row so tails stay masked and never cross batches.
-    if cu_seqlens is None and (batch != 1 or tokens % 64):
+    if cu_seqlens is None and requires_packing(batch, tokens, batch_invariant):
         cu_seqlens, q, k, v, gate, beta = pack_dense_batch(q, k, v, gate, beta)
 
-    metadata = (
-        prepare_ragged_chunk_metadata(cu_seqlens, q.shape[1], 64)
-        if cu_seqlens is not None
-        else None
-    )
+    metadata = prepare_ragged_chunk_metadata(cu_seqlens, q.shape[1], _CHUNK_SIZE) if cu_seqlens is not None else None
     chunk_offsets = None if metadata is None else metadata.chunk_offsets
     capacity = 0 if metadata is None else metadata.capacity
-    result = _ChunkGDN.apply(
+    result = apply_function(
+        _ChunkGDN,
         q,
         k,
         v,
@@ -556,6 +528,7 @@ def chunk_forward(
         capacity,
         scale,
         autotune,
+        batch_invariant,
         output_final_state,
     )
     if output_final_state:
@@ -577,23 +550,63 @@ def paged_chunk_forward(
     has_initial_state: torch.Tensor | None,
     scale: float,
     autotune: bool,
+    replay_state: ReplayState | None = None,
     state_checkpoints: StateCheckpoints | None = None,
+    out: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Normalize inputs and advance selected state-cache slots with chunk GDN.
 
-    Gate and beta arrive in FP32 (``paged_chunk_gdn`` casts them).
+    Gate and beta arrive in FP32 (``paged_chunk_gdn`` casts them). A validated ``out`` receives
+    the output: replay's unpack stores into it, the plain paged forward's result is copied.
     """
     _validate_fused_chunk_qkv(q, k, v)
     require_inference_only(
-        (q, k, v, gate, beta, state_cache),
+        (q, k, v, gate, beta, state_cache, *(replay_state or ())),
         "paged_chunk_gdn is inference-only; call under torch.no_grad() or torch.inference_mode()",
     )
+    if replay_state is not None:
+        validate_chunk_grid_y(replay_chunk_capacity(q.shape[0] * q.shape[1], state_indices.numel()), "chunk_gdn")
+    return replay_paged_chunk_forward(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        state_cache,
+        state_indices,
+        replay_state,
+        cu_seqlens=cu_seqlens,
+        has_initial_state=has_initial_state,
+        state_checkpoints=state_checkpoints,
+        paged_forward=partial(_paged_chunk_state_forward, scale=scale, autotune=autotune),
+        out=out,
+    )
 
+
+def _paged_chunk_state_forward(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor,
+    beta: torch.Tensor,
+    state_cache: torch.Tensor,
+    state_indices: torch.Tensor,
+    *,
+    cu_seqlens: torch.Tensor | None,
+    has_initial_state: torch.Tensor | None,
+    scale: float,
+    autotune: bool,
+    state_checkpoints: StateCheckpoints | None = None,
+    out: torch.Tensor | None = None,
+    commit_boundary: bool = False,
+) -> torch.Tensor:
+    """Run the state-only paged chunk GDN path into a fresh output; the caller copies it into
+    ``out`` (``PagedChunkForward``)."""
     output_shape = v.shape
     if cu_seqlens is None:
         cu_seqlens, q, k, v, gate, beta = pack_dense_batch(q, k, v, gate, beta)
 
-    metadata = prepare_ragged_chunk_metadata(cu_seqlens, q.shape[1], 64)
+    metadata = prepare_ragged_chunk_metadata(cu_seqlens, q.shape[1], _CHUNK_SIZE)
     cumulative_gate = _plain_gate_scan_op(
         gate.unsqueeze(-1), metadata.cu_seqlens, metadata.chunk_offsets, False
     ).squeeze(-1)
@@ -612,6 +625,7 @@ def paged_chunk_forward(
         scale,
         autotune,
         *state_checkpoint_op_args(state_checkpoints),
+        commit_boundary,
     )
     return output.reshape(output_shape)
 
@@ -681,8 +695,10 @@ def recurrent_decode_forward(
     state_cache: torch.Tensor,
     state_indices: torch.Tensor,
     has_initial_state: torch.Tensor | None,
+    spec_decode: SpecDecodeCheckpoints | None,
     out: torch.Tensor,
     scale: float,
+    batch_invariant: bool,
 ) -> torch.Tensor:
     """Invoke the lazily loaded fused decode implementation."""
     if not packed_qkv.is_cuda:
@@ -692,18 +708,34 @@ def recurrent_decode_forward(
         "recurrent_gdn_decode is inference-only and has no backward; "
         "call under torch.no_grad() / torch.inference_mode()",
     )
-    recurrent_decode_op(
-        packed_qkv,
-        raw_gate,
-        raw_beta,
-        A_log,
-        dt_bias,
-        state_cache,
-        state_indices,
-        has_initial_state,
-        out,
-        scale,
-    )
+    if spec_decode is not None:
+        recurrent_spec_decode_op(
+            packed_qkv,
+            raw_gate,
+            raw_beta,
+            A_log,
+            dt_bias,
+            state_cache,
+            state_indices,
+            *spec_decode,
+            out,
+            scale,
+            batch_invariant,
+        )
+    else:
+        recurrent_decode_op(
+            packed_qkv,
+            raw_gate,
+            raw_beta,
+            A_log,
+            dt_bias,
+            state_cache,
+            state_indices,
+            has_initial_state,
+            out,
+            scale,
+            batch_invariant,
+        )
     return out
 
 
@@ -723,4 +755,5 @@ __all__ = [
     "recurrent_fwd_no_state_op",
     "recurrent_fwd_op",
     "recurrent_fwd_paged_op",
+    "recurrent_spec_decode_op",
 ]

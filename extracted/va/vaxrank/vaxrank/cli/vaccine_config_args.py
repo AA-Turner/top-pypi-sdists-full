@@ -221,13 +221,15 @@ def vaccine_config_from_args(args: argparse.Namespace, merged_config=None) -> "V
     vaccine_config_kwargs['antigen_allocation'] = antigen_allocation_from_args(
         args, vaccine_config_kwargs.get('antigen_allocation'))
 
-    if args.vaccine_peptide_length is not None:
-        vaccine_config_kwargs["preferred_peptide_length"] = args.vaccine_peptide_length
+    vaccine_peptide_length = getattr(args, "vaccine_peptide_length", None)
+    if vaccine_peptide_length is not None:
+        vaccine_config_kwargs["preferred_peptide_length"] = vaccine_peptide_length
         # When user specifies a single length via CLI, pin min/max to match
-        vaccine_config_kwargs["min_peptide_length"] = args.vaccine_peptide_length
-        vaccine_config_kwargs["max_peptide_length"] = args.vaccine_peptide_length
-    if args.padding_around_mutation is not None:
-        vaccine_config_kwargs["padding_around_mutation"] = args.padding_around_mutation
+        vaccine_config_kwargs["min_peptide_length"] = vaccine_peptide_length
+        vaccine_config_kwargs["max_peptide_length"] = vaccine_peptide_length
+    padding_around_mutation = getattr(args, "padding_around_mutation", None)
+    if padding_around_mutation is not None:
+        vaccine_config_kwargs["padding_around_mutation"] = padding_around_mutation
     max_vaccine_peptides_per_variant = getattr(
         args, "max_vaccine_peptides_per_variant", None)
     if max_vaccine_peptides_per_variant is None:
@@ -237,8 +239,16 @@ def vaccine_config_from_args(args: argparse.Namespace, merged_config=None) -> "V
         vaccine_config_kwargs["max_vaccine_peptides_per_variant"] = (
             max_vaccine_peptides_per_variant
         )
-    if args.num_epitopes_per_vaccine_peptide is not None:
-        vaccine_config_kwargs["num_target_epitopes_to_keep"] = args.num_epitopes_per_vaccine_peptide
+    num_epitopes_per_vaccine_peptide = getattr(
+        args, "num_epitopes_per_vaccine_peptide", None
+    )
+    if num_epitopes_per_vaccine_peptide is not None:
+        vaccine_config_kwargs["num_target_epitopes_to_keep"] = (
+            num_epitopes_per_vaccine_peptide
+        )
+    min_proxy_expression_tpm = getattr(args, "min_proxy_expression_tpm", None)
+    if min_proxy_expression_tpm is not None:
+        vaccine_config_kwargs["min_proxy_expression_tpm"] = min_proxy_expression_tpm
     included_lens_sources = getattr(args, "included_lens_sources", None)
     excluded_lens_sources = getattr(args, "excluded_lens_sources", None)
     if included_lens_sources or excluded_lens_sources:
@@ -255,17 +265,21 @@ def vaccine_config_from_args(args: argparse.Namespace, merged_config=None) -> "V
         )
 
     if "combined_score_expr" not in vaccine_config_kwargs:
+        from ..core_logic import resolve_reference_fallback
         from ..external_rescoring import cta_gene_expression_path
         is_cta_expr = bool(cta_gene_expression_path(args))
         gene_expr = None if is_cta_expr else getattr(args, "gene_expression", None)
-        ref_fallback = getattr(args, "reference_fallback", None)
+        effective_fallback = resolve_reference_fallback(
+            getattr(args, "reference_fallback", None),
+            getattr(args, "allow_dna_only_fallback", None),
+        )
         direct_variants = any(getattr(args, name, None) for name in ("vcf", "maf", "variant", "json_variants"))
         if gene_expr and getattr(args, "bam", None):
             vaccine_config_kwargs["combined_score_expr"] = MIXED_EXPRESSION_COMBINED_SCORE_EXPR
         elif gene_expr or (direct_variants and getattr(args, "cancer_type", None) and not is_cta_expr):
             vaccine_config_kwargs["combined_score_expr"] = PROXY_EXPRESSION_COMBINED_SCORE_EXPR
         elif (
-            (ref_fallback == "always" or getattr(args, "allow_dna_only_fallback", False))
+            effective_fallback == "always"
             and not getattr(args, "bam", None)
             and direct_variants
         ):

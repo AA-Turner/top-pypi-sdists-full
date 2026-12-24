@@ -1,4 +1,6 @@
+import ast
 import os
+import re
 
 from setuptools import setup
 from setuptools import find_packages
@@ -6,9 +8,12 @@ from setuptools import find_packages
 here = os.path.join(os.path.dirname(__file__))
 
 
-__version__ = None
+# Read the version without executing version.py: parse the version_info tuple literal instead.
 with open(os.path.join(here, 'optimizely', 'version.py')) as _file:
-    exec(_file.read())
+    _version_match = re.search(r'^version_info\s*=\s*(\(.*\))\s*$', _file.read(), re.MULTILINE)
+if _version_match is None:
+    raise RuntimeError('Unable to find version_info in optimizely/version.py')
+__version__ = '.'.join(str(v) for v in ast.literal_eval(_version_match.group(1)))
 
 with open(os.path.join(here, 'requirements', 'core.txt')) as _file:
     REQUIREMENTS = _file.read().splitlines()
@@ -47,14 +52,16 @@ setup(
         'License :: OSI Approved :: Apache Software License',
         'Operating System :: OS Independent',
         'Programming Language :: Python',
-        'Programming Language :: Python :: 3.8',
-        'Programming Language :: Python :: 3.9',
         'Programming Language :: Python :: 3.10',
         'Programming Language :: Python :: 3.11',
         'Programming Language :: Python :: 3.12',
+        'Programming Language :: Python :: 3.13',
+        'Programming Language :: Python :: 3.14',
+        'Programming Language :: Python :: 3.15',
     ],
     packages=find_packages(exclude=['docs', 'tests']),
     extras_require={'test': TEST_REQUIREMENTS},
+    python_requires='>=3.10',
     install_requires=REQUIREMENTS,
     tests_require=TEST_REQUIREMENTS,
     test_suite='tests',

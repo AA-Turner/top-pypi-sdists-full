@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -19,6 +19,26 @@ from awkward._backends.cupy import CupyBackend
 
 cupy_backend = CupyBackend.instance()
 
+def _checked_kernel(kernel):
+    def checked(*args):
+        error = kernel(*args)
+        if error is not None and error.str is not None:
+            if (error.filename or b"").startswith(b"(cuda.compute:"):
+                raise ValueError(cupy_backend.format_kernel_error(error))
+            message = error.str.decode(errors="surrogateescape")
+            raise ValueError(f"{message} in compiled CUDA code ({kernel.key[0]})")
+        return error
+    return checked
+
+
+def _cuda_error_pattern(message, name):
+    if name in ('awkward_ListArray_getitem_jagged_apply', 'awkward_ListArray_getitem_jagged_expand', 'awkward_ListArray_getitem_next_array', 'awkward_ListArray_getitem_next_array_advanced', 'awkward_ListArray_getitem_next_at', 'awkward_ListArray_validity'):
+        return ("^" + re.escape(message)
+                + r"(?: while attempting to get index -?[0-9]+)?"
+                + re.escape(f" (in compiled code: cuda.compute: {name})") + "$")
+    return "^" + re.escape(f"{message} in compiled CUDA code ({name})") + "$"
+
+
 def test_cudaawkward_ListArray32_getitem_jagged_apply_64_1():
     tooffsets = cupy.array([123, 123, 123], dtype=cupy.int64)
     tocarry = cupy.array([123, 123, 123], dtype=cupy.int64)
@@ -31,6 +51,7 @@ def test_cudaawkward_ListArray32_getitem_jagged_apply_64_1():
     fromstops = cupy.array([3, 2, 4, 5, 3, 4, 2, 5, 3, 4, 6, 11], dtype=cupy.int32)
     contentlen = 3
     funcC = cupy_backend['awkward_ListArray_getitem_jagged_apply', cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArray32_getitem_jagged_apply_64_2():
     tooffsets = cupy.array([123, 123, 123, 123], dtype=cupy.int64)
@@ -44,6 +65,7 @@ def test_cudaawkward_ListArray32_getitem_jagged_apply_64_2():
     fromstops = cupy.array([8, 4, 5, 6, 5, 5, 7], dtype=cupy.int32)
     contentlen = 10
     funcC = cupy_backend['awkward_ListArray_getitem_jagged_apply', cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen)
 
     try:
@@ -67,6 +89,7 @@ def test_cudaawkward_ListArray32_getitem_jagged_apply_64_3():
     fromstops = cupy.array([1, 1, 1, 1, 1, 1, 1, 1], dtype=cupy.int32)
     contentlen = 6
     funcC = cupy_backend['awkward_ListArray_getitem_jagged_apply', cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen)
 
     try:
@@ -90,6 +113,7 @@ def test_cudaawkward_ListArray32_getitem_jagged_apply_64_4():
     fromstops = cupy.array([8, 4, 5, 6, 5, 5, 7], dtype=cupy.int32)
     contentlen = 10
     funcC = cupy_backend['awkward_ListArray_getitem_jagged_apply', cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen)
 
     try:
@@ -113,6 +137,7 @@ def test_cudaawkward_ListArray32_getitem_jagged_apply_64_5():
     fromstops = cupy.array([8, 4, 5, 6, 5, 5, 7], dtype=cupy.int32)
     contentlen = 10
     funcC = cupy_backend['awkward_ListArray_getitem_jagged_apply', cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen)
 
     try:
@@ -136,6 +161,7 @@ def test_cudaawkward_ListArray32_getitem_jagged_apply_64_6():
     fromstops = cupy.array([8, 4, 5, 6, 5, 5, 7], dtype=cupy.int32)
     contentlen = 10
     funcC = cupy_backend['awkward_ListArray_getitem_jagged_apply', cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen)
 
     try:
@@ -159,6 +185,7 @@ def test_cudaawkward_ListArray32_getitem_jagged_apply_64_7():
     fromstops = cupy.array([8, 4, 5, 6, 5, 5, 7], dtype=cupy.int32)
     contentlen = 10
     funcC = cupy_backend['awkward_ListArray_getitem_jagged_apply', cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen)
 
     try:
@@ -182,6 +209,7 @@ def test_cudaawkward_ListArray32_getitem_jagged_apply_64_8():
     fromstops = cupy.array([3, 2, 4, 5, 3, 4, 2, 5, 3, 4, 6, 11], dtype=cupy.int32)
     contentlen = 3
     funcC = cupy_backend['awkward_ListArray_getitem_jagged_apply', cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArray32_getitem_jagged_apply_64_9():
     tooffsets = cupy.array([123, 123, 123, 123, 123, 123, 123], dtype=cupy.int64)
@@ -195,6 +223,7 @@ def test_cudaawkward_ListArray32_getitem_jagged_apply_64_9():
     fromstops = cupy.array([8, 4, 5, 6, 5, 5, 7], dtype=cupy.int32)
     contentlen = 10
     funcC = cupy_backend['awkward_ListArray_getitem_jagged_apply', cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen)
 
     try:
@@ -218,6 +247,7 @@ def test_cudaawkward_ListArray32_getitem_jagged_apply_64_10():
     fromstops = cupy.array([1, 1, 1, 1, 1, 1, 1, 1], dtype=cupy.int32)
     contentlen = 6
     funcC = cupy_backend['awkward_ListArray_getitem_jagged_apply', cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int64, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen)
 
     try:

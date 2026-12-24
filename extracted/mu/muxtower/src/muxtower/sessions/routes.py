@@ -2,7 +2,7 @@ import asyncio
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from muxtower.approval.models import ApprovalResult, Approve, Deny
@@ -36,6 +36,20 @@ from muxtower.slash import routes as slash_routes
 from muxtower.terminal.models import Resize, Screen, SendInput
 
 router = APIRouter(prefix="/v1", tags=["sessions"])
+
+
+def _anyway(box_unseen_ok: bool) -> str | None:
+    """For the audit: the owner had it typed though the agent's input box could not be seen."""
+    return "anyway" if box_unseen_ok else None
+
+
+UnseenOk = Annotated[
+    bool,
+    Query(
+        description="the owner's word to go ahead though the agent's input box cannot be seen (409, code "
+        "`input_box_not_known`); not past text in it"
+    ),
+]
 
 
 def _sessions(request: Request) -> SessionService:
@@ -90,7 +104,7 @@ async def create_session(body: CreateSession, device: CurrentDevice, launcher: L
         # is the rule; `prompt` is refused too, but that is no guarantee: `run` passes the agent's arguments through,
         # and Claude Code takes a positional one as its first prompt. On this machine an agent runs commands anyway.
         raise Conflict("the muxtower command's token starts a session here only (no node, no prompt, no images)")
-    session = await asyncio.to_thread(launcher.create, body)
+    session = await asyncio.to_thread(launcher.create, body, remember_prefs=not is_cli(device))
     headless = " headless" if body.headless else ""
     detail = f"runtime={session.runtime} cwd={session.cwd}{headless}"
     await asyncio.to_thread(audit.record, device.name, "create", session.id, detail)
@@ -272,16 +286,41 @@ def send_input(
         # Kept too: a send that failed leaves a trace where the daemon's own log may not be kept.
         audit.record(device.name, "input failed", session_id, f"status={status_of(error)} {what}")
         raise
-    audit.record(device.name, "input", session_id, what + (" held" if held else ""))
+    how = " held" if held else " anyway" if body.box_unseen_ok else ""  # what is held keeps no such word
+    audit.record(device.name, "input", session_id, what + how)
     if body.text and body.enter and not held and (session := directory.find(session_id)) is not None:
         after.add_task(slash_routes.record, request, session.runtime, body.text)
     return Response(status_code=202 if held else 204)
 
 
 @router.post("/sessions/{session_id}/held-inputs/{input_id}/type-now", status_code=204)
-def type_held_input(session_id: str, input_id: str, device: CurrentDevice, directory: Directory, audit: Audit) -> None:
-    directory.resolve_held(session_id, input_id, type_now=True)
-    audit.record(device.name, "typed held input", session_id)
+def type_held_input(
+    session_id: str, input_id: str, device: CurrentDevice, directory: Directory, audit: Audit,
+    box_unseen_ok: UnseenOk = False,
+) -> None:  # fmt: skip
+    directory.resolve_held(session_id, input_id, type_now=True, box_unseen_ok=box_unseen_ok)
+    audit.record(device.name, "typed held input", session_id, _anyway(box_unseen_ok))
+
+
+@router.post(
+    "/sessions/{session_id}/held-inputs/{input_id}/send",
+    status_code=204,
+    responses={
+        404: {"description": "no such message is held"},
+        409: {"description": "a dialog shows, or it cannot go in now: it stays held"},
+    },
+)
+def send_held_input(
+    session_id: str,
+    input_id: str,
+    device: CurrentDevice,
+    directory: Directory,
+    audit: Audit,
+    box_unseen_ok: UnseenOk = False,
+) -> None:
+    """Send a held message as an ordinary one, once no dialog shows. Never into a dialog: that is `type-now`."""
+    directory.send_held(session_id, input_id, box_unseen_ok=box_unseen_ok)
+    audit.record(device.name, "sent held input", session_id, _anyway(box_unseen_ok))
 
 
 @router.delete("/sessions/{session_id}/held-inputs/{input_id}", status_code=204)
@@ -370,19 +409,23 @@ def interrupt(session_id: str, device: CurrentDevice, directory: Directory, audi
 
 
 @router.get("/sessions/{session_id}/fresh-start", responses={409: {"model": ConflictResponse}})
-def fresh_start_preview(session_id: str, _: CurrentDevice, directory: Directory) -> FreshStartMessage:
+def fresh_start_preview(
+    session_id: str, _: CurrentDevice, directory: Directory, box_unseen_ok: UnseenOk = False
+) -> FreshStartMessage:
     """What a fresh start would tell it once its conversation is empty, exactly as it would be sent; 409 (why) when
     it cannot start fresh now (at work, a prompt up, text in its input box, one under way)."""
-    return directory.fresh_start(session_id, check_only=True)
+    return directory.fresh_start(session_id, check_only=True, box_unseen_ok=box_unseen_ok)
 
 
 @router.post("/sessions/{session_id}/fresh-start", status_code=202, responses={409: {"model": ConflictResponse}})
-def fresh_start(session_id: str, device: CurrentDevice, directory: Directory, audit: Audit) -> FreshStartMessage:
+def fresh_start(
+    session_id: str, device: CurrentDevice, directory: Directory, audit: Audit, box_unseen_ok: UnseenOk = False
+) -> FreshStartMessage:
     """Starts its agent on an empty conversation in place: its runtime's clear command typed now, then (once that
     took effect and it is idle) the handover returned here. `Session.fresh_start` says how far it got; a push says
     if it failed. The owner's action only: no MCP tool does it."""
-    said = directory.fresh_start(session_id, check_only=False)
-    audit.record(device.name, "fresh_start", session_id)  # never what it is told
+    said = directory.fresh_start(session_id, check_only=False, box_unseen_ok=box_unseen_ok)
+    audit.record(device.name, "fresh_start", session_id, _anyway(box_unseen_ok))  # never what it is told
     return said
 
 

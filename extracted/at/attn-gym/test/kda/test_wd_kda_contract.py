@@ -1,5 +1,5 @@
-"""Launch contracts of the warpdrive KDA backend: op geometry and the forward launch bundles'
-plan buffers, rejected before anything compiles. Runs on the ``[linear]`` CuTeDSL floor."""
+"""Launch contracts of the warpdrive KDA backend: op geometry and the chain forward bundle's plan
+buffers, rejected before anything compiles. Runs on the ``[linear]`` CuTeDSL floor."""
 
 from __future__ import annotations
 
@@ -19,36 +19,28 @@ from attn_gym.linear._delta_rule.warpdrive import (
 )
 from attn_gym.linear._delta_rule.warpdrive.bundles import (
     kda_chain_forward,
-    kda_warmup_forward,
 )
 from attn_gym.linear._delta_rule.warpdrive.drivers import kda
 from attn_gym.linear._delta_rule.warpdrive.kda_common import OperandDtypes
 
 needs_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA tensors")
-TOKENS, HEADS, DIM = 128, 2, 128
+HEADS, DIM = 2, 128
 
 
 def reached_compiler(*args, **kwargs):
     raise RuntimeError("reached the compiler")
 
 
-# The builders select warm launches through these jit_cache lookups before compiling.
+# The builders select warm launches through jit_cache.by_args before compiling.
 reached_compiler.by_args = reached_compiler
-reached_compiler.by_static_key = reached_compiler
 
 PRECISION = {"precision": OperandDtypes("tf32", "tf32")}
 OPS = {
-    "prefill": lambda io, gate, d: kda_prefill.KdaPrefill(
-        io, gate, d, d, 1, True, True, 0, 148, **PRECISION
-    ),
+    "prefill": lambda io, gate, d: kda_prefill.KdaPrefill(io, gate, d, d, 1, True, True, 0, 148, **PRECISION),
     "prep": lambda io, gate, d: kda_prep.KdaPrep(io, gate, d, 148, **PRECISION),
-    "prep_prefill": lambda io, gate, d: kda_prep_prefill.KdaPrepPrefill(
-        io, d, 2, True, True, 0, 1, solve_dtype="tf32"
-    ),
+    "prep_prefill": lambda io, gate, d: kda_prep_prefill.KdaPrepPrefill(io, d, 2, True, True, 0, 1, solve_dtype="tf32"),
     "summary": lambda io, gate, d: kda_summary.KdaSummary(io, gate, d, d, 148, **PRECISION),
-    "recompute": lambda io, gate, d: kda_recompute.KdaRecompute(
-        io, gate, d, d, True, 148, **PRECISION
-    ),
+    "recompute": lambda io, gate, d: kda_recompute.KdaRecompute(io, gate, d, d, True, 148, **PRECISION),
     "bprop": lambda io, gate, d: kda_bprop.KdaBprop(io, gate, d, d, True, True, True, 148),
 }
 
@@ -72,7 +64,7 @@ def test_kda_bprop_summary_rejects_unsupported_geometry():
     import cutlass
 
     with pytest.raises(ValueError):
-        kda_bprop_summary.bundle_hook(cutlass.BFloat16, cutlass.Float32, 96, 96, True)
+        kda_bprop_summary.bundle_hook(cutlass.BFloat16, cutlass.Float32, 96, 96)
 
 
 def packed(*shape, dtype=torch.bfloat16):
@@ -80,34 +72,11 @@ def packed(*shape, dtype=torch.bfloat16):
 
 
 def run_kda_forward(tokens):
-    q, k, v = (packed(tokens, HEADS, DIM) for _ in range(3))
-    gate = packed(tokens, HEADS, DIM, dtype=torch.float32)
-    beta = packed(tokens, HEADS, dtype=torch.float32)
+    q, k, v = (packed(1, tokens, HEADS, DIM) for _ in range(3))
+    gate = packed(1, tokens, HEADS, DIM, dtype=torch.float32)
+    beta = packed(1, tokens, HEADS, dtype=torch.float32)
     cu = torch.tensor([0, tokens], dtype=torch.int32, device="cuda")
     kda.kda_forward(q, k, v, gate, beta, cu, scale=DIM**-0.5, intra_chunk_dtypes="tf32")
-
-
-@needs_cuda
-@pytest.mark.parametrize("invalid", [None, "n_tiles", "interval", "work_rows"])
-def test_kda_warmup_forward_rejects_invalid_plan_buffers(monkeypatch, invalid):
-    """The real uncut plan reaches the compiler; corrupting one of its buffers fails before
-    compiling."""
-    monkeypatch.setattr(kda_warmup_forward, "_compile_warmup_forward", reached_compiler)
-    monkeypatch.setattr(kda.ForwardPlan, "chain", property(lambda self: False))
-    build = kda.build_warmup_forward
-
-    def corrupt(**kwargs):
-        if invalid == "n_tiles":
-            kwargs["n_tiles"] += 1
-        elif invalid == "interval":
-            kwargs["checkpoint_every_n_tokens"] = 8
-        elif invalid == "work_rows":
-            kwargs["work_items"] = kwargs["work_items"][:1]
-        return build(**kwargs)
-
-    monkeypatch.setattr(kda, "build_warmup_forward", corrupt)
-    with pytest.raises(RuntimeError if invalid is None else ValueError):
-        run_kda_forward(TOKENS)
 
 
 @needs_cuda
@@ -121,7 +90,7 @@ def test_kda_chain_forward_rejects_invalid_plan_buffers(monkeypatch, invalid):
     build = kda.build_chain_forward
 
     def corrupt(**kwargs):
-        assert kwargs["pieces"] > 1
+        assert kwargs["piece_slots"] > 1
         if invalid == "chain_rows":
             kwargs["chain_rows"] = 3
         elif invalid == "state_rows":

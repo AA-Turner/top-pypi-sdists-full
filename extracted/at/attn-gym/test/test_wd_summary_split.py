@@ -92,9 +92,7 @@ def _fitted_gpu_plan(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _splits(variant: Variant, lengths: list[int], heads: int = 2) -> bool:
-    span = plan._summary_span(
-        sum(lengths), len(lengths), heads, NUM_SM, variant.chunk, variant.cost
-    )
+    span = plan._summary_span(sum(lengths), len(lengths), heads, NUM_SM, variant.chunk, variant.cost)
     return span > 0
 
 
@@ -249,9 +247,7 @@ def _staged_summaries(variant: Variant, operands, cu, bounds, options) -> tuple[
     else:
         prepare, prepare_backward = chunk_gdn_prepare, chunk_gdn_prepare_backward
     prepared = prepare(q, k, v, gate, beta, cu_seqlens=cu, kernel_options=options)
-    backward = prepare_backward(
-        prepared.saved, d_output, None, scale=prepared.scale, kernel_options=options
-    )
+    backward = prepare_backward(prepared.saved, d_output, None, scale=prepared.scale, kernel_options=options)
     return prepared.state_summaries(bounds), backward.state_grad_summaries(bounds)
 
 
@@ -358,3 +354,11 @@ def test_split_planner_compiles_once_per_piece_bucket(triton_compiles) -> None:
             _build(KDA, "forward", operands, cu, bounds=bounds)
         _build(KDA, "forward", operands, cu)
     assert triton_compiles["_plan_summary_pieces"] == len(buckets) * 2, triton_compiles
+
+
+def test_work_table_rejects_more_items_than_int32_indexes():
+    """A call planning 2**31 table elements fails on the host, before any planner writes."""
+    limit = (2**31 - 1) // plan.WORK_ITEM_FIELDS
+    assert plan.work_item_table(limit, "meta").shape == (limit, plan.WORK_ITEM_FIELDS)
+    with pytest.raises(ValueError, match="split the call into fewer sequences"):
+        plan.work_item_table(limit + 1, "meta")

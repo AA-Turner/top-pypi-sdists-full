@@ -13,6 +13,7 @@ from opentelemetry.sdk.resources import (
 from opentelemetry.trace import Status, StatusCode
 
 from openlit.__helpers import (
+    set_span_cost,
     _apply_custom_span_attributes,
     apply_agent_version_attributes,
     build_system_instructions_from_messages,
@@ -66,20 +67,47 @@ def process_chunk(scope, chunk):
 
     chunked = response_as_dict(chunk)
     # Collect message IDs and aggregated response from events
-    if len(chunked.get("choices")) > 0 and (
-        "delta" in chunked.get("choices")[0]
-        and "content" in chunked.get("choices")[0].get("delta")
-    ):
-        content = chunked.get("choices")[0].get("delta").get("content")
+    choices = chunked.get("choices", [])
+    if choices and choices[0].get("finish_reason"):
+        scope._finish_reason = str(choices[0]["finish_reason"])
+    if choices and "delta" in choices[0]:
+        delta = choices[0].get("delta", {})
+        content = delta.get("content")
         if content:
             scope._llmresponse += content
+
+        delta_tools = delta.get("tool_calls")
+        if delta_tools:
+            scope._tools = scope._tools or []
+            for tool in delta_tools:
+                # The Together SDK types `index` as a float.
+                index = int(tool.get("index") or 0)
+                scope._tools.extend([{}] * (index + 1 - len(scope._tools)))
+                function = tool.get("function") or {}
+                if tool.get("id"):
+                    scope._tools[index] = {
+                        "id": tool["id"],
+                        "function": {
+                            # `or ""` handles explicit None from OpenAI-compatible SDKs
+                            "name": function.get("name") or "",
+                            "arguments": function.get("arguments") or "",
+                        },
+                        "type": tool.get("type", "function"),
+                    }
+                elif scope._tools[index] and "function" in tool:
+                    new_args = function.get("arguments") or ""
+                    if scope._tools[index]["function"]["arguments"] is None:
+                        scope._tools[index]["function"]["arguments"] = new_args
+                    else:
+                        scope._tools[index]["function"]["arguments"] += new_args
 
     if chunked.get("usage"):
         scope._response_id = chunked.get("id")
         scope._response_model = chunked.get("model")
         scope._input_tokens = chunked.get("usage").get("prompt_tokens")
         scope._output_tokens = chunked.get("usage").get("completion_tokens")
-        scope._finish_reason = str(chunked.get("finish_reason"))
+        if chunked.get("finish_reason"):
+            scope._finish_reason = str(chunked["finish_reason"])
         scope._end_time = time.time()
 
 
@@ -254,19 +282,34 @@ def common_chat_logic(
         SemanticConvention.GEN_AI_CLIENT_TOKEN_USAGE,
         scope._input_tokens + scope._output_tokens,
     )
-    scope._span.set_attribute(SemanticConvention.GEN_AI_USAGE_COST, cost)
+    set_span_cost(scope._span, cost)
 
     # Span Attributes for Tools
     if scope._tools:
+        tools = scope._tools if isinstance(scope._tools, list) else [scope._tools]
+
+        filtered_tools = [
+            (
+                t.get("function", {}).get("name", ""),
+                str(t.get("id", "")),
+                str(t.get("function", {}).get("arguments", "")),
+            )
+            for t in tools
+            if isinstance(t, dict) and t
+        ]
+        if filtered_tools:
+            names, ids, args = zip(*filtered_tools)
+        else:
+            names, ids, args = (), (), ()
+
         scope._span.set_attribute(
-            SemanticConvention.GEN_AI_TOOL_NAME, scope._tools.get("function", "")
-        ).get("name", "")
-        scope._span.set_attribute(
-            SemanticConvention.GEN_AI_TOOL_CALL_ID, str(scope._tools.get("id", ""))
+            SemanticConvention.GEN_AI_TOOL_NAME, ", ".join(filter(None, names))
         )
         scope._span.set_attribute(
-            SemanticConvention.GEN_AI_TOOL_ARGS,
-            str(scope._tools.get("function", "").get("arguments", "")),
+            SemanticConvention.GEN_AI_TOOL_CALL_ID, ", ".join(filter(None, ids))
+        )
+        scope._span.set_attribute(
+            SemanticConvention.GEN_AI_TOOL_ARGS, ", ".join(filter(None, args))
         )
 
     # Compute system instructions + tool definitions unconditionally so the
@@ -315,7 +358,11 @@ def common_chat_logic(
             },
         )
 
-    scope._span.set_status(Status(StatusCode.OK))
+    # OK is sticky in the OTel SDK: a later set_status(ERROR) is ignored.
+    # Stream failures set scope._stream_error before this runs, then
+    # handle_exception records ERROR once these attributes are written.
+    if getattr(scope, "_stream_error", None) is None:
+        scope._span.set_status(Status(StatusCode.OK))
 
     # Metrics
     if not disable_metrics:
@@ -492,9 +539,7 @@ def common_image_logic(
     scope._span.set_attribute(SemanticConvention.GEN_AI_RESPONSE_ID, scope._response_id)
     scope._span.set_attribute(SemanticConvention.GEN_AI_OUTPUT_TYPE, "image")
     scope._span.set_attribute(SemanticConvention.GEN_AI_REQUEST_IMAGE_SIZE, image_size)
-    scope._span.set_attribute(
-        SemanticConvention.GEN_AI_USAGE_COST, len(scope._response_data) * cost
-    )
+    set_span_cost(scope._span, len(scope._response_data) * cost)
 
     # Content attributes
     if capture_message_content:

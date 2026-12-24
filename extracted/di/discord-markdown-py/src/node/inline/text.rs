@@ -6,17 +6,16 @@ use std::sync::LazyLock;
 use tracing::Level;
 
 use crate::Input;
+use crate::bytes::{ByteFinder, ByteSet};
 use crate::context::Context;
 use crate::error::{Fail, PResult};
-use crate::input::token;
 use crate::lossless::TokenKind;
 use crate::range::delim::{self, DelimChar};
 use crate::scope::ScopeSet;
-use crate::span::{Span, Syntax, Trace};
-use crate::syntax::SyntaxSet;
-use crate::util::ByteSet;
+use crate::span::{Span, Syntax as _, Trace, token};
+use crate::syntax::{Syntax, SyntaxSet};
 
-use super::emoji;
+use super::{emoji, link::detection};
 
 /// The shrug emoticon, whose initial `¯\` would otherwise be read as an escape.
 const SHRUG: &str = "_(ツ)_/¯";
@@ -73,34 +72,75 @@ pub fn escape(rest: &str) -> Escape<'_> {
 	}
 }
 
-/// Every byte that [`at_plain_char`] might reject, whatever the scope or allowed syntax. A run of
-/// bytes outside it is plain text, so text consumes it without checking each character.
+/// Every byte that a run of plain text has to stop at, whatever the scope or allowed syntax. A run
+/// of bytes outside it is consumed without checking each character, so nothing but plain text may
+/// begin inside one that [`began_in`] does not find from the byte that ends it.
+///
+/// That is every byte [`at_plain_char`] might reject, but for two kinds that are everywhere in
+/// prose and almost never what they could be, which are found from a rarer byte after them
+/// instead:
+///
+/// - the letter that begins a detected link, found from the `:` after its scheme or the `.` after
+///   its host's first label; see [`detection::started_in`];
+/// - the `#` or digit that begins a keycap emoji, found from the lead byte of the code point after
+///   it; see [`emoji::unicode::insert_stop_bytes`].
 ///
 /// Built from every syntax rather than a context's own, so that it stays a superset however the
-/// context's syntax changes. Every non-ASCII byte is in it, so a run outside it is ASCII.
-static STOPS: LazyLock<ByteSet> = LazyLock::new(|| {
+/// context's syntax changes. A byte that continues a character is never in it, and the lead byte
+/// of every character that could begin an emoji is, so a run ends on a character boundary.
+static STOPS: LazyLock<ByteFinder> = LazyLock::new(|| {
 	let mut stops = ByteSet::default();
 	stops.insert(b'\\');
 	for scope in ScopeSet::all() {
 		scope.insert_boundary_bytes(&mut stops);
 	}
-	stops.extend((0..=u8::MAX).filter(|&byte| emoji::unicode::may_start_with(byte)));
-	for syntax in SyntaxSet::all() {
+	emoji::unicode::insert_stop_bytes(&mut stops);
+	for syntax in SyntaxSet::all() - Syntax::DetectedLink {
 		syntax.insert_first_bytes(&mut stops);
 	}
 	stops.extend((0..0x80).filter(|&byte| DelimChar::from_char(char::from(byte)).is_some()));
-	stops
+	detection::insert_anchor_bytes(&mut stops);
+	// A link is only found from the byte after its scheme or first label if a run reaches that
+	// byte, so one written with a byte that stops a run has to stop it where it begins.
+	if !detection::leads_avoid(&stops) {
+		Syntax::DetectedLink.insert_first_bytes(&mut stops);
+	}
+	ByteFinder::new(stops)
 });
 
 /// Whether the next character is plain text: not a backslash, and not the start of anything else
 /// the inline parser reads.
-fn at_plain_char(input: &Input, context: &Context) -> PResult<bool> {
-	Ok(input.peek().is_some_and(|ch| ch != '\\')
+fn at_plain_char(input: &Input, context: &Context) -> bool {
+	input.as_bytes().first().is_some_and(|&byte| byte != b'\\')
 		&& !context.at_terminal(input)
-		&& !input.matches(emoji::unicode::emoji)?
+		&& !emoji::unicode::begins(input)
 		&& !context.starts_syntax(input)
 		// a modifier delimiter, which the inline parser records instead
-		&& !delim::starts_delimiter(input, context.syntaxes))
+		&& !delim::starts_delimiter(input, context.syntaxes)
+}
+
+/// The offset at which something other than plain text began within the first `end` bytes of
+/// `input`, a run of bytes outside [`STOPS`], if the byte after the run shows that something did.
+///
+/// These are what [`STOPS`] leaves out, so [`at_plain_char`] rejects the character at the offset.
+fn began_in(input: &Input, end: usize, context: &Context) -> Option<usize> {
+	let bytes = input.as_bytes();
+	let last = end - 1;
+	// Only the first code point of an emoji is ASCII, so one that begins with the last byte of
+	// the run carries on outside ASCII.
+	if bytes.get(end).is_some_and(|byte| !byte.is_ascii())
+		&& bytes[last].is_ascii()
+		&& emoji::unicode::may_start_with(bytes[last])
+		&& emoji::unicode::begins(&input[last..])
+	{
+		return Some(last);
+	}
+
+	if context.syntaxes.contains(Syntax::DetectedLink) {
+		detection::started_in(input, end)
+	} else {
+		None
+	}
 }
 
 /// Parse text.
@@ -126,16 +166,25 @@ pub fn text<'data, S: Span>(
 	// where the run of text since the last dropped backslash begins
 	let mut run = start;
 
+	let stops = &*STOPS;
+
 	loop {
-		let plain = input
-			.bytes()
-			.take_while(|&byte| !STOPS.contains(byte))
-			.count();
+		let plain = stops.find_in(input.as_bytes());
 		if plain > 0 {
+			if let Some(began) = began_in(input, plain, context) {
+				input.advance(began);
+				break;
+			}
 			input.advance(plain);
+		}
+		// Only an emoji begins outside ASCII, so whatever else is there is plain text, and a
+		// script that shares its lead byte with an emoji would otherwise stop at every character.
+		let other_script = emoji::unicode::other_script_len(input);
+		if other_script > 0 {
+			input.advance(other_script);
 			continue;
 		}
-		if at_plain_char(input, context)? {
+		if at_plain_char(input, context) {
 			input.any_char()?;
 			continue;
 		}
@@ -178,17 +227,160 @@ pub fn text<'data, S: Span>(
 mod test {
 	use std::borrow::Cow;
 
-	use super::{STOPS, at_plain_char, text};
+	use super::{STOPS, at_plain_char, escape, text};
 	use crate::{
 		Input,
-		context::Context,
+		context::{Context, Options},
+		error::Fail,
+		node::inline::{emoji, link::detection},
 		scope::{Scope, ScopeSet},
+		syntax::{Syntax, SyntaxSet},
 		test_utils::run,
 	};
 
+	/// Where text ends when [`at_plain_char`] is asked of every character, which is what skipping
+	/// a run of them has to come to.
+	fn plain_len(s: &str, context: &Context) -> usize {
+		let mut input = Input::from(s);
+		loop {
+			if at_plain_char(&input, context) {
+				input.any_char().expect("a plain character");
+			} else if input.starts_with('\\') {
+				let consumed = escape(&input).consumed;
+				input.advance(consumed);
+			} else {
+				return input.start;
+			}
+		}
+	}
+
+	/// Text ends where it would if it checked every character, wherever a link or a keycap begins
+	/// inside a run that is skipped whole: at the start of the run or further in, after a word
+	/// or a space, after an escape, and where what looks like one is not.
+	#[test]
+	fn runs_end_where_reading_each_character_does() {
+		const PIECES: [&str; 34] = [
+			"a",
+			"h",
+			"d",
+			" ",
+			"1",
+			"#",
+			"*",
+			"_",
+			".",
+			":",
+			"/",
+			"://",
+			"\\",
+			"\n",
+			"<",
+			"http",
+			"https",
+			"dev",
+			"www",
+			"ptb",
+			"canary",
+			"discord",
+			"discordapp",
+			"gg/a",
+			"com/invite/a",
+			"\u{fe0f}\u{20e3}",
+			"\u{20e3}",
+			"é",
+			"\u{1f44d}",
+			"©",
+			"か",
+			"…",
+			"！",
+			"\u{fe0f}",
+		];
+
+		let contexts = [
+			Context::default(),
+			Context::new(Options {
+				syntaxes: SyntaxSet::all() - Syntax::DetectedLink,
+				..Default::default()
+			}),
+			Context::default().with_scope(Scope::MaskedLinkText),
+		];
+
+		let mut s = String::new();
+		for first in PIECES {
+			for second in PIECES {
+				for third in PIECES {
+					for fourth in ["", "x", "."] {
+						s.clear();
+						s.extend([first, second, third, fourth]);
+						for context in &contexts {
+							let expected = plain_len(&s, context);
+							let consumed = match run(&s, |input| text::<()>(input, context)) {
+								Ok((rest, _)) => s.len() - rest.len(),
+								Err(Fail::NoMatch) => 0,
+								Err(Fail::OutOfFuel) => panic!("{s:?} ran out of fuel"),
+							};
+							assert_eq!(consumed, expected, "{s:?} with {:?}", context.syntaxes);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	/// The letters that begin a detected link, `#` and the digits are everywhere in prose, so a
+	/// run of text reads through them rather than stopping at each.
+	#[test]
+	fn runs_read_through_letters_and_digits() {
+		assert!(detection::leads_avoid(STOPS.set()));
+		for byte in *b"abcdefghijklmnopqrstuvwxyz0123456789# ,'!?-" {
+			assert!(!STOPS.set().contains(byte), "{:?}", char::from(byte));
+		}
+	}
+
+	/// A run of text ends on a character boundary: no byte that continues a character stops one.
+	#[test]
+	fn runs_end_on_character_boundaries() {
+		for byte in 0x80..0xC0 {
+			assert!(!STOPS.set().contains(byte), "{byte:#x}");
+		}
+	}
+
+	/// Nothing but an emoji begins outside ASCII: no scope ends there and no syntax starts
+	/// there, so a character that begins no emoji is plain text wherever it is.
+	#[test]
+	fn only_an_emoji_begins_outside_ascii() {
+		for byte in 0x80..=0xFF {
+			assert!(!Scope::is_boundary_byte(byte), "{byte:#x}");
+			assert!(Syntax::starting_with(byte).is_empty(), "{byte:#x}");
+		}
+
+		let contexts = [
+			Context::default(),
+			Context::default().with_scope(Scope::MaskedLinkText),
+		];
+		for ch in [
+			'é', 'д', 'か', '日', '한', '…', '！', '\u{a0}', '\u{fe0f}', '\u{20e3}',
+		] {
+			let s = format!("{ch}x");
+			assert_eq!(
+				emoji::unicode::other_script_len(&s),
+				ch.len_utf8(),
+				"{ch:?}"
+			);
+			for context in &contexts {
+				assert!(at_plain_char(&Input::from(&*s), context), "{ch:?}");
+			}
+		}
+		// what an emoji could begin with is left for a closer look, emoji or not
+		for s in ["\u{1f44d}", "©", "\u{2122}x", "x"] {
+			assert_eq!(emoji::unicode::other_script_len(s), 0, "{s:?}");
+		}
+	}
+
 	/// A byte outside [`STOPS`] is skipped without [`at_plain_char`], so it has to be plain text
 	/// in every scope, nested in every other, whatever follows it: a run of itself, as a delimiter
-	/// would be, or any other byte.
+	/// would be, or any other byte. Too little follows it here to make a link or a keycap of it,
+	/// which are what [`super::began_in`] finds instead.
 	#[test]
 	fn stops_cover_everything_but_plain_text() {
 		let contexts = ScopeSet::all()
@@ -201,7 +393,7 @@ mod test {
 			})
 			.collect::<Vec<_>>();
 
-		for byte in (0..0x80).filter(|&byte| !STOPS.contains(byte)) {
+		for byte in (0..0x80).filter(|&byte| !STOPS.set().contains(byte)) {
 			let ch = char::from(byte);
 			let inputs = (0..0x80)
 				.map(|next| format!("{ch}{}x", char::from(next)))
@@ -209,7 +401,7 @@ mod test {
 			for s in inputs {
 				for context in &contexts {
 					assert!(
-						at_plain_char(&Input::from(&*s), context) == Ok(true),
+						at_plain_char(&Input::from(&*s), context),
 						"{s:?} is not plain text in {:?}",
 						context.scope
 					);

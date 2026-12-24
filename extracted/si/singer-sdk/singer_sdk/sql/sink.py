@@ -2,8 +2,24 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "collections",
+    "copy",
+    "re",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers._conformers",
+    "singer_sdk.helpers._util",
+    "singer_sdk.singerlib.types",
+    "singer_sdk.target_base",
+    "sqlalchemy",
+    "sqlalchemy.sql",
+    "sqlalchemy.sql.expression",
+    "warnings",
+}
+
 import functools
 import re
+import sys
 import typing as t
 import warnings
 from collections import defaultdict
@@ -19,9 +35,15 @@ from singer_sdk.helpers._util import utc_now
 from singer_sdk.sinks.batch import BatchSink
 from singer_sdk.sql.connector import SQLConnector
 
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
+
 if t.TYPE_CHECKING:
     from sqlalchemy.sql import Executable
 
+    from singer_sdk.singerlib.types import KeyProperties
     from singer_sdk.sql.connector import FullyQualifiedName
     from singer_sdk.target_base import Target
 
@@ -42,7 +64,7 @@ class SQLSink(BatchSink, t.Generic[_C]):
         target: Target,
         stream_name: str,
         schema: dict,
-        key_properties: t.Sequence[str] | None,
+        key_properties: KeyProperties | None,
         connector: _C | None = None,
     ) -> None:
         """Initialize SQL Sink.
@@ -60,49 +82,29 @@ class SQLSink(BatchSink, t.Generic[_C]):
 
     @property
     def connector(self) -> _C:
-        """The connector object.
-
-        Returns:
-            The connector object.
-        """
+        """The connector object."""
         return self._connector
 
     @property
     def connection(self) -> sa.Connection:
-        """Get or set the SQLAlchemy connection for this sink.
-
-        Returns:
-            A connection object.
-        """
+        """SQLAlchemy connection object for this sink."""
         return self.connector.connection
 
     @functools.cached_property
     def default_target_schema(self) -> str | None:
-        """Return the default target schema.
-
-        Returns:
-            The default target schema.
-        """
+        """Default target schema."""
         return self.config.get("default_target_schema", None)  # type: ignore[no-any-return]
 
     @property
     def table_name(self) -> str:
-        """Return the table name, with no schema or database part.
-
-        Returns:
-            The target table name.
-        """
+        """Table name, with no schema or database part."""
         parts = self.stream_name.split("-")
         table = self.stream_name if len(parts) == 1 else parts[-1]
         return self.conform_name(table, "table")
 
     @property
     def schema_name(self) -> str | None:
-        """Return the schema name or `None` if using names with no schema part.
-
-        Returns:
-            The target schema name.
-        """
+        """Schema name or `None` if using names with no schema part."""
         # 1) When default_target_scheme is in the configuration use it
         # 2) if the streams are in <schema>-<table> format use the
         #    stream <schema>
@@ -115,16 +117,12 @@ class SQLSink(BatchSink, t.Generic[_C]):
 
     @property
     def database_name(self) -> str | None:
-        """Return the DB name or `None` if using names with no database part."""
+        """Database name or `None` if using names with no database part."""
         # Assumes single-DB target context.
 
     @property
     def full_table_name(self) -> FullyQualifiedName:
-        """Return the fully qualified table name.
-
-        Returns:
-            The fully qualified table name.
-        """
+        """Fully qualified table name."""
         return self.connector.get_fully_qualified_name(
             table_name=self.table_name,
             schema_name=self.schema_name,
@@ -133,11 +131,7 @@ class SQLSink(BatchSink, t.Generic[_C]):
 
     @property
     def full_schema_name(self) -> FullyQualifiedName:
-        """Return the fully qualified schema name.
-
-        Returns:
-            The fully qualified schema name.
-        """
+        """Fully qualified schema name."""
         return self.connector.get_fully_qualified_name(
             schema_name=self.schema_name,
             db_name=self.database_name,
@@ -237,6 +231,7 @@ class SQLSink(BatchSink, t.Generic[_C]):
         self._check_conformed_names_not_duplicated(conformed_property_names)
         return {conformed_property_names[key]: value for key, value in record.items()}
 
+    @override
     def setup(self) -> None:
         """Set up Sink.
 
@@ -253,15 +248,13 @@ class SQLSink(BatchSink, t.Generic[_C]):
         )
 
     @property
-    def key_properties(self) -> t.Sequence[str]:
-        """Return key properties, conformed to target system naming requirements.
-
-        Returns:
-            A list of key properties, conformed with `self.conform_name()`
-        """
+    @override
+    def key_properties(self) -> KeyProperties:
+        """Key properties, conformed to target system naming requirements."""
         return [self.conform_name(key, "column") for key in super().key_properties]
 
-    def process_batch(self, context: dict) -> None:
+    @override
+    def process_batch(self, context: dict) -> int | None:
         """Process a batch with the given batch context.
 
         Writes a batch to the SQL target. Developers may override this method
@@ -269,10 +262,13 @@ class SQLSink(BatchSink, t.Generic[_C]):
 
         Args:
             context: Stream partition or context dictionary.
+
+        Returns:
+            The number of records inserted.
         """
         # If duplicates are merged, these can be tracked via
         # :meth:`~singer_sdk.Sink.tally_duplicate_merged()`.
-        self.bulk_insert_records(
+        return self.bulk_insert_records(
             full_table_name=self.full_table_name,
             schema=self.schema,
             records=context["records"],
@@ -332,7 +328,7 @@ class SQLSink(BatchSink, t.Generic[_C]):
             records: the input records.
 
         Returns:
-            True if table exists, False if not, None if unsure or undetectable.
+            Count of records inserted.
         """
         insert_sql = self.generate_insert_statement(
             full_table_name,
@@ -361,7 +357,7 @@ class SQLSink(BatchSink, t.Generic[_C]):
         with self.connector._connect() as conn, conn.begin():  # noqa: SLF001
             result = conn.execute(insert_sql, new_records)
 
-        return result.rowcount
+        return result.rowcount if result.rowcount >= 0 else None
 
     def merge_upsert_from_table(
         self,
@@ -386,6 +382,7 @@ class SQLSink(BatchSink, t.Generic[_C]):
         """
         raise NotImplementedError
 
+    @override
     def activate_version(self, new_version: int) -> None:
         """Bump the active version of the target table.
 

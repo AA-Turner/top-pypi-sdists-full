@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: flake8-bugbear
-Version: 26.12.21
+Version: 26.12.23
 Summary: A plugin for flake8 finding likely bugs and design problems in your program. Contains warnings that don't belong in pyflakes and pycodestyle.
 Author-email: Łukasz Langa <lukasz@langa.pl>
 License: MIT
@@ -350,8 +350,8 @@ long as what they evaluate right away doesn't call a function, like
 ``map(print, items)`` on its own line ``print`` is never called. Shifts, bitwise
 operators and ``@`` are left alone, since libraries overload them for their side
 effects, and so is an operation, a generator expression, a lambda with defaults or a
-call to one of these lazy builtins directly in a ``try`` or ``with`` block, where it
-may be run only to see it raise.
+function call directly in a ``try`` or ``with`` block, where it may be run only to see
+it raise.
 Note that dangling commas will cause things to be interpreted as useless tuples.
 For example, in the statement ``print(".."),`` is the same as ``(print(".."),)``
 which is an unassigned tuple. Simply remove the comma to clear the error.
@@ -361,7 +361,8 @@ which is an unassigned tuple. Simply remove the comma to clear the error.
 **B019**: Use of ``functools.lru_cache``, ``functools.cache`` or
 ``async_lru.alru_cache`` on methods can lead to memory leaks. The cache may
 retain instance references, preventing garbage collection. This is also checked
-on ``async def`` methods, where ``alru_cache`` is typically used.
+on ``async def`` methods, where ``alru_cache`` is typically used. Class methods,
+static methods and ``__new__`` don't take an instance, so they aren't reported.
 
 .. code-block:: python
 
@@ -478,7 +479,8 @@ which does not affect ``stacklevel``.
 .. _B031:
 
 **B031**: Using the generator returned from `itertools.groupby()` more than once will do nothing on the
-second usage. Save the result to a list if the result is needed multiple times.
+second usage. Save the result to a list if the result is needed multiple times. Taking single items with
+``next(group)`` first is fine, since the rest of the group is still there.
 
 .. _B032:
 
@@ -587,6 +589,7 @@ More examples: `B040 tests <https://github.com/PyCQA/flake8-bugbear/blob/main/te
 Both `BaseException.__reduce__` and `BaseException.__str__` rely on the `args` attribute being set correctly, which is set in `BaseException.__new__` and `BaseException.__init__`.
 If you define `__init__` yourself without passing all arguments to `super().__init__` it is very easy to break pickling, especially if they pass keyword arguments which both
 `BaseException.__new__` and `BaseException.__init__` ignore. It's also important that `__init__` not accept any keyword-only parameters.
+You can also assign all arguments to ``self.args`` after the call, as in ``self.args = (foo, bar)``.
 Alternately you can define both `__str__` and `__reduce__` to bypass the need for correct handling of `args`.
 If you define `__str__/__reduce__` in super classes this check is unable to detect it, and we advise disabling it.
 Exception classes are recognised by resolving builtin and same-module bases where possible, falling back to names ending in ``Exception``, ``Error``, ``Warning``, or ``ExceptionGroup`` for bases from other modules.
@@ -635,7 +638,9 @@ the returned index explicitly instead, e.g. ``if s.find(x) != -1:`` or ``if s.fi
 This also applies when the result is only used through ``not``/``and``/``or`` or a walrus
 assignment in a condition (e.g. ``if (i := s.find(x)):``).
 This is a name-based check, so it can fire on unrelated objects that also define a ``find`` method
-(such as BeautifulSoup); add a ``# noqa: B048`` there if needed.
+(such as BeautifulSoup); add a ``# noqa: B048`` there if needed. Calls with arguments that
+``str.find()`` doesn't take are left alone, like ``soup.find("div", class_="price")`` or
+``soup.find("div", {"class": "price"})``.
 
 .. _B049:
 
@@ -669,8 +674,10 @@ to bugs.  Use native ``async def`` coroutines or mark intentional
 **B902**: Invalid first argument used for method. Use ``self`` for
 instance methods, and ``cls`` for class methods (which includes ``__new__``
 and ``__init_subclass__``) or instance methods of metaclasses (detected as
-classes inheriting from ``type``, ``ABCMeta`` or ``EnumMeta``, written
-either bare or dotted such as ``abc.ABCMeta``).
+classes inheriting from ``type``, ``ABCMeta``, ``EnumMeta`` or ``EnumType``, written
+either bare or dotted such as ``abc.ABCMeta``). Class methods of metaclasses can
+use ``metacls``, ``mcs`` or ``mcls``. ``_generate_next_value_`` isn't
+checked, since ``enum`` calls it as a static method even without the decorator.
 
 .. _B903:
 
@@ -877,6 +884,54 @@ Change Log
 
 UNRELEASED
 ~~~~~~~~~~
+
+26.12.23
+~~~~~~~~
+
+* B909: check for mutations when a loop stores its key in a subscript.
+* B031: treat the cases of a ``match`` statement as mutually exclusive, as for
+  ``if``/``else``.
+* B023: detect closures over names bound by ``with ... as`` and by ``match``
+  patterns in a loop. A function in a ``with`` block that is only called there is
+  no longer reported if the loop defines its name once.
+* B012: report each control statement in nested ``finally`` blocks only once.
+* B030: don't report tuples that are put together with ``+`` or ``*``, e.g.
+  ``except ERRORS + (ValueError,):``.
+* B032: also catch accidental annotations on nested attributes, e.g.
+  ``config.server.port: 8000`` and ``servers[0].port: 8000``.
+* B020: don't report a name that a comprehension binds and reads in a later
+  ``for`` clause, as in
+  ``for node in [c for node in nodes for c in node.children]``. A lambda
+  parameter in a later ``for`` clause no longer hides the same name read
+  elsewhere in the loop's iterable, so
+  ``for x in [b for a in x for b in sorted(a, key=lambda x: x)]`` is now
+  reported.
+* B031: don't count ``next(group)`` as a use of the whole group, as in
+  ``first = next(group)`` followed by ``rest = list(group)``.
+* B905, B912, B913: recognize renamed builtins such as
+  ``from builtins import zip as pair``.
+* B019: don't report ``__new__``, which takes the class and not an instance.
+* B031: don't report a group that a comprehension, ``dict()`` or ``[*group]``
+  replaces, e.g. ``group = [name for name, _ in group]``, as for ``list()``.
+* B902: treat classes inheriting from ``enum.EnumType``, the name of ``EnumMeta``
+  since Python 3.11, as metaclasses.
+* B902: don't report ``_generate_next_value_`` in enums, which is called as a
+  static method even without the decorator.
+* B018: don't report calls directly in a ``try`` or ``with`` block, such as
+  ``len(x)`` in ``with pytest.raises(TypeError):``, as for operations.
+* B048: don't report calls with arguments that ``str.find()`` doesn't take, e.g.
+  ``soup.find("div", class_="price")``.
+* B042: don't report exceptions that assign their arguments to ``self.args``, e.g.
+  ``self.args = (foo, bar)``.
+* B902: accept ``mcls`` as the first argument of class methods of metaclasses, as
+  used by ``abc.ABCMeta`` and ``enum.EnumType``.
+* B020: a lambda's parameters now hide outer names in its body only, and its
+  default values are read in the enclosing scope. This reports loops that were
+  silent before, such as ``for x in sorted(x, key=lambda x: x)`` and
+  ``for x in map(lambda r, x=x: r + x, rows)``. Positional-only, keyword-only,
+  ``*args`` and ``**kwargs`` parameters, and names the body assigns with ``:=``,
+  now count as the lambda's own, so ``for x in map(lambda *x: x, rows)`` is no
+  longer reported.
 
 26.12.21
 ~~~~~~~~

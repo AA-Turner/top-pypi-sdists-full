@@ -1,13 +1,13 @@
 Metadata-Version: 2.4
 Name: pyprobables
-Version: 0.7.1
+Version: 0.7.2
 Summary: Probabilistic data structures in python
 Author-email: Tyler Barrus <barrust@gmail.com>
 License-Expression: MIT
 Project-URL: Homepage, https://github.com/barrust/pyprobables
 Project-URL: Bug-tracker, https://github.com/barrust/pyprobables/issues
 Project-URL: Documentation, https://pyprobables.readthedocs.io/
-Keywords: python,probabilistic,data-structure,bloom,filter,count-min,sketch,bloom-filter,count-min-sketch,cuckoo-filter,quotient-filter
+Keywords: python,probabilistic,data-structure,bloom,filter,count-min,sketch,bloom-filter,count-min-sketch,cuckoo-filter,quotient-filter,hyperloglog
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Information Technology
@@ -21,6 +21,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.10
 Description-Content-Type: text/x-rst
 License-File: LICENSE
@@ -89,7 +90,7 @@ To install `pyprobables`, simply clone the `repository on GitHub
 
     $ python setup.py install
 
-`pyprobables` supports python 3.10 - 3.14+
+`pyprobables` supports python 3.10 - 3.15+
 
 For *python 2.7* support, install `release 0.3.2 <https://github.com/barrust/pyprobables/releases/tag/v0.3.2>`__
 
@@ -164,6 +165,19 @@ Import pyprobables and setup a Cuckoo Filter
     cko.check('google.com')  # should return True
 
 
+Import pyprobables and setup a HyperLogLog
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. code:: python
+
+    from probables import HyperLogLog
+    hll = HyperLogLog(precision=14)
+    hll.add('google.com')
+    hll.add('facebook.com')
+    hll.add('google.com')
+    hll.cardinality()  # should return 2
+
+
 Import pyprobables and setup a Quotient Filter
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -174,6 +188,20 @@ Import pyprobables and setup a Quotient Filter
     qf.add('google.com')
     qf.check('facebook.com')  # should return False
     qf.check('google.com')  # should return True
+
+
+Import pyprobables and setup a Counting Quotient Filter
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. code:: python
+
+    from probables import CountingQuotientFilter
+    cqf = CountingQuotientFilter(quotient=20)
+    cqf.add('google.com')  # should return 1
+    cqf.add('google.com', 1000)  # add 1000 at once; should return 1001
+    cqf.check('google.com')  # should return 1001
+    cqf.remove('google.com', 500)  # should return 501
+    cqf.check('facebook.com')  # should return 0
 
 
 Supplying a pre-defined, alternative hashing strategies

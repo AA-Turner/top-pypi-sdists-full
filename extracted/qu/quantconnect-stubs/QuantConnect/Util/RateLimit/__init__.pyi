@@ -34,7 +34,7 @@ class ITokenBucket(metaclass=abc.ABCMeta):
         
         :param tokens: The number of tokens to consume
         :param timeout: The maximum amount of time, in milliseconds, to block. A TimeoutException
-        is throw in the event it takes longer than the stated timeout to consume the requested number of tokens.
+        is thrown in the event it takes longer than the stated timeout to consume the requested number of tokens.
         The default timeout is set to infinite, which will block forever.
         """
         ...
@@ -74,7 +74,7 @@ class IRefillStrategy(metaclass=abc.ABCMeta):
 class FixedIntervalRefillStrategy(System.Object, QuantConnect.Util.RateLimit.IRefillStrategy):
     """
     Provides a refill strategy that has a constant, quantized refill rate.
-    For example, after 1 minute passes add 5 units. If 59 seconds has passed, it will add zero unit,
+    For example, after 1 minute passes add 5 units. If 59 seconds have passed, it will add zero units,
     but if 2 minutes have passed, then 10 units would be added.
     """
 
@@ -175,7 +175,7 @@ class LeakyBucket(System.Object, QuantConnect.Util.RateLimit.ITokenBucket):
         
         :param capacity: The maximum number of tokens this bucket can hold
         :param refill_amount: The number of tokens to add to the bucket each refill_interval
-        :param refill_interval: The interval which after passing more tokens are added to the bucket
+        :param refill_interval: The interval after which more tokens are added to the bucket
         """
         ...
 
@@ -201,7 +201,7 @@ class LeakyBucket(System.Object, QuantConnect.Util.RateLimit.ITokenBucket):
         
         :param tokens: The number of tokens to consume
         :param timeout: The maximum amount of time, in milliseconds, to block. An exception is
-        throw in the event it takes longer than the stated timeout to consume the requested number
+        thrown in the event it takes longer than the stated timeout to consume the requested number
         of tokens
         """
         ...
@@ -220,7 +220,7 @@ class BusyWaitSleepStrategy(System.Object, QuantConnect.Util.RateLimit.ISleepStr
     Provides a CPU intensive means of waiting for more tokens to be available in ITokenBucket.
     This strategy is only viable when the requested number of tokens is expected to become available in an
     extremely short period of time. This implementation aims to keep the current thread executing to prevent
-    potential content switches arising from a thread yielding or sleeping strategy.
+    potential context switches arising from a thread yielding or sleeping strategy.
     """
 
     def sleep(self) -> None:

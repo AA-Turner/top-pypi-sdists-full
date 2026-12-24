@@ -6080,6 +6080,14 @@ class OperatingSystem(System.Object, System.Runtime.Serialization.ISerializable,
         ...
 
     @staticmethod
+    def is_illumos() -> bool:
+        ...
+
+    @staticmethod
+    def is_illumos_version_at_least(major: int, minor: int = 0, build: int = 0, revision: int = 0) -> bool:
+        ...
+
+    @staticmethod
     def is_ios() -> bool:
         ...
 
@@ -6121,6 +6129,14 @@ class OperatingSystem(System.Object, System.Runtime.Serialization.ISerializable,
 
     @staticmethod
     def is_os_platform_version_at_least(platform: str, major: int, minor: int = 0, build: int = 0, revision: int = 0) -> bool:
+        ...
+
+    @staticmethod
+    def is_solaris() -> bool:
+        ...
+
+    @staticmethod
+    def is_solaris_version_at_least(major: int, minor: int = 0, build: int = 0, revision: int = 0) -> bool:
         ...
 
     @staticmethod

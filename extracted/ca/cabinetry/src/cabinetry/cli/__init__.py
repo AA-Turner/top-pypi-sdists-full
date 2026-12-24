@@ -3,8 +3,7 @@
 import io
 import json
 import logging
-import pathlib
-from typing import Any, List, Optional, Tuple
+from typing import Any, Literal
 
 import click
 import yaml
@@ -22,7 +21,7 @@ from cabinetry import workspace as cabinetry_workspace
 class OrderedGroup(click.Group):
     """A group that shows commands in the order they were added."""
 
-    def list_commands(self, _: Any) -> List[str]:
+    def list_commands(self, _: Any) -> list[str]:
         """Returns a list of commands."""
         return list(self.commands.keys())
 
@@ -48,7 +47,16 @@ def cabinetry() -> None:
     default="uproot",
     help="backend for histogram production (default: uproot)",
 )
-def templates(config: io.TextIOWrapper, method: str) -> None:
+@click.option(
+    "--input_type",
+    type=click.Choice(["ntuple", "histogram"]),
+    help="type of input files (overrides automatic detection)",
+)
+def templates(
+    config: io.TextIOWrapper,
+    method: str,
+    input_type: Literal["ntuple", "histogram"] | None,
+) -> None:
     """Produces template histograms.
 
     CONFIG: path to cabinetry configuration file
@@ -56,7 +64,19 @@ def templates(config: io.TextIOWrapper, method: str) -> None:
     _set_logging()
     cabinetry_config = yaml.safe_load(config)
     cabinetry_configuration.validate(cabinetry_config)
-    cabinetry_templates.build(cabinetry_config, method=method)
+
+    if input_type is None:
+        # detect input type
+        input_type = (
+            "ntuple"
+            if cabinetry_configuration._input_is_ntuple(cabinetry_config)
+            else "histogram"
+        )
+
+    if input_type == "ntuple":
+        cabinetry_templates.build(cabinetry_config, method=method)
+    else:
+        cabinetry_templates.collect(cabinetry_config, method=method)
 
 
 @click.command()
@@ -74,8 +94,8 @@ def postprocess(config: io.TextIOWrapper) -> None:
 
 @click.command()
 @click.argument("config", type=click.File("r"))
-@click.argument("ws_spec", type=click.File("w"))
-def workspace(config: io.TextIOWrapper, ws_spec: click.utils.LazyFile) -> None:
+@click.argument("ws_spec", type=click.Path(dir_okay=False, allow_dash=True))
+def workspace(config: io.TextIOWrapper, ws_spec: str) -> None:
     """Produces a ``pyhf`` workspace.
 
     CONFIG: path to cabinetry configuration file
@@ -86,9 +106,10 @@ def workspace(config: io.TextIOWrapper, ws_spec: click.utils.LazyFile) -> None:
     cabinetry_config = yaml.safe_load(config)
     cabinetry_configuration.validate(cabinetry_config)
     ws = cabinetry_workspace.build(cabinetry_config)
-    # create folder containing workspace if needed
-    pathlib.Path(ws_spec.name).parent.mkdir(parents=True, exist_ok=True)
-    ws_spec.write(json.dumps(ws, sort_keys=True, indent=4))
+    if ws_spec == "-":
+        click.echo(json.dumps(ws, sort_keys=True, indent=4))
+    else:
+        cabinetry_workspace.save(ws, ws_spec)
 
 
 @click.command()
@@ -115,7 +136,7 @@ def workspace(config: io.TextIOWrapper, ws_spec: click.utils.LazyFile) -> None:
 def fit(
     ws_spec: io.TextIOWrapper,
     asimov: bool,
-    minos: Tuple[str, ...],
+    minos: tuple[str, ...],
     goodness_of_fit: bool,
     pulls: bool,
     corrmat: bool,
@@ -196,8 +217,8 @@ def ranking(
 def scan(
     ws_spec: io.TextIOWrapper,
     par_name: str,
-    lower_bound: Optional[float],
-    upper_bound: Optional[float],
+    lower_bound: float | None,
+    upper_bound: float | None,
     n_steps: int,
     asimov: bool,
     figfolder: str,
@@ -212,7 +233,7 @@ def scan(
     PAR_NAME: name of parameter to scan over
     """
     _set_logging()
-    par_range: Optional[Tuple[float, float]]
+    par_range: tuple[float, float] | None
     if (lower_bound is not None) and (upper_bound is not None):
         # both bounds specified
         par_range = (lower_bound, upper_bound)
@@ -300,7 +321,7 @@ def significance(ws_spec: io.TextIOWrapper, asimov: bool) -> None:
 )
 def data_mc(
     ws_spec: io.TextIOWrapper,
-    config: Optional[io.TextIOWrapper],
+    config: io.TextIOWrapper | None,
     postfit: bool,
     figfolder: str,
 ) -> None:
@@ -348,10 +369,7 @@ def data_mc(
     help='format in which to save the table (default: "simple")',
 )
 def yields(
-    ws_spec: io.TextIOWrapper,
-    postfit: bool,
-    tablefolder: str,
-    tablefmt: str,
+    ws_spec: io.TextIOWrapper, postfit: bool, tablefolder: str, tablefmt: str
 ) -> None:
     """Creates yield tables of fit model and observed data.
 
@@ -366,10 +384,7 @@ def yields(
 
     model_prediction = cabinetry_model_utils.prediction(model, fit_results=fit_results)
     cabinetry_tabulate.yields(
-        model_prediction,
-        data,
-        table_folder=tablefolder,
-        table_format=tablefmt,
+        model_prediction, data, table_folder=tablefolder, table_format=tablefmt
     )
 
 

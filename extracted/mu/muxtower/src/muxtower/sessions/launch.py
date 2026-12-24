@@ -1,14 +1,19 @@
 """How a session is started: in the permission mode asked for (else the configured default, else the
-agent's own settings: nothing added), with the configured default arguments, then what was asked for.
+agent's own settings: nothing added), with the configured default arguments, the model and effort
+the owner picked (none picked: nothing added), then extra arguments. A pick those arguments already make another way is
+refused: whose counts would be the CLI's to say (Codex takes `--model` only once), and the owner's are never taken out.
 
 An agent starting a session (MCP `start_session`) may ask for a mode only up to the configured default
 (or the agent's usual one), and never a dangerous one (no asking, or no sandbox) unless the owner allowed
 it (`launch.agents_may_escalate`): otherwise an agent kept to asking could start one that is not."""
 
+from collections.abc import Sequence
+
 from muxtower.errors import Forbidden, Invalid
 from muxtower.runtimes.spec import PermissionMode, RuntimeConfig
 
 AGENTS_OWN = "agent"  # no flag: the agent's own settings decide
+_CONFIG_FLAGS = ("-c", "--config")
 
 
 def find(config: RuntimeConfig, mode: str | None) -> PermissionMode | None:
@@ -21,9 +26,100 @@ def find(config: RuntimeConfig, mode: str | None) -> PermissionMode | None:
     return found
 
 
-def launch_args(config: RuntimeConfig, mode: str | None, defaults: list[str], extra: list[str]) -> list[str]:
+def normalize_model(config: RuntimeConfig, model: str | None, *, headless: bool = False) -> str | None:
+    """Validates and normalizes `model`. Returns None when omitted, '' for agent default, or the trimmed id."""
+    if model is None:
+        return None
+    cleaned = model.strip()
+    if not cleaned or cleaned == AGENTS_OWN:
+        return ""
+    if cleaned.startswith("-") or not cleaned.isprintable() or any(ch.isspace() for ch in cleaned):
+        raise Invalid(f"invalid model {model!r}")
+    if not headless and not config.model_args:
+        raise Invalid(f"{config.name} does not accept a model option")
+    return cleaned
+
+
+def normalize_effort(config: RuntimeConfig, effort: str | None, *, headless: bool = False) -> str | None:
+    """Validates and normalizes `effort`. Returns None when omitted, '' for agent default, or a known level id."""
+    if effort is None:
+        return None
+    cleaned = effort.strip()
+    if not cleaned or cleaned == AGENTS_OWN:
+        return ""
+    if not config.effort_levels or (not headless and not config.effort_args):
+        raise Invalid(f"{config.name} does not accept an effort level")
+    known = [level.id for level in config.effort_levels]
+    if cleaned not in known:
+        raise Invalid(f"{config.name} has no effort level {cleaned!r} (it has: {', '.join(known)})")
+    return cleaned
+
+
+def has_option(args: Sequence[str], options: Sequence[str]) -> bool:
+    """Whether `args` give one of `options`: `--model x`, `--model=x`, `-mx`, or a bare name as a config key
+    (`-c name=x`, `-cname=x`). The app asks the same of the arguments typed there (`setsOption`, `launch.ts`)."""
+    flags = [o for o in options if o.startswith("-")]
+    keys = [o for o in options if not o.startswith("-")]
+    for i, arg in enumerate(args):
+        if any(_gives(arg, flag) is not None for flag in flags):
+            return True
+        for flag in _CONFIG_FLAGS:
+            said = _gives(arg, flag)
+            if said == "":
+                said = args[i + 1] if i + 1 < len(args) else ""
+            if said and said.split("=", 1)[0].strip() in keys:
+                return True
+    return False
+
+
+def _gives(arg: str, flag: str) -> str | None:
+    """What `arg` gives `flag` in itself: "" when its value comes next, None when it is another argument."""
+    if arg == flag:
+        return ""
+    if arg.startswith(f"{flag}="):
+        return arg[len(flag) + 1 :]
+    return arg[2:] if len(flag) == 2 and arg.startswith(flag) else None
+
+
+def args_set(config: RuntimeConfig, args: Sequence[str]) -> list[str]:
+    """Which of the model and the effort `args` set already."""
+    options = {"model": config.model_options, "effort": config.effort_options}
+    return [what for what, names in options.items() if has_option(args, names)]
+
+
+def _picked(
+    config: RuntimeConfig, what: str, value: str | None, args: list[str], options: list[str], given: list[str]
+) -> list[str]:
+    """The arguments that give the owner's pick; none without one."""
+    if not value:
+        return []
+    if has_option(given, options):
+        raise Invalid(
+            f"the arguments for {config.display_label} already set its {what} (launch.args, or the extra arguments): "
+            f"take it out of them, or leave {what} at the agent's default"
+        )
+    return [part.replace("{" + what + "}", value) for part in args]
+
+
+def launch_args(
+    config: RuntimeConfig,
+    mode: str | None,
+    defaults: list[str],
+    extra: list[str],
+    *,
+    model: str | None = None,
+    effort: str | None = None,
+) -> list[str]:
     chosen = find(config, mode)
-    return [*(chosen.args if chosen else []), *defaults, *extra]
+    chosen_model = normalize_model(config, model)
+    chosen_effort = normalize_effort(config, effort)
+
+    given = [*defaults, *extra]
+    picks = [
+        *_picked(config, "model", chosen_model, config.model_args, config.model_options, given),
+        *_picked(config, "effort", chosen_effort, config.effort_args, config.effort_options, given),
+    ]
+    return [*(chosen.args if chosen else []), *defaults, *picks, *extra]
 
 
 def mode_of(args: list[str] | None, config: RuntimeConfig) -> str | None:

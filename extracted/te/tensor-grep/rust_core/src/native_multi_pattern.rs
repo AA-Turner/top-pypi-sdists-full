@@ -6,12 +6,16 @@ use grep_matcher::Matcher as _;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use std::sync::{Arc, Mutex};
 use tensor_grep_rs::native_search::{
-    effective_ignore_case_many, run_native_fixed_multi_pattern_search_with_stats,
-    NativeOutputTarget,
+    effective_ignore_case_many_for_mode, run_native_fixed_multi_pattern_search_with_stats,
+    structured_output_path_str, NativeOutputTarget,
 };
 
 fn sort_and_deduplicate_line_matches(matches: &mut Vec<SearchMatchJson>, only_matching: bool) {
-    matches.sort_by(|left, right| left.file.cmp(&right.file).then(left.line.cmp(&right.line)));
+    matches.sort_by(|left, right| {
+        std::path::Path::new(&left.file)
+            .cmp(std::path::Path::new(&right.file))
+            .then(left.line.cmp(&right.line))
+    });
     if !only_matching {
         matches.dedup_by(|left, right| {
             left.file == right.file && left.line == right.line && left.kind == right.kind
@@ -24,8 +28,12 @@ fn build_pattern_attribution_matchers(
     config: &NativeSearchConfig,
 ) -> anyhow::Result<Vec<RegexMatcher>> {
     let pattern_slices: Vec<&str> = patterns.iter().map(String::as_str).collect();
-    let case_insensitive =
-        effective_ignore_case_many(&pattern_slices, config.ignore_case, config.smart_case);
+    let case_insensitive = effective_ignore_case_many_for_mode(
+        &pattern_slices,
+        config.ignore_case,
+        config.smart_case,
+        config.fixed_strings,
+    );
     patterns
         .iter()
         .map(|pattern| {
@@ -72,8 +80,8 @@ pub(super) fn collect_native_multi_pattern_matches(
                 .into_iter()
                 .map(|matched| {
                     let (text, bytes) = native_json_text_fields(&matched.raw);
-                    SearchMatchJson {
-                        file: matched.path.to_string_lossy().into_owned(),
+                    Ok(SearchMatchJson {
+                        file: structured_output_path_str(&matched.path)?,
                         line: matched.line_number as usize,
                         text: text.map(str::to_string),
                         bytes,
@@ -83,9 +91,9 @@ pub(super) fn collect_native_multi_pattern_matches(
                         pattern_id: include_pattern_metadata.then_some(matched.pattern_id),
                         pattern_text: include_pattern_metadata.then_some(matched.pattern_text),
                         kind: None,
-                    }
+                    })
                 })
-                .collect(),
+                .collect::<anyhow::Result<Vec<_>>>()?,
             Some(result.walk_errors),
             0,
         ));
@@ -157,7 +165,7 @@ pub(super) fn collect_native_multi_pattern_matches(
             })?;
             let line = usize::try_from(line_number)?;
             Ok(SearchMatchJson {
-                file: matched.path.to_string_lossy().into_owned(),
+                file: structured_output_path_str(&matched.path)?,
                 line,
                 text: text.map(str::to_string),
                 bytes,
@@ -842,5 +850,113 @@ mod tests {
                 assert_eq!(matched.pattern_text.as_deref(), Some("beta"));
             }
         }
+    }
+
+    #[test]
+    fn multi_pattern_smart_case_ignores_regex_class_escapes_and_preserves_uppercase_literals() {
+        let dir = tempfile::tempdir().expect("fixture directory must be created");
+        let text = dir.path().join("CONTRIBUTING.md");
+        std::fs::write(&text, b"# Contributing to tensor-grep\nfoo\nBAR\nFoo\n")
+            .expect("fixture must be written");
+
+        let smart_escape_config = NativeSearchConfig {
+            pattern: "^# contribut\\S+".to_string(),
+            paths: vec![text.clone()],
+            smart_case: true,
+            json: true,
+            ..NativeSearchConfig::default()
+        };
+        let (escape_matches, incomplete_paths, binary_match_files) =
+            collect_native_multi_pattern_matches(
+                &["^# contribut\\S+".to_string(), "qzzz".to_string()],
+                smart_escape_config,
+            )
+            .expect("smart-case multi-pattern regex search must complete");
+        assert_eq!(incomplete_paths, Some(0));
+        assert_eq!(binary_match_files, 0);
+        assert_eq!(escape_matches.len(), 1);
+        assert_eq!(escape_matches[0].line, 1);
+        assert_eq!(
+            escape_matches[0].text.as_deref(),
+            Some("# Contributing to tensor-grep")
+        );
+        assert_eq!(escape_matches[0].pattern_id, Some(0));
+
+        let smart_upper_config = NativeSearchConfig {
+            pattern: "Foo".to_string(),
+            paths: vec![text],
+            smart_case: true,
+            json: true,
+            ..NativeSearchConfig::default()
+        };
+        let (upper_matches, incomplete_paths, binary_match_files) =
+            collect_native_multi_pattern_matches(
+                &["Foo".to_string(), "bar".to_string()],
+                smart_upper_config,
+            )
+            .expect("smart-case multi-pattern uppercase search must complete");
+        assert_eq!(incomplete_paths, Some(0));
+        assert_eq!(binary_match_files, 0);
+        assert_eq!(upper_matches.len(), 1);
+        assert_eq!(upper_matches[0].line, 4);
+        assert_eq!(upper_matches[0].text.as_deref(), Some("Foo"));
+        assert_eq!(upper_matches[0].pattern_id, Some(0));
+    }
+
+    #[test]
+    fn multi_pattern_smart_case_aggregates_literals_across_class_only_pattern() {
+        let dir = tempfile::tempdir().expect("fixture directory must be created");
+        let text = dir.path().join("smart_case_class_only.txt");
+        std::fs::write(&text, b"FOO\n123\nbar\n").expect("fixture must be written");
+        let config = NativeSearchConfig {
+            pattern: "foo".to_string(),
+            paths: vec![text],
+            smart_case: true,
+            json: true,
+            ..NativeSearchConfig::default()
+        };
+
+        let (matches, incomplete_paths, binary_match_files) =
+            collect_native_multi_pattern_matches(&["foo".to_string(), r"\d+".to_string()], config)
+                .expect("smart-case multi-pattern search with class-only pattern must complete");
+
+        assert_eq!(incomplete_paths, Some(0));
+        assert_eq!(binary_match_files, 0);
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].line, 1);
+        assert_eq!(matches[0].text.as_deref(), Some("FOO"));
+        assert_eq!(matches[0].pattern_id, Some(0));
+        assert_eq!(matches[1].line, 2);
+        assert_eq!(matches[1].text.as_deref(), Some("123"));
+        assert_eq!(matches[1].pattern_id, Some(1));
+    }
+
+    #[test]
+    fn c17_f04_sort_and_deduplicate_orders_paths_component_wise() {
+        let row = |file: &str, line: usize| SearchMatchJson {
+            file: file.to_string(),
+            line,
+            text: Some("hit".to_string()),
+            bytes: None,
+            raw: Vec::new(),
+            range: None,
+            meta_variables: None,
+            pattern_id: None,
+            pattern_text: None,
+            kind: None,
+        };
+        let mut matches = vec![
+            row("a-b/c.txt", 1),
+            row("a/z.txt", 2),
+            row("a/z.txt", 1),
+            row("a/z.txt", 1),
+        ];
+        sort_and_deduplicate_line_matches(&mut matches, false);
+        let ordered: Vec<(&str, usize)> =
+            matches.iter().map(|m| (m.file.as_str(), m.line)).collect();
+        assert_eq!(
+            ordered,
+            vec![("a/z.txt", 1), ("a/z.txt", 2), ("a-b/c.txt", 1)]
+        );
     }
 }

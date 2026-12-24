@@ -25,8 +25,12 @@ class RunView:
     discarded: int = 0
     #: Writes the server refused for good, dead letters or in discarded/ (counted from the folders only).
     set_aside: int = 0
+    #: Every dead letter, best-effort ones too, which ``failed`` leaves out (counted from the folders only).
+    dead_letters: int = 0
     #: Best-effort writes still in line: waited for, never a reason to raise.
     best_effort: int = 0
+    #: Those set aside after a failure: waited for by nothing (counted from the folders only).
+    best_effort_aside: int = 0
     #: The finished run's log copies still here (`RunCount.after_finish`; counted from the folders only).
     after_finish: int = 0
     delivered_total: int = 0
@@ -47,6 +51,11 @@ class RunView:
     #: last said were pending, and when (epoch seconds).
     server_pending_points: int | None = None
     server_storing_at: float | None = None
+
+    @property
+    def to_send(self) -> int:
+        """The run's writes still to send, in line or set aside, whether anything waits for them or not."""
+        return self.pending + self.held + self.best_effort + self.best_effort_aside
 
 
 def worker_queues(journal: Any) -> list:
@@ -122,7 +131,9 @@ def count_run(
         view.unsent += run.unsent
         view.discarded += run.discarded
         view.set_aside += run.set_aside
+        view.dead_letters += run.dead_letters
         view.best_effort += run.best_effort
+        view.best_effort_aside += run.best_effort_aside
         view.after_finish += run.after_finish
     return view
 
@@ -132,7 +143,8 @@ def has_nothing_left(journal: Any, run_ref: str, *, min_epoch: int | None = None
     aside. What lets a job end its run token (audit 12-13 T3b): a retry or a drain would send with it. A queue lock
     held past ``lock_timeout`` raises `AppendLockBusy` (the caller then does not end the token)."""
     left = count_run(worker_queues(journal), run_ref, min_epoch=min_epoch, lock_timeout=lock_timeout)
-    return not (left.pending or left.held or left.best_effort or left.after_finish or left.failed or left.set_aside)
+    return not (left.pending or left.held or left.best_effort or left.best_effort_aside or left.after_finish
+                or left.failed or left.set_aside)
 
 
 @dataclass

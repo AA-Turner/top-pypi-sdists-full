@@ -37,6 +37,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TextIO
 
+from shipmill.domain.bucket import HOST as HOST
+from shipmill.domain.bucket import Bucket as Bucket
 from shipmill.domain.errors import ShipmillError
 from shipmill.forge import gh_call
 from shipmill.forge.call_ledger import CallLedger, CallLine, CostFrom, Result, Wait, Why, caller_of, command_words
@@ -52,7 +54,7 @@ from shipmill.forge.gh_kind import (
     retried,
 )
 from shipmill.forge.gh_kind import reads_stdin as reads_stdin
-from shipmill.forge.gh_output import BUCKET, MERGE, status_named
+from shipmill.forge.gh_output import MERGE, status_named
 from shipmill.forge.gh_output import PRIMARY as PRIMARY
 from shipmill.forge.gh_output import RATE_LIMITED as RATE_LIMITED
 from shipmill.forge.gh_output import SECONDARY as SECONDARY
@@ -115,32 +117,6 @@ class Priority(StrEnum):
 
 ORDER = (Priority.WRITE, Priority.SESSION, Priority.TICK, Priority.REPORT)
 RESERVES = {Priority.WRITE: 0.0, Priority.SESSION: 0.05, Priority.TICK: 0.10, Priority.REPORT: 0.20}
-
-
-@dataclass(frozen=True, slots=True)
-class Bucket:
-    """S-114-1: `host`, or `app-<app id>-<owner>` with the owner in lower case"""
-
-    name: str
-
-    def __post_init__(self) -> None:
-        if not BUCKET.fullmatch(self.name):
-            raise ShipmillError(f"a GitHub budget's bucket is host or app-<app id>-<owner>, got {self.name!r}")
-
-    def __str__(self) -> str:
-        return self.name
-
-    @classmethod
-    def app(cls, app_id: int, owner: str) -> Bucket:
-        return cls(f"app-{app_id}-{owner.lower()}")
-
-    @classmethod
-    def of_gate(cls, app_id: int | None, repo: str) -> Bucket:
-        """A gate's bucket: its App's on its repo's owner, else the host's login"""
-        return HOST if app_id is None else cls.app(app_id, repo.partition("/")[0])
-
-
-HOST = Bucket("host")
 
 
 def _moment(value: object, what: str) -> dt.datetime:
@@ -534,6 +510,7 @@ class Outcome:
     ran: Ran
     runs: int
     result: Result
+    base: Budget | None = None  # the graphql budget the last run spent from, None when it moved (`_base`)
 
 
 def call(
@@ -589,7 +566,6 @@ def call_ran(
     base = read.lowered(environ)
     priority = priority_of(argv[1:], read, environ)
     waits = Waits(clock, SESSION_WAIT.total_seconds() if base is Priority.SESSION else None)
-    before = ledger.load(bucket)
     said: list[str] = []
     refused = admit(ledger, bucket, priority, argv[1:], probe, clock, waits=waits, graphql=graphql, said=said)
     if refused is not None:  # its line is printed, and kept in the Ran for a caller that reads its stderr
@@ -601,10 +577,10 @@ def call_ran(
         if outcome.ran.code != 0 and outcome.result is not Result.SPENT and limited:
             ledger.refresh(bucket, probe, clock.now(), graphql)
         if outcome.result is Result.UNSURE:
-            outcome = Outcome(_said(outcome.ran, unsure_line(argv)), outcome.runs, outcome.result)
+            outcome = replace(outcome, ran=_said(outcome.ran, unsure_line(argv)))
     who = caller or caller_of(environ, sys.argv)
     line = _line(started, clock.now(), bucket, priority, argv, who, outcome, tuple(waits.taken), _kind(argv, mark))
-    (calls or CallLedger(ledger.folder / "calls")).append(_costed(line, outcome.ran, before))
+    (calls or CallLedger(ledger.folder / "calls")).append(_costed(line, outcome.ran, outcome.base))
     return outcome.ran
 
 
@@ -684,21 +660,24 @@ def _attempts(
     while True:
         if priority is Priority.WRITE:
             with ledger.write_turn(bucket, clock):
+                before = ledger.load(bucket)
                 ran = run(argv, env)
         else:
+            before = ledger.load(bucket)
             ran = run(argv, env)
         runs += 1
+        base = _base(before, ledger.load(bucket))
         ledger.note(bucket, ran.headers, clock.now())
         if ran.code == 0:
-            return Outcome(ran, runs, Result.OK)
+            return Outcome(ran, runs, Result.OK, base)
         if runs > 1 and found is Kind.IDEMPOTENT and _already_done(args, ran, run, env, argv[0]):
             return Outcome(Ran(0, ran.stderr, ran.stdout, ran.status, ran.headers), runs, Result.OK)
         failed = failure_of(ran)
         # a streamed read's output already went out as it came: a transient failure doesn't run it
         # twice (#2490); GitHub's limit refusals do, as S-114-6 runs them
         streamed = ran.stdout is None and found is Kind.READ and failed is Failure.AMBIGUOUS
-        if failed is Failure.OTHER or streamed:
-            return Outcome(ran, runs, Result.FAILED)
+        if failed is Failure.OTHER or streamed:  # a GraphQL answer with errors spent its points too
+            return Outcome(ran, runs, Result.FAILED, base)
         if failed in (Failure.PRIMARY, Failure.SECONDARY) and not again_on_limit:
             return Outcome(ran, runs, Result.UNSURE)
         if not fed or runs >= LIMIT_TRIES:  # runs no more; a write that failed ambiguously may have gone through
@@ -903,17 +882,24 @@ def _line(
     )
 
 
-def _costed(line: CallLine, ran: Ran, before: Record | None) -> CallLine:
+def _base(before: Record | None, after: Record | None) -> Budget | None:
+    """#3347: the graphql budget recorded just before a run of gh, None when another call recorded
+    a newer one by the time gh answered: the drop would then hold points that call is charged too"""
+    known = None if before is None else before.budgets.get("graphql")
+    return known if after is not None and after.budgets.get("graphql") == known else None
+
+
+def _costed(line: CallLine, ran: Ran, known: Budget | None) -> CallLine:
     """S-155-10: a GraphQL call's points, from its answer's rateLimit.cost, else the drop in
-    X-RateLimit-Remaining from the record before the call, in the same window; a REST call's one
-    request when it made one page"""
+    X-RateLimit-Remaining from known, the budget it spent from (`_base`), in the same window, and
+    none without one: no cost is better than another call's (#3347); a REST call's one request
+    when it made one page"""
     if line.resource == "core":
         single = line.command.startswith("gh api") and line.result is Result.OK
         return replace(line, cost=1 if single else None)
     cost = _rate_cost(ran.stdout)
     if cost is not None:
         return replace(line, cost=cost, cost_from=CostFrom.RATE_LIMIT)
-    known = None if before is None else before.budgets.get("graphql")
     if (
         known is not None
         and line.remaining is not None

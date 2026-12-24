@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -19,11 +19,32 @@ from awkward._backends.cupy import CupyBackend
 
 cupy_backend = CupyBackend.instance()
 
+def _checked_kernel(kernel):
+    def checked(*args):
+        error = kernel(*args)
+        if error is not None and error.str is not None:
+            if (error.filename or b"").startswith(b"(cuda.compute:"):
+                raise ValueError(cupy_backend.format_kernel_error(error))
+            message = error.str.decode(errors="surrogateescape")
+            raise ValueError(f"{message} in compiled CUDA code ({kernel.key[0]})")
+        return error
+    return checked
+
+
+def _cuda_error_pattern(message, name):
+    if name in ('awkward_ListArray_getitem_jagged_apply', 'awkward_ListArray_getitem_jagged_expand', 'awkward_ListArray_getitem_next_array', 'awkward_ListArray_getitem_next_array_advanced', 'awkward_ListArray_getitem_next_at', 'awkward_ListArray_validity'):
+        return ("^" + re.escape(message)
+                + r"(?: while attempting to get index -?[0-9]+)?"
+                + re.escape(f" (in compiled code: cuda.compute: {name})") + "$")
+    return "^" + re.escape(f"{message} in compiled CUDA code ({name})") + "$"
+
+
 def test_cudaawkward_ListOffsetArray32_toRegularArray_1():
     size = cupy.array([123], dtype=cupy.int64)
     fromoffsets = cupy.array([1, 1, 1, 1, 1, 1, 1, 1, 1, 1], dtype=cupy.int32)
     offsetslength = 3
     funcC = cupy_backend['awkward_ListOffsetArray_toRegularArray', cupy.int64, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(size, fromoffsets, offsetslength)
 
     try:
@@ -38,24 +59,28 @@ def test_cudaawkward_ListOffsetArray32_toRegularArray_2():
     fromoffsets = cupy.array([2, 3, 3, 4, 5, 5, 5, 5, 5, 6, 7, 8, 10, 11], dtype=cupy.int32)
     offsetslength = 3
     funcC = cupy_backend['awkward_ListOffsetArray_toRegularArray', cupy.int64, cupy.int32]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListOffsetArray32_toRegularArray_3():
     size = cupy.array([123], dtype=cupy.int64)
     fromoffsets = cupy.array([2, 1, 0, 1, 2, 0, 1, 2, 2, 2, 1, 2, 1, 0, 0, 0, 0], dtype=cupy.int32)
     offsetslength = 3
     funcC = cupy_backend['awkward_ListOffsetArray_toRegularArray', cupy.int64, cupy.int32]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListOffsetArray32_toRegularArray_4():
     size = cupy.array([123], dtype=cupy.int64)
     fromoffsets = cupy.array([1, 0, 2, 3, 1, 2, 0, 0, 1, 1, 2, 3, 1, 2, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], dtype=cupy.int32)
     offsetslength = 3
     funcC = cupy_backend['awkward_ListOffsetArray_toRegularArray', cupy.int64, cupy.int32]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListOffsetArray32_toRegularArray_5():
     size = cupy.array([123], dtype=cupy.int64)
     fromoffsets = cupy.array([0, 0, 0, 0, 0, 0, 0, 0], dtype=cupy.int32)
     offsetslength = 3
     funcC = cupy_backend['awkward_ListOffsetArray_toRegularArray', cupy.int64, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(size, fromoffsets, offsetslength)
 
     try:

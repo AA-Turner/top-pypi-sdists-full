@@ -23,6 +23,28 @@ from ..type import Parameter, SrvArea, SrvEvent
 
 logger = logging.getLogger(__name__)
 
+# A block as a PLC stores it: the compact block header (Snap7's TS7CompactBlockInfo, 36 bytes), the MC7 code
+# and a footer (Snap7's TS7BlockFooter, 56 bytes: s7_types.h in davenardella/snap7).
+COMPACT_HEADER_SIZE = 36
+BLOCK_FOOTER_SIZE = 56
+
+# The one entry of the emulated diagnostic buffer (SZL 0x00A0): no event information, and a fixed
+# DATE_AND_TIME stamp, 2024-01-01 00:00:00.000 on a Monday (weekday 2).
+DIAGNOSTIC_EVENT_INFO = bytes(10)
+DIAGNOSTIC_EVENT_TIME = bytes([0x24, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02])
+
+
+def _is_block(data: bytes | bytearray, mc7_size: int) -> bool:
+    """Whether downloaded bytes are a DB block: a compact header (format 1, language DB) declaring
+    `mc7_size` bytes of MC7 code, which the bytes hold after the header (the test the client makes
+    to read the MC7 size from a block)."""
+    return (
+        len(data) >= COMPACT_HEADER_SIZE + mc7_size
+        and data[2] == 0x01
+        and data[4] == 0x05
+        and struct.unpack(">H", bytes(data[34:36]))[0] == mc7_size
+    )
+
 
 # Event codes from the Snap7 server API.
 EVC_SERVER_STARTED = 0x00000001
@@ -41,6 +63,18 @@ _EVENT_QUEUE_CAPACITY = 1024
 # Write Var to a write-protected DB with it, at item level and without a header
 # error (capture in python-snap7 issue #976).
 _ITEM_ACCESS_NOT_ALLOWED = 0x03
+
+
+def _ascii_decimal(raw: bytes) -> int:
+    """A block number or size written as ASCII digits, such as ``b"00012"``.
+
+    Raises:
+        ValueError: If any byte is not an ASCII digit: ``int()`` would also take a sign, spaces,
+            underscores and non-ASCII digits, so ``b" +1_2"`` named block 12 and ``b"-00001"`` a negative size.
+    """
+    if not raw or any(b not in b"0123456789" for b in raw):
+        raise ValueError(f"not an ASCII decimal number: {raw!r}")
+    return int(raw)
 
 
 class ServerState(IntEnum):
@@ -900,6 +934,9 @@ class Server:
             area, db_number, start, count = addr_info
 
             return_code, read_data = self._read_from_memory_area(area, db_number, start, count)
+            is_bit = params.get("address_spec", {}).get("word_len") == S7WordLen.BIT
+            if is_bit and return_code == 0xFF:
+                read_data = self._bit_value(read_data, params["address_spec"])
 
             data_len = 4 + len(read_data)
 
@@ -917,8 +954,12 @@ class Server:
 
             parameters = struct.pack(">BB", S7Function.READ_AREA, 0x01)
 
-            transport_size = 0x04 if return_code == 0xFF else 0x00
-            data_section = struct.pack(">BBH", return_code, transport_size, len(read_data) * 8) + read_data
+            if return_code != 0xFF:
+                transport_size = 0x00
+            else:
+                transport_size = 0x03 if is_bit else 0x04
+            data_length = len(read_data) if is_bit else len(read_data) * 8
+            data_section = struct.pack(">BBH", return_code, transport_size, data_length) + read_data
 
             if return_code == 0xFF:
                 self._emit_event(
@@ -968,7 +1009,11 @@ class Server:
 
             return_code, read_data = self._read_from_memory_area(area, db_number, start, byte_count)
             if return_code == 0xFF:
-                data_parts.extend(struct.pack(">BBH", 0xFF, 0x04, len(read_data) * 8))
+                if word_len == S7WordLen.BIT:
+                    read_data = self._bit_value(read_data, addr)
+                    data_parts.extend(struct.pack(">BBH", 0xFF, 0x03, len(read_data)))
+                else:
+                    data_parts.extend(struct.pack(">BBH", 0xFF, 0x04, len(read_data) * 8))
                 data_parts.extend(read_data)
                 # Fill byte for even alignment (not after last item)
                 if i < item_count - 1 and len(read_data) % 2 != 0:
@@ -1101,18 +1146,17 @@ class Server:
 
             area, db_number, start, count, write_data = addr_info
 
-            # A read-only area refuses the write at item level, with no header
-            # error, as a real S7-1200 does for a write-protected DB.
-            read_only = (area, db_number) in self._read_only_areas
-            if read_only:
-                logger.warning(f"Write to read-only area {area}#{db_number} refused")
+            # Every refusal is an item return code with no header error, as on a
+            # real CPU: 0x03 for a read-only area, 0x05 for a range outside the
+            # area and 0x0A for an unregistered one. Nothing is written unless
+            # the whole item fits.
+            address_spec = params.get("address_spec", {})
+            if address_spec.get("word_len") == S7WordLen.BIT:
+                bit = address_spec.get("bit", 0)
+                return_code = self._write_bit_to_memory_area(area, db_number, start, bit, write_data)
             else:
-                # Write data to registered memory area
-                success = self._write_to_memory_area(area, db_number, start, write_data)
-                if not success:
-                    return self._build_error_response(request, 0x8404)  # Area not found or write error
+                return_code = self._write_item_to_memory_area(area, db_number, start, write_data)
 
-            # Build successful response with error bytes
             header = struct.pack(
                 ">BBHHHHBB",
                 0x32,  # Protocol ID
@@ -1132,22 +1176,17 @@ class Server:
                 0x01,  # Item count
             )
 
-            # Data section (write response)
-            if read_only:
-                return header + parameters + bytes((_ITEM_ACCESS_NOT_ALLOWED,))
+            if return_code == 0xFF:
+                self._emit_event(
+                    EVC_DATA_WRITE,
+                    param1=self._event_area(area),
+                    param2=db_number,
+                    param3=start,
+                    param4=len(write_data),
+                    sender=self._event_sender(client_address),
+                )
 
-            data_section = b"\xff"  # Success return code
-
-            self._emit_event(
-                EVC_DATA_WRITE,
-                param1=self._event_area(area),
-                param2=db_number,
-                param3=start,
-                param4=len(write_data),
-                sender=self._event_sender(client_address),
-            )
-
-            return header + parameters + data_section
+            return header + parameters + bytes((return_code,))
 
         except Exception as e:
             logger.error(f"Error handling write request: {e}")
@@ -1189,7 +1228,11 @@ class Server:
             area = addr.get("area", S7Area.DB)
             db_number = addr.get("db_number", 0)
             start = addr.get("start", 0)
-            return_code = self._write_item_to_memory_area(area, db_number, start, bytearray(write_data))
+            if addr.get("word_len") == S7WordLen.BIT:
+                bit = addr.get("bit", 0)
+                return_code = self._write_bit_to_memory_area(area, db_number, start, bit, bytearray(write_data))
+            else:
+                return_code = self._write_item_to_memory_area(area, db_number, start, bytearray(write_data))
             return_codes.append(return_code)
             if return_code == 0xFF:
                 self._emit_event(
@@ -1228,6 +1271,10 @@ class Server:
                 logger.info(f"Copy RAM to ROM requested from {client_address}")
             elif pi_service == b"_GARB":
                 logger.info(f"Compress memory requested from {client_address}")
+            elif pi_service == b"_DELE":
+                # Acknowledged without effect: the emulator keeps its registered areas, and a delete
+                # is not a start, so the CPU state stays as it is.
+                logger.info(f"Delete block requested from {client_address}")
             elif len(params) >= 2:
                 # Has restart type parameter - start operation
                 restart_type = params.get("restart_type", 1)
@@ -1331,6 +1378,39 @@ class Server:
             logger.error(f"Error parsing write address: {e}")
             return None
 
+    @staticmethod
+    def _bit_value(read_data: bytearray, address_spec: Dict[str, Any]) -> bytearray:
+        return bytearray([(read_data[0] >> address_spec.get("bit", 0)) & 0x01])
+
+    def _write_bit_to_memory_area(self, area: S7Area, db_number: int, start: int, bit: int, write_data: bytearray) -> int:
+        area_key = (area, db_number)
+
+        if area_key not in self.memory_areas:
+            logger.warning(f"Memory area {area}#{db_number} not registered for write")
+            return 0x0A
+
+        if area_key in self._read_only_areas:
+            logger.warning(f"Write to read-only area {area}#{db_number} refused")
+            return _ITEM_ACCESS_NOT_ALLOWED
+
+        if not write_data:
+            return 0x07
+
+        with self.area_locks[area_key]:
+            area_data = self.memory_areas[area_key]
+
+            if start < 0 or start >= len(area_data):
+                logger.warning(f"Bit write at byte {start} is outside area size {len(area_data)}")
+                return 0x05
+
+            if write_data[0] & 0x01:
+                area_data[start] |= 1 << bit
+            else:
+                area_data[start] &= ~(1 << bit) & 0xFF
+
+            logger.debug(f"Wrote bit {start}.{bit} of {area}#{db_number}")
+            return 0xFF
+
     def _write_item_to_memory_area(self, area: S7Area, db_number: int, start: int, write_data: bytearray) -> int:
         """
         Write one item to a registered memory area.
@@ -1368,55 +1448,6 @@ class Server:
         except Exception as e:
             logger.error(f"Error writing to memory area: {e}")
             return 0x01
-
-    def _write_to_memory_area(self, area: S7Area, db_number: int, start: int, write_data: bytearray) -> bool:
-        """
-        Write data to registered memory area.
-
-        Args:
-            area: Memory area to write to
-            db_number: DB number (for DB areas)
-            start: Start offset
-            write_data: Data to write
-
-        Returns:
-            True if write succeeded, False otherwise
-        """
-        try:
-            area_key = (area, db_number)
-
-            if area_key not in self.memory_areas:
-                logger.warning(f"Memory area {area}#{db_number} not registered for write")
-                return False
-
-            # Write to area data with thread safety
-            with self.area_locks[area_key]:
-                area_data = self.memory_areas[area_key]
-
-                # Check bounds
-                if start >= len(area_data):
-                    logger.warning(f"Write start address {start} beyond area size {len(area_data)}")
-                    return False
-
-                # Calculate write range
-                end = min(start + len(write_data), len(area_data))
-                actual_write_len = end - start
-
-                # Write the data
-                area_data[start:end] = write_data[:actual_write_len]
-
-                logger.debug(f"Wrote {actual_write_len} bytes to {area}#{db_number} at offset {start}")
-
-                # If we didn't write all data due to bounds, return error
-                if actual_write_len < len(write_data):
-                    logger.warning(f"Only wrote {actual_write_len} of {len(write_data)} bytes due to area bounds")
-                    return False
-
-                return True
-
-        except Exception as e:
-            logger.error(f"Error writing to memory area: {e}")
-            return False
 
     def _parse_request(self, pdu: bytes) -> Dict[str, Any]:
         """
@@ -1652,9 +1683,6 @@ class Server:
             # Convert bit address to byte address
             if word_len in (S7WordLen.TIMER, S7WordLen.COUNTER):
                 start_address = address * 2  # Backing memory stores two bytes per element.
-            elif word_len == S7WordLen.BIT:
-                byte_addr = address // 8
-                start_address = byte_addr
             else:
                 start_address = address // 8  # Convert bit address to byte address
 
@@ -1662,6 +1690,7 @@ class Server:
                 "area": S7Area(area_code),
                 "db_number": db_number,
                 "start": start_address,
+                "bit": address % 8 if word_len == S7WordLen.BIT else 0,
                 "count": count,
                 "word_len": word_len,
                 "spec_type": spec_type,
@@ -1939,13 +1968,14 @@ class Server:
             return bytes(data)
 
         # SZL 0x0011: Module identification (S7OrderCode)
-        # Record layout: Index(2) + MLFB(20) + Reserved(1) + V1(1) + V2(1) + V3(1) = 26 bytes
         elif szl_id == 0x0011:
-            mlfb = b"6ES7 315-2EH14-0AB0\x00".ljust(20, b"\x00")[:20]
-            record_len = 26
-            record = struct.pack(">H", 0x0001) + mlfb + struct.pack("BBBB", 0x00, 3, 3, 0)
-            header = struct.pack(">HH", record_len, 1)
-            return header + record
+            mlfb = b"6ES7 315-2EH14-0AB0".ljust(20, b" ")
+            records = [
+                struct.pack(">H", 0x0001) + mlfb + struct.pack(">HHH", 0x0000, 0x0001, 0x0000),
+                struct.pack(">H", 0x0006) + mlfb + struct.pack(">HHH", 0x0000, 0x0001, 0x0000),
+                struct.pack(">H", 0x0007) + b" " * 20 + struct.pack(">HBBBB", 0x0000, ord("V"), 3, 3, 0),
+            ]
+            return struct.pack(">HH", 28, len(records)) + b"".join(records)
 
         # SZL 0x0131: Communication parameters (S7CpInfo)
         elif szl_id == 0x0131:
@@ -1982,11 +2012,15 @@ class Server:
         # SZL 0x0000: SZL list
         elif szl_id == 0x0000:
             # Return list of available SZL IDs
-            available_ids = [0x0000, 0x0011, 0x001C, 0x0131, 0x0232, 0x0424]
-            szl_bytes = b""
-            for id_val in available_ids:
-                szl_bytes += struct.pack(">H", id_val)
-            return szl_bytes
+            # LENTHDR 2, N_DR, then one SZL ID per record, as a real CPU answers it
+            available_ids = [0x0000, 0x0011, 0x001C, 0x00A0, 0x0131, 0x0232, 0x0424]
+            return struct.pack(">HH", 2, len(available_ids)) + b"".join(struct.pack(">H", i) for i in available_ids)
+
+        # SZL 0x00A0: diagnostic buffer. One 20-byte record: event 0x4302 (mode transition from STARTUP to RUN),
+        # ten bytes of event information and a DATE_AND_TIME stamp (2024-01-01 00:00:00.000, a Monday).
+        elif szl_id == 0x00A0:
+            record = struct.pack(">H", 0x4302) + DIAGNOSTIC_EVENT_INFO + DIAGNOSTIC_EVENT_TIME
+            return struct.pack(">HH", len(record), 1) + record
 
         return None
 
@@ -2071,7 +2105,8 @@ class Server:
         data_section = request.get("data", {})
         raw_data = data_section.get("data", b"")
 
-        if len(raw_data) != 10 or raw_data[:2] != b"\x00\x19":
+        # Byte 1 is the century, 0x19 or 0x20: the emulator's own clock reads with 0x20 from 2000 on.
+        if len(raw_data) != 10 or raw_data[0] != 0x00 or raw_data[1] not in (0x19, 0x20):
             return self._build_userdata_error_response(request, 0x8104)
 
         def from_bcd(value: int) -> int:
@@ -2265,8 +2300,8 @@ class Server:
             # Snap7 format: 0x30 + type + 5-digit ASCII number + 'A'
             requested_type = raw_data[1]
             try:
-                block_number = int(raw_data[2:7].decode("ascii"))
-            except (ValueError, UnicodeDecodeError):
+                block_number = _ascii_decimal(raw_data[2:7])
+            except ValueError:
                 block_number = 1
         elif len(raw_data) >= 3:
             # Old format: type(1) + number(2) + filesystem(1)
@@ -2325,26 +2360,26 @@ class Server:
         Returns:
             Error response PDU
         """
-        # USER_DATA response format is different from standard response
-        # Parameter section (12-byte format per TS7Params7)
+        # The reply names the request's group, subfunction and sequence, like a success reply, and
+        # carries the error code in the parameters' error field, where clients look for it.
+        userdata_params = self._parse_userdata_parameters(request)
         param_data = struct.pack(
-            ">BBBBBBBBBBBB",
+            ">BBBBBBBBBBH",
             0x00,  # Reserved
             0x01,  # Parameter count
             0x12,  # Type/length header
             0x08,  # Length (8 bytes following)
             0x12,  # Method (response)
-            0x84,  # Type (8=response) | Group (4=SZL, but used for error)
-            0x01,  # Subfunction
-            0x00,  # Sequence
+            0x80 | (userdata_params.get("group", 0) & 0x0F),  # Type (8=response) | Group
+            userdata_params.get("subfunction", 0) & 0xFF,  # Subfunction
+            userdata_params.get("sequence", 0) & 0xFF,  # Sequence
             0x00,  # Data unit reference
             0x00,  # Last data unit
-            0x00,  # Error code high
-            0x00,  # Error code low
+            error_code & 0xFFFF,  # Error code
         )
 
-        # Data section: return code only (error code in transport format)
-        data_section = struct.pack(">BBH", (error_code >> 8) & 0xFF, 0x00, 0)
+        # Data section: "object does not exist", no data
+        data_section = struct.pack(">BBH", 0x0A, 0x00, 0)
 
         # Build S7 header for USERDATA (10 bytes, no error_class/error_code in header)
         header = struct.pack(
@@ -2447,8 +2482,8 @@ class Server:
                 return self._build_error_response(request, 0x8104)
             block_type = raw_params[11]
             try:
-                block_num = int(raw_params[12:17].decode("ascii"))
-            except (UnicodeDecodeError, ValueError):
+                block_num = _ascii_decimal(raw_params[12:17])
+            except ValueError:
                 return self._build_error_response(request, 0x8104)
 
             logger.info(f"Start upload request from {client_address}: type={block_type:#02x}, num={block_num}")
@@ -2458,7 +2493,7 @@ class Server:
             area_key = (S7Area.DB, block_num)
             if block_type != 0x41 or area_key not in self.memory_areas:
                 return self._build_error_response(request, 0xD209)
-            block_length = len(self.memory_areas[area_key]) + 36
+            block_length = COMPACT_HEADER_SIZE + len(self.memory_areas[area_key]) + BLOCK_FOOTER_SIZE
 
             # Store upload context for this client
             self._upload_contexts[client_address] = {
@@ -2522,6 +2557,9 @@ class Server:
                 if area_key in self.memory_areas:
                     with self.area_locks[area_key]:
                         block_data = bytes(self.memory_areas[area_key])
+            mc7_size = len(block_data)
+            # The DB values are the block's MC7 code; a real block ends with a footer after it.
+            block_data += bytes(BLOCK_FOOTER_SIZE)
 
             offset = ctx["offset"]
             first_fragment = offset == 0
@@ -2532,8 +2570,8 @@ class Server:
                 compact_header_data[4] = 0x05  # S7 language: DB
                 compact_header_data[5] = 0x0A  # S7 sub-block type: DB
                 struct.pack_into(">H", compact_header_data, 6, block_num)
-                struct.pack_into(">I", compact_header_data, 8, len(block_data) + 36)
-                struct.pack_into(">H", compact_header_data, 34, len(block_data))
+                struct.pack_into(">I", compact_header_data, 8, COMPACT_HEADER_SIZE + len(block_data))
+                struct.pack_into(">H", compact_header_data, 34, mc7_size)
                 compact_header = bytes(compact_header_data)
 
             chunk_capacity = 462 - len(compact_header)
@@ -2589,7 +2627,7 @@ class Server:
                 len(raw_params) != 8
                 or raw_params[0] != S7Function.END_UPLOAD
                 or raw_params[7] != ctx["upload_id"]
-                or ctx["offset"] < len(self.memory_areas[(S7Area.DB, ctx["block_num"])])
+                or ctx["offset"] < len(self.memory_areas[(S7Area.DB, ctx["block_num"])]) + BLOCK_FOOTER_SIZE
             ):
                 return self._build_error_response(request, 0x8104)
             self._upload_contexts.pop(client_address, None)
@@ -2643,10 +2681,10 @@ class Server:
                 return self._build_error_response(request, 0x8104)
             try:
                 block_type = raw_params[11]
-                block_num = int(raw_params[12:17].decode("ascii"))
-                declared_size = int(raw_params[20:26].decode("ascii"))
-                mc7_size = int(raw_params[26:32].decode("ascii"))
-            except (UnicodeDecodeError, ValueError):
+                block_num = _ascii_decimal(raw_params[12:17])
+                declared_size = _ascii_decimal(raw_params[20:26])
+                mc7_size = _ascii_decimal(raw_params[26:32])
+            except ValueError:
                 return self._build_error_response(request, 0x8104)
 
             logger.info(f"Request download from {client_address}: type={block_type:#02x}, num={block_num}")
@@ -2661,9 +2699,14 @@ class Server:
 
             area_capacity = len(self.memory_areas[area_key])
 
-            if declared_size > area_capacity or mc7_size > declared_size:
+            # Bytes that fit the DB are stored as they are. A larger download must be a block (compact header,
+            # MC7 code, footer) whose MC7 code fits the DB; whether it is one is known once it has arrived.
+            fits = declared_size <= area_capacity
+            may_be_block = mc7_size <= area_capacity and declared_size >= mc7_size + COMPACT_HEADER_SIZE
+            if mc7_size > declared_size or not (fits or may_be_block):
                 logger.warning(
-                    f"Download rejected: declared size {declared_size} outside DB{block_num} capacity 0..{area_capacity}"
+                    f"Download rejected: block of {declared_size} bytes with {mc7_size} bytes of MC7 code "
+                    f"does not fit DB{block_num} ({area_capacity} bytes)"
                 )
                 return self._build_error_response(request, 0x8104)
 
@@ -2673,6 +2716,7 @@ class Server:
                 "block_num": block_num,
                 "data": bytearray(),
                 "max_size": declared_size,
+                "mc7_size": mc7_size,
                 "phase": "start_ack",
                 "sequence": request["sequence"],
             }
@@ -2730,8 +2774,14 @@ class Server:
             area_key = (S7Area.DB, context["block_num"])
             if area_key not in self.memory_areas or len(context["data"]) != context["max_size"]:
                 return reject()
+            data = context["data"]
+            mc7_size = context["mc7_size"]
+            if _is_block(data, mc7_size):
+                data = data[COMPACT_HEADER_SIZE : COMPACT_HEADER_SIZE + mc7_size]
+            if len(data) > len(self.memory_areas[area_key]):
+                return reject()
             with self.area_locks[area_key]:
-                self.memory_areas[area_key][: context["max_size"]] = context["data"]
+                self.memory_areas[area_key][: len(data)] = data
             self._download_contexts.pop(client_address, None)
             return None
 

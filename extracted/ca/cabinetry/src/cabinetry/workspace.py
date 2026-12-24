@@ -3,13 +3,12 @@
 import json
 import logging
 import pathlib
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
 import pyhf
 
 from cabinetry import configuration
 from cabinetry import histo
-
 
 log = logging.getLogger(__name__)
 
@@ -17,20 +16,20 @@ log = logging.getLogger(__name__)
 class WorkspaceBuilder:
     """Collects functionality to build a ``pyhf`` workspace."""
 
-    def __init__(self, config: Dict[str, Any]) -> None:
+    def __init__(self, config: dict[str, Any]) -> None:
         """Creates a workspace corresponding to a cabinetry configuration.
 
         Args:
-            config (Dict[str, Any]): ``cabinetry`` configuration
+            config (dict[str, Any]): ``cabinetry`` configuration
         """
         self.config = config
         self.histogram_folder = pathlib.Path(config["General"]["HistogramFolder"])
 
-    def _data_sample(self) -> Dict[str, Any]:
+    def _data_sample(self) -> dict[str, Any]:
         """Returns the data sample dictionary.
 
         Returns:
-            Dict[str, Any]: the data sample dictionary
+            dict[str, Any]: the data sample dictionary
         """
         data_samples = [
             sample for sample in self.config["Samples"] if sample.get("Data", False)
@@ -39,7 +38,7 @@ class WorkspaceBuilder:
             raise ValueError("did not find exactly one data sample")
         return data_samples[0]
 
-    def _constant_parameter_setting(self, par_name: str) -> Optional[float]:
+    def _constant_parameter_setting(self, par_name: str) -> float | None:
         """Determines whether a parameter should be set to constant, and to which value.
 
         For a given parameter, determines if it is supposed to be set to constant. If
@@ -50,8 +49,8 @@ class WorkspaceBuilder:
             par_name (str): name of parameter to check
 
         Returns:
-            Optional[float]: returns None if parameter is not supposed to be held
-            constant, or the value it has to be fixed to
+            float | None: returns None if parameter is not supposed to be held constant,
+            or the value it has to be fixed to
         """
         fixed_parameters = self.config["General"].get("Fixed", [])
         fixed_value = next(
@@ -65,16 +64,16 @@ class WorkspaceBuilder:
         return fixed_value
 
     def normfactor_modifiers(
-        self, region: Dict[str, Any], sample: Dict[str, Any]
-    ) -> List[Dict[str, Any]]:
+        self, region: dict[str, Any], sample: dict[str, Any]
+    ) -> list[dict[str, Any]]:
         """Returns the list of NormFactor modifiers acting on a sample in a region.
 
         Args:
-            region (Dict[str, Any]): specific region to get NormFactor modifiers for
-            sample (Dict[str, Any]): specific sample to get NormFactor modifiers for
+            region (dict[str, Any]): specific region to get NormFactor modifiers for
+            sample (dict[str, Any]): specific sample to get NormFactor modifiers for
 
         Returns:
-            List[Dict[str, Any]]: NormFactor modifiers for sample
+            list[dict[str, Any]]: NormFactor modifiers for sample
         """
         modifiers = []
         for norm_factor in self.config["NormFactors"]:
@@ -92,14 +91,14 @@ class WorkspaceBuilder:
         return modifiers
 
     @staticmethod
-    def normalization_modifier(systematic: Dict[str, Any]) -> Dict[str, Any]:
+    def normalization_modifier(systematic: dict[str, Any]) -> dict[str, Any]:
         """Returns a normalization modifier (OverallSys in `HistFactory`).
 
         Args:
-            systematic (Dict[str, Any]): systematic for which modifier is constructed
+            systematic (dict[str, Any]): systematic for which modifier is constructed
 
         Returns:
-            Dict[str, Any]: single `normsys` modifier for ``pyhf`` workspace
+            dict[str, Any]: single `normsys` modifier for ``pyhf`` workspace
         """
         # take name of modifier from ModifierName if set, default to systematic name
         modifier_name = systematic.get("ModifierName", systematic["Name"])
@@ -118,8 +117,8 @@ class WorkspaceBuilder:
         return modifier
 
     def normplusshape_modifiers(
-        self, region: Dict[str, Any], sample: Dict[str, Any], systematic: Dict[str, Any]
-    ) -> List[Dict[str, Any]]:
+        self, region: dict[str, Any], sample: dict[str, Any], systematic: dict[str, Any]
+    ) -> list[dict[str, Any]]:
         """Returns modifiers for a correlated shape + normalization effect.
 
         For a variation including a correlated shape + normalization effect, this
@@ -131,49 +130,44 @@ class WorkspaceBuilder:
         handled by the `normsys` modifier already).
 
         Args:
-            region (Dict[str, Any]): region the systematic variation acts in
-            sample (Dict[str, Any]): sample the systematic variation acts on
-            systematic (Dict[str, Any]): the systematic variation under consideration
+            region (dict[str, Any]): region the systematic variation acts in
+            sample (dict[str, Any]): sample the systematic variation acts on
+            systematic (dict[str, Any]): the systematic variation under consideration
+
+        Raises:
+            ValueError: when both up and down variation specify symmetrization
 
         Returns:
-            List[Dict[str, Any]]: a list with a ``pyhf`` `normsys` modifier and a
+            list[dict[str, Any]]: a list with a ``pyhf`` `normsys` modifier and a
             `histosys` modifier
         """
-        # load the systematic variation histogram
-        histogram_up = histo.Histogram.from_config(
-            self.histogram_folder,
-            region,
-            sample,
-            systematic,
-            template="Up",
-            modified=True,
-        )
+        # ensure that not both up and down variations are built by symmetrization
+        symmetrize_up = systematic.get("Up", {}).get("Symmetrize", False)
+        symmetrize_down = systematic.get("Down", {}).get("Symmetrize", False)
+        if symmetrize_up and symmetrize_down:
+            raise ValueError(
+                f"up and down variation of systematic {systematic['Name']} cannot both "
+                "be symmetrized"
+            )
 
-        # also need the nominal histogram
+        # load the nominal histogram
         histogram_nominal = histo.Histogram.from_config(
             self.histogram_folder, region, sample, {}, modified=True
         )
 
-        if systematic.get("Down", {}).get("Symmetrize", False):
-            # if symmetrization is desired, should support different implementations
-            # symmetrization according to "method 1" from issue #26:
-            # first normalization, then symmetrization
-
-            # normalize the variation to the same yield as nominal
-            norm_effect = histogram_up.normalize_to_yield(histogram_nominal)
-            norm_effect_up = norm_effect
-            norm_effect_down = 2 - norm_effect
-            histo_yield_up = histogram_up.yields.tolist()
-            log.debug(
-                f"normalization impact of systematic {systematic['Name']} on sample "
-                f"{sample['Name']} in region {region['Name']} is {norm_effect:.3f}"
+        if not symmetrize_up:
+            # load the systematic variation histogram for the up variation
+            histogram_up = histo.Histogram.from_config(
+                self.histogram_folder,
+                region,
+                sample,
+                systematic,
+                template="Up",
+                modified=True,
             )
-            # need another histogram that corresponds to the "down" variation, which is
-            # 2*nominal - up
-            histo_yield_down = (
-                2 * histogram_nominal.yields - histogram_up.yields
-            ).tolist()
-        else:
+
+        if not symmetrize_down:
+            # load the systematic variation histogram for the down variation
             histogram_down = histo.Histogram.from_config(
                 self.histogram_folder,
                 region,
@@ -182,13 +176,26 @@ class WorkspaceBuilder:
                 template="Down",
                 modified=True,
             )
-            norm_effect_up = sum(histogram_up.yields) / sum(histogram_nominal.yields)
-            norm_effect_down = sum(histogram_down.yields) / sum(
-                histogram_nominal.yields
+
+        if symmetrize_down:
+            histo_yield_up, histo_yield_down, norm_effect_up, norm_effect_down = (
+                _symmetrized_templates_and_norm(histogram_up, histogram_nominal)
             )
-            # normalize templates to same yield as nominal
-            histo_yield_up = list(histogram_up.yields / norm_effect_up)
-            histo_yield_down = list(histogram_down.yields / norm_effect_down)
+        elif symmetrize_up:
+            histo_yield_down, histo_yield_up, norm_effect_down, norm_effect_up = (
+                _symmetrized_templates_and_norm(histogram_down, histogram_nominal)
+            )
+        else:
+            norm_effect_up = histogram_up.normalize_to_yield(histogram_nominal)
+            norm_effect_down = histogram_down.normalize_to_yield(histogram_nominal)
+            histo_yield_up = histogram_up.yields.tolist()
+            histo_yield_down = histogram_down.yields.tolist()
+
+        log.debug(
+            f"normalization impact of systematic {systematic['Name']} on sample "
+            f"{sample['Name']} in region {region['Name']} is {norm_effect_up:.3f} "
+            f"(up) {norm_effect_down:.3f} (down)"
+        )
 
         # take name of modifier from ModifierName if set, default to systematic name
         modifier_name = systematic.get("ModifierName", systematic["Name"])
@@ -214,19 +221,19 @@ class WorkspaceBuilder:
         return modifiers
 
     def sys_modifiers(
-        self, region: Dict[str, Any], sample: Dict[str, Any]
-    ) -> List[Dict[str, Any]]:
+        self, region: dict[str, Any], sample: dict[str, Any]
+    ) -> list[dict[str, Any]]:
         """Returns the list of all systematic modifiers acting on a sample in a region.
 
         Args:
-            region (Dict[str, Any]): region considered
-            sample (Dict[str, Any]): specific sample to get modifiers for
+            region (dict[str, Any]): region considered
+            sample (dict[str, Any]): specific sample to get modifiers for
 
         Raises:
             NotImplementedError: when unsupported modifiers act on sample
 
         Returns:
-            List[Dict[str, Any]]: modifiers for ``pyhf`` workspace
+            list[dict[str, Any]]: modifiers for ``pyhf`` workspace
         """
         modifiers = []
         for systematic in self.config.get("Systematics", []):
@@ -257,11 +264,11 @@ class WorkspaceBuilder:
                     )
         return modifiers
 
-    def channels(self) -> List[Dict[str, Any]]:
+    def channels(self) -> list[dict[str, Any]]:
         """Returns the channel information: yields per sample and modifiers.
 
         Returns:
-            List[Dict[str, Any]]: channels for ``pyhf`` workspace
+            list[dict[str, Any]]: channels for ``pyhf`` workspace
         """
         channels = []
         for region in self.config["Regions"]:
@@ -315,7 +322,7 @@ class WorkspaceBuilder:
             channels.append(channel)
         return channels
 
-    def measurements(self) -> List[Dict[str, Any]]:
+    def measurements(self) -> list[dict[str, Any]]:
         """Returns the measurements object for the workspace.
 
         Constructs the measurements, including POI setting and parameter bounds, initial
@@ -323,7 +330,7 @@ class WorkspaceBuilder:
         so far.
 
         Returns:
-            List[Dict[str, Any]]: measurements for ``pyhf`` workspace
+            list[dict[str, Any]]: measurements for ``pyhf`` workspace
         """
         measurements = []
         measurement = {}
@@ -372,11 +379,11 @@ class WorkspaceBuilder:
         measurements.append(measurement)
         return measurements
 
-    def observations(self) -> List[Dict[str, Any]]:
+    def observations(self) -> list[dict[str, Any]]:
         """Returns the observations object (with data yields) for the workspace.
 
         Returns:
-            List[Dict[str, Any]]: observations for ``pyhf`` workspace
+            list[dict[str, Any]]: observations for ``pyhf`` workspace
         """
         data_sample = self._data_sample()
         observations = []
@@ -390,13 +397,13 @@ class WorkspaceBuilder:
             observations.append(observation)
         return observations
 
-    def build(self) -> Dict[str, Any]:
+    def build(self) -> dict[str, Any]:
         """Constructs a `HistFactory` workspace in ``pyhf`` format.
 
         Returns:
-            Dict[str, Any]: ``pyhf``-compatible `HistFactory` workspace
+            dict[str, Any]: ``pyhf``-compatible `HistFactory` workspace
         """
-        ws: Dict[str, Any] = {}  # the workspace
+        ws: dict[str, Any] = {}  # the workspace
 
         # channels
         channels = self.channels()
@@ -416,16 +423,16 @@ class WorkspaceBuilder:
         return ws
 
 
-def build(config: Dict[str, Any], *, with_validation: bool = True) -> Dict[str, Any]:
+def build(config: dict[str, Any], *, with_validation: bool = True) -> dict[str, Any]:
     """Returns a `HistFactory` workspace in ``pyhf`` format.
 
     Args:
-        config (Dict[str, Any]): cabinetry configuration
+        config (dict[str, Any]): cabinetry configuration
         with_validation (bool, optional): validate workspace validity with pyhf,
             defaults to True
 
     Returns:
-        Dict[str, Any]: ``pyhf``-compatible `HistFactory` workspace
+        dict[str, Any]: ``pyhf``-compatible `HistFactory` workspace
     """
     log.info("building workspace")
 
@@ -437,22 +444,21 @@ def build(config: Dict[str, Any], *, with_validation: bool = True) -> Dict[str, 
     return ws
 
 
-def validate(ws: Dict[str, Any]) -> None:
+def validate(ws: dict[str, Any]) -> None:
     """Validates a workspace with ``pyhf``.
 
     Args:
-        ws (Dict[str, Any]): the workspace to validate
+        ws (dict[str, Any]): the workspace to validate
     """
     pyhf.Workspace(ws)
 
 
-def save(ws: Dict[str, Any], file_path_string: Union[str, pathlib.Path]) -> None:
+def save(ws: dict[str, Any], file_path_string: str | pathlib.Path) -> None:
     """Serializes a workspace to a file.
 
     Args:
-        ws (Dict[str, Any]): ``pyhf``-compatible `HistFactory` workspace
-        file_path_string (Union[str, pathlib.Path]): path to the file to save the
-            workspace in
+        ws (dict[str, Any]): ``pyhf``-compatible `HistFactory` workspace
+        file_path_string (str | pathlib.Path): path to the file to save the workspace in
     """
     file_path = pathlib.Path(file_path_string)
     log.debug(f"saving workspace to {file_path}")
@@ -462,16 +468,47 @@ def save(ws: Dict[str, Any], file_path_string: Union[str, pathlib.Path]) -> None
     file_path.write_text(json.dumps(ws, sort_keys=True, indent=4))
 
 
-def load(file_path_string: Union[str, pathlib.Path]) -> Dict[str, Any]:
+def load(file_path_string: str | pathlib.Path) -> dict[str, Any]:
     """Loads a workspace from a file.
 
     Args:
-        file_path_string (Union[str, pathlib.Path]): path to the file to load the
-            workspace from
+        file_path_string (str | pathlib.Path): path to the file to load the workspace
+            from
 
     Returns:
-        Dict[str, Any]: ``pyhf``-compatible `HistFactory` workspace
+        dict[str, Any]: ``pyhf``-compatible `HistFactory` workspace
     """
     file_path = pathlib.Path(file_path_string)
     ws = json.loads(file_path.read_text())
     return ws
+
+
+def _symmetrized_templates_and_norm(
+    variation: histo.Histogram, reference: histo.Histogram
+) -> tuple[list[float], list[float], float, float]:
+    """Returns symmetrized normalized templates and normalization factors.
+
+    The ``variation`` input will be normalized in the process.
+
+    Args:
+        variation (histo.Histogram): variation histogram to symmetrize
+        reference (histo.Histogram): reference nominal histogram
+
+    Returns:
+        tuple[list[float], list[float], float, float]: yields for variation, symmetrized
+        variation, normalization factor for variation, and symmetrized version of the
+        normalization factor
+    """
+    # if symmetrization is desired, should support different implementations
+    # symmetrization according to "method 1" from issue #26:
+    # first normalization, then symmetrization
+
+    # normalize the variation to the same yield as nominal
+    norm_effect_var = variation.normalize_to_yield(reference)
+    norm_effect_sym = 2 - norm_effect_var
+    histo_yield_var = variation.yields.tolist()
+    # need another histogram that corresponds to the symmetrized variation,
+    # which is 2*nominal - variation
+    histo_yield_sym = (2 * reference.yields - variation.yields).tolist()
+
+    return histo_yield_var, histo_yield_sym, norm_effect_var, norm_effect_sym

@@ -86,6 +86,7 @@ from tensor_grep.cli.output_envelope import _cli_package_version, _path_has_hidd
 from tensor_grep.cli.prepare_service import _build_prepare_payload as _build_prepare_payload
 from tensor_grep.cli.routers.search_exec import _execute_search_command
 from tensor_grep.cli.routers.search_helpers import (
+    _PLAIN_JSON_INCOMPATIBLE_RENDER_FLAGS,
     _generate_shell_completion_script,
     _parse_gpu_device_ids_cli,
     _run_rg_compatible_info_action,
@@ -284,7 +285,7 @@ def search_command(
     pcre2_unicode: bool = typer.Option(
         False,
         "--pcre2-unicode",
-        help="Enable PCRE2 Unicode mode. Alias of --unicode in ripgrep.",
+        help="Enable PCRE2 Unicode mode (requires PCRE2-capable ripgrep).",
     ),
     no_pcre2_unicode: bool = typer.Option(
         False, "--no-pcre2-unicode", help="Disable PCRE2 Unicode mode."
@@ -701,9 +702,17 @@ def search_command(
 
     # Just forward to CPU backend for now as a stub.
     # Note: Full flag wiring will require mapping these dozens of parameters into the Pipeline/Core components.
+    from tensor_grep.cli.routers.search_flag_resolution import (
+        resolve_effective_json,
+        resolve_search_flags,
+    )
+
     args = positionals or []
     pattern = ""
     regexp_patterns = regexp or []
+    raw_search_args = ctx.meta.get("search_raw_args")
+    effective_json_flag = resolve_effective_json(raw_search_args, json_mode=json, no_json=no_json)
+    structured_json = bool(effective_json_flag or format_type == "json")
     if generate is not None:
         typer.echo(_generate_shell_completion_script(generator=generate))
         raise typer.Exit(0)
@@ -729,7 +738,7 @@ def search_command(
             _exit_search_error(
                 "empty_pattern",
                 "PATTERN must not be empty.",
-                json_mode=json,
+                json_mode=structured_json,
             )
         paths_to_search = args or ["."]
         paths_defaulted = not args
@@ -746,7 +755,7 @@ def search_command(
             _exit_search_error(
                 "empty_pattern",
                 "PATTERN must not be empty.",
-                json_mode=json,
+                json_mode=structured_json,
             )
         paths_to_search = args[1:] or ["."]
         paths_defaulted = not args[1:]
@@ -785,7 +794,7 @@ def search_command(
                     f"{flag_list} not supported with {source} (no single combined-pattern regex "
                     "is built from them); drop the flag(s), or provide a single -e/--regexp pattern."
                 ),
-                json_mode=json,
+                json_mode=structured_json,
                 exit_code=2,
             )
 
@@ -794,7 +803,7 @@ def search_command(
             path for path in paths_to_search if path != "-" and not Path(path).exists()
         ]
         if missing_paths:
-            if json:
+            if structured_json:
                 detail = "search path does not exist: " + ", ".join(missing_paths)
                 _exit_search_error("path_not_found", detail, json_mode=True)
             else:
@@ -825,12 +834,18 @@ def search_command(
             _exit_search_error(
                 "configuration_error",
                 f"{flag_name} must not be negative (got {limit_value}).",
-                json_mode=json,
+                json_mode=structured_json,
                 exit_code=2,
             )
     if max_columns == 0:
         max_columns = None
-    elif max_columns is None and not json and not ndjson and not vimgrep and _self._stdout_isatty():
+    elif (
+        max_columns is None
+        and not structured_json
+        and not ndjson
+        and not vimgrep
+        and _self._stdout_isatty()
+    ):
         max_columns = 300
 
     from tensor_grep.core.config import SearchConfig, is_occurrence_count_mode
@@ -842,7 +857,7 @@ def search_command(
     parsed_gpu_device_ids = parse_gpu_device_ids_or_exit(
         gpu_device_ids,
         parse_fn=_parse_gpu_device_ids_cli,
-        json_mode=json,
+        json_mode=structured_json,
         exit_error_fn=_exit_search_error,
     )
     _warn_unavailable_gpu_device_ids(parsed_gpu_device_ids)
@@ -851,7 +866,7 @@ def search_command(
     implicit_with_filename = (
         not no_filename
         and not effective_force_cpu
-        and not json
+        and not structured_json
         and not ndjson
         and not only_matching
         and not parsed_gpu_device_ids
@@ -862,73 +877,31 @@ def search_command(
         )
     )
 
-    raw_search_args = ctx.meta.get("search_raw_args")
-    if raw_search_args is None:
-        effective_invert = invert_match and not no_invert_match
-    else:
-        from tensor_grep.cli.bootstrap_search_guards import flag_present
-
-        effective_invert = flag_present(raw_search_args, {"-v", "--invert-match"})
-    config = SearchConfig(
-        rank_bm25=rank,
-        semantic_rank=semantic,
-        regexp=regexp,
-        file_patterns=file,
-        pre=pre,
-        no_pre=no_pre,
-        pre_glob=pre_glob,
-        search_zip=search_zip,
-        no_search_zip=no_search_zip,
-        case_sensitive=case_sensitive,
-        crlf=crlf,
-        no_crlf=no_crlf,
-        dfa_size_limit=dfa_size_limit,
-        encoding=encoding,
-        no_encoding=no_encoding,
-        engine=engine,
+    color_src = ctx.get_parameter_source("color")
+    resolved = resolve_search_flags(
+        raw_search_args=raw_search_args,
+        color_source_name=color_src.name if color_src is not None else None,
+        invert_match=invert_match,
+        no_invert_match=no_invert_match,
+        hidden=hidden,
+        no_hidden=no_hidden,
+        ignore_file_case_insensitive=ignore_file_case_insensitive,
+        no_ignore_file_case_insensitive=no_ignore_file_case_insensitive,
         fixed_strings=fixed_strings,
         no_fixed_strings=no_fixed_strings,
-        ignore_case=ignore_case,
-        invert_match=effective_invert,
-        no_invert_match=no_invert_match and not effective_invert,
-        line_regexp=line_regexp,
-        max_count=max_count,
-        mmap=mmap,
-        no_mmap=no_mmap,
+        pcre2=pcre2,
+        no_pcre2=no_pcre2,
+        engine=engine,
+        auto_hybrid_regex=auto_hybrid_regex,
+        no_auto_hybrid_regex=no_auto_hybrid_regex,
         multiline=multiline,
         no_multiline=no_multiline,
         multiline_dotall=multiline_dotall,
         no_multiline_dotall=no_multiline_dotall,
-        auto_hybrid_regex=auto_hybrid_regex,
-        no_auto_hybrid_regex=no_auto_hybrid_regex,
-        no_unicode=no_unicode,
-        unicode=unicode,
-        pcre2_unicode=pcre2_unicode,
-        no_pcre2_unicode=no_pcre2_unicode,
-        null_data=null_data,
-        pcre2=pcre2,
-        no_pcre2=no_pcre2,
-        regex_size_limit=regex_size_limit,
-        smart_case=smart_case,
-        stop_on_nonmatch=stop_on_nonmatch,
-        text=text,
-        no_text=no_text,
-        threads=threads,
-        word_regexp=word_regexp,
-        binary=binary,
-        no_binary=no_binary,
-        follow=follow,
-        no_follow=no_follow,
-        glob=glob,
+        crlf=crlf,
+        no_crlf=no_crlf,
         glob_case_insensitive=glob_case_insensitive,
         no_glob_case_insensitive=no_glob_case_insensitive,
-        hidden=hidden,
-        iglob=iglob,
-        ignore_file=ignore_file,
-        ignore_file_case_insensitive=ignore_file_case_insensitive,
-        no_ignore_file_case_insensitive=no_ignore_file_case_insensitive,
-        max_depth=max_depth,
-        max_filesize=max_filesize,
         ignore=ignore,
         no_ignore=no_ignore,
         ignore_dot=ignore_dot,
@@ -943,11 +916,139 @@ def search_command(
         no_ignore_parent=no_ignore_parent,
         ignore_vcs=ignore_vcs,
         no_ignore_vcs=no_ignore_vcs,
-        no_require_git=no_require_git,
         require_git=require_git,
-        no_hidden=no_hidden,
+        no_require_git=no_require_git,
+        ignore_case=ignore_case,
+        case_sensitive=case_sensitive,
+        smart_case=smart_case,
+        color=color,
+        search_zip=search_zip,
+        no_search_zip=no_search_zip,
+        mmap=mmap,
+        no_mmap=no_mmap,
+        unicode=unicode,
+        no_unicode=no_unicode,
+        pcre2_unicode=pcre2_unicode,
+        no_pcre2_unicode=no_pcre2_unicode,
+        text=text,
+        no_text=no_text,
+        binary=binary,
+        no_binary=no_binary,
         one_file_system=one_file_system,
         no_one_file_system=no_one_file_system,
+        block_buffered=block_buffered,
+        no_block_buffered=no_block_buffered,
+        byte_offset=byte_offset,
+        no_byte_offset=no_byte_offset,
+        column=column,
+        no_column=no_column,
+        include_zero=include_zero,
+        no_include_zero=no_include_zero,
+        line_buffered=line_buffered,
+        no_line_buffered=no_line_buffered,
+        max_columns_preview=max_columns_preview,
+        no_max_columns_preview=no_max_columns_preview,
+        trim=trim,
+        no_trim=no_trim,
+        json_mode=json,
+        no_json=no_json,
+        ignore_messages=ignore_messages,
+        no_ignore_messages=no_ignore_messages,
+        messages=messages,
+        no_messages=no_messages,
+        stats=stats,
+        no_stats=no_stats,
+        encoding=encoding,
+        no_encoding=no_encoding,
+        pre=pre,
+        no_pre=no_pre,
+        context_separator=context_separator,
+        no_context_separator=no_context_separator,
+        with_filename=with_filename,
+        no_filename=no_filename,
+        line_number=line_number,
+        line_number_explicit=line_number_explicit,
+    )
+    resolved_ignore_case, resolved_smart_case = resolved.case_pair()
+    config = SearchConfig(
+        rank_bm25=rank,
+        semantic_rank=semantic,
+        regexp=regexp,
+        file_patterns=file,
+        pre=resolved.pre,
+        no_pre=resolved.no_pre,
+        pre_glob=pre_glob,
+        search_zip=resolved.search_zip,
+        no_search_zip=resolved.no_search_zip,
+        case_sensitive=resolved.case_sensitive,
+        crlf=resolved.crlf,
+        no_crlf=resolved.no_crlf,
+        dfa_size_limit=dfa_size_limit,
+        encoding=resolved.encoding,
+        no_encoding=resolved.no_encoding,
+        engine=resolved.engine,
+        fixed_strings=resolved.fixed_strings,
+        no_fixed_strings=resolved.no_fixed_strings,
+        ignore_case=resolved_ignore_case,
+        invert_match=resolved.invert_match,
+        no_invert_match=resolved.no_invert_match,
+        line_regexp=line_regexp,
+        max_count=max_count,
+        mmap=resolved.mmap,
+        no_mmap=resolved.no_mmap,
+        multiline=resolved.multiline,
+        no_multiline=resolved.no_multiline,
+        multiline_dotall=resolved.multiline_dotall,
+        no_multiline_dotall=resolved.no_multiline_dotall,
+        auto_hybrid_regex=resolved.auto_hybrid_regex,
+        no_auto_hybrid_regex=resolved.no_auto_hybrid_regex,
+        no_unicode=resolved.no_unicode,
+        unicode=resolved.unicode,
+        pcre2_unicode=resolved.pcre2_unicode,
+        no_pcre2_unicode=resolved.no_pcre2_unicode,
+        null_data=null_data,
+        pcre2=resolved.pcre2,
+        no_pcre2=resolved.no_pcre2,
+        regex_size_limit=regex_size_limit,
+        smart_case=resolved_smart_case,
+        stop_on_nonmatch=stop_on_nonmatch,
+        text=resolved.text,
+        no_text=resolved.no_text,
+        threads=threads,
+        word_regexp=word_regexp,
+        binary=resolved.binary,
+        no_binary=resolved.no_binary,
+        follow=follow,
+        no_follow=no_follow,
+        glob=glob,
+        glob_case_insensitive=resolved.glob_case_insensitive,
+        no_glob_case_insensitive=resolved.no_glob_case_insensitive,
+        hidden=resolved.hidden,
+        iglob=iglob,
+        ignore_file=ignore_file,
+        ignore_file_case_insensitive=resolved.ignore_file_case_insensitive,
+        no_ignore_file_case_insensitive=resolved.no_ignore_file_case_insensitive,
+        max_depth=max_depth,
+        max_filesize=max_filesize,
+        ignore=resolved.ignore,
+        no_ignore=resolved.no_ignore,
+        ignore_dot=resolved.ignore_dot,
+        no_ignore_dot=resolved.no_ignore_dot,
+        ignore_exclude=resolved.ignore_exclude,
+        no_ignore_exclude=resolved.no_ignore_exclude,
+        ignore_files=resolved.ignore_files,
+        no_ignore_files=resolved.no_ignore_files,
+        ignore_global=resolved.ignore_global,
+        no_ignore_global=resolved.no_ignore_global,
+        ignore_parent=resolved.ignore_parent,
+        no_ignore_parent=resolved.no_ignore_parent,
+        ignore_vcs=resolved.ignore_vcs,
+        no_ignore_vcs=resolved.no_ignore_vcs,
+        no_require_git=resolved.no_require_git,
+        require_git=resolved.require_git,
+        no_hidden=resolved.no_hidden,
+        one_file_system=resolved.one_file_system,
+        no_one_file_system=resolved.no_one_file_system,
         file_type=type,
         type_not=type_not,
         type_add=type_add,
@@ -955,31 +1056,32 @@ def search_command(
         unrestricted=unrestricted,
         after_context=after_context,
         before_context=before_context,
-        block_buffered=block_buffered,
-        no_block_buffered=no_block_buffered,
-        byte_offset=byte_offset,
-        no_byte_offset=no_byte_offset,
-        color=color,
+        block_buffered=resolved.block_buffered,
+        no_block_buffered=resolved.no_block_buffered,
+        byte_offset=resolved.byte_offset,
+        no_byte_offset=resolved.no_byte_offset,
+        color=resolved.color,
+        color_explicit=resolved.color_explicit,
         colors=colors,
-        column=column,
-        no_column=no_column,
+        column=resolved.column,
+        no_column=resolved.no_column,
         context=context,
-        context_separator=context_separator,
-        no_context_separator=no_context_separator,
+        context_separator=resolved.context_separator,
+        no_context_separator=resolved.no_context_separator,
         field_context_separator=field_context_separator,
         field_match_separator=field_match_separator,
         heading=heading,
         hostname_bin=hostname_bin,
         hyperlink_format=hyperlink_format,
-        include_zero=include_zero,
-        no_include_zero=no_include_zero,
-        line_buffered=line_buffered,
-        no_line_buffered=no_line_buffered,
-        line_number=line_number,
-        line_number_explicit=line_number_explicit,
+        include_zero=resolved.include_zero,
+        no_include_zero=resolved.no_include_zero,
+        line_buffered=resolved.line_buffered,
+        no_line_buffered=resolved.no_line_buffered,
+        line_number=resolved.line_number,
+        line_number_explicit=resolved.line_number_explicit,
         max_columns=max_columns,
-        max_columns_preview=max_columns_preview,
-        no_max_columns_preview=no_max_columns_preview,
+        max_columns_preview=resolved.max_columns_preview,
+        no_max_columns_preview=resolved.no_max_columns_preview,
         null=null,
         only_matching=only_matching,
         path_separator=path_separator,
@@ -990,24 +1092,25 @@ def search_command(
         sort_by=sort,
         sort_by_reverse=sortr,
         sort_files=sort_files,
-        trim=trim,
-        no_trim=no_trim,
+        trim=resolved.trim,
+        no_trim=resolved.no_trim,
         vimgrep=vimgrep,
-        with_filename=with_filename or implicit_with_filename,
-        no_filename=no_filename,
+        with_filename=resolved.with_filename
+        or (implicit_with_filename and not resolved.no_filename),
+        no_filename=resolved.no_filename,
         count=count,
         count_matches=count_matches,
         files_with_matches=files_with_matches,
         files_without_match=files_without_match,
-        json_mode=json,
-        no_json=no_json,
+        json_mode=resolved.json_mode,
+        no_json=resolved.no_json,
         debug=debug,
-        ignore_messages=ignore_messages,
-        no_ignore_messages=no_ignore_messages,
-        no_messages=no_messages,
-        messages=messages,
-        stats=stats,
-        no_stats=no_stats,
+        ignore_messages=resolved.ignore_messages,
+        no_ignore_messages=resolved.no_ignore_messages,
+        no_messages=resolved.no_messages,
+        messages=resolved.messages,
+        stats=resolved.stats,
+        no_stats=resolved.no_stats,
         trace=trace,
         list_files=files,
         generate=generate,
@@ -1057,13 +1160,13 @@ def search_command(
                     and _eligible_for_pcre2_inline_flag_fallback(config)
                     and _pcre2_fallback_backend_available()
                 ):
-                    config = dataclasses.replace(config, pcre2=True)
+                    config = dataclasses.replace(config, pcre2=True, no_pcre2=False)
                     typer.echo(
                         "note: retried with PCRE2 (-P) for inline-flag pattern",
                         err=True,
                     )
                 else:
-                    _exit_invalid_regex(exc, json_mode=json)
+                    _exit_invalid_regex(exc, json_mode=structured_json)
             else:
                 raise
     guarded_broad_root = _search_paths_include_guarded_broad_root(paths_to_search)
@@ -1079,7 +1182,7 @@ def search_command(
     if refuse_generated_scan:
         _emit_broad_scan_refusal(
             _format_broad_generated_scan_error(generated_scan_dirs),
-            json_output=json,
+            json_output=structured_json,
             path=str(paths_to_search[0]) if paths_to_search else ".",
         )
         raise typer.Exit(2)
@@ -1092,7 +1195,7 @@ def search_command(
     if refuse_workspace_scan:
         _emit_broad_scan_refusal(
             _format_broad_workspace_scan_error(workspace_project_dirs),
-            json_output=json,
+            json_output=structured_json,
             path=str(paths_to_search[0]) if paths_to_search else ".",
             incomplete_reason_class="workspace_root_refused",
             error_code="workspace_root_refused",
@@ -1107,7 +1210,7 @@ def search_command(
     if refuse_vendored_scan:
         _emit_broad_scan_refusal(
             _format_unbounded_vendored_root_scan_error(vendored_root_dirs),
-            json_output=json,
+            json_output=structured_json,
             path=str(paths_to_search[0]) if paths_to_search else ".",
         )
         raise typer.Exit(2)
@@ -1141,35 +1244,39 @@ def search_command(
     ):
         _emit_broad_scan_refusal(
             _format_unbounded_large_root_scan_error(_self._LARGE_ROOT_SCAN_FILE_CEILING),
-            json_output=json,
+            json_output=structured_json,
             path=str(paths_to_search[0]) if paths_to_search else ".",
         )
         raise typer.Exit(2)
 
     explicit_rg_format = _citations.validate_search_citation_from_locals(locals())
-    # C3: plain `--json` emits one aggregate object and cannot render ripgrep's
-    # text-shaping flags. Honoring them is impossible and silently dropping them is a
+    # C3: plain `--json` (or `--format json`) emits one aggregate object and cannot render
+    # ripgrep's text-shaping flags. Honoring them is impossible and silently dropping them is a
     # footgun that also lets the front-door launcher spawn an undrained text-render
     # child (-> deadlock). Fail fast and deterministically before any child is spawned.
-    if json and not explicit_rg_format:
-        # Detect from PARSED typer params (not sys.argv): reading sys.argv mis-fires when
-        # the typer app is invoked in-process (e.g. CliRunner under pytest, whose argv
-        # carries -p/--pretty-looking flags). The ambiguous-default flags (--heading and
-        # the separators) are caught for the real CLI by the bootstrap launcher guard
-        # (_json_aggregate_blocks_passthrough), so the secondary net here only needs the
-        # unambiguously-set render flags (audit C3).
-        incompatible_render_flags = [
-            spelling
-            for present, spelling in (
-                (passthru, "--passthru"),
-                (trim, "--trim"),
-                (byte_offset, "-b"),
-                (max_columns is not None, "-M"),
-                (max_columns_preview, "--max-columns-preview"),
-                (pretty, "-p"),
-            )
-            if present
-        ]
+    if structured_json and not explicit_rg_format:
+        if raw_search_args is not None:
+            from tensor_grep.cli.bootstrap_search_guards import flag_present
+
+            incompatible_render_flags = [
+                group[0]
+                for group in _PLAIN_JSON_INCOMPATIBLE_RENDER_FLAGS
+                if flag_present(raw_search_args, set(group))
+            ]
+        else:
+            # Fallback when invoked directly without Typer's raw-arg capture.
+            incompatible_render_flags = [
+                spelling
+                for present, spelling in (
+                    (passthru, "--passthru"),
+                    (trim, "--trim"),
+                    (byte_offset, "-b"),
+                    (max_columns is not None, "-M"),
+                    (max_columns_preview, "--max-columns-preview"),
+                    (pretty, "-p"),
+                )
+                if present
+            ]
         if incompatible_render_flags:
             flag_list = ", ".join(incompatible_render_flags)
             _exit_search_error(
@@ -1195,7 +1302,7 @@ def search_command(
         and not citations
         and not guarded_broad_root
         and not explicit_hidden_search_root
-        and not (json and explicit_rg_format)
+        and not (structured_json and explicit_rg_format)
         and not enrich_ast
         and _self._can_delegate_to_native_tg_search(
             config,
@@ -1246,7 +1353,7 @@ def search_command(
                 "(https://github.com/BurntSushi/ripgrep#installation), set TG_RG_PATH, "
                 "or use --count (-c) for a line count that works without rg."
             ),
-            json_mode=json,
+            json_mode=structured_json,
         )
     # P5·H2 (audit verdict / codex Finding 1): `-l`/`--files-with-matches`/`--files-without-match`
     # are RAW PATH-OUTPUT modes. The tensor-grep aggregate `--json`/`--ndjson` envelope has no
@@ -1256,22 +1363,25 @@ def search_command(
     # `tg search --json -l PAT DIR` emits the path, exit 0). Fail closed, mirroring the native
     # `exit_native_structured_flag_dropped` refusal (rust_core/src/main.rs) and the
     # `count_matches_requires_ripgrep` refusal above (same `_exit_search_error` contract).
-    # `--format rg --json` (rg passthrough) is deliberately excluded: `_can_passthrough_rg` returns
-    # False for files + rg_json_passthrough, so that route never reaches these emitters as an
-    # additive same-JSON contract issue (its raw-paths behavior is pre-existing and tracked
-    # separately). The exemption REQUIRES `not ndjson`: `--ndjson` has no rg-passthrough twin
+    # `--format rg --json` (rg passthrough) is deliberately excluded for `-l`/`--files-without-match`
+    # only: `--files` with `--json` cannot use ripgrep JSON passthrough and would otherwise emit bare
+    # filenames while the caller asked for JSON, so `--files` is always refused under
+    # `--json`/`--ndjson`. The exemption REQUIRES `not ndjson`: `--ndjson` has no rg-passthrough twin
     # (rg's `--json` events are not the tensor-grep ndjson schema), so `--json --ndjson --format rg
     # -l` must still refuse rather than drop the ndjson contract (codex round-3 finding). Plain
     # `-l`/`--files-with-matches` WITHOUT --json/--ndjson keeps working (it
     # routes to rg passthrough below; pinned by test_cli_modes.py::test_files_with_matches_*).
-    if (
-        (json or ndjson)
-        and not (json and explicit_rg_format and not ndjson)
-        and (files_with_matches or files_without_match)
+    if (structured_json or ndjson) and (
+        files
+        or (
+            not (structured_json and explicit_rg_format and not ndjson)
+            and (files_with_matches or files_without_match)
+        )
     ):
         flag_list = ", ".join(
             spelling
             for present, spelling in (
+                (files, "--files"),
                 (files_with_matches, "-l/--files-with-matches"),
                 (files_without_match, "--files-without-match"),
             )
@@ -1285,7 +1395,7 @@ def search_command(
                 f"refusing rather than silently ignoring it. Drop --json/--ndjson (or {flag_list}) "
                 "to get the raw path list."
             ),
-            json_mode=json,
+            json_mode=structured_json,
         )
     if index:
         typer.echo(

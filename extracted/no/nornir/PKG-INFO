@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: nornir
-Version: 3.6.1
+Version: 3.7.0
 Summary: Pluggable multi-threaded framework with inventory management to help operate collections of devices
 Author: David Barroso
 Author-email: David Barroso <dbarrosop@dravetech.com>

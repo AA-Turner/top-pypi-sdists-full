@@ -38,6 +38,7 @@ from attn_gym._backends.triton.utils import (
 )
 from attn_gym.linear._delta_rule.state_checkpoints import (
     checkpoint_writes,
+    state_checkpoints_from_op_args,
     validate_state_checkpoints,
 )
 from attn_gym.linear._delta_rule.triton.paged_state import resolve_paged_state
@@ -46,6 +47,7 @@ from attn_gym.linear._delta_rule.triton.state_checkpoints import (
     store_checkpoint,
 )
 from attn_gym.linear.types import StateCheckpoints
+from attn_gym.utils import cdiv, next_power_of_2
 
 configure_triton_allocator()
 
@@ -54,8 +56,9 @@ configure_triton_allocator()
 # (GB200, H=16, K=V=128) and differed only among shorter scans.
 _TOKENS_BUCKET_LIMIT = 64
 
-# Register cap of pinned one-warp launches; see `_pinned_launch_options`.
-_ONE_WARP_MAXNREG = 128
+# Register cap of pinned one-warp launches; see `_pinned_launch_options`. Triton's HIP backend
+# has no ``maxnreg`` launch option, so ROCm launches every tile uncapped.
+_ONE_WARP_MAXNREG = None if torch.version.hip else 128
 
 _RECURRENT_TUNING_ARGS = (
     "N",
@@ -79,9 +82,7 @@ class GateKind(Enum):
     VECTOR = "vector"  # one natural-log decay per key channel, shaped [B, T, H, K]
 
 
-def _prune_recurrent_configs(
-    configs: list[triton.Config], args: dict[str, Any]
-) -> list[triton.Config]:
+def _prune_recurrent_configs(configs: list[triton.Config], args: dict[str, Any]) -> list[triton.Config]:
     """List the pinned configuration, then the uncapped tiles that suit the value dimension.
 
     ``_recurrent_tuning_key`` must determine the result. Its token bucket preserves
@@ -95,24 +96,20 @@ def _prune_recurrent_configs(
         args["IS_VARLEN"],
     )
     pinned = next(
-        config
-        for config in configs
-        if (config.kwargs["BV"], config.num_warps, config.maxnreg) == pinned_options
+        config for config in configs if (config.kwargs["BV"], config.num_warps, config.maxnreg) == pinned_options
     )
     # BV=1 serves only V=1, where the pinned tile has no padding.
     min_block_v = min(2, args["V"])
-    max_block_v = max(8, triton.next_power_of_2(args["V"]))
+    max_block_v = max(8, next_power_of_2(args["V"]))
     tuned = (
-        config
-        for config in configs
-        if config.maxnreg is None and min_block_v <= config.kwargs["BV"] <= max_block_v
+        config for config in configs if config.maxnreg is None and min_block_v <= config.kwargs["BV"] <= max_block_v
     )
     return [pinned, *(config for config in tuned if config is not pinned)]
 
 
 def _average_tokens(tokens: int, num_sequences: int, is_varlen: bool) -> int:
     """Tokens per sequence: ``tokens`` is the packed total when ``is_varlen``."""
-    return triton.cdiv(tokens, num_sequences) if is_varlen else tokens
+    return cdiv(tokens, num_sequences) if is_varlen else tokens
 
 
 def _recurrent_tuning_key(args: dict[str, Any]) -> tuple[Any, ...]:
@@ -127,7 +124,7 @@ def _recurrent_tuning_key(args: dict[str, Any]) -> tuple[Any, ...]:
     operands = ("q", "k", "v", "gate", "beta", "h0", "cu_seqlens")
     average_tokens = _average_tokens(args["T"], args["N"], args["IS_VARLEN"])
     return (
-        min(triton.next_power_of_2(average_tokens), _TOKENS_BUCKET_LIMIT),
+        min(next_power_of_2(average_tokens), _TOKENS_BUCKET_LIMIT),
         *(args[name] for name in _RECURRENT_TUNING_ARGS),
         *(None if args[name] is None else args[name].dtype for name in operands),
     )
@@ -262,8 +259,9 @@ def _recurrent_delta_rule_fwd_kernel(
     # Load key-indexed operands as [BK, BV] tiles in the state's layout; broadcasting [BK]
     # vectors costs a layout conversion per operand per token.
     o_k_tile = tl.broadcast_to(o_k[:, None], (BK, BV))
-    # A 32-bit trip count and scalar row offsets keep 64-bit math out of per-element addresses.
-    num_tokens = (eos - bos).to(tl.int32)
+    # T bounds every sequence length. Its ABI keeps ordinary loop counters in int32 without
+    # truncating a dense sequence of 2**31 or more tokens.
+    num_tokens = (eos - bos).to(T.dtype)
     if PREFETCH:
         b_next = _load_token(
             q, k, v, gate, beta, bos * H + i_h, bos * HK + i_hk, o_k_tile, o_v, m_v,
@@ -332,7 +330,7 @@ _recurrent_scan = TritonTuner(
         triton.Config({"BV": block_v}, num_warps=num_warps, num_stages=3, maxnreg=maxnreg)
         for block_v in (32, 16, 8, 4, 2, 1)
         for num_warps in (1, 2, 4)
-        for maxnreg in ((None, _ONE_WARP_MAXNREG) if num_warps == 1 else (None,))
+        for maxnreg in ((None, _ONE_WARP_MAXNREG) if num_warps == 1 and _ONE_WARP_MAXNREG else (None,))
     ],
     key=_recurrent_tuning_key,
     prune=_prune_recurrent_configs,
@@ -372,7 +370,7 @@ def _pinned_launch_options(
         block_v_limit, num_warps = 16, 2
     else:
         block_v_limit, num_warps = 32, 2
-    block_v = min(triton.next_power_of_2(value_dim), block_v_limit)
+    block_v = min(next_power_of_2(value_dim), block_v_limit)
     return block_v, num_warps, _ONE_WARP_MAXNREG if num_warps == 1 else None
 
 
@@ -441,9 +439,7 @@ def launch_recurrent_delta_rule_fwd(
     validate_state_checkpoints(state_checkpoints, q, v, cu_seqlens)
     assert k.shape == q.shape
     assert v.shape[:2] == q.shape[:2]
-    assert gate.shape == (
-        v.shape[:-1] if gate_kind is GateKind.SCALAR else (*v.shape[:-1], q.shape[-1])
-    )
+    assert gate.shape == (v.shape[:-1] if gate_kind is GateKind.SCALAR else (*v.shape[:-1], q.shape[-1]))
     assert beta.shape == v.shape[:-1]
     assert all(tensor.is_contiguous() for tensor in (q, k, v, gate, beta))
     assert has_initial_state is None or state_indices is not None
@@ -452,6 +448,9 @@ def launch_recurrent_delta_rule_fwd(
     heads, value_dim = v.shape[2], v.shape[-1]
     assert heads % key_heads == 0
     if initial_state is not None:
+        if state_indices is None and store_final_state:
+            # The scan uses one slot stride for both tensors; an unpaged result is compact.
+            initial_state = initial_state.contiguous()
         assert initial_state.stride()[1:] == (value_dim * key_dim, key_dim, 1)
     num_sequences = batch if cu_seqlens is None else cu_seqlens.shape[0] - 1
     output = torch.empty_like(v, dtype=q.dtype)
@@ -464,11 +463,9 @@ def launch_recurrent_delta_rule_fwd(
         final_state = q.new_empty(num_sequences, heads, value_dim, key_dim, dtype=torch.float32)
     else:
         final_state = None
-    state_batch_stride = (
-        initial_state.stride(0) if initial_state is not None else heads * key_dim * value_dim
-    )
+    state_batch_stride = initial_state.stride(0) if initial_state is not None else heads * key_dim * value_dim
     # One flat launch dimension avoids the 65,535 grid-Y limit for large batches.
-    grid = lambda meta: (triton.cdiv(value_dim, meta["BV"]) * num_sequences * heads,)
+    grid = lambda meta: (cdiv(value_dim, meta["BV"]) * num_sequences * heads,)
 
     sequence_heads = num_sequences * heads
     average_tokens = _average_tokens(tokens, num_sequences, cu_seqlens is not None)
@@ -498,7 +495,7 @@ def launch_recurrent_delta_rule_fwd(
         "HK": key_heads,
         "K": key_dim,
         "V": value_dim,
-        "BK": triton.next_power_of_2(key_dim),
+        "BK": next_power_of_2(key_dim),
         "USE_INITIAL_STATE": initial_state is not None,
         "STORE_FINAL_STATE": final_state is not None,
         "IS_VARLEN": cu_seqlens is not None,
@@ -516,4 +513,112 @@ def launch_recurrent_delta_rule_fwd(
     return output, final_state
 
 
-__all__ = ["GateKind", "launch_recurrent_delta_rule_fwd"]
+# CUDA implementations of a family's ``*_recurrent_fwd{,_no_state,_paged}`` operators. Each
+# takes its schema's arguments; the family binds ``gate_kind``.
+def recurrent_fwd_cuda(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor,
+    beta: torch.Tensor,
+    initial_state: torch.Tensor | None,
+    cu_seqlens: torch.Tensor | None,
+    scale: float,
+    autotune: bool,
+    batch_invariant: bool,
+    *,
+    gate_kind: GateKind,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    output, final_state = launch_recurrent_delta_rule_fwd(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        initial_state,
+        cu_seqlens,
+        scale=scale,
+        gate_kind=gate_kind,
+        store_final_state=True,
+        autotune=autotune,
+        batch_invariant=batch_invariant,
+    )
+    assert final_state is not None
+    return output, final_state
+
+
+def recurrent_fwd_no_state_cuda(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor,
+    beta: torch.Tensor,
+    initial_state: torch.Tensor | None,
+    cu_seqlens: torch.Tensor | None,
+    scale: float,
+    autotune: bool,
+    batch_invariant: bool,
+    *,
+    gate_kind: GateKind,
+) -> torch.Tensor:
+    return launch_recurrent_delta_rule_fwd(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        initial_state,
+        cu_seqlens,
+        scale=scale,
+        gate_kind=gate_kind,
+        store_final_state=False,
+        autotune=autotune,
+        batch_invariant=batch_invariant,
+    )[0]
+
+
+def recurrent_fwd_paged_cuda(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor,
+    beta: torch.Tensor,
+    state_cache: torch.Tensor,
+    state_indices: torch.Tensor,
+    has_initial_state: torch.Tensor | None,
+    cu_seqlens: torch.Tensor | None,
+    scale: float,
+    batch_invariant: bool,
+    checkpoint_states: torch.Tensor | None = None,
+    checkpoint_positions: torch.Tensor | None = None,
+    checkpoint_slots: torch.Tensor | None = None,
+    *,
+    gate_kind: GateKind,
+) -> torch.Tensor:
+    """Advance selected cache slots in place; a schema may omit the flattened checkpoints."""
+    return launch_recurrent_delta_rule_fwd(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        state_cache,
+        cu_seqlens,
+        scale=scale,
+        gate_kind=gate_kind,
+        store_final_state=True,
+        state_indices=state_indices,
+        has_initial_state=has_initial_state,
+        autotune=False,
+        batch_invariant=batch_invariant,
+        state_checkpoints=state_checkpoints_from_op_args(checkpoint_states, checkpoint_positions, checkpoint_slots),
+    )[0]
+
+
+__all__ = [
+    "GateKind",
+    "launch_recurrent_delta_rule_fwd",
+    "recurrent_fwd_cuda",
+    "recurrent_fwd_no_state_cuda",
+    "recurrent_fwd_paged_cuda",
+]

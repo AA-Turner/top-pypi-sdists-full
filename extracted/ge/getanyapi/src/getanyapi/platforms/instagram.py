@@ -198,7 +198,7 @@ class InstagramFollowersInput(TypedDict, total=False):
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     username: Required[str]
-    """The Instagram username, user ID, or profile URL whose followers to list (e.g. natgeo)."""
+    """The Instagram username, user ID, or profile URL whose followers to list (e.g. natgeo). From December 27, 2026, 12:00 UTC, a request that names no `source` and does not set fullCoverage costs $1.88 per 1,000 calls instead of $1.73."""
 
 
 class InstagramFollowingInput(TypedDict, total=False):
@@ -221,7 +221,7 @@ class InstagramFollowingInput(TypedDict, total=False):
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     username: Required[str]
-    """The Instagram username, user ID, or profile URL whose following list to fetch (e.g. natgeo)."""
+    """The Instagram username, user ID, or profile URL whose following list to fetch (e.g. natgeo). From December 27, 2026, 12:00 UTC, a request that names no `source` costs $1.88 per 1,000 calls instead of $1.73."""
 
 
 class InstagramHashtagAnalyticsInput(TypedDict, total=False):
@@ -5689,7 +5689,9 @@ class InstagramNamespace:
         page through the list. Verified accounts usually return only one page of
         about 50; set fullCoverage to get more of them (about 80 to 100 in tests),
         billed per page at a higher price. A long list can end before the count
-        shown on the profile.
+        shown on the profile. From December 27, 2026, 12:00 UTC, a request that
+        names no `source` and does not set fullCoverage costs $1.88 per 1,000 calls
+        instead of $1.73.
 
         Example:
             res = client.instagram.followers(username="nasa")
@@ -5732,7 +5734,9 @@ class InstagramNamespace:
 
         List the accounts a public Instagram user follows: usernames, names, and
         profile details. Pass nextCursor back as cursor to page through the list. A
-        long list can end before the count shown on the profile.
+        long list can end before the count shown on the profile. From December 27,
+        2026, 12:00 UTC, a request that names no `source` costs $1.88 per 1,000
+        calls instead of $1.73.
 
         Example:
             res = client.instagram.following(username="nasa")
@@ -7021,7 +7025,9 @@ class AsyncInstagramNamespace:
         page through the list. Verified accounts usually return only one page of
         about 50; set fullCoverage to get more of them (about 80 to 100 in tests),
         billed per page at a higher price. A long list can end before the count
-        shown on the profile.
+        shown on the profile. From December 27, 2026, 12:00 UTC, a request that
+        names no `source` and does not set fullCoverage costs $1.88 per 1,000 calls
+        instead of $1.73.
 
         Example:
             res = client.instagram.followers(username="nasa")
@@ -7064,7 +7070,9 @@ class AsyncInstagramNamespace:
 
         List the accounts a public Instagram user follows: usernames, names, and
         profile details. Pass nextCursor back as cursor to page through the list. A
-        long list can end before the count shown on the profile.
+        long list can end before the count shown on the profile. From December 27,
+        2026, 12:00 UTC, a request that names no `source` costs $1.88 per 1,000
+        calls instead of $1.73.
 
         Example:
             res = client.instagram.following(username="nasa")

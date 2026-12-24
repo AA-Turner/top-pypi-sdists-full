@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -17,6 +17,36 @@ from awkward_cpp.cpu_kernels import lib
 def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_1():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
+    fromstarts = [5]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [2]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    lenstarts = 1
+    target = 2
+    funcC = getattr(lib, 'awkward_ListArray64_rpad_and_clip_length_axis1')
+    ret_pass = funcC(tomin, fromstarts, fromstops, target, lenstarts)
+    pytest_tomin = [2]
+    assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_2():
+    tomin = [123]
+    tomin = (ctypes.c_int64*len(tomin))(*tomin)
+    fromstarts = [2147483647]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [-2147483648]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    lenstarts = 1
+    target = 2
+    funcC = getattr(lib, 'awkward_ListArray64_rpad_and_clip_length_axis1')
+    ret_pass = funcC(tomin, fromstarts, fromstops, target, lenstarts)
+    pytest_tomin = [2]
+    assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_3():
+    tomin = [123]
+    tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = []
     fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
     fromstops = []
@@ -29,7 +59,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_1():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_2():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_4():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [0, 3, 4, 5, 8]
@@ -44,7 +74,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_2():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_3():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_5():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [6, 5, 3, 0]
@@ -59,7 +89,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_3():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_4():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_6():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [0, 3, 4, 5, 8]
@@ -74,7 +104,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_4():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_5():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_7():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [6, 5, 3, 0]
@@ -89,7 +119,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_5():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_6():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_8():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [6, 5, 3, 3, 0]
@@ -104,7 +134,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_6():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_7():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_9():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [0, 3, 4, 5, 8]
@@ -119,7 +149,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_7():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_8():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_10():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [6, 5, 3, 0]
@@ -134,7 +164,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_8():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_9():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_11():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [6, 5, 3, 3, 0]
@@ -149,7 +179,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_9():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_10():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_12():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [0, 3, 4, 5, 8]
@@ -164,7 +194,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_10():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_11():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_13():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [6, 5, 3, 3, 0]
@@ -179,7 +209,7 @@ def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_11():
     assert tomin[:len(pytest_tomin)] == pytest.approx(pytest_tomin)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_12():
+def test_unit_cpuawkward_ListArray64_rpad_and_clip_length_axis1_14():
     tomin = [123]
     tomin = (ctypes.c_int64*len(tomin))(*tomin)
     fromstarts = [0, 3, 5]

@@ -14,7 +14,7 @@ import System.Collections.Generic
 
 
 class SignalExportTargetParameters(System.Object):
-    """Class to wrap objects needed to send signals to the different 3rd party API's"""
+    """Class to wrap objects needed to send signals to the different 3rd party APIs"""
 
     @property
     def targets(self) -> typing.List[QuantConnect.Algorithm.Framework.Portfolio.PortfolioTarget]:
@@ -27,7 +27,7 @@ class SignalExportTargetParameters(System.Object):
 
     @property
     def algorithm(self) -> QuantConnect.Interfaces.IAlgorithm:
-        """Algorithm being ran"""
+        """Algorithm being run"""
         ...
 
     @algorithm.setter
@@ -36,7 +36,7 @@ class SignalExportTargetParameters(System.Object):
 
 
 class BaseSignalExport(System.Object, QuantConnect.Interfaces.ISignalExportTarget, metaclass=abc.ABCMeta):
-    """Base class to send signals to different 3rd party API's"""
+    """Base class to send signals to different 3rd party APIs"""
 
     @property
     @abc.abstractmethod
@@ -52,7 +52,7 @@ class BaseSignalExport(System.Object, QuantConnect.Interfaces.ISignalExportTarge
     @property
     def http_client(self) -> typing.Any:
         """
-        Property to access a HttpClient
+        Property to access an HttpClient
         
         
         This Property is protected.
@@ -70,14 +70,14 @@ class BaseSignalExport(System.Object, QuantConnect.Interfaces.ISignalExportTarge
         ...
 
     def dispose(self) -> None:
-        """If created, dispose of HttpClient we used for the requests to the different 3rd party API's"""
+        """If created, dispose of HttpClient we used for the requests to the different 3rd party APIs"""
         ...
 
     def send(self, parameters: QuantConnect.Algorithm.Framework.Portfolio.SignalExports.SignalExportTargetParameters) -> bool:
         """
-        Sends positions to different 3rd party API's
+        Sends positions to different 3rd party APIs
         
-        :param parameters: Holdings the user have defined to be sent to certain 3rd party API and the algorithm being ran
+        :param parameters: Holdings the user has defined to be sent to a certain 3rd party API and the algorithm being run
         :returns: True if the positions were sent correctly and the 3rd party API sent no errors. False, otherwise.
         """
         ...
@@ -129,7 +129,7 @@ class CrunchDAOSignalExport(QuantConnect.Algorithm.Framework.Portfolio.SignalExp
         This Class is protected.
         
         :param parameters: A list of holdings from the portfolio,
-        expected to be sent to CrunchDAO API and the algorithm being ran
+        expected to be sent to CrunchDAO API and the algorithm being run
         :param positions: A CSV format string of the given holdings with the required features(ticker, date, signal)
         :returns: True if a string message with the positions could be obtained, false otherwise.
         """
@@ -143,8 +143,8 @@ class CrunchDAOSignalExport(QuantConnect.Algorithm.Framework.Portfolio.SignalExp
         submitted before, it deletes the last signal and sends the new one
         
         :param parameters: A list of holdings from the portfolio,
-        expected to be sent to CrunchDAO API and the algorithm being ran
-        :returns: True if the positions were sent to CrunchDAO successfully and errors were returned, false otherwise.
+        expected to be sent to CrunchDAO API and the algorithm being run
+        :returns: True if the positions were sent to CrunchDAO successfully and no errors were returned, false otherwise.
         """
         ...
 
@@ -204,7 +204,7 @@ class NumeraiSignalExport(QuantConnect.Algorithm.Framework.Portfolio.SignalExpor
         Verifies all the given holdings are accepted by Numerai, creates a message with those holdings in the expected
         Numerai API format and sends them to Numerai API
         
-        :param parameters: A list of portfolio holdings expected to be sent to Numerai API and the algorithm being ran
+        :param parameters: A list of portfolio holdings expected to be sent to Numerai API and the algorithm being run
         :returns: True if the positions were sent to Numerai API correctly and no errors were returned, false otherwise.
         """
         ...
@@ -410,7 +410,7 @@ class Collective2SignalExport(QuantConnect.Algorithm.Framework.Portfolio.SignalE
         This Class is protected.
         
         :param parameters: A list of targets from the portfolio
-        expected to be sent to Collective2 API and the algorithm being ran
+        expected to be sent to Collective2 API and the algorithm being run
         :param positions: A list of Collective2 positions
         :returns: True if the given targets could be converted to a Collective2Position list, false otherwise.
         """
@@ -423,9 +423,9 @@ class Collective2SignalExport(QuantConnect.Algorithm.Framework.Portfolio.SignalE
         
         This Class is protected.
         
-        :param algorithm: Algorithm being ran
+        :param algorithm: Algorithm being run
         :param target: Desired position to be sent to the Collective2 API
-        :returns: Number of shares hold of the given position.
+        :returns: Number of shares held of the given position.
         """
         ...
 
@@ -447,7 +447,7 @@ class Collective2SignalExport(QuantConnect.Algorithm.Framework.Portfolio.SignalE
         Collective2 API format and then sends it
         
         :param parameters: A list of holdings from the portfolio
-        expected to be sent to Collective2 API and the algorithm being ran
+        expected to be sent to Collective2 API and the algorithm being run
         :returns: True if the positions were sent correctly and Collective2 sent no errors, false otherwise.
         """
         ...
@@ -455,7 +455,7 @@ class Collective2SignalExport(QuantConnect.Algorithm.Framework.Portfolio.SignalE
 
 class SignalExportManager(System.Object):
     """
-    Class manager to send portfolio targets to different 3rd party API's
+    Class manager to send portfolio targets to different 3rd party APIs
     For example, it allows Collective2, CrunchDAO and Numerai signal export providers
     """
 
@@ -503,7 +503,7 @@ class SignalExportManager(System.Object):
         """
         Adds one or more new signal exports providers
         
-        :param signal_exports: One or more signal export provider
+        :param signal_exports: One or more signal export providers
         """
         ...
 
@@ -512,7 +512,7 @@ class SignalExportManager(System.Object):
         """
         Adds one or more new signal exports providers
         
-        :param signal_exports: One or more signal export provider
+        :param signal_exports: One or more signal export providers
         """
         ...
 
@@ -549,7 +549,7 @@ class SignalExportManager(System.Object):
     def set_target_portfolio(self, *portfolio_targets: typing.Union[QuantConnect.Algorithm.Framework.Portfolio.PortfolioTarget, typing.Iterable[QuantConnect.Algorithm.Framework.Portfolio.PortfolioTarget]]) -> bool:
         """
         Sets the portfolio targets with the given entries and sends them with the algorithm
-        being ran to the signal exports providers set, as long as the algorithm is in live mode
+        being run to the signal exports providers set, as long as the algorithm is in live mode
         
         :param portfolio_targets: One or more portfolio targets to be sent to the defined signal export providers
         :returns: True if the portfolio targets could be sent to the different signal export providers successfully, false otherwise.
@@ -558,8 +558,8 @@ class SignalExportManager(System.Object):
 
     def set_target_portfolio_from_portfolio(self) -> bool:
         """
-        Sets the portfolio targets from the algorihtm's Portfolio and sends them with the
-        algorithm being ran to the signal exports providers already set
+        Sets the portfolio targets from the algorithm's Portfolio and sends them with the
+        algorithm being run to the signal exports providers already set
         
         :returns: True if the target list could be obtained from the algorithm's Portfolio and they
         were successfully sent to the signal export providers.

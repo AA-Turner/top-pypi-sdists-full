@@ -1,6 +1,7 @@
 import concurrent
 import concurrent.futures
 import contextlib
+import copy
 import json
 import logging
 import time
@@ -28,7 +29,7 @@ _default_timeout = 1
 
 
 class MQTTResponse(BaseResponse):
-    response: MQTTMessage
+    response: MQTTMessage  # ty: ignore[incompatible-mutable-override]
 
     def __init__(
         self,
@@ -102,13 +103,13 @@ class MQTTResponse(BaseResponse):
             for future in concurrent.futures.as_completed(futures):
                 # for future in futures:
                 try:
-                    messages, warnings = future.result()
+                    messages, topic_warnings = future.result()
                 except Exception as e:
                     raise exceptions.ConcurrentError(
                         "unexpected error getting result from future"
                     ) from e
                 else:
-                    warnings.extend(warnings)
+                    warnings.extend(topic_warnings)
                     correct_messages.extend(messages)
 
         if self.errors:
@@ -127,14 +128,14 @@ class MQTTResponse(BaseResponse):
             saved.update(
                 self.maybe_get_save_values_from_save_block(
                     "payload",
-                    msg.msg.payload,
+                    msg.msg.payload,  # ty: ignore[invalid-argument-type]
                     outer_save_block=msg.expected,
                 )
             )
             saved.update(
                 self.maybe_get_save_values_from_save_block(
                     "json",
-                    msg.msg.payload,
+                    msg.msg.payload,  # ty: ignore[invalid-argument-type]
                     outer_save_block=msg.expected,
                 )
             )
@@ -194,7 +195,7 @@ class MQTTResponse(BaseResponse):
             self.received_messages.append(msg)
 
             with contextlib.suppress(AttributeError):
-                msg.payload = msg.payload.decode("utf8")
+                msg.payload = msg.payload.decode("utf8")  # ty: ignore[invalid-assignment]
 
             attach_yaml(
                 {
@@ -207,8 +208,10 @@ class MQTTResponse(BaseResponse):
 
             found: list[int] = []
             for i, v in enumerate(verifiers):
-                if v.is_valid(msg):
-                    correct_messages.append(_ReturnedMessage(v.expected, msg))
+                # is_valid decodes json payloads in place, so give each verifier a copy
+                candidate = copy.copy(msg)
+                if v.is_valid(candidate):
+                    correct_messages.append(_ReturnedMessage(v.expected, candidate))
                     if found:
                         logger.warning(
                             "Message was matched by multiple mqtt_response blocks"

@@ -26,6 +26,13 @@ if TYPE_CHECKING:
 
 REPO = repo_root(__file__)
 SCRIPT = REPO / "scripts" / "python_versions.py"
+#: The venv the Makefile's pin reads,
+#: ``$(or $(UV_PROJECT_ENVIRONMENT),.venv)``, relative to the checkout.
+#: ``make ci-run`` points it at the container's own venv (/w/<build>/.venv),
+#: so a test that names ``REPO / ".venv"`` asks about the host's venv while
+#: make reads the container's, and the two disagree whenever they run
+#: different interpreters (#3817).
+VENV = REPO / (os.environ.get("UV_PROJECT_ENVIRONMENT") or ".venv")
 
 
 def _release(built: list[str]) -> str:
@@ -276,7 +283,7 @@ def test_make_pins_uv_to_the_dev_interpreter() -> None:
     newer interpreter the box has (3.15 had no pillow wheel, #3049). Fails
     if the Makefile's pin is removed: uv's choice then reaches it as ''."""
     r = subprocess.run(
-        [sys.executable, str(SCRIPT), "--dev", "--venv", str(REPO / ".venv")],
+        [sys.executable, str(SCRIPT), "--dev", "--venv", str(VENV)],
         capture_output=True,
         text=True,
         check=False,
@@ -324,7 +331,7 @@ def test_the_pin_reaches_the_probe_that_creates_the_venv(
         if line.startswith("PYTHON_EXECUTABLE :=")
     ]
     dev = subprocess.run(
-        [sys.executable, str(SCRIPT), "--dev", "--venv", str(REPO / ".venv")],
+        [sys.executable, str(SCRIPT), "--dev", "--venv", str(VENV)],
         capture_output=True,
         text=True,
         check=False,
@@ -431,3 +438,30 @@ def test_a_python_that_is_neither_list_nor_expression_fails(
     r = _run(tmp_path, ">=3.9", ["3.9"], release=rel)
     assert r.returncode == 1
     assert "job odd: matrix python is 'cp39'" in r.stderr
+
+
+# ── the Pythons a platform starts at (#3820) ────────────────────────────────
+
+RELEASE_YML = REPO / ".github" / "workflows" / "release.yml"
+ROW = '          - { tag: win_arm64, python: "3.10" }\n'
+
+
+@pytest.mark.parametrize("job", ["build-windows", "smoke-pypi"])
+@pytest.mark.parametrize("edit", ["", ROW + ROW.replace("3.10", "3.11")])
+def test_a_platforms_first_python_is_the_release_ones(
+    tmp_path: Path, job: str, edit: str
+) -> None:
+    """The real release.yml with one exclude row fewer, or one more."""
+    head, tail = RELEASE_YML.read_text(encoding="utf-8").split(f"\n  {job}:\n")
+    assert ROW in tail
+    f = tmp_path / "release.yml"
+    f.write_text(
+        f"{head}\n  {job}:\n{tail.replace(ROW, edit, 1)}", encoding="utf-8"
+    )
+    r = subprocess.run(
+        [sys.executable, str(SCRIPT), "--release", str(f)],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 1, r.stdout
+    assert f"job {job}: win_arm64 must exclude python 3.9, 3.10" in r.stderr

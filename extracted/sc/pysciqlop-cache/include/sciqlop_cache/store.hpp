@@ -4,18 +4,23 @@
 #include "disk_storage.hpp"
 #include "policies.hpp"
 #include "utils/concepts.hpp"
+#include <system_error>
+#include <deque>
 #include <cpp_utils/io/memory_mapped_file.hpp>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <span>
 #include <sqlite3.h>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <vector>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -60,11 +65,14 @@ public:
     virtual void _fork_prepare() = 0;
     virtual void _fork_parent() = 0;
     virtual void _fork_child() = 0;
+    virtual bool _fork_try_lock() = 0;
+    virtual void _fork_unlock() = 0;
 };
 
-inline std::mutex& _fork_registry_mutex()
+// Recursive: a hook of the application may open a store in the forking thread.
+inline std::recursive_mutex& _fork_registry_mutex()
 {
-    static std::mutex m;
+    static std::recursive_mutex m;
     return m;
 }
 
@@ -74,32 +82,122 @@ inline std::unordered_set<_ForkAware*>& _fork_registry()
     return set;
 }
 
+// Runs a function that may wait for a store mutex. A host whose threads hold a
+// lock of their own while they use a store (Python's GIL) installs a version that
+// releases it meanwhile: the thread owning the mutex may need it to finish.
+using _WaitWrapper = void (*)(const std::function<void()>&);
+inline _WaitWrapper wait_without_host_lock = [](const std::function<void()>& wait) { wait(); };
+
+// Before a fork, the forking thread takes every store mutex (recursive, so the
+// handlers below then never wait). It keeps none while it waits: a transaction
+// may need a second store.
+inline std::vector<_ForkAware*>& _fork_held()
+{
+    thread_local std::vector<_ForkAware*> held;
+    return held;
+}
+
+// Under the registry mutex.
+inline bool _try_lock_stores()
+{
+    auto& held = _fork_held();
+    for (auto* store : _fork_registry())
+    {
+        if (!store->_fork_try_lock())
+        {
+            for (auto* locked : held)
+                locked->_fork_unlock();
+            held.clear();
+            return false;
+        }
+        held.push_back(store);
+    }
+    return true;
+}
+
+inline int& _fork_registry_locks()
+{
+    thread_local int locks = 0;
+    return locks;
+}
+
+// Until resume_after_fork(), no other thread can use, open or destroy a store.
+// A host with a lock of its own calls it before the fork, without that lock: in
+// the handler below, CPython holds more locks than the GIL when it comes from
+// os.fork(), so waiting there could deadlock. It has nothing to wait for then.
+// subprocess can fork without running Python's hooks, nor taking those locks.
+inline void _ensure_atfork_registered();
+
+inline void quiesce_for_fork()
+{
+    // Even without any store: only the child's handler frees the registry there.
+    _ensure_atfork_registered();
+    _fork_registry_mutex().lock();
+    while (!_try_lock_stores())
+    {
+        _fork_registry_mutex().unlock();
+        wait_without_host_lock([] { std::this_thread::sleep_for(std::chrono::milliseconds(1)); });
+        _fork_registry_mutex().lock();
+    }
+    ++_fork_registry_locks();
+}
+
+// In the parent. Undoes every quiesce_for_fork() of this thread.
+inline void resume_after_fork()
+{
+    for (auto* store : _fork_held())
+        store->_fork_unlock();
+    _fork_held().clear();
+    for (auto& locks = _fork_registry_locks(); locks > 0; --locks)
+        _fork_registry_mutex().unlock();
+}
+
+inline void _before_fork()
+{
+    quiesce_for_fork();
+    for (auto* s : _fork_registry())
+        s->_fork_prepare();
+}
+
+inline void _after_fork_in_parent()
+{
+    for (auto* s : _fork_registry())
+        s->_fork_parent();
+    resume_after_fork();
+}
+
+// The mutexes locked before the fork can't be unlocked here, see _fork_child().
+inline void _after_fork_in_child()
+{
+    new (&_fork_registry_mutex()) std::recursive_mutex();
+    _fork_registry_locks() = 0;
+    _fork_held().clear();
+    for (auto* s : _fork_registry())
+        s->_fork_child();
+}
+
 inline void _ensure_atfork_registered()
 {
 #ifndef _WIN32
-    static std::once_flag once;
-    std::call_once(once, [] {
-        pthread_atfork(
-            [] { _fork_registry_mutex().lock();
-                 for (auto* s : _fork_registry()) s->_fork_prepare(); },
-            [] { for (auto* s : _fork_registry()) s->_fork_parent();
-                 _fork_registry_mutex().unlock(); },
-            [] { for (auto* s : _fork_registry()) s->_fork_child();
-                 _fork_registry_mutex().unlock(); });
-    });
+    // Not std::call_once: after an exception, some platforms hang on the next call.
+    [[maybe_unused]] static const bool registered = [] {
+        if (int rc = pthread_atfork(_before_fork, _after_fork_in_parent, _after_fork_in_child))
+            throw std::system_error(rc, std::generic_category(), "pthread_atfork");
+        return true;
+    }();
 #endif
 }
 
 inline void _register_fork_aware(_ForkAware* s)
 {
     _ensure_atfork_registered();
-    std::lock_guard<std::mutex> g(_fork_registry_mutex());
+    std::lock_guard<std::recursive_mutex> g(_fork_registry_mutex());
     _fork_registry().insert(s);
 }
 
 inline void _unregister_fork_aware(_ForkAware* s)
 {
-    std::lock_guard<std::mutex> g(_fork_registry_mutex());
+    std::lock_guard<std::recursive_mutex> g(_fork_registry_mutex());
     _fork_registry().erase(s);
 }
 
@@ -110,9 +208,16 @@ class _Store : private Policies..., private _ForkAware
     static constexpr bool has_eviction = has_policy_v<WithEviction, Policies...>;
     static constexpr bool has_tags = has_policy_v<WithTags, Policies...>;
     static constexpr bool has_stats = has_policy_v<WithStats, Policies...>;
+    // A store that evicts entries may lose them: a damaged one starts again
+    // empty, and its commits don't wait for the disk.
+    static constexpr bool _disposable = has_eviction;
+
+    // Timed: two threads, each in a transaction, can wait for each other's store.
+    using _Mutex = std::recursive_timed_mutex;
 
     std::filesystem::path cache_path;
-    size_t max_size;
+    // Atomic: the background thread reads it without taking _mtx.
+    std::atomic<std::size_t> max_size;
     std::unique_ptr<Storage> storage;
     // Values up to this size are stored in the database, bigger ones as files.
     // Atomic: set paths read it before taking _mtx.
@@ -125,19 +230,31 @@ class _Store : private Policies..., private _ForkAware
     _sq_pid_t _owner_pid;
     mutable Database _db;
     int _busy_timeout_ms = 600'000;
-    mutable std::recursive_mutex _mtx;
+    mutable _Mutex _mtx;
     // Depth counter for nested transactions. Only the outermost level
     // (depth 0→1) issues an actual SQLite BEGIN/COMMIT; nested levels are
     // logical no-ops. Always read/written under _mtx.
     std::size_t _txn_depth = 0;
     // True while get_many() reads inside its snapshot. Under _mtx.
     bool _in_read_snapshot = false;
+    // Value files written inside the current transaction, when it spans several
+    // operations. A rollback removes them: no row ever referenced them. Under _mtx.
+    std::vector<std::filesystem::path> _txn_files;
+    // Identifies the current user transaction, see txn_serial(). Under _mtx.
+    std::uint64_t _txn_serial = 0;
 
     // --- SQL building helpers (derived from policy fold expressions) ---
 
+    // For statements reading one row: see register_unix_now().
     static std::string _where_valid()
     {
-        return (Policies::where_valid() + ... + std::string {});
+        return (Policies::where_valid("unix_now()") + ... + std::string {});
+    }
+
+    // For statements walking many rows: SQLite evaluates this clock only once.
+    static std::string _where_valid_scan()
+    {
+        return (Policies::where_valid("unixepoch('now', 'subsec')") + ... + std::string {});
     }
 
     static std::string _extra_schema_columns()
@@ -168,7 +285,7 @@ class _Store : private Policies..., private _ForkAware
     // --- Compiled statements (SQL built from policies) ---
 
     CompiledStatement KEYS_STMT {
-        std::string("SELECT key FROM cache WHERE 1=1") + _where_valid() + ";"
+        std::string("SELECT key FROM cache WHERE 1=1") + _where_valid_scan() + ";"
     };
     CompiledStatement EXISTS_STMT {
         std::string("SELECT 1 FROM cache WHERE key = ?") + _where_valid() + " LIMIT 1;"
@@ -180,40 +297,45 @@ class _Store : private Policies..., private _ForkAware
     // then inserts, firing every delete and insert counter trigger (4 meta
     // UPDATEs plus the trash check) where an update fires the size/path ones.
     // Overwrite 4.6 -> 2.2 us/row (sqlite3 replay of this schema, NVMe).
-    CompiledStatement REPLACE_VALUE_STMT {
-        std::string("INSERT INTO cache (key, value, size") + _insert_extra_cols()
-        + ", path) VALUES (?, ?, ?" + _insert_extra_placeholders() + ", NULL)"
-        + " ON CONFLICT(key) DO UPDATE SET value = excluded.value, size = excluded.size,"
-        + " path = NULL" + _upsert_extra_set() + ";"
-    };
-    CompiledStatement REPLACE_PATH_STMT {
-        std::string("INSERT INTO cache (key, path, size") + _insert_extra_cols()
-        + ", value) VALUES (?, ?, ?" + _insert_extra_placeholders() + ", NULL)"
-        + " ON CONFLICT(key) DO UPDATE SET path = excluded.path, size = excluded.size,"
-        + " value = NULL" + _upsert_extra_set() + ";"
-    };
+    static std::string _upsert_sql(const std::string& column, const std::string& other_column,
+                                   const std::string& extra_set, const std::string& condition = "")
+    {
+        return "INSERT INTO cache (key, " + column + ", size" + _insert_extra_cols() + ", "
+            + other_column + ") VALUES (?, ?, ?" + _insert_extra_placeholders() + ", NULL)"
+            + " ON CONFLICT(key) DO UPDATE SET " + column + " = excluded." + column
+            + ", size = excluded.size, " + other_column + " = NULL" + extra_set + condition + ";";
+    }
+    CompiledStatement REPLACE_VALUE_STMT { _upsert_sql("value", "path", _upsert_extra_set()) };
+    CompiledStatement REPLACE_PATH_STMT { _upsert_sql("path", "value", _upsert_extra_set()) };
+    // overwrite_value(): the row keeps its expiry and tag.
+    static std::string _upsert_recency_set()
+    {
+        return has_eviction ? ", last_use = excluded.last_use" : "";
+    }
+    CompiledStatement OVERWRITE_VALUE_STMT { _upsert_sql("value", "path", _upsert_recency_set()) };
+    CompiledStatement OVERWRITE_PATH_STMT { _upsert_sql("path", "value", _upsert_recency_set()) };
     // add(): an expired row the bg thread has not deleted yet is absent, as for
     // get(), so the upsert overwrites only such a row (never one on an Index).
     // One statement, so two processes adding over it can't both win.
     static std::string _only_if_expired() { return " WHERE NOT (1=1" + _where_valid() + ")"; }
     CompiledStatement INSERT_VALUE_STMT {
-        std::string("INSERT INTO cache (key, value, size") + _insert_extra_cols()
-        + ", path) VALUES (?, ?, ?" + _insert_extra_placeholders() + ", NULL)"
-        + " ON CONFLICT(key) DO UPDATE SET value = excluded.value, size = excluded.size,"
-        + " path = NULL" + _upsert_extra_set() + _only_if_expired() + ";"
+        _upsert_sql("value", "path", _upsert_extra_set(), _only_if_expired())
     };
     CompiledStatement INSERT_PATH_STMT {
-        std::string("INSERT INTO cache (key, path, size") + _insert_extra_cols()
-        + ", value) VALUES (?, ?, ?" + _insert_extra_placeholders() + ", NULL)"
-        + " ON CONFLICT(key) DO UPDATE SET path = excluded.path, size = excluded.size,"
-        + " value = NULL" + _upsert_extra_set() + _only_if_expired() + ";"
+        _upsert_sql("path", "value", _upsert_extra_set(), _only_if_expired())
     };
-    CompiledStatement DELETE_STMT { "DELETE FROM cache WHERE key = ?;" };
+    static std::string _edge_key_sql(const std::string& order)
+    {
+        return "SELECT key FROM cache WHERE 1=1" + _where_valid() + " ORDER BY key " + order + " LIMIT 1;";
+    }
+    CompiledStatement FIRST_KEY_STMT { _edge_key_sql("ASC") };
+    CompiledStatement LAST_KEY_STMT { _edge_key_sql("DESC") };
     // del(): removes the row even when expired, but reports only a live one.
     CompiledStatement DELETE_LIVE_STMT {
         std::string("DELETE FROM cache WHERE key = ? RETURNING 1=1") + _where_valid() + ";"
     };
-    CompiledStatement SET_META_STMT { "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?);" };
+    static constexpr const char* SET_META_SQL = "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?);";
+    CompiledStatement SET_META_STMT { SET_META_SQL };
     CompiledStatement GET_META_STMT { "SELECT value FROM meta WHERE key = ?;" };
     CompiledStatement META_SIZE_STMT { "SELECT value FROM meta WHERE key = 'size';" };
     CompiledStatement META_COUNT_STMT { "SELECT value FROM meta WHERE key = 'count';" };
@@ -232,6 +354,10 @@ class _Store : private Policies..., private _ForkAware
     }
     CompiledStatement INCR_UPDATE_STMT { _incr_update_sql() };
 
+    // unixepoch() and not unix_now(): the background connection runs it too.
+    static constexpr const char* _DELETE_EXPIRED_SQL
+        = "DELETE FROM cache WHERE expire IS NOT NULL AND expire <= unixepoch('now', 'subsec');";
+
     // Placeholder for conditional statements — accepts any initializer, does nothing
     struct NoStmt
     {
@@ -246,24 +372,24 @@ class _Store : private Policies..., private _ForkAware
         TOUCH_STMT { std::string("UPDATE cache SET expire = ? WHERE key = ?") + _where_valid() + ";" };
     [[no_unique_address]] std::conditional_t<has_expiration && has_tags, CompiledStatement, NoStmt>
         EXPIRE_TAG_STMT { std::string("SELECT expire, tag FROM cache WHERE key = ?") + _where_valid() + ";" };
+    [[no_unique_address]] std::conditional_t<has_expiration && has_tags, CompiledStatement, NoStmt>
+        GET_WITH_META_STMT { std::string("SELECT value, path, expire, tag FROM cache WHERE key = ?") + _where_valid() + ";" };
     [[no_unique_address]] std::conditional_t<has_expiration, CompiledStatement, NoStmt>
-        EVICT_EXPIRED_STMT { "DELETE FROM cache WHERE expire IS NOT NULL AND expire <= unixepoch('now');" };
-
-    [[no_unique_address]] std::conditional_t<has_eviction, CompiledStatement, NoStmt>
-        EVICT_LRU_STMT { "SELECT key, path, size FROM cache ORDER BY last_use ASC;" };
+        EVICT_EXPIRED_STMT { _DELETE_EXPIRED_SQL };
 
     [[no_unique_address]] std::conditional_t<has_tags, CompiledStatement, NoStmt>
         EVICT_TAG_STMT { "DELETE FROM cache WHERE tag = ?;" };
 
     [[no_unique_address]] std::conditional_t<has_tags, CompiledStatement, NoStmt>
-        KEYS_WITH_TAG_STMT { std::string("SELECT key FROM cache WHERE tag = ?") + _where_valid() + ";" };
+        KEYS_WITH_TAG_STMT { std::string("SELECT key FROM cache WHERE tag = ?") + _where_valid_scan() + ";" };
 
     auto _all_statements()
     {
         std::vector<CompiledStatement*> stmts = {
             &KEYS_STMT, &EXISTS_STMT, &GET_STMT,
             &REPLACE_VALUE_STMT, &REPLACE_PATH_STMT,
-            &INSERT_VALUE_STMT, &INSERT_PATH_STMT, &DELETE_STMT, &DELETE_LIVE_STMT,
+            &OVERWRITE_VALUE_STMT, &OVERWRITE_PATH_STMT, &FIRST_KEY_STMT, &LAST_KEY_STMT,
+            &INSERT_VALUE_STMT, &INSERT_PATH_STMT, &DELETE_LIVE_STMT,
             &SET_META_STMT, &GET_META_STMT, &META_SIZE_STMT, &META_COUNT_STMT,
             &META_FILE_SIZE_STMT,
             &INCR_GET_STMT, &INCR_UPDATE_STMT
@@ -273,12 +399,11 @@ class _Store : private Policies..., private _ForkAware
             stmts.push_back(&TOUCH_STMT);
             stmts.push_back(&EVICT_EXPIRED_STMT);
         }
-        if constexpr (has_eviction)
-        {
-            stmts.push_back(&EVICT_LRU_STMT);
-        }
         if constexpr (has_expiration && has_tags)
+        {
             stmts.push_back(&EXPIRE_TAG_STMT);
+            stmts.push_back(&GET_WITH_META_STMT);
+        }
         if constexpr (has_tags)
         {
             stmts.push_back(&EVICT_TAG_STMT);
@@ -389,7 +514,8 @@ class _Store : private Policies..., private _ForkAware
             -- own autocheckpoint once the WAL exceeds 4000 pages (~16 MB)
             -- finishes the small remainder and lets the next transaction
             -- restart the WAL. Measured: WAL bounded at ~18 MB and flat
-            -- throughput vs an 8.9 GB WAL before.
+            -- throughput vs an 8.9 GB WAL before. A store that can start
+            -- again replaces both settings: _sync_only_checkpoints().
             PRAGMA wal_autocheckpoint=4000;
             PRAGMA cache_size=10000;
             PRAGMA temp_store=MEMORY;
@@ -400,24 +526,297 @@ class _Store : private Policies..., private _ForkAware
 
     void _init_db()
     {
-        auto init_stmts = { std::string(_PRAGMA_SQL), _schema_sql() };
+        using clock = std::chrono::steady_clock;
+        const auto deadline = clock::now() + std::chrono::milliseconds(std::max(_busy_timeout_ms, 1000));
+        auto init_stmts = { std::string(_PRAGMA_SQL) };
         for (int attempt = 0; attempt < 5; ++attempt)
         {
             try
             {
                 _db.open(this->cache_path / db_fname, init_stmts, _busy_timeout_ms);
+                _sync_only_checkpoints();
+                _create_or_upgrade_schema();
                 _compile_statements();
-                _migrate_schema();
                 _seed_access_seq();
+                _load_settings();
                 return;
+            }
+            catch (const corrupted_error&)
+            {
+                const bool again = attempt < 4 && _repair_closed_database();
+                _db.close();
+                if (!again) throw;
             }
             catch (const std::runtime_error&)
             {
                 _db.close();
-                if (attempt == 4) throw;
+                // An attempt may have waited for the whole busy timeout already.
+                if (attempt == 4 || clock::now() >= deadline) throw;
                 std::this_thread::sleep_for(std::chrono::milliseconds(50 * (1 << attempt)));
             }
         }
+    }
+
+    void _create_or_upgrade_schema()
+    {
+        if (_schema_is_current())
+            return;
+        _add_missing_columns();
+        (void)_db.exec("BEGIN IMMEDIATE;" + _schema_sql() + "COMMIT;");
+        _migrate_schema();
+        _db.exec(SET_META_SQL, std::string("schema_v"), _schema_version());
+    }
+
+    // --- Syncs ---
+
+    using _Clock = std::chrono::steady_clock;
+
+    static constexpr int _checkpoint_pages = 4000;
+    static constexpr int _big_wal_pages = 4 * _checkpoint_pages; // 64 MB
+
+    // Of one connection: the main one's under _mtx, or the background thread's.
+    struct _CheckpointState
+    {
+        BusyWait& busy;
+        _Clock::time_point next {}, next_catch_up {};
+    };
+
+    _CheckpointState _main_checkpoints { _db.busy_wait() };
+
+    // synchronous=NORMAL syncs the WAL header, under the write lock, at the first
+    // commit after each checkpoint (FULL, SQLite's default, syncs every commit):
+    // with a busy disk every other process waits. So commits don't sync, but
+    // checkpoints do, which is what protects the database file. Without that
+    // header sync, a power cut within about a second of a checkpoint can still
+    // damage it, if the disk reorders writes: hence only for a store that can
+    // start again.
+    static void _set_commit_syncs(sqlite3* db)
+    {
+        sqlite3_exec(db, _disposable ? "PRAGMA synchronous=OFF;" : "PRAGMA synchronous=NORMAL;",
+                     nullptr, nullptr, nullptr);
+    }
+
+    // Not TRUNCATE, which holds the write lock while it syncs.
+    static void _checkpoint(sqlite3* db, _CheckpointState& state)
+    {
+        int pages = 0; // in the WAL, -1 if another connection is at it
+        sqlite3_exec(db, "PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
+        sqlite3_wal_checkpoint_v2(db, nullptr, SQLITE_CHECKPOINT_PASSIVE, &pages, nullptr);
+        _set_commit_syncs(db);
+        if (_disposable && pages > _big_wal_pages && _Clock::now() >= state.next_catch_up)
+            _catch_up(db, state);
+    }
+
+    // While others write, a PASSIVE checkpoint never reaches the end of the WAL, so
+    // no writer can start it again: it grew by 150 MB/s with 3 processes. A FULL one
+    // takes the write lock to copy what they added meanwhile (a few ms). It doesn't
+    // sync: every writer would wait for the disk. We do it right after, since the
+    // WAL can now start again and no longer protects what was copied. With the lock
+    // it also waits for older reads to end: briefly, and rarely if one is long.
+    static void _catch_up(sqlite3* db, _CheckpointState& state)
+    {
+        using namespace std::chrono_literals;
+        int rc = SQLITE_OK;
+        state.busy.at_most(50ms, [&]() noexcept {
+            rc = sqlite3_wal_checkpoint_v2(db, nullptr, SQLITE_CHECKPOINT_FULL, nullptr, nullptr);
+        });
+        if (rc == SQLITE_OK)
+            _sync_database(db);
+        else
+            state.next_catch_up = _Clock::now() + 5s;
+    }
+
+    // Takes no lock.
+    static void _sync_database(sqlite3* db)
+    {
+        sqlite3_file* file = nullptr;
+        if (sqlite3_file_control(db, "main", SQLITE_FCNTL_FILE_POINTER, &file) == SQLITE_OK && file && file->pMethods)
+            file->pMethods->xSync(file, SQLITE_SYNC_NORMAL);
+    }
+
+    void _sync_only_checkpoints()
+    {
+        if constexpr (_disposable)
+        {
+            _set_commit_syncs(_db.get());
+            // Replaces wal_autocheckpoint, which would not sync either.
+            sqlite3_wal_hook(_db.get(), &_checkpoint_big_wal, this);
+        }
+    }
+
+    // After a commit, once the write lock is released. While other processes write,
+    // a checkpoint often can't finish, and every commit would try again and wait
+    // for the disk: pause for as long as the last one took.
+    static int _checkpoint_big_wal(void* self, sqlite3* db, const char*, int pages)
+    {
+        auto& state = static_cast<_Store*>(self)->_main_checkpoints;
+        if (pages < _checkpoint_pages)
+            return SQLITE_OK;
+        if (const auto start = _Clock::now(); start >= state.next)
+        {
+            _checkpoint(db, state);
+            const auto end = _Clock::now();
+            state.next = end + (end - start);
+        }
+        return SQLITE_OK;
+    }
+
+    // --- Damaged database ---
+
+    // The meta rows that aren't about the entries: what a store starting again
+    // must keep. Under _mtx.
+    std::map<std::string, std::string> _settings;
+
+    static constexpr const char* _SETTINGS_SQL =
+        "SELECT key, value FROM meta WHERE key NOT IN"
+        " ('size', 'count', 'file_size', 'counters_v', 'schema_v');";
+
+    // Keeps what it can read.
+    void _load_settings()
+    {
+        if constexpr (_disposable)
+        {
+            sqlite3_stmt* stmt = nullptr;
+            if (sqlite3_prepare_v2(_db.get(), _SETTINGS_SQL, -1, &stmt, nullptr) == SQLITE_OK)
+                while (sqlite3_step(stmt) == SQLITE_ROW)
+                    _settings.insert_or_assign(sql_column_string(stmt, 0), sql_column_string(stmt, 1));
+            sqlite3_finalize(stmt);
+        }
+    }
+
+    // Held while a damaged database is checked, emptied and set up again: a second
+    // process then finds it repaired. A SQLite lock on a file of its own, since
+    // VACUUM can't run in a transaction; it goes away with its process.
+    struct _RepairLock
+    {
+        Database db;
+        std::optional<Transaction> txn;
+
+        _RepairLock(const std::filesystem::path& cache_path, int timeout_ms)
+        {
+            db.open(cache_path / (std::string(db_fname) + "-repair"), timeout_ms);
+            txn.emplace(db.get(), true);
+        }
+        ~_RepairLock() { txn.reset(); }
+    };
+
+    // Before anything is thrown away: another process may have repaired it.
+    bool _is_damaged()
+    {
+        try
+        {
+            const auto result = _db.exec<std::string>(std::string("PRAGMA integrity_check(1);"));
+            return !result || *result != "ok";
+        }
+        catch (const corrupted_error&)
+        {
+            return true;
+        }
+    }
+
+    // Empties the database through SQLite's own locking, so other processes using
+    // it see an empty store. Deleting the file would leave them on the old one.
+    // https://www.sqlite.org/c3ref/c_dbconfig_defensive.html#sqlitedbconfigresetdatabase
+    void _empty_database()
+    {
+        _load_settings();
+        sqlite3_db_config(_db.get(), SQLITE_DBCONFIG_RESET_DATABASE, 1, nullptr);
+        const int rc = sqlite3_exec(_db.get(), "VACUUM;", nullptr, nullptr, nullptr);
+        sqlite3_db_config(_db.get(), SQLITE_DBCONFIG_RESET_DATABASE, 0, nullptr);
+        if (rc != SQLITE_OK)
+            throw_sqlite_error(_db.get(), rc, std::string("Failed to reset a damaged database: ")
+                                                  + sqlite3_errmsg(_db.get()));
+    }
+
+    void _restore_settings()
+    {
+        for (const auto& [key, value] : _settings)
+            _db.exec("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?);", key, value);
+    }
+
+    // Returns whether it was damaged. Under a _RepairLock.
+    bool _repair()
+    {
+        const bool damaged = _is_damaged();
+        if (damaged)
+            _empty_database();
+        (void)_db.exec(std::string("PRAGMA journal_mode=WAL;"));
+        _create_or_upgrade_schema();
+        _restore_settings();
+        (void)_db.take_suspicion(); // raised by the check
+        return damaged;
+    }
+
+    // Nobody asked for it, unlike clear() and check(): never touch a file that
+    // the user, or a store in a subfolder, put there.
+    void _remove_old_value_files()
+    {
+        storage->clear_mmap_cache();
+        DbGuard db { _db, std::unique_lock(_mtx) };
+        auto files = _unknown_files(_known_files(db));
+        std::erase_if(files, [&](const auto& file) { return !_is_own_value_file(file); });
+        _remove_orphans(db, std::move(files), true);
+    }
+
+    bool _is_own_value_file(const std::filesystem::path& file) const
+    {
+        const auto name = file.filename().string();
+        return Storage::is_value_file_name(name)
+            && file.lexically_relative(cache_path) == Storage::relative_path(name);
+    }
+
+    // While opening. False if the store can't start again.
+    bool _repair_closed_database()
+    {
+        if constexpr (_disposable)
+        {
+            _db.close();
+            try
+            {
+                _RepairLock lock(cache_path, _busy_timeout_ms);
+                // Another process holding the damaged file open can keep us out.
+                _db.open(cache_path / db_fname, std::min(_busy_timeout_ms, 5000));
+                if (_repair())
+                    _remove_old_value_files();
+                return true;
+            }
+            catch (const busy_error&) {}
+        }
+        return false;
+    }
+
+    // After an operation failed on a store in use: the next one starts it again.
+    // Outside any transaction, under _mtx.
+    // If it can't, the store stays suspect and the next operation tries again.
+    void _repair_open_database()
+    {
+        bool damaged = false;
+        {
+            _RepairLock lock(cache_path, _busy_timeout_ms);
+            damaged = _repair();
+        }
+        if (damaged)
+            _remove_old_value_files();
+    }
+
+    // Bump the number when _schema_sql() or _migrate_schema() changes.
+    static std::string _schema_version() { return "1" + _insert_extra_cols(); }
+
+    // Creating or migrating takes the write lock, so an up-to-date store must
+    // skip it: opening would wait for any running transaction, forever in a
+    // child forked inside a transact() that its parent keeps open.
+    // The triggers are checked too: an old library version may have put its
+    // own back since the version was recorded.
+    bool _schema_is_current()
+    {
+        if (!_db.exec<std::size_t>("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta';"))
+            return false;
+        return _db.exec<std::size_t>(
+            "SELECT 1 FROM meta WHERE key = 'schema_v' AND value = ? AND NOT EXISTS ("
+            " SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND (name IN"
+            " ('cache_insert_meta', 'cache_delete_meta', 'cache_update_size')"
+            " OR (name = 'cache_size_update' AND sql NOT LIKE '%WHEN%')));",
+            _schema_version()).has_value();
     }
 
     void _seed_access_seq()
@@ -451,24 +850,34 @@ class _Store : private Policies..., private _ForkAware
                        + " COMMIT;");
     }
 
+    // Before _schema_sql(), which creates an index on the column.
+    void _add_missing_columns()
+    {
+        if constexpr (has_tags)
+        {
+            const auto missing = [this] {
+                return _db.exec<std::size_t>("SELECT 1 FROM (SELECT SUM(name = 'tag') AS tags"
+                                             " FROM pragma_table_info('cache')) WHERE tags = 0;").has_value();
+            };
+            if (!missing())
+                return;
+            Transaction txn(_db.get(), true);
+            if (missing()) // no other process added it meanwhile
+                (void)_db.exec(std::string("ALTER TABLE cache ADD COLUMN tag TEXT DEFAULT NULL;"));
+            txn.commit();
+        }
+    }
+
+    // Errors must not be ignored: the upgrade is recorded as done afterwards.
     void _migrate_schema()
     {
         // These are trigger names from a pre-0.1 schema that recomputed
         // SUM(size) per write; if they survived on a DB opened with an old
         // binary they would double-count alongside the new incremental
         // triggers above, so drop them unconditionally on every open.
-        sqlite3_exec(_db.get(), "DROP TRIGGER IF EXISTS cache_insert_meta;", nullptr, nullptr, nullptr);
-        sqlite3_exec(_db.get(), "DROP TRIGGER IF EXISTS cache_delete_meta;", nullptr, nullptr, nullptr);
-        sqlite3_exec(_db.get(), "DROP TRIGGER IF EXISTS cache_update_size;", nullptr, nullptr, nullptr);
-        if constexpr (has_tags)
-        {
-            sqlite3_exec(_db.get(),
-                "ALTER TABLE cache ADD COLUMN tag TEXT DEFAULT NULL;",
-                nullptr, nullptr, nullptr);
-            sqlite3_exec(_db.get(),
-                "CREATE INDEX IF NOT EXISTS idx_cache_tag ON cache(tag) WHERE tag IS NOT NULL;",
-                nullptr, nullptr, nullptr);
-        }
+        (void)_db.exec(std::string("DROP TRIGGER IF EXISTS cache_insert_meta;"
+                                   "DROP TRIGGER IF EXISTS cache_delete_meta;"
+                                   "DROP TRIGGER IF EXISTS cache_update_size;"));
         _guard_update_triggers();
         // One-time reconciliation for DBs whose maintained counters predate
         // the current counters_v (guarded by that marker row so each
@@ -507,22 +916,44 @@ class _Store : private Policies..., private _ForkAware
         _checkpoint_thread = std::thread(&_Store::_checkpoint_loop, this);
     }
 
-    // prepare: stop the checkpoint thread (it closes its own connection) and
-    // take _mtx, so at fork the forking thread is the only one running and no
-    // background lock — store, libc malloc, or WAL — is held by a vanished
-    // thread.
-    void _fork_prepare() override
+    // An exception must not leave a fork handler: it would end the process. The
+    // usual cause, a thread limit, is also why a fork() fails.
+    // simplify: the store then runs without background work (eviction, trash) until
+    // the next fork or reopening; upgrade: retry from the write path.
+    void _restart_checkpoint_thread() noexcept
     {
-        _stop_checkpoint_thread();
-        _mtx.lock();
+        try { _start_checkpoint_thread(); } catch (const std::system_error&) {}
     }
 
-    // parent: undo prepare — release _mtx and resume checkpointing.
+    // The forking thread holds _mtx in these three.
+
+    // prepare: stop the checkpoint thread (it closes its own connection), so at
+    // fork the forking thread is the only one running and no background lock —
+    // store, libc malloc, or WAL — is held by a vanished thread.
+    void _fork_prepare() override { _stop_checkpoint_thread(); }
+
+    // parent: a store the user closed has no background thread to resume.
     void _fork_parent() override
     {
-        _mtx.unlock();
-        _start_checkpoint_thread();
+        if (_db.opened())
+            _restart_checkpoint_thread();
     }
+
+    // A free mutex may still be missed while other threads use the store, so
+    // keep trying for a while: their operations take microseconds.
+    bool _fork_try_lock() override
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+        while (!_mtx.try_lock())
+        {
+            if (std::chrono::steady_clock::now() > deadline)
+                return false;
+            std::this_thread::yield();
+        }
+        return true;
+    }
+
+    void _fork_unlock() override { _mtx.unlock(); }
 
     // child: the forking thread holds _mtx, but a recursive_mutex records the
     // owning thread id, which differs in the child — it cannot be unlocked, so
@@ -531,20 +962,30 @@ class _Store : private Policies..., private _ForkAware
     // already closed the checkpoint connection, so nothing else is open here.
     void _fork_child() override
     {
-        new (&_mtx) std::recursive_mutex();
+        new (&_mtx) _Mutex();
         _txn_depth = 0;
         _in_read_snapshot = false;
+        _txn_files.clear(); // the parent's transaction owns them
         _owner_pid = _sq_getpid();
         // fork() cloned the blob-filename PRNG state verbatim; without a
         // reseed, parent and children generate lockstep-identical UUID
         // sequences and file-backed values for different keys collide on the
         // same on-disk path. (The pid in the filename is the structural
         // backstop; this removes the root cause.)
-        storage->reseed();
-        _finalize_statements();
-        _db.close();
-        _init_db();
-        _start_checkpoint_thread();
+        // An exception would end the child. The store stays closed, and says so
+        // when used.
+        try
+        {
+            const bool open = _db.opened();
+            _finalize_statements();
+            _db.close();
+            storage->reseed();
+            if (!open)
+                return;
+            _init_db();
+        }
+        catch (const std::exception&) { return; }
+        _restart_checkpoint_thread();
     }
 
     // --- Background checkpoint / eviction ---
@@ -590,58 +1031,97 @@ class _Store : private Policies..., private _ForkAware
         WithEviction::_restore_uses(uses);
     }
 
+    // Rows deleted per write transaction by an eviction: one transaction per row
+    // costs twice as much, one for everything makes other writers wait for it.
+    static constexpr std::size_t _evict_batch = 1000;
+
+    // Deletes least-recently-used rows until the values fit `target` bytes, at
+    // most _evict_batch of them. Returns how many, or nullopt on a SQLite error.
+    // Caller owns the write transaction, so no row can be used or replaced
+    // between its selection and its deletion. Files are queued in trash by the
+    // cache_trash_delete trigger.
+    static std::optional<std::size_t> _delete_lru(sqlite3* conn, std::size_t target)
+        requires (has_eviction)
+    {
+        CompiledStatement size_stmt { "SELECT value FROM meta WHERE key = 'size';" };
+        CompiledStatement lru_stmt { "SELECT key, size FROM cache ORDER BY last_use ASC LIMIT ?;" };
+        CompiledStatement delete_stmt { "DELETE FROM cache WHERE key = ?;" };
+        try
+        {
+            for (auto* stmt : { &size_stmt, &lru_stmt, &delete_stmt })
+                stmt->compile(conn);
+        }
+        catch (const std::runtime_error&)
+        {
+            return std::nullopt;
+        }
+        if (sqlite3_step(size_stmt.get()) != SQLITE_ROW)
+            return std::nullopt;
+        auto current_size = sql_get<std::size_t>(size_stmt.get(), 0);
+
+        std::vector<std::string> keys;
+        sql_bind(lru_stmt.get(), 1, _evict_batch);
+        while (current_size > target && sqlite3_step(lru_stmt.get()) == SQLITE_ROW)
+        {
+            keys.push_back(sql_column_string(lru_stmt.get(), 0));
+            current_size -= std::min(current_size, sql_get<std::size_t>(lru_stmt.get(), 1));
+        }
+        sqlite3_reset(lru_stmt.get());
+
+        for (const auto& key : keys)
+        {
+            sql_bind(delete_stmt.get(), 1, key);
+            if (sqlite3_step(delete_stmt.get()) != SQLITE_DONE)
+                return std::nullopt;
+            sqlite3_reset(delete_stmt.get());
+        }
+        return keys.size();
+    }
+
+    static constexpr std::size_t _evict_target(std::size_t max_size) { return max_size * 9 / 10; }
+
+    // Gives up on a busy database (the next tick retries) and when the store
+    // closes, so close() never waits for a long eviction.
+    void _bg_evict_lru(sqlite3* bg_db)
+        requires (has_eviction)
+    {
+        const std::size_t limit = max_size.load(std::memory_order_relaxed);
+        if (limit == 0 || _bg_stored_size(bg_db) <= limit)
+            return;
+        while (!_stop_checkpoint.load(std::memory_order_relaxed))
+        {
+            if (sqlite3_exec(bg_db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) != SQLITE_OK)
+                return;
+            const auto deleted = _delete_lru(bg_db, _evict_target(limit));
+            if (!deleted
+                || sqlite3_exec(bg_db, "COMMIT;", nullptr, nullptr, nullptr) != SQLITE_OK)
+            {
+                sqlite3_exec(bg_db, "ROLLBACK;", nullptr, nullptr, nullptr);
+                return;
+            }
+            if (*deleted < _evict_batch)
+                return;
+        }
+    }
+
+    static std::size_t _bg_stored_size(sqlite3* bg_db)
+    {
+        std::size_t size = 0;
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(bg_db, "SELECT value FROM meta WHERE key = 'size';", -1, &stmt,
+                               nullptr) == SQLITE_OK
+            && sqlite3_step(stmt) == SQLITE_ROW)
+            size = static_cast<std::size_t>(sqlite3_column_int64(stmt, 0));
+        sqlite3_finalize(stmt);
+        return size;
+    }
+
     void _bg_evict([[maybe_unused]] sqlite3* bg_db)
     {
-        // Files of deleted rows are queued in trash by the cache_trash_delete
-        // trigger, atomically with the DELETE: a DELETE that loses to the
-        // writer's BEGIN EXCLUSIVE simply changes nothing.
         if constexpr (has_expiration)
-            sqlite3_exec(bg_db,
-                "DELETE FROM cache WHERE expire IS NOT NULL AND expire <= unixepoch('now');",
-                nullptr, nullptr, nullptr);
-
+            sqlite3_exec(bg_db, _DELETE_EXPIRED_SQL, nullptr, nullptr, nullptr);
         if constexpr (has_eviction)
-        {
-            if (max_size > 0)
-            {
-                std::size_t current_size = 0;
-                {
-                    sqlite3_stmt* stmt = nullptr;
-                    sqlite3_prepare_v2(bg_db, "SELECT value FROM meta WHERE key = 'size';",
-                                       -1, &stmt, nullptr);
-                    if (stmt && sqlite3_step(stmt) == SQLITE_ROW)
-                        current_size = static_cast<std::size_t>(sqlite3_column_int64(stmt, 0));
-                    if (stmt) sqlite3_finalize(stmt);
-                }
-                if (current_size > max_size)
-                {
-                    auto target = max_size * 9 / 10;
-                    sqlite3_stmt* stmt = nullptr;
-                    sqlite3_prepare_v2(bg_db, "SELECT key, size FROM cache ORDER BY last_use ASC;",
-                                       -1, &stmt, nullptr);
-                    std::vector<std::string> to_evict;
-                    while (stmt && current_size > target && sqlite3_step(stmt) == SQLITE_ROW)
-                    {
-                        auto sz = static_cast<std::size_t>(sqlite3_column_int64(stmt, 1));
-                        to_evict.push_back(sql_column_string(stmt, 0));
-                        current_size -= std::min(current_size, sz);
-                    }
-                    if (stmt) sqlite3_finalize(stmt);
-
-                    stmt = nullptr;
-                    sqlite3_prepare_v2(bg_db, "DELETE FROM cache WHERE key = ?;", -1, &stmt, nullptr);
-                    for (auto& key : to_evict)
-                    {
-                        if (!stmt)
-                            break;
-                        sqlite3_bind_text(stmt, 1, key.data(), static_cast<int>(key.size()), SQLITE_TRANSIENT);
-                        sqlite3_step(stmt);
-                        sqlite3_reset(stmt);
-                    }
-                    if (stmt) sqlite3_finalize(stmt);
-                }
-            }
-        }
+            _bg_evict_lru(bg_db);
     }
 
     void _checkpoint_loop()
@@ -675,7 +1155,11 @@ class _Store : private Policies..., private _ForkAware
         // short bounded wait avoids an immediate SQLITE_BUSY (which would
         // otherwise leave the row in place while we go on to unlink its
         // file). Never applies to the writer's own connection/path.
-        sqlite3_busy_timeout(cp_db, 250);
+        BusyWait busy;
+        busy.install(cp_db, 250);
+        _CheckpointState checkpoints { busy };
+        _set_commit_syncs(cp_db);
+        sqlite3_wal_autocheckpoint(cp_db, 0); // it would not sync: _checkpoint() does
 
         bool trash_backlog = false;
         while (!_stop_checkpoint.load(std::memory_order_relaxed))
@@ -685,7 +1169,7 @@ class _Store : private Policies..., private _ForkAware
                 _checkpoint_cv.wait_for(lock, std::chrono::seconds(1));
             if (_stop_checkpoint.load(std::memory_order_relaxed))
                 break;
-            sqlite3_wal_checkpoint_v2(cp_db, nullptr, SQLITE_CHECKPOINT_PASSIVE, nullptr, nullptr);
+            _checkpoint(cp_db, checkpoints);
             if constexpr (has_eviction)
                 _bg_flush_uses(cp_db);
             if constexpr (has_expiration || has_eviction)
@@ -696,8 +1180,7 @@ class _Store : private Policies..., private _ForkAware
         // Final drain so a short-lived process doesn't leave past-grace trash
         // behind; still-in-grace entries are left for the next open's thread.
         _drain_trash(cp_db);
-        sqlite3_wal_checkpoint_v2(cp_db, nullptr, SQLITE_CHECKPOINT_PASSIVE, nullptr, nullptr);
-        sqlite3_wal_checkpoint_v2(cp_db, nullptr, SQLITE_CHECKPOINT_TRUNCATE, nullptr, nullptr);
+        _checkpoint(cp_db, checkpoints);
         sqlite3_close(cp_db);
     }
 
@@ -706,7 +1189,7 @@ class _Store : private Policies..., private _ForkAware
     struct DbGuard
     {
         Database& ref;
-        std::unique_lock<std::recursive_mutex> lock;
+        std::unique_lock<_Mutex> lock;
         Database* operator->() { return &ref; }
         Database& operator*() { return ref; }
     };
@@ -719,10 +1202,32 @@ class _Store : private Policies..., private _ForkAware
     // must fail loudly instead of silently returning empty/None results.
     DbGuard db() const
     {
-        auto g = _raw_db();
+        DbGuard g { _db, _wait_for_store() };
         if (!g->opened())
             throw std::runtime_error("sciqlop_cache: operation on a closed store");
+        if constexpr (_disposable)
+            if (_db.suspect() && _txn_depth == 0)
+                const_cast<_Store*>(this)->_repair_open_database();
         return g;
+    }
+
+    // Waits for the transactions of other threads, as long as for those of other
+    // processes, but at least a second: with a tiny timeout, two threads using the
+    // store at the same moment must not fail.
+    std::unique_lock<_Mutex> _wait_for_store() const
+    {
+        std::unique_lock lock(_mtx, std::try_to_lock);
+        if (!lock && !lock.try_lock_for(std::chrono::milliseconds(std::max(_busy_timeout_ms, 1000))))
+            throw busy_error("sciqlop_cache: another thread keeps this store in a transaction");
+        return lock;
+    }
+
+    void _end_txn_files(bool committed) noexcept
+    {
+        if (!committed)
+            for (const auto& file : _txn_files)
+                storage->remove(file);
+        _txn_files.clear();
     }
 
     // RAII helper for internal C++ paths that need an EXCLUSIVE transaction.
@@ -738,7 +1243,7 @@ class _Store : private Policies..., private _ForkAware
         bool outermost;
 
         // exclusive=false is a deferred BEGIN: a read snapshot that doesn't
-        // block writers (WAL), used by get_many().
+        // block writers (WAL), used by get_many() and check().
         explicit _NestedTxn(_Store& s, bool exclusive = true)
             : store(s), outermost(s._txn_depth == 0)
         {
@@ -748,27 +1253,31 @@ class _Store : private Policies..., private _ForkAware
         }
         _NestedTxn(const _NestedTxn&) = delete;
         _NestedTxn& operator=(const _NestedTxn&) = delete;
-        ~_NestedTxn()
-        {
-            if (!finished)
-            {
-                if (store._txn_depth > 0) --store._txn_depth;
-                // ~Transaction will rollback if not committed.
-            }
-        }
+        ~_NestedTxn() { rollback(); }
+        // A failed COMMIT throws before anything is marked finished, so the
+        // destructor rolls back.
         void commit()
         {
             if (finished) return;
-            finished = true;
-            if (store._txn_depth > 0) --store._txn_depth;
-            if (outermost && txn) txn->commit();
+            if (outermost)
+                txn->commit();
+            _finish(true);
         }
         void rollback() noexcept
         {
             if (finished) return;
+            if (outermost)
+                (void)txn->rollback();
+            _finish(false);
+        }
+
+    private:
+        void _finish(bool committed) noexcept
+        {
             finished = true;
             if (store._txn_depth > 0) --store._txn_depth;
-            if (outermost && txn) (void)txn->rollback();
+            if (outermost)
+                store._end_txn_files(committed);
         }
     };
 
@@ -784,22 +1293,18 @@ public:
         std::size_t _pos = 0;
 
     public:
-        KeyCursor(std::recursive_mutex& mtx, sqlite3* db, const std::string& sql)
+        KeyCursor(_Mutex& mtx, sqlite3* db, const std::string& sql)
         {
             std::lock_guard lk { mtx };
             sqlite3_stmt* stmt = nullptr;
-            if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
-            {
-                std::string err = sqlite3_errmsg(db);
-                if (stmt) sqlite3_finalize(stmt);
-                throw std::runtime_error("Failed to prepare key iterator: " + err);
-            }
-            while (sqlite3_step(stmt) == SQLITE_ROW)
-            {
-                if (const auto* v = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)))
-                    _keys.emplace_back(v, static_cast<std::size_t>(sqlite3_column_bytes(stmt, 0)));
-            }
+            int rc = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
+            if (rc != SQLITE_OK)
+                throw_sqlite_error(db, rc, std::string("Failed to prepare key iterator: ") + sqlite3_errmsg(db));
+            while ((rc = sqlite3_step(stmt)) == SQLITE_ROW)
+                _keys.push_back(sql_column_string(stmt, 0));
             sqlite3_finalize(stmt);
+            if (rc != SQLITE_DONE)
+                throw_sqlite_error(db, rc, std::string("Failed to list the keys: ") + sqlite3_errmsg(db));
         }
 
         KeyCursor(const KeyCursor&) = delete;
@@ -822,16 +1327,19 @@ public:
     class TransactionGuard
     {
         _Store& _store;
-        std::unique_lock<std::recursive_mutex> _lock;
+        std::unique_lock<_Mutex> _lock;
         std::optional<Transaction> _txn;
         bool _finished = false;
         bool _outermost;
+        _sq_pid_t _pid;
+        bool _committed = false;
 
     public:
         TransactionGuard(_Store& store)
             : _store(store)
-            , _lock(store._mtx)
+            , _lock(store._wait_for_store())
             , _outermost(store._txn_depth == 0)
+            , _pid(store._owner_pid)
         {
             // Transaction(nullptr) is a silent no-op, so without this check a
             // closed store would enter the `with` block instead of raising:
@@ -839,7 +1347,11 @@ public:
             if (!store.opened())
                 throw std::runtime_error("sciqlop_cache: operation on a closed store");
             if (_outermost)
+            {
+                (void)store.db(); // starts a damaged store again
                 _txn.emplace(store._db.get(), true);
+                ++store._txn_serial;
+            }
             ++store._txn_depth;
         }
 
@@ -851,6 +1363,8 @@ public:
             , _txn(std::move(other._txn))
             , _finished(other._finished)
             , _outermost(other._outermost)
+            , _pid(other._pid)
+            , _committed(other._committed)
         {
             other._finished = true;
         }
@@ -861,7 +1375,11 @@ public:
                 rollback();
         }
 
-        bool commit() { return _end([](Transaction& txn) { return txn.commit(); }); }
+        bool commit()
+        {
+            _committed = true;
+            return _end([](Transaction& txn) { return txn.commit(); });
+        }
 
         bool rollback() { return _end([](Transaction& txn) { return txn.rollback(); }); }
 
@@ -878,20 +1396,44 @@ public:
         {
             if (_finished) return false;
             _finished = true;
+            if (_pid != _store._owner_pid)
+                return _leave_to_parent();
             if (_store._txn_depth > 0) --_store._txn_depth;
-            std::unique_lock<std::recursive_mutex> held = std::move(_lock);
+            std::unique_lock<_Mutex> held = std::move(_lock);
+            if (!_store._db.opened())
+                return _end_after_close();
             if (!(_outermost && _txn)) return true;
             try
             {
                 const bool ok = end(*_txn);
                 _txn.reset();
+                _store._end_txn_files(_committed);
                 return ok;
             }
             catch (...)
             {
                 _txn.reset();
+                _store._end_txn_files(false);
                 throw;
             }
+        }
+
+        // In a forked child: the transaction, its connection and the locked
+        // mutex belong to the parent, and _fork_child() replaced this copy's.
+        bool _leave_to_parent()
+        {
+            _lock.release();
+            if (_txn) _txn->abandon();
+            return false;
+        }
+
+        // close() inside the transaction rolled it back.
+        bool _end_after_close()
+        {
+            if (_txn) _txn->abandon();
+            if (_committed)
+                throw std::runtime_error("sciqlop_cache: operation on a closed store");
+            return false;
         }
     };
 
@@ -1012,16 +1554,14 @@ private:
             auto due = _due_trash(bg_db, batch);
             if (due.empty())
                 return false;
-            std::vector<std::string> gone, stuck;
-            for (auto& p : due)
-                ((storage->remove(p) || !storage->file_exists(p)) ? gone : stuck)
-                    .push_back(std::move(p));
+            const auto due_count = due.size();
+            const auto [gone, stuck] = _remove_files(std::move(due));
             // A lost lock retries within the pass: these files are already
             // gone, so the retry only re-reads their rows, and each attempt
             // waits in the busy handler first. Any other failure (read-only
             // or full disk) fails fast, so it waits for the next tick.
             const int rc = _forget_trash(bg_db, gone, stuck);
-            const bool drained = rc == SQLITE_OK && due.size() < batch;
+            const bool drained = rc == SQLITE_OK && due_count < batch;
             const bool hard_failure = rc != SQLITE_OK && (rc & 0xff) != SQLITE_BUSY;
             if (drained || hard_failure)
                 return false;
@@ -1040,65 +1580,117 @@ private:
             throw std::runtime_error("SQLite write rejected by a constraint");
     }
 
-    // `new_files`, when given, collects the value files written, so a batch
-    // that rolls back can remove them (see _set_many_impl).
+    // A value file no committed row references yet: removed unless kept.
+    // Declare it before the transaction, so the rollback comes first.
+    struct _PendingFile
+    {
+        Storage& storage;
+        std::filesystem::path path {};
+
+        explicit _PendingFile(Storage& s) : storage(s) { }
+        _PendingFile(const _PendingFile&) = delete;
+        _PendingFile& operator=(const _PendingFile&) = delete;
+        ~_PendingFile()
+        {
+            if (!path.empty())
+                storage.remove(path);
+        }
+        void keep() { path.clear(); }
+    };
+
+    // Before the store is locked: other threads and processes must not wait for
+    // the disk (a 20 KB value on a saturated one kept them out for its whole
+    // write). Inside a transaction the store is locked already.
+    void _write_before_locking(_PendingFile& file, const Payload auto& value)
+    {
+        if (file.path.empty())
+            file.path = storage->store(value, [this] {
+                auto db = this->db();
+                return storage->generate_random_filename();
+            });
+    }
+
+    // Under the write lock. check(fix=True) may have taken a file written long
+    // before its row for an orphan; it deletes under this same lock.
+    void _write_again_if_deleted(_PendingFile& file, const Payload auto& value)
+    {
+        if (!storage->file_exists(file.path))
+            file.path = storage->store(value);
+    }
+
+    // The row is written: from here the file follows the transaction.
+    void _commit_with_file(_NestedTxn& txn, _PendingFile& file)
+    {
+        if (!txn.outermost)
+            _txn_files.push_back(file.path);
+        txn.commit();
+        file.keep();
+    }
+
+    std::size_t _new_access_seq()
+    {
+        if constexpr (has_eviction)
+            return WithEviction::_next_seq();
+        return 0;
+    }
+
+    [[nodiscard]] bool _fits_in_a_blob(const auto& value) const
+    {
+        return std::size(value) <= _file_size_threshold.load(std::memory_order_relaxed);
+    }
+
+    // `keep_meta`: an existing row keeps its expiry and tag (overwrite_value()).
     inline bool _set_impl(const std::string& key, const Payload auto& value,
-                           [[maybe_unused]] std::optional<double> expires_secs,
-                           [[maybe_unused]] std::optional<std::string> tag = std::nullopt,
-                           std::vector<std::filesystem::path>* new_files = nullptr)
+                          std::optional<double> expires_secs,
+                          const std::optional<std::string>& tag = std::nullopt,
+                          bool keep_meta = false)
+    {
+        _PendingFile file { *storage };
+        return _set_impl(key, value, expires_secs, tag, keep_meta, file);
+    }
+
+    // `file` may already hold the value, see _set_many_impl().
+    inline bool _set_impl(const std::string& key, const Payload auto& value,
+                          std::optional<double> expires_secs,
+                          const std::optional<std::string>& tag, bool keep_meta,
+                          _PendingFile& file)
     {
         // A blob is bound as one contiguous SQLite value.
-        if constexpr (!Bytes<decltype(value)>)
-            if (std::size(value) <= _file_size_threshold.load(std::memory_order_relaxed))
-                return _set_impl(key, value.flatten(), expires_secs, tag, new_files);
+        if (_fits_in_a_blob(value))
+        {
+            if constexpr (Bytes<decltype(value)>)
+                return _set_blob(key, value, expires_secs, tag, keep_meta);
+            else
+                return _set_blob(key, value.flatten(), expires_secs, tag, keep_meta);
+        }
+
+        _write_before_locking(file, value);
         auto db = this->db();
-        std::size_t seq = 0;
-        if constexpr (has_eviction)
-            seq = WithEviction::_access_seq.fetch_add(1, std::memory_order_relaxed);
+        _NestedTxn txn(*this);
+        _write_again_if_deleted(file, value);
+        const auto path_str = file.path.generic_string();
+        auto binded = (keep_meta ? OVERWRITE_PATH_STMT : REPLACE_PATH_STMT).bind_all();
+        _bind_core_and_policies(binded.get(), key, path_str, std::size(value),
+                                _abs_expire(expires_secs), _new_access_seq(), tag);
+        _step_write(binded);
+        _commit_with_file(txn, file);
+        return true;
+    }
 
-        std::optional<double> abs_exp;
-        if constexpr (has_expiration)
-            abs_exp = _abs_expire(expires_secs);
-
-        auto new_size = std::size(value);
-
+    inline bool _set_blob(const std::string& key, const Bytes auto& value,
+                          std::optional<double> expires_secs,
+                          const std::optional<std::string>& tag, bool keep_meta)
+    {
+        auto db = this->db();
         // A displaced file (old row was file-backed) is queued in trash by the
-        // cache_trash_delete trigger, atomically with the REPLACE. BEGIN
+        // cache_trash_update trigger, atomically with the upsert. BEGIN
         // EXCLUSIVE still matters: it is where a locked DB surfaces as Timeout.
         _NestedTxn txn(*this);
-
-        if constexpr (Bytes<decltype(value)>)
-        {
-            if (new_size <= _file_size_threshold.load(std::memory_order_relaxed))
-            {
-                auto binded = REPLACE_VALUE_STMT.bind_all();
-                _bind_core_and_policies(binded.get(), key, value, new_size, abs_exp, seq, tag);
-                _step_write(binded);
-                txn.commit();
-                return true;
-            }
-        }
-
-        auto new_filepath = storage->store(value);
-        try
-        {
-            auto path_str = new_filepath.generic_string();
-            auto binded = REPLACE_PATH_STMT.bind_all();
-            _bind_core_and_policies(binded.get(), key, path_str, new_size,
-                                    abs_exp, seq, tag);
-            _step_write(binded);
-            txn.commit();
-        }
-        catch (const std::runtime_error&)
-        {
-            txn.rollback();
-            // The new file was never visible to any reader (its row never
-            // committed), so an inline remove is safe here.
-            storage->remove(new_filepath);
-            throw;
-        }
-        if (new_files)
-            new_files->push_back(std::move(new_filepath));
+        auto binded = (keep_meta ? OVERWRITE_VALUE_STMT : REPLACE_VALUE_STMT).bind_all();
+        _bind_core_and_policies(binded.get(), key, value, std::size(value),
+                                _abs_expire(expires_secs), _new_access_seq(), tag);
+        _step_write(binded);
+        txn.commit();
         return true;
     }
 
@@ -1107,109 +1699,91 @@ private:
     void _set_many_impl(const auto& items, std::optional<double> expires_secs,
                         const std::optional<std::string>& tag)
     {
+        const auto with_payload = [](const auto& value, auto&& f) {
+            if constexpr (Payload<std::remove_cvref_t<decltype(value)>>)
+                f(value);
+            else
+                value.visit(f);
+        };
+        std::deque<_PendingFile> files;
+        for (const auto& [key, value] : items)
+            with_payload(value, [&](const auto& data) {
+                auto& file = files.emplace_back(*storage);
+                if (!_fits_in_a_blob(data))
+                    _write_before_locking(file, data);
+            });
         auto db = this->db();
         _NestedTxn txn(*this);
-        std::vector<std::filesystem::path> new_files;
-        try
-        {
-            for (const auto& [key, value] : items)
-            {
-                if constexpr (Payload<std::remove_cvref_t<decltype(value)>>)
-                    _set_impl(key, value, expires_secs, tag, &new_files);
-                else
-                    value.visit([&](const auto& data)
-                                { _set_impl(key, data, expires_secs, tag, &new_files); });
-            }
-            txn.commit();
-        }
-        catch (...)
-        {
-            // Inside a user transact() the rows may still commit (the caller
-            // can catch and carry on), so their files must stay.
-            const bool outermost = txn.outermost;
-            txn.rollback();
-            if (outermost)
-                for (const auto& file : new_files)
-                    storage->remove(file);
-            throw;
-        }
+        auto file = files.begin();
+        for (const auto& [key, value] : items)
+            with_payload(value, [&](const auto& data) {
+                _set_impl(key, data, expires_secs, tag, false, *file++);
+            });
+        txn.commit();
     }
 
     inline bool _add_impl(const std::string& key, const Payload auto& value,
-                           [[maybe_unused]] std::optional<double> expires_secs,
-                           [[maybe_unused]] std::optional<std::string> tag = std::nullopt)
+                          std::optional<double> expires_secs,
+                          const std::optional<std::string>& tag = std::nullopt)
     {
-        // A blob is bound as one contiguous SQLite value.
-        if constexpr (!Bytes<decltype(value)>)
-            if (std::size(value) <= _file_size_threshold.load(std::memory_order_relaxed))
-                return _add_impl(key, value.flatten(), expires_secs, tag);
+        if (_fits_in_a_blob(value))
+        {
+            if constexpr (Bytes<decltype(value)>)
+                return _add_blob(key, value, expires_secs, tag);
+            else
+                return _add_blob(key, value.flatten(), expires_secs, tag);
+        }
+
+        if (exists(key))
+            return false; // don't write a file just to delete it
+        _PendingFile file { *storage };
+        _write_before_locking(file, value);
         auto db = this->db();
-        std::size_t seq = 0;
-        if constexpr (has_eviction)
-            seq = WithEviction::_access_seq.fetch_add(1, std::memory_order_relaxed);
-
-        std::optional<double> abs_exp;
-        if constexpr (has_expiration)
-            abs_exp = _abs_expire(expires_secs);
-
-        auto new_size = std::size(value);
-
-        if constexpr (Bytes<decltype(value)>)
+        _NestedTxn txn(*this);
+        _write_again_if_deleted(file, value);
+        const auto path_str = file.path.generic_string();
+        auto binded = INSERT_PATH_STMT.bind_all();
+        _bind_core_and_policies(binded.get(), key, path_str, std::size(value),
+                                _abs_expire(expires_secs), _new_access_seq(), tag);
+        _step_write(binded);
+        if (sqlite3_changes(db->get()) == 0)
         {
-            if (new_size <= _file_size_threshold.load(std::memory_order_relaxed))
-            {
-                auto binded = INSERT_VALUE_STMT.bind_all();
-                _bind_core_and_policies(binded.get(), key, value, new_size, abs_exp, seq, tag);
-                _step_write(binded);
-                return sqlite3_changes(db->get()) > 0;
-            }
-        }
-
-        auto file_path = storage->store(value);
-        bool inserted = false;
-        try
-        {
-            auto path_str = file_path.generic_string();
-            auto binded = INSERT_PATH_STMT.bind_all();
-            _bind_core_and_policies(binded.get(), key, path_str, new_size,
-                                    abs_exp, seq, tag);
-            _step_write(binded);
-            inserted = sqlite3_changes(db->get()) > 0;
-        }
-        catch (const std::runtime_error&)
-        {
-            storage->remove(file_path); // never referenced by any row
-            throw;
-        }
-        if (!inserted)
-        {
-            storage->remove(file_path); // never referenced by any row
+            txn.commit(); // another thread or process added it meanwhile
             return false;
         }
+        _commit_with_file(txn, file);
         return true;
     }
 
-    // Whole seconds since the epoch, from the clock unixepoch('now') uses.
-    // Expiry is compared with unixepoch('now') in SQL; on Windows SQLite reads
-    // the coarse (~15 ms) GetSystemTimeAsFileTime while std::chrono uses the
-    // precise one, so right after a second ticks over an expire=0 computed
-    // from std::chrono was still one second in SQLite's future.
-    static std::int64_t _sqlite_unix_now()
+    inline bool _add_blob(const std::string& key, const Bytes auto& value,
+                          std::optional<double> expires_secs, const std::optional<std::string>& tag)
     {
-        constexpr sqlite3_int64 unix_epoch_julian_ms = 210866760000000;
-        sqlite3_vfs* vfs = sqlite3_vfs_find(nullptr);
-        sqlite3_int64 julian_ms = 0;
-        if (vfs && vfs->iVersion >= 2 && vfs->xCurrentTimeInt64
-            && vfs->xCurrentTimeInt64(vfs, &julian_ms) == SQLITE_OK)
-            return (julian_ms - unix_epoch_julian_ms) / 1000;
-        return std::chrono::duration_cast<std::chrono::seconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
+        auto db = this->db();
+        auto binded = INSERT_VALUE_STMT.bind_all();
+        _bind_core_and_policies(binded.get(), key, value, std::size(value),
+                                _abs_expire(expires_secs), _new_access_seq(), tag);
+        _step_write(binded);
+        return sqlite3_changes(db->get()) > 0;
     }
 
-    static std::optional<double> _abs_expire(std::optional<double> offset_secs)
+    static std::optional<double> _abs_expire([[maybe_unused]] std::optional<double> offset_secs)
     {
-        if (!offset_secs) return std::nullopt;
-        return static_cast<double>(_sqlite_unix_now()) + *offset_secs;
+        if constexpr (has_expiration)
+            if (offset_secs)
+            {
+                // Cut to the clock's resolution: 1 us must not last until the next ms.
+                const double expire = sqlite_unix_now() + std::floor(*offset_secs * 1000) / 1000;
+                // Long lifetimes end on a whole second: refreshing an entry
+                // several times a second then leaves its row in the expiry
+                // index alone (touch() 16.7 -> 10.6 us).
+                return *offset_secs < 60 ? expire : std::ceil(expire);
+            }
+        return std::nullopt;
+    }
+
+    static std::optional<double> _seconds(DurationConcept auto duration)
+    {
+        return std::chrono::duration_cast<std::chrono::duration<double>>(duration).count();
     }
 
     inline bool _touch(const std::string& key, std::optional<double> expire_secs)
@@ -1231,29 +1805,41 @@ public:
             , _owner_pid(_sq_getpid())
     {
         _busy_timeout_ms = busy_timeout_ms;
-        _init_db();
-        _checkpoint_thread = std::thread(&_Store::_checkpoint_loop, this);
-        // Register last, once fully built, so a concurrent fork's handlers only
-        // ever see a complete store.
+        // Registered but locked until it is open: a fork waits for it. The child
+        // would otherwise inherit SQLite in the middle of an operation.
+        std::lock_guard<_Mutex> g(_mtx);
         _register_fork_aware(this);
+        try
+        {
+            _init_db();
+            _start_checkpoint_thread();
+        }
+        catch (...)
+        {
+            _unregister_fork_aware(this);
+            throw;
+        }
     }
 
     ~_Store()
     {
-        // Deregister first so fork handlers cannot touch a store mid-teardown;
-        // this also serialises against an in-progress fork via the registry lock.
-        _unregister_fork_aware(this);
         if (_sq_getpid() != _owner_pid)
         {
+            _unregister_fork_aware(this);
             if (_checkpoint_thread.joinable())
                 (void)new std::thread(std::move(_checkpoint_thread));
             return;
         }
-        _stop_checkpoint.store(true, std::memory_order_relaxed);
-        _checkpoint_cv.notify_one();
-        if (_checkpoint_thread.joinable())
-            _checkpoint_thread.join();
+        // A forking thread may own the mutex until its fork is done. Then a fork
+        // waits for this destructor, which leaves the registry last.
+        if (!_mtx.try_lock())
+            wait_without_host_lock([this] { _mtx.lock(); });
+        std::lock_guard<_Mutex> g(_mtx, std::adopt_lock);
+        // Or this is the forking thread: resume_after_fork() must not see us.
+        for (auto n = std::erase(_fork_held(), static_cast<_ForkAware*>(this)); n > 0; --n)
+            _mtx.unlock();
         try { close(); } catch (...) {}
+        _unregister_fork_aware(this);
     }
 
     [[nodiscard]] inline bool opened() const { return _raw_db()->opened(); }
@@ -1277,17 +1863,28 @@ public:
     // fail on any file-backed value that had been read.
     // Pending reads are written here, not by the exiting checkpoint thread: a
     // close() right after open can stop it before it has a connection.
+    // Locked first: a fork stops and restarts that thread too. The checkpoint
+    // thread never takes _mtx, so waiting for it here is safe.
     inline bool close()
     {
+        auto g = _raw_db();
         _stop_checkpoint_thread();
         if constexpr (has_eviction)
         {
-            if (opened())
+            // Not if it would start a damaged store again: nobody will use it.
+            if (opened() && !_db.suspect())
                 _flush_uses();
         }
         storage->clear_mmap_cache();
-        auto g = _raw_db();
-        return _finalize_statements() & g->close();
+        const bool finalized = _finalize_statements();
+        // Closing the last connection checkpoints: that must sync.
+        if constexpr (_disposable)
+            if (opened())
+                sqlite3_exec(_db.get(), "PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
+        const bool closed = g->close();
+        if (_txn_depth > 0) // closed inside a transact(): SQLite rolled it back
+            _end_txn_files(false);
+        return finalized && closed;
     }
 
     [[nodiscard]] inline std::filesystem::path path() { return cache_path; }
@@ -1359,8 +1956,23 @@ public:
 
     [[nodiscard]] inline KeyCursor iterkeys()
     {
-        auto sql = std::string("SELECT key FROM cache WHERE 1=1") + _where_valid() + ";";
-        return KeyCursor(_mtx, _db.get(), sql);
+        auto sql = std::string("SELECT key FROM cache WHERE 1=1") + _where_valid_scan() + ";";
+        auto g = db();
+        return KeyCursor(_mtx, g->get(), sql);
+    }
+
+    // The first or last key, in the order of keys().
+    [[nodiscard]] inline std::optional<std::string> edge_key(bool last)
+    {
+        return db()->template exec<std::string>(last ? LAST_KEY_STMT : FIRST_KEY_STMT);
+    }
+
+    // Identifies the user transaction this thread is in, 0 outside of one.
+    // Waits for the transaction of another thread.
+    [[nodiscard]] inline std::uint64_t txn_serial()
+    {
+        auto g = db();
+        return _txn_depth > 0 ? _txn_serial : 0;
     }
 
     [[nodiscard]] inline bool exists(const std::string& key)
@@ -1381,8 +1993,7 @@ public:
         requires (has_expiration)
     {
         return _set_impl(key, value,
-            std::optional<double> { static_cast<double>(
-                std::chrono::duration_cast<std::chrono::seconds>(expire).count()) });
+            _seconds(expire));
     }
 
     inline bool set(const std::string& key, const Payload auto& value, const std::string& tag)
@@ -1396,8 +2007,7 @@ public:
         requires (has_expiration && has_tags)
     {
         return _set_impl(key, value,
-            std::optional<double> { static_cast<double>(
-                std::chrono::duration_cast<std::chrono::seconds>(expire).count()) },
+            _seconds(expire),
             std::optional<std::string> { tag });
     }
 
@@ -1407,100 +2017,124 @@ public:
 
     void set_many(const auto& items) { _set_many_impl(items, std::nullopt, std::nullopt); }
 
-    void set_many(const auto& items, std::optional<std::chrono::seconds> expire,
+    void set_many(const auto& items, std::optional<std::chrono::duration<double>> expire,
                   const std::optional<std::string>& tag)
         requires (has_expiration && has_tags)
     {
-        _set_many_impl(items,
-                       expire ? std::optional<double> { static_cast<double>(expire->count()) }
-                              : std::nullopt,
-                       tag);
+        _set_many_impl(items, expire ? _seconds(*expire) : std::nullopt, tag);
+    }
+
+    // Replaces the value of an existing entry, which keeps its expiry and tag.
+    inline bool overwrite_value(const std::string& key, const Payload auto& value)
+    {
+        return _set_impl(key, value, std::nullopt, std::nullopt, /*keep_meta=*/true);
     }
 
     // --- get() ---
 
-    inline std::optional<Buffer> get(const std::string& key)
+    using ExpireAndTag = std::tuple<std::optional<double>, std::optional<std::string>>;
+
+    inline std::optional<Buffer> get(const std::string& key) { return _get_impl(key, nullptr); }
+
+    using BufferExpireTag
+        = std::tuple<Buffer, std::optional<double>, std::optional<std::string>>;
+
+    // The value with its absolute expiration (epoch seconds) and tag, read together.
+    inline std::optional<BufferExpireTag> get_with_meta(const std::string& key)
+        requires (has_expiration && has_tags)
+    {
+        ExpireAndTag meta;
+        auto value = _get_impl(key, &meta);
+        if (!value)
+            return std::nullopt;
+        return BufferExpireTag { std::move(*value), std::get<0>(meta), std::move(std::get<1>(meta)) };
+    }
+
+private:
+    using ValueAndPath = std::tuple<std::vector<char>, std::filesystem::path>;
+
+    std::optional<ValueAndPath> _read_row(DbGuard& db, const std::string& key,
+                                          [[maybe_unused]] ExpireAndTag* meta)
+    {
+        if constexpr (has_expiration && has_tags)
+        {
+            if (meta)
+            {
+                auto row = db->template exec<std::vector<char>, std::filesystem::path,
+                                             std::optional<double>, std::optional<std::string>>(
+                    GET_WITH_META_STMT, key);
+                if (!row)
+                    return std::nullopt;
+                auto& [value, path, expire, tag] = *row;
+                *meta = { expire, std::move(tag) };
+                return ValueAndPath { std::move(value), std::move(path) };
+            }
+        }
+        return db->template exec<std::vector<char>, std::filesystem::path>(GET_STMT, key);
+    }
+
+    Buffer _hit(const std::string& key, Buffer&& value)
+    {
+        if constexpr (has_stats)
+            WithStats::_hits.fetch_add(1, std::memory_order_relaxed);
+        if constexpr (has_eviction)
+            if (max_size.load(std::memory_order_relaxed) > 0)
+                WithEviction::_note_use(key);
+        return std::move(value);
+    }
+
+    std::optional<Buffer> _get_impl(const std::string& key, ExpireAndTag* meta)
     {
         auto db = this->db();
-        if (auto values = db->template exec<std::vector<char>, std::filesystem::path>(GET_STMT, key))
+        // A process overwriting this key can have its old file removed right
+        // after we read the row (clear() doesn't wait for the grace period), so
+        // re-read the row while its path keeps moving. A few bounded retries
+        // instead of a spurious miss for a key that was never deleted.
+        std::filesystem::path unloadable;
+        for (int attempt = 0; attempt < 5; ++attempt)
         {
-            if constexpr (has_stats)
-                WithStats::_hits.fetch_add(1, std::memory_order_relaxed);
-
-            if constexpr (has_eviction)
+            auto row = _read_row(db, key, meta);
+            if (!row)
             {
-                if (max_size > 0)
-                    WithEviction::_note_use(key);
+                unloadable.clear();
+                break;
             }
-
-            const auto& [_, path] = *values;
-            if (!path.empty())
-            {
-                if (auto result = storage->load(path))
-                    return result;
-
-                // A concurrent REPLACE on this key can remove `path` right
-                // after we read it: _set_impl commits the row pointing at
-                // its new file *before* removing the old one, so re-reading
-                // the row after a failed load either shows the same
-                // (genuinely gone) path or a newer one whose file is
-                // guaranteed complete. A few bounded retries close the
-                // window against back-to-back REPLACEs instead of surfacing
-                // a spurious miss for a key that was never actually
-                // deleted; the loop stops as soon as the path stops moving.
-                auto last_path = path;
-                for (int attempt = 0; attempt < 4; ++attempt)
-                {
-                    auto retry_path = db->template exec<std::filesystem::path>(
-                        "SELECT path FROM cache WHERE key = ?;", key);
-                    if (!retry_path || retry_path->empty() || *retry_path == last_path)
-                        break;
-                    if (auto result = storage->load(*retry_path))
-                        return result;
-                    last_path = *retry_path;
-                }
-
-                // Only delete the row once the file is confirmed absent from
-                // disk. A transient open failure (fd exhaustion, permission
-                // error, ...) on a file that is still present must be a soft
-                // miss, not row deletion — deleting here previously turned a
-                // fleeting open failure into a permanent data loss, and the
-                // blob file itself was never unlinked either (it just became
-                // orphaned on disk).
-                // Inside get_many()'s read snapshot the DELETE would have to
-                // upgrade it to a write, which fails on a stale snapshot and
-                // would abort the whole batch: leave the row, the next get()
-                // removes it.
-                if (!_in_read_snapshot && !storage->file_exists(path))
-                {
-                    // Path-aware cleanup. Without this, a concurrent process
-                    // that swapped the entry between our SELECT and this
-                    // fallback would have its file removed by the bare del()
-                    // (del re-reads the row, finds the new path, removes the
-                    // wrong file). DELETE WHERE key=? AND path=? only fires
-                    // if the row still references the path we just failed to
-                    // load.
-                    auto path_str = path.string();
-                    db->exec("DELETE FROM cache WHERE key = ? AND path = ?;",
-                             key, path_str);
-                    std::cerr << "Error loading file for key: " << key << ", deleting entry."
-                              << std::endl;
-                }
-                else
-                {
-                    std::cerr << "Error loading file for key: " << key
-                              << ", file present, keeping entry." << std::endl;
-                }
-                return std::nullopt;
-            }
-            return Buffer(std::move(std::get<0>(*values)));
+            auto& [value, path] = *row;
+            if (path.empty())
+                return _hit(key, Buffer(std::move(value)));
+            if (attempt > 0 && path == unloadable)
+                break;
+            if (auto result = storage->load(path))
+                return _hit(key, std::move(*result));
+            unloadable = std::move(path);
         }
-
+        if (!unloadable.empty())
+            _handle_unloadable(db, key, unloadable);
         if constexpr (has_stats)
             WithStats::_misses.fetch_add(1, std::memory_order_relaxed);
         return std::nullopt;
     }
 
+    // Only delete the row once the file is confirmed absent from disk. A
+    // transient open failure (fd exhaustion, permission error, ...) on a file
+    // that is still present must be a soft miss, not row deletion: that turned a
+    // fleeting failure into a permanent data loss and orphaned the file.
+    // Inside get_many()'s read snapshot the DELETE would have to upgrade it to
+    // a write, which fails on a stale snapshot and would abort the whole batch:
+    // leave the row, the next get() removes it.
+    void _handle_unloadable(DbGuard& db, const std::string& key, const std::filesystem::path& path)
+    {
+        if (_in_read_snapshot || storage->file_exists(path))
+        {
+            std::cerr << "Error loading file for key: " << key << ", keeping entry." << std::endl;
+            return;
+        }
+        // Path-aware: another process may have replaced the entry since.
+        db->exec("DELETE FROM cache WHERE key = ? AND path = ?;", key, path.generic_string());
+        std::cerr << "Error loading file for key: " << key << ", deleting entry." << std::endl;
+    }
+
+public:
     // Every value comes from one snapshot: one deferred read transaction,
     // which in WAL mode never blocks writers (unlike transact()'s EXCLUSIVE).
     // Files deleted after the snapshot started stay readable: the trash keeps
@@ -1538,8 +2172,7 @@ public:
         requires (has_expiration)
     {
         return _add_impl(key, value,
-            std::optional<double> { static_cast<double>(
-                std::chrono::duration_cast<std::chrono::seconds>(expire).count()) });
+            _seconds(expire));
     }
 
     inline bool add(const std::string& key, const Payload auto& value, const std::string& tag)
@@ -1553,8 +2186,7 @@ public:
         requires (has_expiration && has_tags)
     {
         return _add_impl(key, value,
-            std::optional<double> { static_cast<double>(
-                std::chrono::duration_cast<std::chrono::seconds>(expire).count()) },
+            _seconds(expire),
             std::optional<std::string> { tag });
     }
 
@@ -1574,20 +2206,33 @@ public:
 
     inline std::optional<Buffer> pop(const std::string& key)
     {
-        // Hold _mtx for the whole op so concurrent threads can't slip a set()
-        // between get and del. Wrap in BEGIN EXCLUSIVE so concurrent processes
-        // can't either (multi-process safety via SQLite reserved locks). The
-        // _NestedTxn handles depth so a containing user transaction folds
-        // this in transparently.
+        return _pop_impl(key, [this](const auto& k) { return get(k); });
+    }
+
+    inline std::optional<BufferExpireTag> pop_with_meta(const std::string& key)
+        requires (has_expiration && has_tags)
+    {
+        return _pop_impl(key, [this](const auto& k) { return get_with_meta(k); });
+    }
+
+private:
+    // Hold _mtx for the whole op so concurrent threads can't slip a set()
+    // between get and del. Wrap in BEGIN EXCLUSIVE so concurrent processes
+    // can't either (multi-process safety via SQLite reserved locks). The
+    // _NestedTxn handles depth so a containing user transaction folds
+    // this in transparently.
+    auto _pop_impl(const std::string& key, auto&& read) -> decltype(read(key))
+    {
         auto db = this->db();
         _NestedTxn txn(*this);
-        auto result = get(key);
+        auto result = read(key);
         if (result)
             del(key);
         txn.commit();
         return result;
     }
 
+public:
     // --- Expiration-specific ---
 
     // Mirrors diskcache: only a live (unexpired) entry is touched, so an
@@ -1595,9 +2240,7 @@ public:
     inline bool touch(const std::string& key, DurationConcept auto expire)
         requires (has_expiration)
     {
-        auto expire_secs
-            = std::chrono::duration_cast<std::chrono::duration<double>>(expire).count();
-        return _touch(key, expire_secs);
+        return _touch(key, _seconds(expire));
     }
 
     inline bool touch(const std::string& key)
@@ -1605,8 +2248,6 @@ public:
     {
         return _touch(key, std::nullopt);
     }
-
-    using ExpireAndTag = std::tuple<std::optional<double>, std::optional<std::string>>;
 
     // Absolute expiration (epoch seconds) and tag of a live entry; nullopt if
     // the key is missing or expired. Backs diskcache's get(expire_time=, tag=).
@@ -1629,38 +2270,30 @@ public:
     inline std::size_t evict()
         requires (has_eviction)
     {
-        if (max_size == 0)
+        const std::size_t limit = max_size;
+        if (limit == 0)
             return 0;
 
         _flush_uses();
         if constexpr (has_expiration)
             expire();
-
-        auto current_size = size();
-        if (current_size <= max_size)
+        if (size() <= limit)
             return 0;
 
-        auto target = max_size * 9 / 10;
         auto db = this->db();
-
-        struct Entry { std::string key; std::filesystem::path path; std::size_t entry_size; };
-        std::vector<Entry> to_evict;
+        std::size_t evicted = 0;
+        while (true)
         {
-            auto binded = EVICT_LRU_STMT.bind_all();
-            while (current_size > target)
-            {
-                auto r = db->template step<std::string, std::filesystem::path, std::size_t>(binded);
-                if (!r) break;
-                auto& [key, path, entry_size] = *r;
-                to_evict.push_back({ std::move(key), std::move(path), entry_size });
-                current_size -= std::min(current_size, entry_size);
-            }
+            _NestedTxn txn(*this);
+            const auto deleted = _delete_lru(db->get(), _evict_target(limit));
+            if (!deleted)
+                throw_sqlite_error(db->get(), sqlite3_errcode(db->get()),
+                                   std::string("Eviction failed: ") + sqlite3_errmsg(db->get()));
+            txn.commit();
+            evicted += *deleted;
+            if (*deleted < _evict_batch)
+                return evicted;
         }
-
-        for (auto& entry : to_evict)
-            db->exec(DELETE_STMT, entry.key); // file queued by cache_trash_delete
-
-        return to_evict.size();
     }
 
     void _flush_uses()
@@ -1719,7 +2352,7 @@ public:
         int64_t new_value = current + delta;
         std::size_t seq = 0;
         if constexpr (has_eviction)
-            seq = WithEviction::_access_seq.fetch_add(1, std::memory_order_relaxed);
+            seq = WithEviction::_next_seq();
 
         std::array<char, sizeof(int64_t)> buf;
         std::memcpy(buf.data(), &new_value, sizeof(int64_t));
@@ -1758,56 +2391,82 @@ public:
     inline void clear()
     {
         auto db = this->db();
-        // Trash rows go too: the whole file tree is removed below, so keeping
-        // them would only make later drains chase files that no longer exist.
-        sqlite3_exec(db->get(), "DELETE FROM cache; DELETE FROM trash;", nullptr, nullptr, nullptr);
+        bool outermost = false;
+        {
+            _NestedTxn txn(*this);
+            // The triggers queue every value file in trash.
+            (void)db->exec(std::string("DELETE FROM cache;"));
+            outermost = txn.outermost;
+            txn.commit();
+        }
         // Drop every mmap handle BEFORE removing files. On Linux removing an
         // mmap'd file succeeds (the inode lingers), but on Windows the file
-        // can't be removed while a mapping exists — clear() would silently
-        // leave files behind. Linux-side this is also a small leak: stale
-        // shared_ptr<MemoryMappedFile> entries pointing at deleted inodes.
+        // can't be removed while a mapping exists.
         storage->clear_mmap_cache();
-        std::error_code ec;
-        for (const auto& entry : std::filesystem::directory_iterator(cache_path, ec))
-            if (!_is_db_file(entry.path()))
-                std::filesystem::remove_all(entry.path(), ec);
-        _queue_leftover_files(db);
+        // Inside a transact() the rows can still come back: the background
+        // thread removes the files, if it commits.
+        if (!outermost)
+            return;
+        _empty_trash(db);
+        _check_orphaned_files(db, true);
     }
 
+private:
+    // Without the grace period. A file that can't be removed (Windows: mapped by
+    // a live Buffer) stays queued for the background thread.
+    void _empty_trash(DbGuard& db)
+    {
+        auto paths = db->template exec<std::vector<std::string>>(std::string("SELECT path FROM trash;"));
+        if (!paths)
+            return;
+        auto [gone, stuck] = _remove_files(std::move(*paths));
+        _forget_trash(db->get(), gone, stuck);
+    }
+
+    std::pair<std::vector<std::string>, std::vector<std::string>> _remove_files(
+        std::vector<std::string>&& paths)
+    {
+        std::vector<std::string> gone, stuck;
+        for (auto& p : paths)
+            ((storage->remove(p) || !storage->file_exists(p)) ? gone : stuck).push_back(std::move(p));
+        return { std::move(gone), std::move(stuck) };
+    }
+
+public:
     [[nodiscard]] bool _is_db_file(const std::filesystem::path& p) const
     {
         return p.filename().string().starts_with(std::string(db_fname));
-    }
-
-    // Files clear() could not remove (Windows: mapped by a live Buffer) go to
-    // trash, so the background drain retries them instead of orphaning them.
-    void _queue_leftover_files(DbGuard& db)
-    {
-        std::error_code ec;
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(cache_path, ec))
-        {
-            if (!entry.is_regular_file(ec) || _is_db_file(entry.path()))
-                continue;
-            auto stored = std::filesystem::relative(entry.path(), storage->path(), ec).generic_string();
-            if (ec || stored.empty())
-                continue;
-            db->exec("INSERT OR REPLACE INTO trash (path, ts) VALUES (?, unixepoch('now'));",
-                     stored);
-        }
     }
 
     // --- meta ---
 
     inline void set_meta(const std::string& key, const std::string& value)
     {
-        if (key == "size" || key == "count" || key == "counters_v" || key == "file_size")
+        if (key == "size" || key == "count" || key == "counters_v" || key == "file_size"
+            || key == "schema_v" || key == "fanout_shard_count")
             throw std::runtime_error("set_meta: reserved key");
-        db()->exec(SET_META_STMT, key, value);
+        auto g = db();
+        g->exec(SET_META_STMT, key, value);
+        if constexpr (_disposable)
+            _settings.insert_or_assign(key, value);
     }
 
     [[nodiscard]] inline std::optional<std::string> get_meta(const std::string& key)
     {
         return db()->template exec<std::string>(GET_META_STMT, key);
+    }
+
+    // Records `value` under `key` unless something is; returns what is recorded.
+    inline std::string init_meta(const std::string& key, const std::string& value)
+    {
+        if (auto recorded = get_meta(key))
+            return *recorded;
+        auto g = db();
+        g->exec("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?);", key, value);
+        const auto recorded = get_meta(key).value_or(value);
+        if constexpr (_disposable)
+            _settings.insert_or_assign(key, recorded);
+        return recorded;
     }
 
     struct CheckResult
@@ -1872,127 +2531,129 @@ public:
 
     std::size_t _check_dangling_rows(DbGuard& db, bool fix)
     {
-        std::size_t count = 0;
-        std::vector<std::string> to_fix;
-
-        {
-            sqlite3_stmt* stmt = nullptr;
-            sqlite3_prepare_v2(db->get(),
-                "SELECT key, path FROM cache WHERE path IS NOT NULL;",
-                -1, &stmt, nullptr);
-            while (sqlite3_step(stmt) == SQLITE_ROW)
-            {
-                auto path = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-                if (path && !std::filesystem::exists(storage->abs_path(path)))
-                {
-                    ++count;
-                    if (fix)
-                    {
-                        to_fix.push_back(sql_column_string(stmt, 0));
-                    }
-                }
-            }
-            sqlite3_finalize(stmt);
-        }
-
+        const auto dangling = _file_rows(db, [this](const _FileRow& row) {
+            return !storage->file_exists(row.path);
+        });
+        // Path-aware: another process may have replaced the entry since.
         if (fix)
-        {
-            for (auto& key : to_fix)
-                db->exec(DELETE_STMT, key);
-        }
-
-        return count;
+            for (const auto& row : dangling)
+                db->exec("DELETE FROM cache WHERE key = ? AND path = ?;", row.key, row.path);
+        return dangling.size();
     }
 
+    struct _FileRow
+    {
+        std::string key;
+        std::string path;
+        std::size_t size;
+    };
+
+    // The file-backed rows `wanted` returns true for.
+    std::vector<_FileRow> _file_rows(DbGuard& db, auto&& wanted)
+    {
+        std::vector<_FileRow> rows;
+        CompiledStatement stmt { db->get(), "SELECT key, path, size FROM cache WHERE path IS NOT NULL;" };
+        while (sqlite3_step(stmt.get()) == SQLITE_ROW)
+        {
+            _FileRow row { sql_column_string(stmt.get(), 0), sql_column_string(stmt.get(), 1),
+                           sql_get<std::size_t>(stmt.get(), 2) };
+            if (wanted(row))
+                rows.push_back(std::move(row));
+        }
+        return rows;
+    }
+
+    std::optional<std::size_t> _file_size(const std::string& stored_path) const
+    {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(storage->abs_path(stored_path), ec);
+        return ec ? std::nullopt : std::optional<std::size_t> { size };
+    }
+
+    // A missing file is a dangling row, counted there.
     std::size_t _check_size_mismatches(DbGuard& db, bool fix)
     {
-        std::size_t count = 0;
-
-        struct Mismatch { std::string key; std::size_t file_size; };
-        std::vector<Mismatch> to_fix;
-
-        {
-            sqlite3_stmt* stmt = nullptr;
-            sqlite3_prepare_v2(db->get(),
-                "SELECT key, path, size FROM cache WHERE path IS NOT NULL;",
-                -1, &stmt, nullptr);
-            while (sqlite3_step(stmt) == SQLITE_ROW)
-            {
-                auto path = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-                auto abs = path ? storage->abs_path(path) : std::filesystem::path {};
-                if (!path || !std::filesystem::exists(abs))
-                    continue; // dangling row — handled separately
-
-                auto db_size = static_cast<std::size_t>(sqlite3_column_int64(stmt, 2));
-                auto file_size = std::filesystem::file_size(abs);
-                if (db_size != file_size)
-                {
-                    ++count;
-                    if (fix)
-                    {
-                        to_fix.push_back({ sql_column_string(stmt, 0), file_size });
-                    }
-                }
-            }
-            sqlite3_finalize(stmt);
-        }
-
+        const auto mismatches = _file_rows(db, [this](const _FileRow& row) {
+            return _file_size(row.path).value_or(row.size) != row.size;
+        });
         // UPDATE ... SET size = ... fires cache_size_update, which keeps
         // meta 'size' correct from the (old size, new size) delta.
         if (fix)
-        {
-            for (auto& [key, file_size] : to_fix)
-                db->exec("UPDATE cache SET size = ? WHERE key = ?;", file_size, key);
-        }
+            for (const auto& row : mismatches)
+                db->exec("UPDATE cache SET size = ? WHERE key = ? AND path = ?;",
+                         _file_size(row.path).value_or(row.size), row.key, row.path);
+        return mismatches.size();
+    }
 
-        return count;
+    // Every file a row or a pending trash entry references. Trash entries are
+    // displaced files inside their grace window: unlinking them early would
+    // reopen the reader TOCTOU the trash mechanism exists to close — the
+    // background drain owns their removal.
+    std::unordered_set<std::string> _known_files(DbGuard& db)
+    {
+        std::unordered_set<std::string> known;
+        CompiledStatement stmt { db->get(),
+            "SELECT path FROM cache WHERE path IS NOT NULL UNION ALL SELECT path FROM trash;" };
+        while (sqlite3_step(stmt.get()) == SQLITE_ROW)
+            known.insert(storage->abs_path(sql_column_string(stmt.get(), 0)).lexically_normal().string());
+        return known;
+    }
+
+    // Big values are written before their row, without the lock
+    // (_write_before_locking), so a recent value file may be one of those.
+    static bool _maybe_being_stored(const std::filesystem::path& file)
+    {
+        std::error_code ec;
+        const auto written = std::filesystem::last_write_time(file, ec);
+        return !ec && Storage::is_value_file_name(file.filename().string())
+            && std::filesystem::file_time_type::clock::now() - written < std::chrono::seconds(60);
+    }
+
+    std::vector<std::filesystem::path> _unknown_files(const std::unordered_set<std::string>& known) const
+    {
+        std::vector<std::filesystem::path> unknown;
+        std::error_code ec;
+        // Folders and files may vanish during the walk: other processes use them.
+        for (std::filesystem::recursive_directory_iterator
+                 it(cache_path, std::filesystem::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec))
+        {
+            std::error_code ignored;
+            if (it->is_regular_file(ignored) && !_is_db_file(it->path())
+                && !known.contains(it->path().lexically_normal().string())
+                && !_maybe_being_stored(it->path()))
+                unknown.push_back(it->path());
+        }
+        return unknown;
     }
 
     std::size_t _check_orphaned_files(DbGuard& db, bool fix)
     {
-        // Collect all known file paths from DB. Pending trash entries are
-        // known too: they are displaced files inside their grace window, and
-        // unlinking them early would reopen the reader TOCTOU the trash
-        // mechanism exists to close — the background drain owns their removal.
-        std::unordered_set<std::string> known_paths;
-        for (auto sql : { "SELECT path FROM cache WHERE path IS NOT NULL;",
-                          "SELECT path FROM trash;" })
-        {
-            sqlite3_stmt* stmt = nullptr;
-            sqlite3_prepare_v2(db->get(), sql, -1, &stmt, nullptr);
-            while (sqlite3_step(stmt) == SQLITE_ROW)
-            {
-                if (auto p = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)))
-                    known_paths.insert(storage->abs_path(p).lexically_normal().string());
-            }
-            sqlite3_finalize(stmt);
-        }
+        return _remove_orphans(db, _unknown_files(_known_files(db)), fix);
+    }
 
-        std::size_t count = 0;
-
-        if (!std::filesystem::exists(cache_path))
+    // Counts them only, without `fix`.
+    std::size_t _remove_orphans(DbGuard& db, std::vector<std::filesystem::path> orphans, bool fix)
+    {
+        if (orphans.empty())
             return 0;
-
-        for (auto& entry : std::filesystem::recursive_directory_iterator(cache_path))
-        {
-            if (!entry.is_regular_file())
-                continue;
-
-            auto fname = entry.path().filename().string();
-            // Skip database files (db, WAL, SHM, journal)
-            if (fname == db_fname || fname.starts_with(std::string(db_fname)))
-                continue;
-
-            auto path_str = entry.path().lexically_normal().string();
-            if (known_paths.find(path_str) == known_paths.end())
+        // Another process may have stored some of these since the rows were
+        // read: look again. Before deleting any, under the write lock, so that no
+        // row can appear any more.
+        _NestedTxn txn(*this, /*exclusive=*/fix);
+        const auto known = _known_files(db);
+        std::erase_if(orphans, [&](const auto& file) {
+            std::error_code ec;
+            return known.contains(file.lexically_normal().string()) || !std::filesystem::exists(file, ec);
+        });
+        if (fix)
+            for (const auto& file : orphans)
             {
-                ++count;
-                if (fix)
-                    std::filesystem::remove(entry.path());
+                std::error_code ignored;
+                std::filesystem::remove(file, ignored);
             }
-        }
-
-        return count;
+        txn.commit();
+        return orphans.size();
     }
 
     // Cross-checks the trigger-maintained meta counters against a direct
@@ -2002,11 +2663,9 @@ public:
     // the triggers (e.g. manual DB surgery).
     bool _check_counters(DbGuard& db, bool fix)
     {
-        // The three ground-truth queries, the three meta reads, and (when
-        // fixing) the three meta writes must all see one consistent snapshot
-        // — otherwise a concurrent writer between them can make fix=true
-        // overwrite meta with an already-stale value.
-        _NestedTxn txn(*this);
+        // One snapshot for all these queries, or a concurrent writer could make
+        // fix=true store an already stale value. Only fixing needs the write lock.
+        _NestedTxn txn(*this, /*exclusive=*/fix);
 
         auto db_size = db->template exec<std::size_t>(
             "SELECT COALESCE(SUM(size), 0) FROM cache;");

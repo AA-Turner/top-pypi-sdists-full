@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: AeroSandbox
-Version: 4.2.10
+Version: 4.2.12
 Summary: AeroSandbox is a Python package that helps you design and optimize aircraft and other engineered systems.
 Project-URL: Homepage, https://peterdsharpe.github.io/AeroSandbox/
 Project-URL: Source, https://github.com/peterdsharpe/AeroSandbox
@@ -14,7 +14,7 @@ Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
 Classifier: Topic :: Scientific/Engineering :: Physics
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Requires-Dist: casadi>=3.7.2
 Requires-Dist: dill>=0.4.0
 Requires-Dist: matplotlib>=3.10.7
@@ -64,7 +64,7 @@ This automatic differentiation dramatically improves optimization performance on
 Keeping AeroSandbox easy to learn and use is a top priority. *Complexity is optional* - you can use AeroSandbox's built-in physics models where helpful, or you can drop in arbitrary custom physics models of your own.
 
 ```
-pip install aerosandbox[full]
+pip install "aerosandbox[full]"
 ```
 
 -----
@@ -248,9 +248,15 @@ And much, much more. Best of all, combine these tools arbitrarily without any lo
 
 In short:
 
-* `pip install aerosandbox[full]` for a complete install.
+* `pip install "aerosandbox[full]"` for a complete install.
 
 * `pip install aerosandbox` for a lighter-weight installation. All optimization, numerics, and physics models are included, along with 2D plotting via matplotlib; optional dependencies for 3D visualization, CAD export, and geometry manipulation (e.g., plotly, pyvista, trimesh, cadquery) are skipped.
+
+If you work with an AI coding agent, you can also install the AeroSandbox skill: a one-page guide that tells the agent when and how to use AeroSandbox.
+
+* `npx skills add peterdsharpe/AeroSandbox -g` installs it for all your projects.
+
+* `uvx library-skills` (add `--claude` for Claude Code) installs it for one project, from the AeroSandbox version that the project uses.
 
 For more installation details (e.g., if you're new to Python), [see here](./INSTALLATION.md).
 

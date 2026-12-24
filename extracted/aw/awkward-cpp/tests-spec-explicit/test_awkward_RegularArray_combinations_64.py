@@ -114,3 +114,83 @@ def test_awkward_RegularArray_combinations_64_7():
 	assert toindex == pytest_toindex
 
 
+def test_awkward_RegularArray_combinations_64_8():
+	tocarry = [[123, 123, 123, 123, 123, 123]]
+	toindex = [123]
+	fromindex = [6, 17, 17]
+	n = 1
+	replacement = False
+	size = 3
+	length = 2
+	funcPy = getattr(kernels, 'awkward_RegularArray_combinations_64')
+	funcPy(tocarry = tocarry,toindex = toindex,fromindex = fromindex,n = n,replacement = replacement,size = size,length = length)
+	pytest_tocarry = [[0, 1, 2, 3, 4, 5]]
+	pytest_toindex = [6]
+	assert tocarry == pytest_tocarry
+	assert toindex == pytest_toindex
+
+
+def test_awkward_RegularArray_combinations_64_9():
+	tocarry = [[123, 123], [123, 123], [123, 123]]
+	toindex = [123, 123, 123]
+	fromindex = [6, 6, 7, 17, 17]
+	n = 3
+	replacement = False
+	size = 3
+	length = 2
+	funcPy = getattr(kernels, 'awkward_RegularArray_combinations_64')
+	funcPy(tocarry = tocarry,toindex = toindex,fromindex = fromindex,n = n,replacement = replacement,size = size,length = length)
+	pytest_tocarry = [[0, 3], [1, 4], [2, 5]]
+	pytest_toindex = [2, 2, 2]
+	assert tocarry == pytest_tocarry
+	assert toindex == pytest_toindex
+
+
+def test_awkward_RegularArray_combinations_64_10():
+	tocarry = [[123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123], [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123], [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]]
+	toindex = [123, 123, 123]
+	fromindex = [6, 6, 6, 17, 17]
+	n = 3
+	replacement = True
+	size = 3
+	length = 2
+	funcPy = getattr(kernels, 'awkward_RegularArray_combinations_64')
+	funcPy(tocarry = tocarry,toindex = toindex,fromindex = fromindex,n = n,replacement = replacement,size = size,length = length)
+	pytest_tocarry = [[0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 5], [0, 0, 0, 1, 1, 2, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 4, 4, 5, 5], [0, 1, 2, 1, 2, 2, 1, 2, 2, 2, 3, 4, 5, 4, 5, 5, 4, 5, 5, 5]]
+	pytest_toindex = [20, 20, 20]
+	assert tocarry == pytest_tocarry
+	assert toindex == pytest_toindex
+
+
+def test_awkward_RegularArray_combinations_64_11():
+	tocarry = [[], [], [], []]
+	toindex = [123, 123, 123, 123]
+	fromindex = [4, 4, 5, 6, 17, 17]
+	n = 4
+	replacement = False
+	size = 2
+	length = 2
+	funcPy = getattr(kernels, 'awkward_RegularArray_combinations_64')
+	funcPy(tocarry = tocarry,toindex = toindex,fromindex = fromindex,n = n,replacement = replacement,size = size,length = length)
+	pytest_tocarry = [[], [], [], []]
+	pytest_toindex = [0, 0, 0, 0]
+	assert tocarry == pytest_tocarry
+	assert toindex == pytest_toindex
+
+
+def test_awkward_RegularArray_combinations_64_12():
+	tocarry = [[], [], []]
+	toindex = [123, 123, 123]
+	fromindex = [0, 17, 17, 17, 17]
+	n = 3
+	replacement = False
+	size = 0
+	length = 2
+	funcPy = getattr(kernels, 'awkward_RegularArray_combinations_64')
+	funcPy(tocarry = tocarry,toindex = toindex,fromindex = fromindex,n = n,replacement = replacement,size = size,length = length)
+	pytest_tocarry = [[], [], []]
+	pytest_toindex = [0, 0, 0]
+	assert tocarry == pytest_tocarry
+	assert toindex == pytest_toindex
+
+

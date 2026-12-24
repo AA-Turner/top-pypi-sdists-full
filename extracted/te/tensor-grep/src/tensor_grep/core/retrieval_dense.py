@@ -33,6 +33,7 @@ import argparse
 import hashlib
 import importlib
 import importlib.util
+import math
 import os
 import shutil
 import sys
@@ -345,9 +346,15 @@ def _encode_matrix(model: Any, texts: list[str]) -> np.ndarray:
 def _l2_normalize(matrix: np.ndarray) -> np.ndarray:
     import numpy as np
 
-    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    work = np.asarray(matrix, dtype=np.float64)
+    if work.size == 0:
+        return work.astype(np.float32, copy=False)
+    max_abs = np.max(np.abs(work), axis=1, keepdims=True)
+    safe_max = np.where(max_abs == 0.0, 1.0, max_abs)
+    scaled = work / safe_max
+    norms = np.linalg.norm(scaled, axis=1, keepdims=True)
     norms[norms == 0.0] = 1.0
-    return matrix / norms
+    return (scaled / norms).astype(np.float32, copy=False)
 
 
 class DenseStageTimings:
@@ -436,7 +443,7 @@ class DenseIndex:
         phase timings (P12, Task 12 checkbox 2). Never changes ranking or tie-break order --
         the returned list is byte-for-byte the same object shape as ``query()`` would return.
         """
-        if not self.chunks or self._matrix.size == 0:
+        if top_k <= 0 or not self.chunks or self._matrix.size == 0:
             return [], DenseStageTimings()
 
         _encode_start = time.perf_counter()
@@ -538,7 +545,13 @@ def _download_bounded(url: str, *, max_bytes: int, timeout_s: float) -> bytes:
     cap, or the wall-clock deadline). The caller (:func:`fetch_dense_model`) wraps ALL of this
     uniformly into :class:`~tensor_grep.backends.base.BackendExecutionError`.
     """
-    deadline_s = float(os.environ.get("TG_SEMANTIC_FETCH_DEADLINE_S", "300"))
+    raw_deadline = os.environ.get("TG_SEMANTIC_FETCH_DEADLINE_S", "300")
+    try:
+        deadline_s = float(raw_deadline)
+    except (TypeError, ValueError):
+        deadline_s = 300.0
+    if not (math.isfinite(deadline_s) and deadline_s > 0):
+        deadline_s = 300.0
     start = time.monotonic()
     request = urllib.request.Request(url, headers={"User-Agent": "tensor-grep-semantic-fetch"})
     with urllib.request.urlopen(request, timeout=timeout_s) as resp:

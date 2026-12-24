@@ -142,7 +142,7 @@ class ObjectStore(System.Object, QuantConnect.Interfaces.IObjectStore, typing.It
     @property
     def keys(self) -> System.Collections.Generic.ICollection[str]:
         """
-        Returns the file paths present in the object store. This is specially useful not to load the object store into memory.
+        Returns the file paths present in the object store. This is especially useful not to load the object store into memory.
         An unsupported key saved in this run is listed next to the sanitized name its object is stored under.
         The store is listed on first use, and Contains finds a key the way contains_key does, without listing it
         """
@@ -206,7 +206,7 @@ class ObjectStore(System.Object, QuantConnect.Interfaces.IObjectStore, typing.It
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 

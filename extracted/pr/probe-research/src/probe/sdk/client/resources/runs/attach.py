@@ -416,18 +416,21 @@ def _bind_created_run(client, handle) -> None:
     this client's queue comes first: a run token (a Ray worker's, handed over once the create landed, E9) may not ask
     the creation-key route, so it waits on that record alone, never on a route that refuses it for good."""
     from probe.sdk.delivery.offline.deferred import get_known_run_id
+    from probe.sdk.keep_secrets import copy_run_reason
     from probe.sdk.settings.settings import RUN_TOKEN_PREFIX
 
     ref = str(handle.id)
     known = get_known_run_id(ref, client.journal.dir)
     if known and not known.startswith(LOCAL_RUN_PREFIX):
         handle._data = {**handle._data, "id": known}
+        copy_run_reason(ref, known)
         return
     if str(client.settings.token or "").startswith(RUN_TOKEN_PREFIX):
         raise errors.NotFoundError(f"run {ref} is not recorded beside this queue yet")
     key = ref[len(LOCAL_RUN_PREFIX):]
     found = client.transport.get(f"/v1/runs/by-creation-key/{key}")
     handle._data = {**handle._data, "id": str(found["id"])}
+    copy_run_reason(ref, found["id"])
 
 
 def _is_rank_writer(lease: dict | None, is_attached: bool, row: dict, client) -> bool:

@@ -187,9 +187,7 @@ class SkipHold(Toy):
     across its skip."""
 
     def __init__(self, stages: int):
-        self.ch = Ring(
-            stages, Threads, Threads, consumer_sharing=Sharing.EXCLUSIVE, consumer_roles=("a", "b")
-        )
+        self.ch = Ring(stages, Threads, Threads, consumer_sharing=Sharing.EXCLUSIVE, consumer_roles=("a", "b"))
 
     @role(warps=0)
     @cute.jit
@@ -276,7 +274,6 @@ def test_the_error_names_the_held_stage_and_its_release():
         (lambda: SkipHold(3), "skip"),
     ],
 )
-@pytest.mark.filterwarnings("ignore:warpdrive. TMA check could not verify")  # no copies issued
 def test_waits_that_do_not_need_a_held_stage_compile(make, key):
     compile_toy(make(), f"free_{key}")
 
@@ -509,9 +506,7 @@ def test_holds_that_may_be_free_compile(make, key):
 
 def test_a_handle_held_past_its_arm_is_a_lifetime_error_not_a_deadlock():
     """The other arm's waits never run with the hold; the leak is what is wrong."""
-    raises_protocol(
-        r"handles never closed: ch\[i\] wait", lambda: compile_toy(Arms("arms"), "arms")
-    )
+    raises_protocol(r"handles never closed: ch\[i\] wait", lambda: compile_toy(Arms("arms"), "arms"))
 
 
 def test_a_dynamic_slot_still_names_the_slot_rule():
@@ -732,7 +727,7 @@ def test_raw_barrier_pointer_extraction_is_unverified(mode):
     op = RawBarrier(mode)
     compile_toy(op, f"raw_barrier_{mode}")
     assert op.checks().liveness == "unverified"
-    assert "barrier" in op._ws_liveness.detail
+    assert any("barrier" in line for line in op.describe().splitlines() if "liveness:" in line)
 
 
 class InPlaceHelper(Toy):

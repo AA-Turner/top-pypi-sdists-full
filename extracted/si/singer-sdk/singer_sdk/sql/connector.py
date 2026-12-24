@@ -2,6 +2,22 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "collections.abc",
+    "datetime",
+    "logging",
+    "singer_sdk",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers._util",
+    "singer_sdk.helpers.capabilities",
+    "singer_sdk.singerlib",
+    "singer_sdk.singerlib.types",
+    "sqlalchemy.engine",
+    "sqlalchemy.engine.interfaces",
+    "sqlalchemy.sql",
+    "warnings",
+}
+
 import functools
 import logging
 import typing as t
@@ -32,12 +48,16 @@ __all__ = [
 ]
 
 if t.TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from sqlalchemy.engine.interfaces import (
         Dialect,
         ReflectedColumn,
         ReflectedIndex,
         ReflectedPrimaryKeyConstraint,
     )
+
+    from singer_sdk.singerlib.types import KeyProperties
 
 
 class FullyQualifiedName(UserString):
@@ -146,7 +166,7 @@ class SQLToJSONSchema:
         self.use_singer_decimal = use_singer_decimal
 
     @classmethod
-    def from_config(cls: type[SQLToJSONSchema], config: dict) -> SQLToJSONSchema:
+    def from_config(cls: type[SQLToJSONSchema], config: Mapping) -> SQLToJSONSchema:
         """Create a new instance from a configuration dictionary.
 
         Override this to instantiate this converter with values from the tap's
@@ -174,7 +194,7 @@ class SQLToJSONSchema:
 
     @functools.singledispatchmethod
     def to_jsonschema(self, column_type: sqlalchemy.types.TypeEngine) -> dict:  # noqa: ARG002, D102, PLR6301
-        return th.StringType.type_dict  # type: ignore[no-any-return]
+        return th.StringType.type_dict
 
     @to_jsonschema.register
     def datetime_to_jsonschema(self, column_type: sqlalchemy.types.DateTime) -> dict:  # noqa: ARG002, PLR6301
@@ -183,7 +203,7 @@ class SQLToJSONSchema:
         Args:
             column_type (:column_type:`DateTime`): The column type.
         """
-        return th.DateTimeType.type_dict  # type: ignore[no-any-return]
+        return th.DateTimeType.type_dict
 
     @to_jsonschema.register
     def date_to_jsonschema(self, column_type: sqlalchemy.types.Date) -> dict:  # noqa: ARG002, PLR6301
@@ -192,7 +212,7 @@ class SQLToJSONSchema:
         Args:
             column_type (:column_type:`Date`): The column type.
         """
-        return th.DateType.type_dict  # type: ignore[no-any-return]
+        return th.DateType.type_dict
 
     @to_jsonschema.register
     def time_to_jsonschema(self, column_type: sqlalchemy.types.Time) -> dict:  # noqa: ARG002, PLR6301
@@ -201,7 +221,7 @@ class SQLToJSONSchema:
         Args:
             column_type (:column_type:`Time`): The column type.
         """
-        return th.TimeType.type_dict  # type: ignore[no-any-return]
+        return th.TimeType.type_dict
 
     @to_jsonschema.register
     def integer_to_jsonschema(self, column_type: sqlalchemy.types.Integer) -> dict:  # noqa: ARG002, PLR6301
@@ -210,7 +230,7 @@ class SQLToJSONSchema:
         Args:
             column_type (:column_type:`Integer`): The column type.
         """
-        return th.IntegerType.type_dict  # type: ignore[no-any-return]
+        return th.IntegerType.type_dict
 
     @to_jsonschema.register
     def float_to_jsonschema(self, column_type: sqlalchemy.types.Float) -> dict:  # noqa: ARG002
@@ -220,8 +240,8 @@ class SQLToJSONSchema:
             column_type (:column_type:`Float`): The column type.
         """
         if self.use_singer_decimal:
-            return th.SingerDecimalType.type_dict  # type: ignore[no-any-return]
-        return th.DecimalType.type_dict  # type: ignore[no-any-return]
+            return th.SingerDecimalType.type_dict
+        return th.DecimalType.type_dict
 
     @to_jsonschema.register
     def numeric_to_jsonschema(self, column_type: sqlalchemy.types.Numeric) -> dict:  # noqa: ARG002
@@ -231,8 +251,8 @@ class SQLToJSONSchema:
             column_type (:column_type:`Numeric`): The column type.
         """
         if self.use_singer_decimal:
-            return th.SingerDecimalType.type_dict  # type: ignore[no-any-return]
-        return th.DecimalType.type_dict  # type: ignore[no-any-return]
+            return th.SingerDecimalType.type_dict
+        return th.DecimalType.type_dict
 
     @to_jsonschema.register
     def string_to_jsonschema(self, column_type: sqlalchemy.types.String) -> dict:  # noqa: PLR6301
@@ -246,8 +266,8 @@ class SQLToJSONSchema:
            determine the maximum length of the string type.
         """
         if column_type.length:
-            return th.StringType(max_length=column_type.length).type_dict  # type: ignore[no-any-return]
-        return th.StringType.type_dict  # type: ignore[no-any-return]
+            return th.StringType(max_length=column_type.length).type_dict
+        return th.StringType.type_dict
 
     @to_jsonschema.register
     def boolean_to_jsonschema(self, column_type: sqlalchemy.types.Boolean) -> dict:  # noqa: ARG002, PLR6301
@@ -256,7 +276,7 @@ class SQLToJSONSchema:
         Args:
             column_type (:column_type:`Boolean`): The column type.
         """
-        return th.BooleanType.type_dict  # type: ignore[no-any-return]
+        return th.BooleanType.type_dict
 
 
 JSONtoSQLHandler: t.TypeAlias = (
@@ -320,7 +340,7 @@ class JSONSchemaToSQL:
     @classmethod
     def from_config(
         cls: type[JSONSchemaToSQL],
-        config: dict,  # noqa: ARG003
+        config: Mapping,  # noqa: ARG003
         *,
         max_varchar_length: int | None,
     ) -> JSONSchemaToSQL:
@@ -377,11 +397,7 @@ class JSONSchemaToSQL:
 
     @property
     def fallback_type(self) -> type[sqlalchemy.types.TypeEngine]:
-        """Return the fallback type.
-
-        Returns:
-            The fallback type.
-        """
+        """Fallback type."""
         return self._fallback_type
 
     @fallback_type.setter
@@ -607,7 +623,7 @@ class SQLConnector:  # noqa: PLR0904
 
     def __init__(
         self,
-        config: dict | None = None,
+        config: Mapping[str, t.Any] | None = None,
         sqlalchemy_url: str | None = None,
     ) -> None:
         """Initialize the SQL connector.
@@ -616,12 +632,12 @@ class SQLConnector:  # noqa: PLR0904
             config: The parent tap or target object's config.
             sqlalchemy_url: Optional URL for the connection.
         """
-        self._config: dict[str, t.Any] = config or {}
+        self._config = config or {}
         self._sqlalchemy_url: str | None = sqlalchemy_url or None
         self._tables_prepared: dict[str, bool] = {}
 
     @property
-    def config(self) -> dict:
+    def config(self) -> Mapping[str, t.Any]:
         """If set, provides access to the tap or target config.
 
         Returns:
@@ -631,11 +647,7 @@ class SQLConnector:  # noqa: PLR0904
 
     @property
     def logger(self) -> logging.Logger:
-        """Get logger.
-
-        Returns:
-            Plugin logger.
-        """
+        """Connector logger."""
         return logging.getLogger("sqlconnector")
 
     @functools.cached_property
@@ -662,7 +674,7 @@ class SQLConnector:  # noqa: PLR0904
         )
 
     @contextmanager
-    def _connect(self) -> t.Iterator[sa.Connection]:
+    def _connect(self) -> t.Generator[sa.Connection]:
         with self._engine.connect().execution_options(stream_results=True) as conn:
             yield conn
 
@@ -732,17 +744,13 @@ class SQLConnector:  # noqa: PLR0904
 
     @property
     def sqlalchemy_url(self) -> str:
-        """Return the SQLAlchemy URL string.
-
-        Returns:
-            The URL as a string.
-        """
+        """SQLAlchemy URL string."""
         if not self._sqlalchemy_url:
             self._sqlalchemy_url = self.get_sqlalchemy_url(self.config)
 
         return self._sqlalchemy_url
 
-    def get_sqlalchemy_url(self, config: dict[str, t.Any]) -> str:  # noqa: PLR6301
+    def get_sqlalchemy_url(self, config: Mapping[str, t.Any]) -> str:  # noqa: PLR6301
         """Return the SQLAlchemy URL string.
 
         Developers can generally override just one of the following:
@@ -871,22 +879,15 @@ class SQLConnector:  # noqa: PLR0904
 
     @property
     def _dialect(self) -> Dialect:
-        """Return the dialect object.
-
-        Returns:
-            The dialect object.
-        """
+        """Dialect object."""
         return self._engine.dialect
 
     @property
     def _engine(self) -> sa.Engine:
-        """Return the engine object.
+        """Engine object.
 
         This is the correct way to access the Connector's engine, if needed
         (e.g. to inspect tables).
-
-        Returns:
-            The SQLAlchemy Engine that's attached to this SQLConnector instance.
         """
         if not self._cached_engine:
             self._cached_engine = self.create_engine()
@@ -1303,7 +1304,7 @@ class SQLConnector:  # noqa: PLR0904
         self,
         full_table_name: str | FullyQualifiedName,
         schema: dict,
-        primary_keys: t.Sequence[str] | None = None,
+        primary_keys: KeyProperties | None = None,
         partition_keys: list[str] | None = None,
         as_temp_table: bool = False,  # noqa: FBT001, FBT002
     ) -> None:
@@ -1394,7 +1395,7 @@ class SQLConnector:  # noqa: PLR0904
         self,
         full_table_name: str | FullyQualifiedName,
         schema: dict,
-        primary_keys: t.Sequence[str],
+        primary_keys: KeyProperties,
         partition_keys: list[str] | None = None,
         as_temp_table: bool = False,  # noqa: FBT002, FBT001
     ) -> None:
@@ -1455,7 +1456,7 @@ class SQLConnector:  # noqa: PLR0904
         self,
         *,
         full_table_name: str | FullyQualifiedName,  # noqa: ARG002
-        primary_keys: t.Sequence[str],  # noqa: ARG002
+        primary_keys: KeyProperties,  # noqa: ARG002
     ) -> None:
         """Adapt target table primary key to provided schema if possible.
 

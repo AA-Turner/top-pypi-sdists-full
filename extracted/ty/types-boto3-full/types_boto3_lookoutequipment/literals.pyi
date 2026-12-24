@@ -38,7 +38,6 @@ __all__ = (
     "ModelVersionSourceTypeType",
     "ModelVersionStatusType",
     "MonotonicityType",
-    "RegionName",
     "ResourceServiceName",
     "RetrainingSchedulerStatusType",
     "ServiceName",
@@ -540,4 +539,3 @@ ServiceName = Literal[
 ResourceServiceName = Literal[
     "cloudformation", "cloudwatch", "dynamodb", "ec2", "glacier", "iam", "s3", "sns", "sqs"
 ]
-RegionName = Literal["ap-northeast-2", "eu-west-1", "us-east-1"]

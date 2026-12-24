@@ -57,6 +57,7 @@ class OperatorExecutor:
         node_id: str,
     ):
         self.operator_class = operator_class
+        self.business_controller = None
         self._missing_dependencies = lambda: []
         self.node_id = node_id
         self._operator_info: Optional[dict[str, Any]] = None

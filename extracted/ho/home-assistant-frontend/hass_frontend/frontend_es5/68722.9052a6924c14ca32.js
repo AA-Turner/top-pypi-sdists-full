@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkhome_assistant_frontend=self.rspackChunkhome_assistant_frontend||[]).push([[68722],{10697(s,a,n){n.a(s,async function(s,t){try{n.r(a);var e=n(96250),c=n(57775),r=n(9312),h=s([r]);r=(h.then?(await h)():h)[0];class i extends r.Y{constructor(...s){super(...s),this._systemDataKey="maintenance"}}i=e._([c.E("ha-panel-maintenance")],i),t()}catch(s){t(s)}})}}]);
+//# sourceMappingURL=68722.9052a6924c14ca32.js.map

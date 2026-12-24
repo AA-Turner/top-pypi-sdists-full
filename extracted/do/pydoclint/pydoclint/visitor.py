@@ -55,12 +55,12 @@ from pydoclint.utils.visitor_helper import (
     addMismatchedRaisesExceptionViolation,
     addStarsToDocstringArgsWhenApplicable,
     checkClassAttributesAgainstClassDocstring,
-    checkDocArgsLengthAgainstActualArgs,
-    checkNameOrderAndTypeHintsOfDocArgsAgainstActualArgs,
+    checkDocArgsLengthAgainstCodeArgs,
+    checkNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs,
     checkReturnTypesForViolations,
     checkYieldTypesForViolations,
-    extractReturnTypeFromGeneratorAnnotation,
     extractYieldTypeFromGeneratorOrIteratorAnnotation,
+    getReturnAnnotationToDocument,
     getReturnTypeToDocument,
     removeDocstringDefaults,
     shouldIgnoreArgumentName,
@@ -574,6 +574,10 @@ class Visitor(ast.NodeVisitor):
         v102 = Violation(code=102, line=lineNum, msgPrefix=msgPrefix)
         v104 = Violation(code=104, line=lineNum, msgPrefix=msgPrefix)
 
+        # TODO: A default written in another way, such as `default: 3`, gets
+        #  this DOC105 even when only its format is wrong. Recognize it, and
+        #  report its format with a separate code (DOC112). See:
+        #  https://github.com/jsh9/pydoclint/issues/336
         if self.checkArgDefaults:
             v105 = Violation(
                 code=105,
@@ -641,9 +645,9 @@ class Visitor(ast.NodeVisitor):
 
         violations: list[Violation] = []
 
-        checkDocArgsLengthAgainstActualArgs(
+        checkDocArgsLengthAgainstCodeArgs(
             docArgs=docArgs,
-            actualArgs=funcArgs,
+            codeArgs=funcArgs,
             violations=violations,
             violationForDocArgsLengthShorter=v101,
             violationForDocArgsLengthLonger=v102,
@@ -687,16 +691,23 @@ class Visitor(ast.NodeVisitor):
         ):
             violations.append(v111)
 
-        checkNameOrderAndTypeHintsOfDocArgsAgainstActualArgs(
+        checkNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs(
             docArgs=docArgs,
-            actualArgs=funcArgs,
+            codeArgs=funcArgs,
             violations=violations,
-            actualArgsAreClassAttributes=False,  # they are function args
+            codeArgsAreClassAttributes=False,  # they are function args
             violationForOrderMismatch=v104,
             violationForTypeHintMismatch=v105,
             shouldCheckArgOrder=self.checkArgOrder,
             argTypeHintsInSignature=considerArgTypeHintsInSignature,
             argTypeHintsInDocstring=considerArgTypeHintsInDocstring,
+            # When the type-hint options turn type comparison off, documented
+            # defaults are still checked against the signature. (But not when
+            # the docstring may be in another style; see `styleMismatch`.)
+            compareDefaultsWithoutTypes=(
+                self.checkArgDefaults and not styleMismatch
+            ),
+            placeholderDefaultNames=placeholderDefaultNames,
             requireInlineClassVarDocs=self.requireInlineClassVarDocs,
             lineNum=lineNum,
             msgPrefix=msgPrefix,
@@ -814,11 +825,9 @@ class Visitor(ast.NodeVisitor):
                 mismatchesWithReturnType: list[Violation] = []
                 checkReturnTypesForViolations(
                     style=self.style,
-                    returnAnnotation=ReturnAnnotation(
-                        getReturnTypeToDocument(
-                            returnAnno,
-                            generatorAnnotationKind=generatorAnnotationKind,
-                        )
+                    returnAnnotation=getReturnAnnotationToDocument(
+                        returnAnno,
+                        generatorAnnotationKind=generatorAnnotationKind,
                     ),
                     violationList=mismatchesWithReturnType,
                     returnSection=returnSec,
@@ -899,7 +908,7 @@ class Visitor(ast.NodeVisitor):
         if not docstringHasYieldsSection:
             extract = extractYieldTypeFromGeneratorOrIteratorAnnotation
             yieldType: str | None = extract(
-                returnAnnoText=returnAnno.annotation,
+                returnAnnoText=returnAnno.rawAnnotation,
                 generatorAnnotationKind=generatorAnnotationKind,
                 hasIteratorOrIterableAsReturnAnnotation=hasIterAsRetAnno,
             )
@@ -1024,7 +1033,6 @@ class Visitor(ast.NodeVisitor):
         returnSec: list[ReturnArg] = doc.returnSection
 
         # Check the return section in the docstring
-        retTypeInGenerator: str | None
         if not docstringHasReturnSection:
             if doc.isShortDocstring and self.skipCheckingShortDocstrings:
                 pass
@@ -1051,13 +1059,12 @@ class Visitor(ast.NodeVisitor):
                     violations.append(v201)
         elif self.checkReturnTypes:
             if generatorAnnotationKind is not None:
-                retTypeInGenerator = extractReturnTypeFromGeneratorAnnotation(
-                    returnAnnoText=returnAnno.annotation,
-                    generatorAnnotationKind=generatorAnnotationKind,
-                )
                 checkReturnTypesForViolations(
                     style=self.style,
-                    returnAnnotation=ReturnAnnotation(retTypeInGenerator),
+                    returnAnnotation=getReturnAnnotationToDocument(
+                        returnAnno,
+                        generatorAnnotationKind=generatorAnnotationKind,
+                    ),
                     violationList=violations,
                     returnSection=returnSec,
                     violation=v203,

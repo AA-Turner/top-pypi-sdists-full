@@ -9,7 +9,10 @@ from .presence_token_response_out_access_type import PresenceTokenResponseOutAcc
 
 class PresenceTokenResponseOut(UniversalBaseModel):
     """
-    A read-only, room-bound Keryx capability for the workspace awareness room.
+    What the retired presence-token operation used to return.
+
+    The operation always answers 410 now; the shape is kept so that clients
+    generated from this contract still build.
     """
 
     access_type: PresenceTokenResponseOutAccessType = pydantic.Field()

@@ -20,8 +20,8 @@ if TYPE_CHECKING:  # the watcher loads on the first `box.watch`: the start path 
 #: instead (`BackgroundHost.watch_box`): a thread here would report through the service's.
 REPORT_ENV = (
     # Never a caller's key: one watcher serves every run in its registry, so one job's PROBE_TOKEN
-    # would report another job's runs to that job's server (#4287 review). A job with only an
-    # environment key gets no crash report from the watcher (a follow-up: per-entry credentials).
+    # would report another job's runs to that job's server (#4287 review). It takes each run's key
+    # from the queue the run writes to (`outbox/kept_key`, "While a run's process is watched").
     "PROBE_CONFIG_PATH", "XDG_CONFIG_HOME",
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",

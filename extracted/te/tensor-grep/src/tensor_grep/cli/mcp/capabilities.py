@@ -9,6 +9,7 @@ from mcp import types
 from mcp_types.version import SUPPORTED_PROTOCOL_VERSIONS
 
 from tensor_grep.cli import mcp_tool_contract as _tool_contract
+from tensor_grep.cli.incompleteness import is_positive_finite_deadline
 from tensor_grep.cli.mcp.security import (
     _json_output_version,
     _log_tool_exception,
@@ -800,6 +801,60 @@ def tg_sql(
 
     from tensor_grep.cli.sql_query import sql_command
 
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        return _self._inject_mcp_contract_fields(
+            json.dumps(
+                {
+                    "error": {
+                        "code": "invalid_input",
+                        "message": "limit must be a positive integer.",
+                    }
+                },
+                indent=2,
+            )
+        )
+    if (
+        isinstance(max_repo_files, bool)
+        or not isinstance(max_repo_files, int)
+        or max_repo_files < 1
+    ):
+        return _self._inject_mcp_contract_fields(
+            json.dumps(
+                {
+                    "error": {
+                        "code": "invalid_input",
+                        "message": "max_repo_files must be a positive integer.",
+                    }
+                },
+                indent=2,
+            )
+        )
+
+    if not is_positive_finite_deadline(deadline):
+        return _self._inject_mcp_contract_fields(
+            json.dumps(
+                {
+                    "error": {
+                        "code": "invalid_input",
+                        "message": "deadline must be a positive number of seconds.",
+                    }
+                },
+                indent=2,
+            )
+        )
+    if not is_positive_finite_deadline(scan_deadline):
+        return _self._inject_mcp_contract_fields(
+            json.dumps(
+                {
+                    "error": {
+                        "code": "invalid_input",
+                        "message": "scan_deadline must be a positive number of seconds.",
+                    }
+                },
+                indent=2,
+            )
+        )
+
     try:
         with confined_mcp_scan_snapshot(path, label="path") as (_, snapshot):
             buf = io.StringIO()
@@ -829,14 +884,23 @@ def tg_sql(
                     }
                 }
             if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
-                parsed["error"] = {"code": "invalid_input", "message": parsed["error"]}
+                if (
+                    parsed.get("deadline_exceeded") is True
+                    or parsed["error"] == "query_deadline_exceeded"
+                ):
+                    parsed["error"] = {"code": "deadline_exceeded", "message": parsed["error"]}
+                    parsed["result_incomplete"] = True
+                    parsed.setdefault("incomplete_reason_class", "deadline")
+                    parsed.setdefault("incomplete_reason", "deadline")
+                else:
+                    parsed["error"] = {"code": "invalid_input", "message": parsed["error"]}
             if isinstance(parsed, dict):
                 parsed = remap_mcp_snapshot_payload(parsed, snapshot)
     except PathConfinementError as exc:
         parsed = {"error": {"code": "invalid_input", "message": str(exc)}}
     except Exception as exc:
         _log_tool_exception("tg_sql", exc)
-        parsed = _sanitized_tool_error("tg_sql", exc)
+        parsed = {"error": _sanitized_tool_error("tg_sql", exc)}
     return _self._inject_mcp_contract_fields(json.dumps(parsed, indent=2))
 
 
@@ -849,4 +913,6 @@ def tg_discover_tools(intent: str, limit: int = 5) -> str:
         return _self._inject_mcp_contract_fields(discover_mcp_tools(intent, limit=limit))
     except Exception as exc:
         _log_tool_exception("tg_discover_tools", exc)
-        return json.dumps(_sanitized_tool_error("tg_discover_tools", exc), indent=2)
+        return _self._inject_mcp_contract_fields(
+            json.dumps({"error": _sanitized_tool_error("tg_discover_tools", exc)}, indent=2)
+        )

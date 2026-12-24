@@ -1,11 +1,10 @@
 """This module contains the YouTubeMetadata class."""
 import json
-from typing import Dict, List, Optional
 
 
 class YouTubeMetadata:
-    def __init__(self, metadata: List):
-        self._raw_metadata: List = metadata
+    def __init__(self, metadata: list):
+        self._raw_metadata: list = metadata
         self._metadata = [{}]
 
         for el in metadata:
@@ -33,14 +32,13 @@ class YouTubeMetadata:
         return self._metadata[key]
 
     def __iter__(self):
-        for el in self._metadata:
-            yield el
+        yield from self._metadata
 
     def __str__(self):
         return json.dumps(self._metadata)
 
     @property
-    def raw_metadata(self) -> Optional[Dict]:
+    def raw_metadata(self) -> dict | None:
         return self._raw_metadata
 
     @property

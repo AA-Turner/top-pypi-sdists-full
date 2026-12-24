@@ -452,6 +452,9 @@ class AntigravityPluginNode(LintTarget):
 class SkillNode(LintTarget):
     """A skill directory."""
 
+    # The same physical SKILL.md can be linked into several hosts.
+    entrypoint_alias: bool = False
+
     def tree_label(self) -> str:
         return f"{self.path.name}/ [skill]"
 
@@ -631,6 +634,12 @@ class OpenClawPackageConfigNode(OpenClawConfigNode):
 @dataclass(eq=False)
 class AgentPluginConfigNode(LintTarget):
     """The root ``plugin.json`` manifest for a portable Agent Plugin."""
+
+    # Set by the tree builder for a 1.1.0 manifest's root hooks.json and read
+    # by ``agent-plugin-hooks-valid``: why the file cannot be read, or the
+    # resolved file whose commands this plugin's root must contain.
+    hooks_location_error: Optional[str] = None
+    hooks_file: Optional[Path] = None
 
     @property
     def plugin_dir(self) -> Path:

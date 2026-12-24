@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socketserver
 import tempfile
 
 
@@ -50,7 +51,31 @@ _strip_ambient_env()
 # deadlines (#633).
 os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
 
+# Python's socketserver.BaseServer.serve_forever defaults to poll_interval=0.5s,
+# making every FakeIdP / Relay / test HTTP server teardown block up to 0.5s.
+_serve_forever = socketserver.BaseServer.serve_forever
+
+
+def _fast_serve_forever(self, poll_interval=0.01):
+    return _serve_forever(self, poll_interval=poll_interval)
+
+
+socketserver.BaseServer.serve_forever = _fast_serve_forever
+
+from exuvia import db as _db  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
 from exuvia import pool  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
+
+# Temporary test SQLite DBs don't need disk fsync on every commit (create_hub_app
+# runs ~14 schema transactions, spending ~140ms per hub in fsync alone).
+_sqlite_open = _db.SQLiteDatabase.open
+
+
+def _fast_sqlite_open(self):
+    _sqlite_open(self)
+    self._db.execute("pragma synchronous=off")
+
+
+_db.SQLiteDatabase.open = _fast_sqlite_open
 
 _init = pool.WarmPool.__init__
 
@@ -61,6 +86,10 @@ def _no_warm_workers(self, cwd, size):
 
 pool.WarmPool.__init__ = _no_warm_workers
 
+from tests import inproc_runner as _inproc_runner  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
+
+_inproc_runner.install()
+
 
 STACKS = "EXUVIA_TEST_RUNNER_STACKS"  # kept by _strip_ambient_env, so xdist's workers use the same folder
 STUCK_S = 60  # shown even when the test passed
@@ -68,9 +97,21 @@ _own_stacks: list[str] = []  # the folder, in the process that made it
 
 
 def pytest_configure(config):
+    config.addinivalue_line("markers", "subprocess_runner: run nodes in real subprocesses instead of in-process")
     if not os.environ.get(STACKS):
         _own_stacks.append(tempfile.mkdtemp(prefix="exuvia-stacks-"))
         os.environ[STACKS] = _own_stacks[0]
+
+
+def pytest_runtest_setup(item):
+    _inproc_runner.set_current_test(
+        Path(str(item.path)).name,
+        force_subprocess=item.get_closest_marker("subprocess_runner") is not None,
+    )
+
+
+def pytest_runtest_teardown(item):
+    _inproc_runner.set_current_test("", force_subprocess=False)
 
 
 def pytest_unconfigure(config):

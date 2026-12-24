@@ -38,7 +38,7 @@ class RiskManagementModel(System.Object, QuantConnect.Algorithm.Framework.Risk.I
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -71,7 +71,7 @@ class MaximumSectorExposureRiskManagementModel(QuantConnect.Algorithm.Framework.
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -166,7 +166,7 @@ class MaximumDrawdownPercentPortfolio(QuantConnect.Algorithm.Framework.Risk.Risk
         :param maximum_drawdown_percent: The maximum percentage drawdown allowed for algorithm portfolio
         compared with starting value, defaults to 5% drawdown
         :param is_trailing: If "false", the drawdown will be relative to the starting value of the portfolio.
-        If "true", the drawdown will be relative the last maximum portfolio value
+        If "true", the drawdown will be relative to the last maximum portfolio value
         """
         ...
 
@@ -183,7 +183,7 @@ class MaximumDrawdownPercentPortfolio(QuantConnect.Algorithm.Framework.Risk.Risk
 class CompositeRiskManagementModel(QuantConnect.Algorithm.Framework.Risk.RiskManagementModel):
     """
     Provides an implementation of IRiskManagementModel that combines multiple risk
-    models into a single risk management model and properly sets each insights 'SourceModel' property.
+    models into a single risk management model and properly sets each insight's 'SourceModel' property.
     """
 
     @overload
@@ -234,7 +234,7 @@ class CompositeRiskManagementModel(QuantConnect.Algorithm.Framework.Risk.RiskMan
     def manage_risk(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, targets: typing.List[QuantConnect.Algorithm.Framework.Portfolio.IPortfolioTarget]) -> typing.Sequence[QuantConnect.Algorithm.Framework.Portfolio.IPortfolioTarget]:
         """
         Manages the algorithm's risk at each time step.
-        This method patches this call through the each of the wrapped models.
+        This method patches this call through each of the wrapped models.
         
         :param algorithm: The algorithm instance
         :param targets: The current portfolio targets to be assessed for risk
@@ -244,8 +244,8 @@ class CompositeRiskManagementModel(QuantConnect.Algorithm.Framework.Risk.RiskMan
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed.
-        This method patches this call through the each of the wrapped models.
+        Event fired each time we add/remove securities from the data feed.
+        This method patches this call through each of the wrapped models.
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -288,7 +288,7 @@ class RiskManagementModelPythonWrapper(QuantConnect.Algorithm.Framework.Risk.Ris
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import sys
-import typing as t
 
 from singer_sdk import SchemaDirectory, StreamSchema
 from singer_sdk.streams import GraphQLStream
@@ -27,12 +26,12 @@ class GitlabGraphQLStream(GraphQLStream):
     """Sample tap test for gitlab."""
 
     url_base = SITE_URL
-    schema: t.ClassVar[StreamSchema] = StreamSchema(SCHEMAS_DIR)
+    schema: StreamSchema = StreamSchema(SCHEMAS_DIR)
 
     @property
     @override
     def http_headers(self) -> dict:
-        """Return headers dict to be used for HTTP requests.
+        """Headers dict to be used for HTTP requests.
 
         Note: This sample implementation bypasses the SimpleAuthenticator class and
         simply returns the http_headers directly, with the auth_token.
@@ -63,5 +62,5 @@ class GraphQLProjectsStream(GitlabGraphQLStream):
     @property
     @override
     def query(self) -> str:
-        """Return dynamic GraphQL query."""
+        """Dynamic GraphQL query."""
         return f"project(fullPath: {self.config['project_id']} {{ name }}"

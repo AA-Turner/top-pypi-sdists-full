@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -754,6 +754,37 @@ def test_unit_cpuawkward_ListArray32_validity_68():
     starts = (ctypes.c_int32*len(starts))(*starts)
     stops = [7, 3, 999, 4, 6, 12]
     stops = (ctypes.c_int32*len(stops))(*stops)
+    funcC = getattr(lib, 'awkward_ListArray32_validity')
+    ret_pass = funcC(starts, stops, length, lencontent)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray32_validity_69():
+    starts = [3, -1]
+    starts = (ctypes.c_int32*len(starts))(*starts)
+    stops = [4, 2]
+    stops = (ctypes.c_int32*len(stops))(*stops)
+    length = 2
+    lencontent = 2
+    funcC = getattr(lib, 'awkward_ListArray32_validity')
+    assert funcC(starts, stops, length, lencontent).str.decode('utf-8') == "stop[i] > len(content)"
+
+def test_unit_cpuawkward_ListArray32_validity_70():
+    starts = [-1, 4]
+    starts = (ctypes.c_int32*len(starts))(*starts)
+    stops = [2, 3]
+    stops = (ctypes.c_int32*len(stops))(*stops)
+    length = 2
+    lencontent = 2
+    funcC = getattr(lib, 'awkward_ListArray32_validity')
+    assert funcC(starts, stops, length, lencontent).str.decode('utf-8') == "start[i] < 0"
+
+def test_unit_cpuawkward_ListArray32_validity_71():
+    starts = [-9, -4]
+    starts = (ctypes.c_int32*len(starts))(*starts)
+    stops = [-9, -4]
+    stops = (ctypes.c_int32*len(stops))(*stops)
+    length = 2
+    lencontent = 2
     funcC = getattr(lib, 'awkward_ListArray32_validity')
     ret_pass = funcC(starts, stops, length, lencontent)
     assert not ret_pass.str

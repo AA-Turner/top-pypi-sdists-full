@@ -1,34 +1,32 @@
 [build-system]
-requires = ["setuptools>=45", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "skillsaw"
-version = "0.23.0"
+version = "0.25.0"
 description = "A configurable linter for agent skills, plugins, and AI coding assistant context"
 readme = "README.md"
 authors = [
     {name = "Stephen Benjamin", email = "stephen@bitbin.de"}
 ]
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Quality Assurance",
     "Topic :: Software Development :: Testing",
 ]
 keywords = ["agentskills", "claude", "claude-code", "linter", "plugin", "skills", "validation", "skillsaw"]
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dependencies = [
-    "wcmatch>=10,<12",
+    "wcmatch>=10,<14",
     "pathspec>=1,<2",
     "PyYAML>=6.0",
     "ruamel.yaml>=0.18",
@@ -36,23 +34,25 @@ dependencies = [
     "jsonschema>=4.18,<5",
     # Native OpenClaw manifests use JSON5; parse without executing plugin code.
     "json5>=0.12,<1",
-    # TOML reader for Grok Build's .grok/config.toml. tomllib is stdlib from
-    # 3.11; this backfills the 3.9/3.10 floor with the same parser.
-    "tomli>=2.0,<3; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]
+mcp = [
+    "mcp>=2.3,<3",
+]
 docs = [
     "mkdocs-material>=9.0",
     "mkdocs-redirects>=1.2,<1.2.4",
 ]
 test = [
+    "mcp>=2.3,<3",
     "pytest>=7.0",
     "pytest-cov>=7.0",
     "pytest-xdist>=3",
     "coverage[toml]>=7.10",  # needed for [tool.coverage.run] patch = ["subprocess"]
 ]
 dev = [
+    "mcp>=2.3,<3",
     "pytest>=7.0",
     "pytest-cov>=7.0",
     "pytest-xdist>=3",
@@ -95,7 +95,7 @@ package-dir = {"" = "src"}
 "skillsaw.schemas.mcp_registry.v2025_10_11" = ["*.json", "SCHEMA-SOURCE.md", "LICENSE"]
 "skillsaw.schemas.mcp_registry.v2025_10_17" = ["*.json", "SCHEMA-SOURCE.md", "LICENSE"]
 "skillsaw.schemas.mcp_registry.v2025_12_11" = ["*.json", "SCHEMA-SOURCE.md", "LICENSE"]
-"skillsaw.schemas.pi.v1_5_0" = ["*.json", "SCHEMA-SOURCE.md", "LICENSE"]
+"skillsaw.schemas.pi.v1_11_0" = ["*.json", "SCHEMA-SOURCE.md", "LICENSE"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -123,12 +123,12 @@ patch = ["subprocess"]
 # The sys.monitoring backend (CPython 3.12+) reduces tracing overhead in both
 # the pytest workers and remaining CLI subprocesses. Line coverage is identical.
 # On an interpreter that can't use it, coverage warns and falls back to the
-# default core, so a contributor on 3.9-3.11 is unaffected.
+# default core, so a contributor on 3.11 is unaffected.
 core = "sysmon"
 
 [tool.black]
 line-length = 100
-target-version = ['py39', 'py310', 'py311', 'py312', 'py313']
+target-version = ['py311', 'py312', 'py313']
 include = '\.pyi?$'
 extend-exclude = '''
 /(
@@ -145,7 +145,7 @@ extend-exclude = '''
 '''
 
 [tool.mypy]
-python_version = "3.9"
+python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false

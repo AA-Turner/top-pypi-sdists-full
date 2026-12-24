@@ -41,7 +41,8 @@ EXISTENCE_CONFIRMED = "confirmed"
 MINIMUM_SUPPORTING_QUOTE_LETTERS = 20
 MINIMUM_SUPPORTING_QUOTE_CHARACTERS_IN_UNSPACED_SCRIPT = 8
 MINIMUM_PRIMARY_SEARCH_NOTE_CHARACTERS = 40
-SOURCE_FETCH_TIMEOUT_SECONDS = 45
+SOURCE_FETCH_TIMEOUT_SECONDS = 8
+TOTAL_SOURCE_READING_BUDGET_SECONDS = 10
 MAXIMUM_SOURCES_READ_AT_ONCE = 16
 SOURCE_FETCH_MAXIMUM_BYTES = 25 * 1024 * 1024
 SOURCE_FETCH_USER_AGENT = "Mozilla/5.0 (compatible; Papyrus citation check; +https://github.com/AnthusAI/Papyrus)"
@@ -112,6 +113,7 @@ def citation_entries_of_metadata(metadata: Mapping[str, Any]) -> dict[str, dict[
 
 
 TWEET_SNAPSHOT_TEXT_FIELD = "x-papyrus-snapshot-text"
+TWEET_TRANSLATION_TEXTS_FIELD = "x-papyrus-snapshot-translation-texts"
 
 
 def tweet_source_entries(front_matter: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -121,10 +123,17 @@ def tweet_source_entries(front_matter: Mapping[str, Any]) -> dict[str, dict[str,
 
     block = front_matter.get("tweets")
     return {
-        snapshot_citation_key(str(post_id)): {**snapshot_citation_entry(snapshot), TWEET_SNAPSHOT_TEXT_FIELD: str(snapshot.get("text") or "")}
+        snapshot_citation_key(str(post_id)): {**snapshot_citation_entry(snapshot), TWEET_SNAPSHOT_TEXT_FIELD: str(snapshot.get("text") or ""),
+                                                  TWEET_TRANSLATION_TEXTS_FIELD: _translation_texts_of(snapshot)}
         for post_id, snapshot in (block.items() if isinstance(block, Mapping) else [])
         if isinstance(snapshot, Mapping)
     }
+
+
+def _translation_texts_of(snapshot: Mapping[str, Any]) -> list[str]:
+    """The AI translations stored beside a post's own words. They are never source text; the check only uses them to tell a quote of a translation from a misquote."""
+    translations = snapshot.get("translations")
+    return [str(value["text"]) for value in translations.values() if isinstance(value, Mapping) and value.get("text")] if isinstance(translations, Mapping) else []
 
 
 def is_inline_link_key(key: str) -> bool:
@@ -466,15 +475,25 @@ def _long_enough_to_show_support(quote: str) -> bool:
     return _letters_and_digits(quote) >= MINIMUM_SUPPORTING_QUOTE_LETTERS
 
 
-def readings_fetched_together(read_source: SourceReader, addresses: list[str]) -> SourceReader:
-    """Reads every source at once instead of one after another, so a draft with dozens of sources is checked within the time a hosted call is given.
+def readings_fetched_together(read_source: SourceReader, addresses: list[str], budget_seconds: float = TOTAL_SOURCE_READING_BUDGET_SECONDS) -> SourceReader:
+    """Reads every source at once instead of one after another, and gives all of them one shared budget, so a draft with dozens of sources, or a few slow ones,
+    is checked within the time a hosted call is given. A source that has not answered when the budget ends is reported as unreachable, which the check
+    turns into a finding asking for its text: it is never counted as read.
     Returns a reader that answers from those readings, and reads any other address as before."""
     distinct_addresses = list(dict.fromkeys(addresses))
     if len(distinct_addresses) < 2:
         return read_source
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=min(MAXIMUM_SOURCES_READ_AT_ONCE, len(distinct_addresses))) as pool:
-        readings_by_address = dict(zip(distinct_addresses, pool.map(read_source, distinct_addresses)))
+    from concurrent.futures import ThreadPoolExecutor, wait
+    pool = ThreadPoolExecutor(max_workers=min(MAXIMUM_SOURCES_READ_AT_ONCE, len(distinct_addresses)))
+    futures_by_address = {address: pool.submit(read_source, address) for address in distinct_addresses}
+    wait(futures_by_address.values(), timeout=budget_seconds)
+    pool.shutdown(wait=False, cancel_futures=True)
+    readings_by_address: dict[str, SourceReading] = {}
+    for address, future in futures_by_address.items():
+        if future.done():
+            readings_by_address[address] = future.result()
+        else:
+            readings_by_address[address] = SourceReading("unreachable", detail=f"no answer within {budget_seconds:g} seconds")
     return lambda address: readings_by_address[address] if address in readings_by_address else read_source(address)
 
 
@@ -583,6 +602,11 @@ def verify_citation_check(answers: Mapping[str, Any], *, version_id: str, versio
             if missing_piece is not None:
                 nearest = closest_line(missing_piece, raw_source_texts.get(key, ""))
                 nearest_note = f" The closest line found in the source ({nearest[1]:.0%} alike): \"{nearest[0]}\"." if nearest else " No line in the source is close to it."
+                translation_texts = (sources_by_key.get(key) or {}).get(TWEET_TRANSLATION_TEXTS_FIELD) or []
+                if any(SourceText([_normalized_for_matching_keeping_lines(text)]).has_phrase(piece) for text in translation_texts for piece in quote_pieces(_normalized_for_matching(quote))):
+                    findings.append(_finding(scope, "supports", f"The line quoted from {citation_label(key, sources_by_key)} is from the AI translation of the post, not the author's words: \"{quote[:200]}\". "
+                                             f"Quote the original text word for word (the post's own language).{nearest_note}"))
+                    continue
                 findings.append(_finding(scope, "supports", f"The line quoted from {citation_label(key, sources_by_key)} is not in the source's text: \"{quote[:200]}\".{nearest_note} Quote it word for word."))
                 continue
             quotes[key] = quote

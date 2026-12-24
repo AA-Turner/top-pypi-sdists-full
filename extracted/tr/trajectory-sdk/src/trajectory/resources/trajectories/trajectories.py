@@ -153,12 +153,23 @@ class Trajectories(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> Trajectory:
-    """Detail
+    """Read trajectory metadata and optionally reward components. To read steps, use GET
+    /api/v1/trajectories/{trajectory_id}/steps (`listTrajectorySteps` /
+    `trajectories.steps.list`); `include_steps` is deprecated. Each step embeds a snapshot
+    of all messages visible at that turn, so requesting `include_steps=true` on multi-turn
+    trajectories can exceed the 30 MiB response limit and fail with non-retryable HTTP 413
+    (`trajectory_too_large`). If you only need the final visible conversation snapshot (not
+    messages compacted or dropped in earlier steps), request the last step from
+    `listTrajectorySteps` with `start_step_index=num_steps - 1` and `limit=1`.
 
     Args:
-      include_steps: Include every step, without decisions. A trajectory over 30 MiB fails with
-        trajectory_too_large; page its steps with listTrajectorySteps, which also returns
-        each step's decision with include_decisions.
+      include_steps: Deprecated. Include every step, without decisions. Because each step repeats a
+        snapshot of the messages visible at that turn, responses over 30 MiB fail
+        permanently with HTTP 413 trajectory_too_large (do not retry); use GET
+        /api/v1/trajectories/{trajectory_id}/steps (listTrajectorySteps /
+        trajectories.steps.list), which also supports include_decisions, or pass
+        start_step_index=num_steps - 1 and limit=1 there for only the final visible
+        snapshot (does not recover messages dropped earlier).
 
       include_reward_components: Include the reward components logged with log_reward.
 

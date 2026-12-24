@@ -105,7 +105,6 @@ use flatbuffers::{FlatBufferBuilder, WIPOffset};
 use iceoryx2_bb_elementary_traits::{iceoryx_send::IceoryxSend, zero_copy_send::ZeroCopySend};
 use iceoryx2_bb_flatbuffers::ResizableMemory;
 use iceoryx2_cal::shared_memory::ShmPointer;
-use iceoryx2_log::fail;
 
 /// The memory used inside the [`FlatBufferBuilder`].
 pub type FlatbufferMemory<Service> =
@@ -178,10 +177,7 @@ impl<Service: crate::service::Service, Payload, UserHeader: ZeroCopySend>
         publisher_shared_state: &Service::ArcThreadSafetyPolicy<PublisherSharedState<Service>>,
         chunk: ChunkMut,
     ) -> Result<Self, LoanError> {
-        let shared_state = fail!(from "SampleMutUninit::new_flatbuffer()",
-            when ChunkMutSharedState::new(publisher_shared_state, &chunk),
-            with LoanError::InternalFailure,
-            "Unable to create the sample since the underlying shared state could not be initialized.");
+        let shared_state = ChunkMutSharedState::new(publisher_shared_state, &chunk);
 
         let mut new_self = Self {
             flatbuffer_builder: None,
@@ -323,10 +319,7 @@ impl<
         publisher_shared_state: &Service::ArcThreadSafetyPolicy<PublisherSharedState<Service>>,
         chunk: ChunkMut,
     ) -> Result<Self, LoanError> {
-        let shared_state = fail!(from "SampleMutUninit::new()",
-            when ChunkMutSharedState::new(publisher_shared_state, &chunk),
-            with LoanError::InternalFailure,
-            "Unable to create the sample since the underlying shared state could not be initialized.");
+        let shared_state = ChunkMutSharedState::new(publisher_shared_state, &chunk);
 
         Ok(Self {
             flatbuffer_builder: None,
@@ -546,6 +539,42 @@ impl<Service: crate::service::Service, Payload: Debug + ZeroCopySend, UserHeader
                 number_of_elements::<Payload, _>(self.header(), payload_size),
             )
         }
+    }
+
+    /// Shortens the payload to its first `number_of_elements` elements, so that only those are
+    /// sent. It has no effect when `number_of_elements` is not smaller than the current number of
+    /// elements, since the payload can only shrink. The loaned memory keeps its size.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use iceoryx2::prelude::*;
+    ///
+    /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
+    /// # let node = NodeBuilder::new().create::<ipc::Service>()?;
+    /// #
+    /// # let service = node.service_builder(&"My/Funk/ServiceName".try_into()?)
+    /// #     .publish_subscribe::<[u8]>()
+    /// #     .open_or_create()?;
+    /// #
+    /// # let publisher = service.publisher_builder().initial_max_slice_len(16).create()?;
+    ///
+    /// let message = b"hello";
+    /// let mut sample = publisher.loan_slice_uninit(16)?;
+    /// for (element, byte) in sample.payload_mut().iter_mut().zip(message) {
+    ///     element.write(*byte);
+    /// }
+    /// sample.truncate(message.len());
+    ///
+    /// let sample = unsafe { sample.assume_init() };
+    /// sample.send()?;
+    ///
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn truncate(&mut self, number_of_elements: usize) {
+        let header = unsafe { &mut *self.chunk.header_mut_ptr().cast::<Header>() };
+        header.truncate(number_of_elements as u64);
     }
 
     /// Extracts the value of the slice of [`core::mem::MaybeUninit<Payload>`] and labels the sample as initialized

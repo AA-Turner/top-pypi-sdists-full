@@ -834,7 +834,7 @@ class UniverseDefinitions(System.Object):
         """
         Creates a new fine universe that contains the constituents of QC500 index based on the company fundamentals
         The algorithm creates a default tradable and liquid universe containing 500 US equities
-        which are chosen at the first trading day of each month.
+        which are chosen on the first trading day of each month.
         """
         ...
 
@@ -1067,7 +1067,7 @@ class UniverseDefinitions(System.Object):
         Creates a new coarse universe that contains the top count of stocks
         by daily dollar volume
         
-        :param count: The number of stock to select
+        :param count: The number of stocks to select
         :param universe_settings: The settings for stocks added by this universe.
         Defaults to QCAlgorithm.universe_settings
         :returns: A new coarse universe for the top count of stocks by dollar volume.
@@ -1099,7 +1099,7 @@ class _Typed_QCAlgorithm_RegisterIndicator(typing.Generic[QuantConnect_Algorithm
         :param symbol: The symbol to register against
         :param indicator: The indicator to receive data from the consolidator
         :param resolution: The resolution at which to send data to the indicator, null to use the same resolution as the subscription
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1112,7 +1112,7 @@ class _Typed_QCAlgorithm_RegisterIndicator(typing.Generic[QuantConnect_Algorithm
         :param symbol: The symbol to register against
         :param indicator: The indicator to receive data from the consolidator
         :param resolution: The resolution at which to send data to the indicator, null to use the same resolution as the subscription
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1125,7 +1125,7 @@ class _Typed_QCAlgorithm_RegisterIndicator(typing.Generic[QuantConnect_Algorithm
         :param symbol: The symbol to register against
         :param indicator: The indicator to receive data from the consolidator
         :param consolidator: The consolidator to receive raw subscription data
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1142,7 +1142,7 @@ class _QCAlgorithm_RegisterIndicator:
         :param symbol: The symbol to register against
         :param indicator: The indicator to receive data from the consolidator
         :param resolution: The resolution at which to send data to the indicator, null to use the same resolution as the subscription
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1155,7 +1155,7 @@ class _QCAlgorithm_RegisterIndicator:
         :param symbol: The symbol to register against
         :param indicator: The indicator to receive data from the consolidator
         :param resolution: The resolution at which to send data to the indicator, null to use the same resolution as the subscription
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1167,8 +1167,8 @@ class _QCAlgorithm_RegisterIndicator:
         
         :param symbol: The symbol to register against
         :param indicator: The indicator to receive data from the consolidator
-        :param py_object: The python object that it is trying to register with, could be consolidator or a timespan
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param py_object: The python object that it is trying to register with, could be a consolidator or a timespan
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1181,7 +1181,7 @@ class _QCAlgorithm_RegisterIndicator:
         :param symbol: The symbol to register against
         :param indicator: The indicator to receive data from the consolidator
         :param consolidator: The consolidator to receive raw subscription data
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1212,7 +1212,7 @@ class _Typed_QCAlgorithm_WarmUpIndicator(typing.Generic[QuantConnect_Algorithm_Q
         :param symbol: The symbol whose indicator we want
         :param indicator: The indicator we want to warm up
         :param period: The necessary period to warm up the indicator
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1252,7 +1252,7 @@ class _QCAlgorithm_WarmUpIndicator:
         :param symbol: The symbol whose indicator we want
         :param indicator: The indicator we want to warm up
         :param resolution: The resolution
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1264,7 +1264,7 @@ class _QCAlgorithm_WarmUpIndicator:
         :param symbol: The symbol or symbols to retrieve historical data for
         :param indicator: The indicator we want to warm up
         :param resolution: The resolution
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1276,7 +1276,7 @@ class _QCAlgorithm_WarmUpIndicator:
         :param symbol: The symbol whose indicator we want
         :param indicator: The indicator we want to warm up
         :param period: The necessary period to warm up the indicator
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1288,7 +1288,7 @@ class _QCAlgorithm_WarmUpIndicator:
         :param symbol: The symbol or symbols to retrieve historical data for
         :param indicator: The indicator we want to warm up
         :param period: The necessary period to warm up the indicator
-        :param selector: Selects a value from the BaseData send into the indicator, if null defaults to a cast (x => (T)x)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to a cast (x => (T)x)
         """
         ...
 
@@ -1329,7 +1329,7 @@ class _Typed_QCAlgorithm_Consolidate(typing.Generic[QuantConnect_Algorithm_QCAlg
         Registers the handler to receive consolidated data for the specified symbol and tick type.
         The handler and tick type must match.
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param period: The consolidation period
         :param handler: Data handler receives new consolidated data when generated
         :returns: A new consolidator matching the requested parameters with the handler already registered.
@@ -1342,7 +1342,7 @@ class _Typed_QCAlgorithm_Consolidate(typing.Generic[QuantConnect_Algorithm_QCAlg
         Registers the handler to receive consolidated data for the specified symbol and tick type.
         The handler and tick type must match.
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param period: The consolidation period
         :param tick_type: The tick type of subscription used as data source for consolidator. Specify null to use first subscription found.
         :param handler: Data handler receives new consolidated data when generated
@@ -1356,7 +1356,7 @@ class _Typed_QCAlgorithm_Consolidate(typing.Generic[QuantConnect_Algorithm_QCAlg
         Registers the handler to receive consolidated data for the specified symbol and tick type.
         The handler and tick type must match.
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param period: The consolidation period
         :param tick_type: The tick type of subscription used as data source for consolidator. Specify null to use first subscription found.
         :param handler: Data handler receives new consolidated data when generated
@@ -1370,7 +1370,7 @@ class _Typed_QCAlgorithm_Consolidate(typing.Generic[QuantConnect_Algorithm_QCAlg
         Registers the handler to receive consolidated data for the specified symbol and tick type.
         The handler and tick type must match.
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param calendar: The consolidation calendar
         :param handler: Data handler receives new consolidated data when generated
         :returns: A new consolidator matching the requested parameters with the handler already registered.
@@ -1383,7 +1383,7 @@ class _Typed_QCAlgorithm_Consolidate(typing.Generic[QuantConnect_Algorithm_QCAlg
         Registers the handler to receive consolidated data for the specified symbol and tick type.
         The handler and tick type must match.
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param calendar: The consolidation calendar
         :param tick_type: The tick type of subscription used as data source for consolidator. Specify null to use first subscription found.
         :param handler: Data handler receives new consolidated data when generated
@@ -1429,7 +1429,7 @@ class _QCAlgorithm_Consolidate:
         """
         Registers the handler to receive consolidated data for the specified symbol
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param period: The consolidation period
         :param handler: Data handler receives new consolidated data when generated
         :returns: A new consolidator matching the requested parameters with the handler already registered.
@@ -1441,7 +1441,7 @@ class _QCAlgorithm_Consolidate:
         """
         Registers the handler to receive consolidated data for the specified symbol
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param period: The consolidation period
         :param tick_type: The tick type of subscription used as data source for consolidator. Specify null to use first subscription found.
         :param handler: Data handler receives new consolidated data when generated
@@ -1454,7 +1454,7 @@ class _QCAlgorithm_Consolidate:
         """
         Registers the handler to receive consolidated data for the specified symbol
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param period: The consolidation period
         :param handler: Data handler receives new consolidated data when generated
         :returns: A new consolidator matching the requested parameters with the handler already registered.
@@ -1466,7 +1466,7 @@ class _QCAlgorithm_Consolidate:
         """
         Registers the handler to receive consolidated data for the specified symbol
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param period: The consolidation period
         :param tick_type: The tick type of subscription used as data source for consolidator. Specify null to use first subscription found.
         :param handler: Data handler receives new consolidated data when generated
@@ -1479,7 +1479,7 @@ class _QCAlgorithm_Consolidate:
         """
         Registers the handler to receive consolidated data for the specified symbol
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param calendar: The consolidation calendar
         :param handler: Data handler receives new consolidated data when generated
         :returns: A new consolidator matching the requested parameters with the handler already registered.
@@ -1491,7 +1491,7 @@ class _QCAlgorithm_Consolidate:
         """
         Registers the handler to receive consolidated data for the specified symbol
         
-        :param symbol: The symbol who's data is to be consolidated
+        :param symbol: The symbol whose data is to be consolidated
         :param calendar: The consolidation calendar
         :param tick_type: The tick type of subscription used as data source for consolidator. Specify null to use first subscription found.
         :param handler: Data handler receives new consolidated data when generated
@@ -1601,7 +1601,7 @@ class _Typed_QCAlgorithm_IndicatorHistory(typing.Generic[QuantConnect_Algorithm_
     @overload
     def __call__(self, indicator: QuantConnect.Indicators.IndicatorBase[QuantConnect_Algorithm_QCAlgorithm_IndicatorHistory_T], history: typing.List[QuantConnect.Data.Slice], selector: typing.Callable[[QuantConnect.Data.IBaseData], QuantConnect_Algorithm_QCAlgorithm_IndicatorHistory_T] = None) -> pandas.DataFrame:
         """
-        Gets the historical data of an bar indicator and convert it into pandas.DataFrame
+        Gets the historical data of a bar indicator and converts it into pandas.DataFrame
         
         :param indicator: Bar indicator
         :param history: Historical data used to calculate the indicator
@@ -1663,7 +1663,7 @@ class _QCAlgorithm_IndicatorHistory:
     @overload
     def __call__(self, indicator: typing.Any, history: typing.List[QuantConnect.Data.Slice], selector: typing.Any = None) -> pandas.DataFrame:
         """
-        Gets the historical data of an indicator and convert it into pandas.DataFrame
+        Gets the historical data of an indicator and converts it into pandas.DataFrame
         
         :param indicator: The target indicator
         :param history: Historical data used to calculate the indicator
@@ -1767,7 +1767,7 @@ class _QCAlgorithm_IndicatorHistory:
     @overload
     def __call__(self, indicator: typing.Union[QuantConnect.Indicators.IndicatorBase[QuantConnect.Indicators.IndicatorDataPoint], QuantConnect.Indicators.PythonIndicator], history: typing.List[QuantConnect.Data.Slice], selector: typing.Callable[[QuantConnect.Data.IBaseData], float] = None) -> pandas.DataFrame:
         """
-        Gets the historical data of an indicator and convert it into pandas.DataFrame
+        Gets the historical data of an indicator and converts it into pandas.DataFrame
         
         :param indicator: The target indicator
         :param history: Historical data used to calculate the indicator
@@ -1889,7 +1889,7 @@ class _QCAlgorithm_AddData:
         AddData a new user defined data source, requiring only the minimum config options.
         The data is added with a default time zone of NewYork (Eastern Daylight Savings Time).
         This method is meant for custom data types that require a ticker, but have no underlying Symbol.
-        Examples of data sources that meet this criteria are U.S. Treasury Yield Curve Rates and Trading Economics data
+        Examples of data sources that meet these criteria are U.S. Treasury Yield Curve Rates and Trading Economics data
         
         :param type: Data source type
         :param ticker: Key/Ticker for data
@@ -1920,7 +1920,7 @@ class _QCAlgorithm_AddData:
         """
         AddData a new user defined data source, requiring only the minimum config options.
         This method is meant for custom data types that require a ticker, but have no underlying Symbol.
-        Examples of data sources that meet this criteria are U.S. Treasury Yield Curve Rates and Trading Economics data
+        Examples of data sources that meet these criteria are U.S. Treasury Yield Curve Rates and Trading Economics data
         
         :param type: Data source type
         :param ticker: Key/Ticker for data
@@ -2099,7 +2099,7 @@ class _Typed_QCAlgorithm_History(typing.Generic[QuantConnect_Algorithm_QCAlgorit
     def __call__(self, symbols: typing.List[QuantConnect.Symbol], periods: int, resolution: typing.Optional[QuantConnect.Resolution] = None, fill_forward: typing.Optional[bool] = None, extended_market_hours: typing.Optional[bool] = None, data_mapping_mode: typing.Optional[QuantConnect.DataMappingMode] = None, data_normalization_mode: typing.Optional[QuantConnect.DataNormalizationMode] = None, contract_depth_offset: typing.Optional[int] = None) -> typing.Sequence[QuantConnect.Data.Market.DataDictionary[QuantConnect_Algorithm_QCAlgorithm_History_T]]:
         """
         Gets the historical data for the specified symbols. The exact number of bars will be returned for
-        each symbol. This may result in some data start earlier/later than others due to when various
+        each symbol. This may result in some data starting earlier/later than others due to when various
         exchanges are open. The symbols must exist in the Securities collection.
         
         :param symbols: The symbols to retrieve historical data for
@@ -2154,7 +2154,7 @@ class _QCAlgorithm_History:
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 will use the front month, 1 will use the back month contract
         :param flatten: Whether to flatten the resulting data frame.
-        e.g. for universe requests, the each row represents a day of data, and the data is stored in a list in a cell of the data frame.
+        e.g. for universe requests, each row represents a day of data, and the data is stored in a list in a cell of the data frame.
         If flatten is true, the resulting data frame will contain one row per universe constituent,
         and each property of the constituent will be a column in the data frame.
         :returns: A python dictionary with pandas DataFrame containing the requested historical data.
@@ -2177,7 +2177,7 @@ class _QCAlgorithm_History:
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 will use the front month, 1 will use the back month contract
         :param flatten: Whether to flatten the resulting data frame.
-        e.g. for universe requests, the each row represents a day of data, and the data is stored in a list in a cell of the data frame.
+        e.g. for universe requests, each row represents a day of data, and the data is stored in a list in a cell of the data frame.
         If flatten is true, the resulting data frame will contain one row per universe constituent,
         and each property of the constituent will be a column in the data frame.
         :returns: A python dictionary with pandas DataFrame containing the requested historical data.
@@ -2200,7 +2200,7 @@ class _QCAlgorithm_History:
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 will use the front month, 1 will use the back month contract
         :param flatten: Whether to flatten the resulting data frame.
-        e.g. for universe requests, the each row represents a day of data, and the data is stored in a list in a cell of the data frame.
+        e.g. for universe requests, each row represents a day of data, and the data is stored in a list in a cell of the data frame.
         If flatten is true, the resulting data frame will contain one row per universe constituent,
         and each property of the constituent will be a column in the data frame.
         :returns: A python dictionary with a pandas DataFrame containing the requested historical data.
@@ -2224,7 +2224,7 @@ class _QCAlgorithm_History:
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 will use the front month, 1 will use the back month contract
         :param flatten: Whether to flatten the resulting data frame.
-        e.g. for universe requests, the each row represents a day of data, and the data is stored in a list in a cell of the data frame.
+        e.g. for universe requests, each row represents a day of data, and the data is stored in a list in a cell of the data frame.
         If flatten is true, the resulting data frame will contain one row per universe constituent,
         and each property of the constituent will be a column in the data frame.
         :returns: pandas.DataFrame containing the requested historical data.
@@ -2235,7 +2235,7 @@ class _QCAlgorithm_History:
     def __call__(self, type: typing.Type, tickers: typing.Union[QuantConnect.Symbol, str, typing.List[QuantConnect.Symbol], typing.List[str], QuantConnect.Data.UniverseSelection.Universe, typing.Type], periods: int, resolution: typing.Optional[QuantConnect.Resolution] = None, fill_forward: typing.Optional[bool] = None, extended_market_hours: typing.Optional[bool] = None, data_mapping_mode: typing.Optional[QuantConnect.DataMappingMode] = None, data_normalization_mode: typing.Optional[QuantConnect.DataNormalizationMode] = None, contract_depth_offset: typing.Optional[int] = None, flatten: bool = False) -> pandas.DataFrame:
         """
         Gets the historical data for the specified symbols. The exact number of bars will be returned for
-        each symbol. This may result in some data start earlier/later than others due to when various
+        each symbol. This may result in some data starting earlier/later than others due to when various
         exchanges are open. The symbols must exist in the Securities collection.
         
         :param type: The data type of the symbols
@@ -2249,7 +2249,7 @@ class _QCAlgorithm_History:
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 will use the front month, 1 will use the back month contract
         :param flatten: Whether to flatten the resulting data frame.
-        e.g. for universe requests, the each row represents a day of data, and the data is stored in a list in a cell of the data frame.
+        e.g. for universe requests, each row represents a day of data, and the data is stored in a list in a cell of the data frame.
         If flatten is true, the resulting data frame will contain one row per universe constituent,
         and each property of the constituent will be a column in the data frame.
         :returns: pandas.DataFrame containing the requested historical data.
@@ -2273,7 +2273,7 @@ class _QCAlgorithm_History:
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 will use the front month, 1 will use the back month contract
         :param flatten: Whether to flatten the resulting data frame.
-        e.g. for universe requests, the each row represents a day of data, and the data is stored in a list in a cell of the data frame.
+        e.g. for universe requests, each row represents a day of data, and the data is stored in a list in a cell of the data frame.
         If flatten is true, the resulting data frame will contain one row per universe constituent,
         and each property of the constituent will be a column in the data frame.
         :returns: pandas.DataFrame containing the requested historical data.
@@ -2297,7 +2297,7 @@ class _QCAlgorithm_History:
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 will use the front month, 1 will use the back month contract
         :param flatten: Whether to flatten the resulting data frame.
-        e.g. for universe requests, the each row represents a day of data, and the data is stored in a list in a cell of the data frame.
+        e.g. for universe requests, each row represents a day of data, and the data is stored in a list in a cell of the data frame.
         If flatten is true, the resulting data frame will contain one row per universe constituent,
         and each property of the constituent will be a column in the data frame.
         :returns: pandas.DataFrame containing the requested historical data.
@@ -2308,7 +2308,7 @@ class _QCAlgorithm_History:
     def __call__(self, type: typing.Type, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], periods: int, resolution: typing.Optional[QuantConnect.Resolution] = None, fill_forward: typing.Optional[bool] = None, extended_market_hours: typing.Optional[bool] = None, data_mapping_mode: typing.Optional[QuantConnect.DataMappingMode] = None, data_normalization_mode: typing.Optional[QuantConnect.DataNormalizationMode] = None, contract_depth_offset: typing.Optional[int] = None, flatten: bool = False) -> pandas.DataFrame:
         """
         Gets the historical data for the specified symbols. The exact number of bars will be returned for
-        each symbol. This may result in some data start earlier/later than others due to when various
+        each symbol. This may result in some data starting earlier/later than others due to when various
         exchanges are open. The symbols must exist in the Securities collection.
         
         :param type: The data type of the symbols
@@ -2322,7 +2322,7 @@ class _QCAlgorithm_History:
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 will use the front month, 1 will use the back month contract
         :param flatten: Whether to flatten the resulting data frame.
-        e.g. for universe requests, the each row represents a day of data, and the data is stored in a list in a cell of the data frame.
+        e.g. for universe requests, each row represents a day of data, and the data is stored in a list in a cell of the data frame.
         If flatten is true, the resulting data frame will contain one row per universe constituent,
         and each property of the constituent will be a column in the data frame.
         :returns: pandas.DataFrame containing the requested historical data.
@@ -2346,7 +2346,7 @@ class _QCAlgorithm_History:
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 will use the front month, 1 will use the back month contract
         :param flatten: Whether to flatten the resulting data frame.
-        e.g. for universe requests, the each row represents a day of data, and the data is stored in a list in a cell of the data frame.
+        e.g. for universe requests, each row represents a day of data, and the data is stored in a list in a cell of the data frame.
         If flatten is true, the resulting data frame will contain one row per universe constituent,
         and each property of the constituent will be a column in the data frame.
         :returns: pandas.DataFrame containing the requested historical data.
@@ -2530,7 +2530,7 @@ class _QCAlgorithm_History:
     def __call__(self, symbols: typing.List[QuantConnect.Symbol], periods: int, resolution: typing.Optional[QuantConnect.Resolution] = None, fill_forward: typing.Optional[bool] = None, extended_market_hours: typing.Optional[bool] = None, data_mapping_mode: typing.Optional[QuantConnect.DataMappingMode] = None, data_normalization_mode: typing.Optional[QuantConnect.DataNormalizationMode] = None, contract_depth_offset: typing.Optional[int] = None) -> typing.Sequence[QuantConnect.Data.Slice]:
         """
         Gets the historical data for the specified symbols. The exact number of bars will be returned for
-        each symbol. This may result in some data start earlier/later than others due to when various
+        each symbol. This may result in some data starting earlier/later than others due to when various
         exchanges are open. The symbols must exist in the Securities collection.
         
         :param symbols: The symbols to retrieve historical data for
@@ -2822,7 +2822,7 @@ class _QCAlgorithm_AddUniverse:
     def __call__(self, name: str, resolution: QuantConnect.Resolution, py_selector: typing.Any) -> QuantConnect.Data.UniverseSelection.Universe:
         """
         Creates a new universe and adds it to the algorithm. This can be used to return a list of string
-        symbols retrieved from anywhere and will loads those symbols under the US Equity market.
+        symbols retrieved from anywhere and will load those symbols under the US Equity market.
         
         :param name: A unique name for this universe
         :param resolution: The resolution this universe should be triggered on
@@ -2834,7 +2834,7 @@ class _QCAlgorithm_AddUniverse:
     def __call__(self, name: str, py_selector: typing.Any) -> QuantConnect.Data.UniverseSelection.Universe:
         """
         Creates a new universe and adds it to the algorithm. This can be used to return a list of string
-        symbols retrieved from anywhere and will loads those symbols under the US Equity market.
+        symbols retrieved from anywhere and will load those symbols under the US Equity market.
         
         :param name: A unique name for this universe
         :param py_selector: Function delegate that accepts a DateTime and returns a collection of string symbols
@@ -3131,7 +3131,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     @property
     def portfolio(self) -> QuantConnect.Securities.SecurityPortfolioManager:
         """
-        Portfolio object provieds easy access to the underlying security-holding properties; summed together in a way to make them useful.
+        Portfolio object provides easy access to the underlying security-holding properties; summed together in a way to make them useful.
         This saves the user time by providing common portfolio requests in a single
         """
         ...
@@ -3154,7 +3154,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     def subscription_manager(self) -> QuantConnect.Data.SubscriptionManager:
         """
         Generic Data Manager - Required for compiling all data feeds in order, and passing them into algorithm event methods.
-        The subscription manager contains a list of the data feed's we're subscribed to and properties of each data feed.
+        The subscription manager contains a list of the data feeds we're subscribed to and properties of each data feed.
         """
         ...
 
@@ -3165,8 +3165,8 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     @property
     def signal_export(self) -> QuantConnect.Algorithm.Framework.Portfolio.SignalExports.SignalExportManager:
         """
-        SignalExport - Allows sending export signals to different 3rd party API's. For example, it allows to send signals
-        to Collective2, CrunchDAO and Numerai API's
+        SignalExport - Allows sending export signals to different 3rd party APIs. For example, it allows sending signals
+        to Collective2, CrunchDAO and Numerai APIs
         """
         ...
 
@@ -3316,7 +3316,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     @property
     def name_updated(self) -> _EventContainer[typing.Callable[[QuantConnect.Interfaces.IAlgorithm, str], typing.Any], typing.Any]:
-        """Event fired algorithm's name is changed"""
+        """Event fired when the algorithm's name is changed"""
         ...
 
     @name_updated.setter
@@ -3606,13 +3606,13 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     def __init__(self) -> None:
         """
         QCAlgorithm Base Class Constructor - Initialize the underlying QCAlgorithm components.
-        QCAlgorithm manages the transactions, portfolio, charting and security subscriptions for the users algorithms.
+        QCAlgorithm manages the transactions, portfolio, charting and security subscriptions for the user's algorithms.
         """
         ...
 
     def a(self, target: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], reference: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], alpha_period: int = 1, beta_period: int = 252, resolution: typing.Optional[QuantConnect.Resolution] = None, risk_free_rate: typing.Optional[float] = None, selector: typing.Callable[[QuantConnect.Data.IBaseData], QuantConnect.Data.Market.IBaseDataBar] = None) -> QuantConnect.Indicators.Alpha:
         """
-        Creates a Alpha indicator for the given target symbol in relation with the reference used.
+        Creates an Alpha indicator for the given target symbol in relation with the reference used.
         The indicator will be automatically updated on the given resolution.
         
         :param target: The target symbol whose Alpha value we want
@@ -3631,7 +3631,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Creates a new Acceleration Bands indicator.
         
         :param symbol: The symbol whose Acceleration Bands we want.
-        :param period: The period of the three moving average (middle, upper and lower band).
+        :param period: The period of the three moving averages (middle, upper and lower band).
         :param width: A coefficient specifying the distance between the middle band and upper or lower bands.
         :param moving_average_type: Type of the moving average.
         :param resolution: The resolution.
@@ -3862,7 +3862,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param resolution: The Resolution of market data, Tick, Second, Minute, Hour, or Daily. Default is Resolution.MINUTE
         :param market: The option's market, Market. Default value is null, but will be resolved using IBrokerageModel.default_markets in AddSecurity{T}
         :param fill_forward: If true, data will be provided to the algorithm every Second, Minute, Hour, or Day, while the asset is open and depending on the Resolution this option was configured to use.
-        :param leverage: The requested leverage for the
+        :param leverage: The requested leverage for the option
         :returns: The new option security instance.
         """
         ...
@@ -3879,7 +3879,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param resolution: The Resolution of market data, Tick, Second, Minute, Hour, or Daily. Default is Resolution.MINUTE
         :param market: The option's market, Market. Default value is null, but will be resolved using IBrokerageModel.default_markets in AddSecurity{T}
         :param fill_forward: If true, data will be provided to the algorithm every Second, Minute, Hour, or Day, while the asset is open and depending on the Resolution this option was configured to use.
-        :param leverage: The requested leverage for the
+        :param leverage: The requested leverage for the option
         :returns: The new option security instance.
         """
         ...
@@ -3891,7 +3891,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         
         :param underlying: The underlying equity ticker
         :param resolution: The Resolution of market data, Tick, Second, Minute, Hour, or Daily. Default is Resolution.MINUTE
-        :param market: The equity's market, Market. Default is value null and looked up using BrokerageModel.DefaultMarkets in AddSecurity{T}
+        :param market: The equity's market, Market. Default value is null and looked up using BrokerageModel.DefaultMarkets in AddSecurity{T}
         :param fill_forward: If true, returns the last available data even if none in that timeslice. Default is true
         :param leverage: The requested leverage for this equity. Default is set by security_initializer
         :returns: The new Option security.
@@ -3999,7 +3999,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     def add_security_initializer(self, security_initializer: typing.Any) -> None:
         """
         Adds a security initializer, used to initialize/configure securities after creation.
-        The initializer will appended to the default initializer and others that might have been
+        The initializer will be appended to the default initializer and others that might have been
         added using this method, and will be applied to all universes and manually added securities.
         
         :param security_initializer: The security initializer function or class
@@ -4019,7 +4019,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     def add_security_initializer(self, security_initializer: QuantConnect.Securities.ISecurityInitializer) -> None:
         """
         Adds a security initializer, used to initialize/configure securities after creation.
-        The initializer will appended to the default initializer and others that might have been
+        The initializer will be appended to the default initializer and others that might have been
         added using this method, and will be applied to all universes and manually added securities.
         
         :param security_initializer: The security initializer
@@ -4053,7 +4053,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Creates a new universe selection model and adds it to the algorithm. This universe selection model will chain to the security
         changes of a given universe selection output and create a new OptionChainUniverse for each of them
         
-        :param universe: The universe we want to chain an option universe selection model too
+        :param universe: The universe we want to chain an option universe selection model to
         :param option_filter: The option filter universe to use
         """
         ...
@@ -4075,7 +4075,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Creates a new universe selection model and adds it to the algorithm. This universe selection model will chain to the security
         changes of a given universe selection output and create a new OptionChainUniverse for each of them
         
-        :param universe: The universe we want to chain an option universe selection model too
+        :param universe: The universe we want to chain an option universe selection model to
         :param option_filter: The option filter universe to use
         """
         ...
@@ -4126,7 +4126,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         """
         Creates a new Advance/Decline Volume Ratio indicator
         
-        :param symbols: The symbol whose A/D Volume Rate we want
+        :param symbols: The symbols whose A/D Volume Rate we want
         :param resolution: The resolution
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a TradeBar
         :returns: The Advance/Decline Volume Ratio indicator for the requested symbol over the specified period.
@@ -4509,7 +4509,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         
         :param symbol: The symbol whose Chande Kroll Stop we seek.
         :param atr_period: The period over which to compute the average true range.
-        :param atr_mult: The ATR multiplier to be used to compute stops distance.
+        :param atr_mult: The ATR multiplier to be used to compute stops' distance.
         :param period: The period over which to compute the max of high stop and min of low stop.
         :param resolution: The resolution.
         :param moving_average_type: The type of smoothing used to smooth the true range values
@@ -4571,11 +4571,11 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     def combo_limit_order(self, legs: typing.List[QuantConnect.Orders.Leg], quantity: int, limit_price: float, asynchronous: bool = False, tag: str = ..., order_properties: QuantConnect.Interfaces.IOrderProperties = None) -> typing.List[QuantConnect.Orders.OrderTicket]:
         """
         Issue a combo limit order/trade for multiple assets.
-        A single limit price is defined for the combo order and will fill only if the sum of the assets price compares properly to the limit price, depending on the direction.
+        A single limit price is defined for the combo order and will fill only if the sum of the assets' prices compares properly to the limit price, depending on the direction.
         
         :param legs: The list of legs the order consists of
         :param quantity: The total quantity for the order
-        :param limit_price: The compound limit price to use for a ComboLimit order. This limit price will compared to the sum of the assets price in order to fill the order.
+        :param limit_price: The compound limit price to use for a ComboLimit order. This limit price will be compared to the sum of the assets' prices in order to fill the order.
         :param asynchronous: Send the order asynchronously (false). Otherwise we'll block until it is fully submitted
         :param tag: String tag for the order (optional)
         :param order_properties: The order properties to use. Defaults to default_order_properties
@@ -4672,7 +4672,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: The symbol this indicator is registered to
         :param type: The indicator type, for example, 'SMA(5)'
         :param resolution: The resolution requested
-        :returns: A unique for the given parameters.
+        :returns: A unique name for the given parameters.
         """
         ...
 
@@ -4684,7 +4684,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: The symbol this indicator is registered to
         :param type: The indicator type, for example, 'SMA(5)'
         :param resolution: The resolution requested
-        :returns: A unique for the given parameters.
+        :returns: A unique name for the given parameters.
         """
         ...
 
@@ -4795,7 +4795,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: The symbol whose Donchian Channel we seek.
         :param period: The period over which to compute the Donchian Channel.
         :param resolution: The resolution.
-        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a IBaseDataBar
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to an IBaseDataBar
         :returns: The Donchian Channel indicator for the requested symbol.
         """
         ...
@@ -4864,7 +4864,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def deregister_indicator(self, indicator: QuantConnect.Indicators.IndicatorBase) -> None:
         """
-        Will deregister an indicator and it's associated consolidator instance so they stop receiving data updates
+        Will deregister an indicator and its associated consolidator instance so they stop receiving data updates
         
         :param indicator: The indicator instance to deregister
         """
@@ -5046,7 +5046,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     @overload
     def error(self, message: int) -> None:
         """
-        Send a int error message to the Console.
+        Send an int error message to the Console.
         
         :param message: Message to display in errors grid
         """
@@ -5105,7 +5105,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         
         :param symbol: The symbol whose values we want as an indicator
         :param selector: Selects a value from the BaseData, if null defaults to the .Value property (x => x.Value)
-        :param filter: Filters the IBaseData send into the indicator, if null defaults to true (x => true) which means no filter
+        :param filter: Filters the IBaseData sent into the indicator, if null defaults to true (x => true) which means no filter
         :param field_name: The name of the field being selected
         :returns: A new FilteredIdentity indicator for the specified symbol and selector.
         """
@@ -5120,7 +5120,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: The symbol whose values we want as an indicator
         :param resolution: The desired resolution of the data
         :param selector: Selects a value from the BaseData, if null defaults to the .Value property (x => x.Value)
-        :param filter: Filters the IBaseData send into the indicator, if null defaults to true (x => true) which means no filter
+        :param filter: Filters the IBaseData sent into the indicator, if null defaults to true (x => true) which means no filter
         :param field_name: The name of the field being selected
         :returns: A new FilteredIdentity indicator for the specified symbol and selector.
         """
@@ -5135,7 +5135,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: The symbol whose values we want as an indicator
         :param resolution: The desired resolution of the data
         :param selector: Selects a value from the BaseData, if null defaults to the .Value property (x => x.Value)
-        :param filter: Filters the IBaseData send into the indicator, if null defaults to true (x => true) which means no filter
+        :param filter: Filters the IBaseData sent into the indicator, if null defaults to true (x => true) which means no filter
         :param field_name: The name of the field being selected
         :returns: A new FilteredIdentity indicator for the specified symbol and selector.
         """
@@ -5149,7 +5149,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         
         :param symbol: The symbol whose values we want as an indicator
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a TradeBar
-        :param filter: Filters the IBaseData send into the indicator, if null defaults to true (x => true) which means no filter
+        :param filter: Filters the IBaseData sent into the indicator, if null defaults to true (x => true) which means no filter
         :param field_name: The name of the field being selected
         :returns: A new FilteredIdentity indicator for the specified symbol and selector.
         """
@@ -5164,7 +5164,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: The symbol whose values we want as an indicator
         :param resolution: The desired resolution of the data
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a TradeBar
-        :param filter: Filters the IBaseData send into the indicator, if null defaults to true (x => true) which means no filter
+        :param filter: Filters the IBaseData sent into the indicator, if null defaults to true (x => true) which means no filter
         :param field_name: The name of the field being selected
         :returns: A new FilteredIdentity indicator for the specified symbol and selector.
         """
@@ -5179,7 +5179,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: The symbol whose values we want as an indicator
         :param resolution: The desired resolution of the data
         :param selector: Selects a value from the BaseData, if null defaults to the .Value property (x => x.Value)
-        :param filter: Filters the IBaseData send into the indicator, if null defaults to true (x => true) which means no filter
+        :param filter: Filters the IBaseData sent into the indicator, if null defaults to true (x => true) which means no filter
         :param field_name: The name of the field being selected
         :returns: A new FilteredIdentity indicator for the specified symbol and selector.
         """
@@ -5187,7 +5187,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def fish(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], period: int, resolution: typing.Optional[QuantConnect.Resolution] = None, selector: typing.Callable[[QuantConnect.Data.IBaseData], QuantConnect.Data.Market.TradeBar] = None) -> QuantConnect.Indicators.FisherTransform:
         """
-        Creates an FisherTransform indicator for the symbol.
+        Creates a FisherTransform indicator for the symbol.
         The indicator will be automatically updated on the given resolution.
         
         :param symbol: The symbol whose FisherTransform we want
@@ -5200,7 +5200,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def frama(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], period: int, long_period: int = 198, resolution: typing.Optional[QuantConnect.Resolution] = None, selector: typing.Callable[[QuantConnect.Data.IBaseData], QuantConnect.Data.Market.IBaseDataBar] = None) -> QuantConnect.Indicators.FractalAdaptiveMovingAverage:
         """
-        Creates an FractalAdaptiveMovingAverage (FRAMA) indicator for the symbol. The indicator will be automatically
+        Creates a FractalAdaptiveMovingAverage (FRAMA) indicator for the symbol. The indicator will be automatically
         updated on the given resolution.
         
         :param symbol: The symbol whose FRAMA we want
@@ -5215,7 +5215,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     def framework_post_initialize(self) -> None:
         """
         Called by setup handlers after initialize and allows the algorithm a chance to organize
-        the data gather in the initialize method
+        the data gathered in the initialize method
         """
         ...
 
@@ -5256,7 +5256,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Get the futures chains for the specified symbols at the current time (time)
         
         :param symbols: The symbols for which the futures chains are asked for.
-        It can be either the canonical future, a contract or an option symbol.
+        They can be either the canonical future, a contract or an option symbol.
         :param flatten: Whether to flatten the resulting data frame. Used from Python when accessing FuturesChains.DataFrame.
         See history(PyObject, int, Resolution?, bool?, bool?, DataMappingMode?, DataNormalizationMode?, int?, bool)
         :returns: The futures chains.
@@ -5280,7 +5280,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Get the futures chains for the specified symbols at the current time (time)
         
         :param symbols: The symbols for which the futures chains are asked for.
-        It can be either the canonical future, a contract or an option symbol.
+        They can be either the canonical future, a contract or an option symbol.
         :param flatten: Whether to flatten the resulting data frame. Used from Python when accessing FuturesChains.DataFrame.
         See history(PyObject, int, Resolution?, bool?, bool?, DataMappingMode?, DataNormalizationMode?, int?, bool)
         :returns: The futures chains.
@@ -5305,7 +5305,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def get_chart_updates(self, clear_chart_data: bool = False) -> typing.Sequence[QuantConnect.Chart]:
         """
-        Get the chart updates by fetch the recent points added and return for dynamic Charting.
+        Get the chart updates by fetching the recent points added and return for dynamic Charting.
         
         :param clear_chart_data: 
         :returns: List of chart updates since the last request.
@@ -5343,7 +5343,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     @overload
     def get_last_known_prices(self, security: QuantConnect.Securities.Security) -> typing.Sequence[QuantConnect.Data.BaseData]:
         """
-        Yields data to warmup a security for all it's subscribed data types
+        Yields data to warmup a security for all its subscribed data types
         
         :param security: Security object for which to retrieve historical data
         :returns: Securities historical data.
@@ -5452,7 +5452,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def hma(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], period: int, resolution: typing.Optional[QuantConnect.Resolution] = None, selector: typing.Callable[[QuantConnect.Data.IBaseData], float] = None) -> QuantConnect.Indicators.HullMovingAverage:
         """
-        Creates a new HullMovingAverage indicator. The Hull moving average is a series of nested weighted moving averages, is fast and smooth.
+        Creates a new HullMovingAverage indicator. The Hull moving average is a series of nested weighted moving averages, and is fast and smooth.
         
         :param symbol: The symbol whose Hull moving average we want
         :param period: The period over which to compute the Hull moving average
@@ -5551,7 +5551,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         ...
 
     def initialize(self) -> None:
-        """Initialise the data and resolution required, as well as the cash and start-end dates for your algorithm. All algorithms must initialized."""
+        """Initialise the data and resolution required, as well as the cash and start-end dates for your algorithm. All algorithms must be initialized."""
         ...
 
     @overload
@@ -5645,7 +5645,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def ker(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], period: int = 2, resolution: typing.Optional[QuantConnect.Resolution] = None, selector: typing.Callable[[QuantConnect.Data.IBaseData], float] = None) -> QuantConnect.Indicators.KaufmanEfficiencyRatio:
         """
-        Creates an KaufmanEfficiencyRatio indicator for the symbol. The indicator will be automatically
+        Creates a KaufmanEfficiencyRatio indicator for the symbol. The indicator will be automatically
         updated on the given resolution.
         
         :param symbol: The symbol whose EF we want
@@ -5684,7 +5684,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         
         :param symbol: The symbol whose KVO we want
         :param fast_period: The period of the fast EMA used to calculate KVO
-        :param slow_period: The period of the slow EMA used to calculate KVO, default to 13
+        :param slow_period: The period of the slow EMA used to calculate KVO, defaults to 13
         :param signal_period: The period of the signal EMA of the raw KVO value
         :param resolution: The resolution.
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a TradeBar
@@ -5953,7 +5953,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Market on close order implementation: Send a market order when the exchange closes
         
         :param symbol: The symbol to be ordered
-        :param quantity: The number of shares to required
+        :param quantity: The number of shares required
         :param asynchronous: Send the order asynchronously (false). Otherwise we'll block until it is fully submitted
         :param tag: Place a custom order property or tag (e.g. indicator data).
         :param order_properties: The order properties to use. Defaults to default_order_properties
@@ -5967,7 +5967,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Market on open order implementation: Send a market order when the exchange opens
         
         :param symbol: The symbol to be ordered
-        :param quantity: The number of shares to required
+        :param quantity: The number of shares required
         :param asynchronous: Send the order asynchronously (false). Otherwise we'll block until it is fully submitted
         :param tag: Place a custom order property or tag (e.g. indicator data).
         :param order_properties: The order properties to use. Defaults to default_order_properties
@@ -5981,7 +5981,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Market on open order implementation: Send a market order when the exchange opens
         
         :param symbol: The symbol to be ordered
-        :param quantity: The number of shares to required
+        :param quantity: The number of shares required
         :param asynchronous: Send the order asynchronously (false). Otherwise we'll block until it is fully submitted
         :param tag: Place a custom order property or tag (e.g. indicator data).
         :param order_properties: The order properties to use. Defaults to default_order_properties
@@ -6023,7 +6023,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         updated on the given resolution.
         
         :param symbol: The symbol whose Mass Index we want.
-        :param ema_period: The period used by both EMA.
+        :param ema_period: The period used by both EMAs.
         :param sum_period: The sum period.
         :param resolution: The resolution.
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a TradeBar
@@ -6040,7 +6040,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param resolution: The resolution
         :param selector: Selects a value from the BaseData to send into the indicator, if null and the symbol is of type TradeBar defaults to the High property,
         otherwise it defaults to Value property of BaseData (x => x.Value)
-        :returns: A Maximum indicator that compute the max value and the periods since the max value.
+        :returns: A Maximum indicator that computes the max value and the periods since the max value.
         """
         ...
 
@@ -6102,7 +6102,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param resolution: The resolution
         :param selector: Selects a value from the BaseData to send into the indicator, if null and the symbol is of type TradeBar defaults to the Low property,
         otherwise it defaults to Value property of BaseData (x => x.Value)
-        :returns: A Minimum indicator that compute the in value and the periods since the min value.
+        :returns: A Minimum indicator that computes the min value and the periods since the min value.
         """
         ...
 
@@ -6190,7 +6190,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbols: The symbols whose NHNL we want
         :param period: The period over which to compute the NHNL
         :param resolution: The resolution
-        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a IBaseDataBar
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to an IBaseDataBar
         :returns: The NewHighsNewLows indicator for the requested symbols over the specified period.
         """
         ...
@@ -6210,7 +6210,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     def obv(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], resolution: typing.Optional[QuantConnect.Resolution] = None, selector: typing.Callable[[QuantConnect.Data.IBaseData], QuantConnect.Data.Market.TradeBar] = None) -> QuantConnect.Indicators.OnBalanceVolume:
         """
         Creates a new On Balance Volume indicator. This will compute the cumulative total volume
-        based on whether the close price being higher or lower than the previous period.
+        based on whether the close price is higher or lower than the previous period.
         The indicator will be automatically updated on the given resolution.
         
         :param symbol: The symbol whose On Balance Volume we seek
@@ -6263,7 +6263,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def on_delistings(self, delistings: QuantConnect.Data.Market.Delistings) -> None:
         """
-        Event handler to be called when there's been a delistings event
+        Event handler to be called when there's been a delisting event
         
         :param delistings: The current time slice delistings
         """
@@ -6375,7 +6375,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def on_securities_changed(self, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param changes: Security additions/removals for this time step
         """
@@ -6419,7 +6419,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Get the option chains for the specified symbols at the current time (time)
         
         :param symbols: The symbols for which the option chain is asked for.
-        It can be either the canonical options or the underlying symbols.
+        They can be either the canonical options or the underlying symbols.
         :param flatten: Whether to flatten the resulting data frame.
         See history(PyObject, int, Resolution?, bool?, bool?, DataMappingMode?, DataNormalizationMode?, int?, bool)
         :returns: The option chains.
@@ -6432,7 +6432,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Get the option chains for the specified symbols at the current time (time)
         
         :param symbols: The symbols for which the option chain is asked for.
-        It can be either the canonical options or the underlying symbols.
+        They can be either the canonical options or the underlying symbols.
         :param flatten: Whether to flatten the resulting data frame. Used from Python when accessing OptionChain.DataFrame.
         See history(PyObject, int, Resolution?, bool?, bool?, DataMappingMode?, DataNormalizationMode?, int?, bool)
         :returns: The option chains.
@@ -6692,7 +6692,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     def post_initialize(self) -> None:
         """
         Called by setup handlers after Initialize and allows the algorithm a chance to organize
-        the data gather in the Initialize method
+        the data gathered in the Initialize method
         """
         ...
 
@@ -6807,17 +6807,17 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         Creates a new RegressionChannel indicator which will compute the LinearRegression, UpperChannel and LowerChannel lines, the intercept and slope
         
         :param symbol: The symbol whose RegressionChannel we seek
-        :param period: The period of the standard deviation and least square moving average (linear regression line)
+        :param period: The period of the standard deviation and least squares moving average (linear regression line)
         :param k: The number of standard deviations specifying the distance between the linear regression and upper or lower channel lines
         :param resolution: The resolution
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to the Value property of BaseData (x => x.Value)
-        :returns: A Regression Channel configured with the specified period and number of standard deviation.
+        :returns: A Regression Channel configured with the specified period and number of standard deviations.
         """
         ...
 
     def rdv(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], period: int = 2, resolution: QuantConnect.Resolution = ..., selector: typing.Callable[[QuantConnect.Data.IBaseData], QuantConnect.Data.Market.TradeBar] = None) -> QuantConnect.Indicators.RelativeDailyVolume:
         """
-        Creates an RelativeDailyVolume indicator for the symbol. The indicator will be automatically
+        Creates a RelativeDailyVolume indicator for the symbol. The indicator will be automatically
         updated on the given resolution.
         
         :param symbol: The symbol whose RDV we want
@@ -6890,7 +6890,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param period: The period of the relative moving average
         :param resolution: The resolution
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to the Value property of BaseData (x => x.Value)
-        :returns: A relative moving average configured with the specified period and number of standard deviation.
+        :returns: A relative moving average configured with the specified period and number of standard deviations.
         """
         ...
 
@@ -7110,6 +7110,16 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         """
         ...
 
+    @overload
+    def set_available_data_types(self, available_data_types: typing.Any) -> None:
+        """
+        Set the available data feeds in the SecurityManager
+        
+        :param available_data_types: Python dictionary of the different TickType each SecurityType supports
+        """
+        ...
+
+    @overload
     def set_available_data_types(self, available_data_types: System.Collections.Generic.Dictionary[QuantConnect.SecurityType, typing.List[QuantConnect.TickType]]) -> None:
         """
         Set the available data feeds in the SecurityManager
@@ -7351,7 +7361,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: string symbol we wish to hold
         :param percentage: double percentage of holdings desired
         :param liquidate_existing_holdings: liquidate existing holdings if necessary to hold this stock
-        :param asynchronous: Send the orders asynchronously (false). Otherwise we'll block until it is fully submitted (or filled for market orders)
+        :param asynchronous: Send the orders asynchronously (false). Otherwise we'll block until they are fully submitted (or filled for market orders)
         :param tag: Tag the order with a short string.
         :param order_properties: The order properties to use. Defaults to default_order_properties
         :returns: A list of order tickets.
@@ -7366,7 +7376,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: string symbol we wish to hold
         :param percentage: float percentage of holdings desired
         :param liquidate_existing_holdings: bool liquidate existing holdings if necessary to hold this stock
-        :param asynchronous: Send the orders asynchronously (false). Otherwise we'll block until it is fully submitted (or filled for market orders)
+        :param asynchronous: Send the orders asynchronously (false). Otherwise we'll block until they are fully submitted (or filled for market orders)
         :param tag: Tag the order with a short string.
         :param order_properties: The order properties to use. Defaults to default_order_properties
         :returns: A list of order tickets.
@@ -7382,7 +7392,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         
         :param targets: The portfolio desired quantities as percentages
         :param liquidate_existing_holdings: True will liquidate existing holdings
-        :param asynchronous: Send the orders asynchronously (false). Otherwise we'll block until it is fully submitted (or filled for market orders)
+        :param asynchronous: Send the orders asynchronously (false). Otherwise we'll block until they are fully submitted (or filled for market orders)
         :param tag: Tag the order with a short string.
         :param order_properties: The order properties to use. Defaults to default_order_properties
         :returns: A list of order tickets.
@@ -7507,7 +7517,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         """
         Set the runtime error
         
-        :param exception: Represents error that occur during execution
+        :param exception: Represents errors that occur during execution
         """
         ...
 
@@ -7786,7 +7796,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: Symbol to check if shortable
         :param short_quantity: Order's quantity to check if it is currently shortable, taking into account current holdings and open orders
         :param update_order_id: Optionally the id of the order being updated. When updating an order
-        we want to ignore it's submitted short quantity and use the new provided quantity to determine if we
+        we want to ignore its submitted short quantity and use the newly provided quantity to determine if we
         can perform the update
         :returns: True if the symbol can be shorted by the requested quantity.
         """
@@ -7832,7 +7842,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def sma(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], period: int, resolution: typing.Optional[QuantConnect.Resolution] = None, selector: typing.Callable[[QuantConnect.Data.IBaseData], float] = None) -> QuantConnect.Indicators.SimpleMovingAverage:
         """
-        Creates an SimpleMovingAverage indicator for the symbol. The indicator will be automatically
+        Creates a SimpleMovingAverage indicator for the symbol. The indicator will be automatically
         updated on the given resolution.
         
         :param symbol: The symbol whose SMA we want
@@ -7876,7 +7886,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         
         :param symbol: The symbol whose RSR we want
         :param sharpe_period: Period of historical observation for sharpe ratio calculation
-        :param risk_free_rate: Risk-free rate for sharpe ratio calculation. If not specified, it will use the algorithms' risk_free_interest_rate_model
+        :param risk_free_rate: Risk-free rate for sharpe ratio calculation. If not specified, it will use the algorithm's risk_free_interest_rate_model
         :param resolution: The resolution
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to the Value property of BaseData (x => x.Value)
         :returns: The SharpeRatio indicator for the requested symbol over the specified period.
@@ -8026,7 +8036,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         
         :param symbol: The symbol whose SuperTrend indicator we want.
         :param period: The smoothing period for average true range.
-        :param multiplier: Multiplier to calculate basic upper and lower bands width.
+        :param multiplier: Multiplier to calculate basic upper and lower bands' width.
         :param moving_average_type: Smoother type for average true range, defaults to Wilders.
         :param resolution: The resolution.
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a TradeBar
@@ -8062,9 +8072,9 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         :param symbol: The symbol to use for calculations
         :param period: The period of the calculation
         :param delta: The delta scale of the BandStop or BandPass
-        :param tool: The tool os the Swiss Army Knife
+        :param tool: The tool of the Swiss Army Knife
         :param resolution: The resolution
-        :param selector: elects a value from the BaseData to send into the indicator, if null defaults to the Value property of BaseData (x => x.Value)
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to the Value property of BaseData (x => x.Value)
         :returns: The calculation using the given tool.
         """
         ...
@@ -8130,7 +8140,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
         
         :param symbol: The symbol whose TomDemark Sequential we want
         :param resolution: The resolution
-        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a IBaseDataBar
+        :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to an IBaseDataBar
         :returns: The TomDemark Sequential indicator for the requested symbol over the specified period.
         """
         ...
@@ -8158,13 +8168,13 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def tp(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], period: int = 2, value_area_volume_percentage: float = 0.70, price_range_round_off: float = 0.05, resolution: QuantConnect.Resolution = ..., selector: typing.Callable[[QuantConnect.Data.IBaseData], QuantConnect.Data.Market.TradeBar] = None) -> QuantConnect.Indicators.TimeProfile:
         """
-        Creates an Market Profile indicator for the symbol with Time Price Opportunity (TPO) mode. The indicator will be automatically
+        Creates a Market Profile indicator for the symbol with Time Price Opportunity (TPO) mode. The indicator will be automatically
         updated on the given resolution.
         
         :param symbol: The symbol whose TP we want
         :param period: The period of the TP
         :param value_area_volume_percentage: The percentage of volume contained in the value area
-        :param price_range_round_off: How many digits you want to round and the precision. i.e 0.01 round to two digits exactly.
+        :param price_range_round_off: How many digits you want to round and the precision. i.e 0.01 rounds to two digits exactly.
         :param resolution: The resolution
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a TradeBar
         :returns: The Time Profile indicator for the given parameters.
@@ -8400,7 +8410,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def unregister_indicator(self, indicator: QuantConnect.Indicators.IndicatorBase) -> None:
         """
-        Will unregister an indicator and it's associated consolidator instance so they stop receiving data updates
+        Will unregister an indicator and its associated consolidator instance so they stop receiving data updates
         
         :param indicator: The indicator instance to unregister
         """
@@ -8480,13 +8490,13 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
 
     def vp(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], period: int = 2, value_area_volume_percentage: float = 0.70, price_range_round_off: float = 0.05, resolution: QuantConnect.Resolution = ..., selector: typing.Callable[[QuantConnect.Data.IBaseData], QuantConnect.Data.Market.TradeBar] = None) -> QuantConnect.Indicators.VolumeProfile:
         """
-        Creates an Market Profile indicator for the symbol with Volume Profile (VOL) mode. The indicator will be automatically
+        Creates a Market Profile indicator for the symbol with Volume Profile (VOL) mode. The indicator will be automatically
         updated on the given resolution.
         
         :param symbol: The symbol whose VP we want
         :param period: The period of the VP
         :param value_area_volume_percentage: The percentage of volume contained in the value area
-        :param price_range_round_off: How many digits you want to round and the precision. i.e 0.01 round to two digits exactly.
+        :param price_range_round_off: How many digits you want to round and the precision. i.e 0.01 rounds to two digits exactly.
         :param resolution: The resolution
         :param selector: Selects a value from the BaseData to send into the indicator, if null defaults to casting the input value to a TradeBar
         :returns: The Volume Profile indicator for the given parameters.
@@ -8509,7 +8519,7 @@ class QCAlgorithm(System.MarshalByRefObject, QuantConnect.Interfaces.IAlgorithm)
     @overload
     def vwap(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], period: int, resolution: typing.Optional[QuantConnect.Resolution] = None, selector: typing.Callable[[QuantConnect.Data.IBaseData], QuantConnect.Data.Market.TradeBar] = None) -> QuantConnect.Indicators.VolumeWeightedAveragePriceIndicator:
         """
-        Creates an VolumeWeightedAveragePrice (VWAP) indicator for the symbol. The indicator will be automatically
+        Creates a VolumeWeightedAveragePrice (VWAP) indicator for the symbol. The indicator will be automatically
         updated on the given resolution.
         
         :param symbol: The symbol whose VWAP we want
@@ -8696,7 +8706,7 @@ class DollarVolumeUniverseDefinitions(System.Object):
         
         This method is deprecated. Use method `Universe.Top(...)` instead
         
-        :param count: The number of stock to select
+        :param count: The number of stocks to select
         :param universe_settings: The settings for stocks added by this universe.
         Defaults to QCAlgorithm.universe_settings
         :returns: A new coarse universe for the top count of stocks by dollar volume.

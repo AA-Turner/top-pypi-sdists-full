@@ -61,6 +61,7 @@ from typing import (
     Any,
     BinaryIO,
     NamedTuple,
+    cast,
 )
 
 # 3rd party libs
@@ -660,7 +661,7 @@ class OFXClient:
         logger.info("Creating tax 1099 request")
         signon = self.signon(password)
 
-        rq = TAX1099RQ(*taxyears, recid=recid or None)
+        rq = TAX1099RQ(*taxyears, acctnum=acctnum or None, recid=recid or None)
         msgs = TAX1099MSGSRQV1(TAX1099TRNRQ(trnuid=self.uuid(), tax1099rq=rq))
 
         logger.debug(f"Wrapped tax 1099 request messages: {msgs}")
@@ -958,7 +959,7 @@ def wrap_stmtrq(
             return (
                 BANKMSGSRQV1,
                 [
-                    client.stmttrnrq(**dict(rq._asdict(), bankid=client.bankid))
+                    client.stmttrnrq(**rq._asdict(), bankid=cast(str, client.bankid))
                     for rq in rqs
                 ],
             )
@@ -971,7 +972,9 @@ def wrap_stmtrq(
             return (
                 INVSTMTMSGSRQV1,
                 [
-                    client.invstmttrnrq(**dict(r._asdict(), brokerid=client.brokerid))
+                    client.invstmttrnrq(
+                        **r._asdict(), brokerid=cast(str, client.brokerid)
+                    )
                     for r in rqs
                 ],
             )
@@ -979,7 +982,7 @@ def wrap_stmtrq(
             return (
                 BANKMSGSRQV1,
                 [
-                    client.stmtendtrnrq(**dict(rq._asdict(), bankid=client.bankid))
+                    client.stmtendtrnrq(**rq._asdict(), bankid=cast(str, client.bankid))
                     for rq in rqs
                 ],
             )

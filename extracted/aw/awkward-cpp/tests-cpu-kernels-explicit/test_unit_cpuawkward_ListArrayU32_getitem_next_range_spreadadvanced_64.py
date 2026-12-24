@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -67,6 +67,20 @@ def test_unit_cpuawkward_ListArrayU32_getitem_next_range_spreadadvanced_64_4():
     funcC = getattr(lib, 'awkward_ListArrayU32_getitem_next_range_spreadadvanced_64')
     ret_pass = funcC(toadvanced, fromadvanced, fromoffsets, lenstarts)
     pytest_toadvanced = [0, 0, 0, 0, 1, 2, 2, 3, 3, 3]
+    assert toadvanced[:len(pytest_toadvanced)] == pytest.approx(pytest_toadvanced)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArrayU32_getitem_next_range_spreadadvanced_64_5():
+    toadvanced = [123, 123, 123, 123, 123, 123, 123, 123]
+    toadvanced = (ctypes.c_int64*len(toadvanced))(*toadvanced)
+    fromadvanced = [6, 7, 8]
+    fromadvanced = (ctypes.c_int64*len(fromadvanced))(*fromadvanced)
+    fromoffsets = [3, 3, 5, 6]
+    fromoffsets = (ctypes.c_uint32*len(fromoffsets))(*fromoffsets)
+    lenstarts = 3
+    funcC = getattr(lib, 'awkward_ListArrayU32_getitem_next_range_spreadadvanced_64')
+    ret_pass = funcC(toadvanced, fromadvanced, fromoffsets, lenstarts)
+    pytest_toadvanced = [123, 123, 123, 7, 7, 8, 123, 123]
     assert toadvanced[:len(pytest_toadvanced)] == pytest.approx(pytest_toadvanced)
     assert not ret_pass.str
 

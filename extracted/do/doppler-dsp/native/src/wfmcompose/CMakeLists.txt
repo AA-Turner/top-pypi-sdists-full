@@ -131,6 +131,29 @@ target_include_directories(test_wfm_compose PRIVATE
     ${CMAKE_SOURCE_DIR}/native/inc ${CMAKE_SOURCE_DIR}/vendor/cjson)
 add_test(NAME test_wfm_compose COMMAND test_wfm_compose)
 
+# The continuous-DSSS chip rate against IEEE's quotient (#3833). This TU is
+# compiled WITHOUT fast math, so its `(fs / sps) / symbol_rate` is two
+# correctly rounded divisions as written: the reference the library's value
+# must equal bit for bit. Same flags and spelling as arith_extra.cmake.
+set(_cps_test_flags -fno-fast-math -ffp-contract=off)
+if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+  list(APPEND _cps_test_flags -Wno-overriding-option)
+endif()
+dp_gnu_source_options(
+    SOURCES ${CMAKE_SOURCE_DIR}/native/tests/test_wfm_dsss_cps.c
+    OPTIONS ${_cps_test_flags})
+add_executable(test_wfm_dsss_cps
+    ${CMAKE_SOURCE_DIR}/native/tests/test_wfm_dsss_cps.c)
+target_link_libraries(test_wfm_dsss_cps PRIVATE
+    wfm_compose_core wlan_core cellular_core ofdm_core fft_core conv_core mpsk_core doppler_channel_core wfm_draw_core wfm_dsp_core wfm_frame_core cvt_core wfm_cjson_core
+    ccsds_tm_core conv_core rs_core
+    wfm_synth_core lo_core awgn_core
+    pn_core gold_core fir_core resamp_core
+    ${DP_MATH_LIBRARY})
+target_include_directories(test_wfm_dsss_cps PRIVATE
+    ${CMAKE_SOURCE_DIR}/native/inc ${CMAKE_SOURCE_DIR}/native/tests)
+add_test(NAME test_wfm_dsss_cps COMMAND test_wfm_dsss_cps)
+
 # Benchmark — hand-written here for the same reason the test above is: the
 # composer is a hand-owned c_dep, so `jm apply` writes no target for it. The
 # link line matches the test's; the composer reuses synth, which pulls in
@@ -351,6 +374,8 @@ target_include_directories(test_wfm_sink PRIVATE
     ${CMAKE_SOURCE_DIR}/native/inc)
 add_test(NAME test_wfm_sink COMMAND test_wfm_sink)
 set_tests_properties(test_wfm_sink PROPERTIES SKIP_RETURN_CODE 77)
+else()
+dp_test_not_here(test_wfm_sink "${DP_STREAM_OFF_WHY}")
 endif()
 
 find_package(Threads REQUIRED)
@@ -431,6 +456,15 @@ if(NOT WIN32)
         ${CMAKE_SOURCE_DIR}/native/inc ${CMAKE_SOURCE_DIR}/native/tests)
     add_test(NAME test_wfmgen_stream_refusal
         COMMAND test_wfmgen_stream_refusal)
+else()
+    dp_test_not_here(test_wfmgen_entry
+        "this is Windows, and the test reads the SIGINT/SIGTERM handlers \
+back with sigaction() to check dp_doppler_wfmgen() restored them, where \
+Windows installs a console control handler with no read-back (#1594)")
+    dp_test_not_here(test_wfmgen_stream_refusal
+        "this is Windows, and the test overrides libdoppler's weak \
+dp_wfm_stream_sink_* stubs to refuse a block on cue, an ELF/Mach-O \
+weak-symbol seam Windows linking does not have (#2011)")
 endif()
 
 if(DP_WITH_STREAM) # the CLI links the stream layer (#1575)
@@ -496,12 +530,39 @@ if(DP_WITH_STREAM) # the CLI links the stream layer (#1575)
     #
     # Fails closed on coverage: a flag added to the dispatcher without a case
     # fails this test on the commit that adds it.
-    find_package(Python3 COMPONENTS Interpreter QUIET)
-    if(Python3_Interpreter_FOUND)
+    #
+    # The interpreter is RUN, not just found (#3816 was a path CMake was
+    # handed and could not execute). Where none runs, a make-driven
+    # configure fails and a bare cmake registers a reported skip (#3821).
+    dp_python3_runs(_dp_python3_runs)
+    # What a reader is told was tried: the path, or "none found" in place of
+    # CMake's _Python3_EXECUTABLE-NOTFOUND (a false value to if()).
+    if(Python3_EXECUTABLE)
+        set(_dp_python3_tried "'${Python3_EXECUTABLE}'")
+    else()
+        set(_dp_python3_tried "none found")
+    endif()
+    if(_dp_python3_runs)
         add_test(NAME wfmgen_flag_matrix COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_SOURCE_DIR}/scripts/gen_wfmgen_flag_matrix.py
             --exe $<TARGET_FILE:wfmgen_cli> --check)
+    elseif(DP_REQUIRE_TEST_TOOLS)
+        message(FATAL_ERROR
+            "wfmgen_flag_matrix needs a Python 3 that runs, and "
+            "Python3_EXECUTABLE (${_dp_python3_tried}) does not run "
+            "(#3816). make passes the interpreter it resolved "
+            "(PYTHON_EXECUTABLE); a bare cmake without one "
+            "registers the test as a reported skip instead (#3821).")
+    else()
+        dp_test_not_here(wfmgen_flag_matrix
+            "no Python 3 that runs was found (Python3_EXECUTABLE: \
+${_dp_python3_tried}), and the flag matrix is a Python script that \
+drives the wfmgen binary: configure with -DPython3_EXECUTABLE=<a python 3> \
+to run it, as make does")
     endif()
+else() # DP_WITH_STREAM
+    dp_test_not_here(wfmgen_cli "${DP_STREAM_OFF_WHY}")
+    dp_test_not_here(wfmgen_flag_matrix "${DP_STREAM_OFF_WHY}")
 endif()
 
 # A scene written as a capture carries its annotations, and reads them back

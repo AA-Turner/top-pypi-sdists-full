@@ -1,0 +1,2 @@
+export const __rspack_esm_ids=[56517];export const __webpack_modules__={43300(e,t,s){s.r(t);var a=s(96250),o=s(44190),l=s(80056);class r extends o.W{render(){return o.q`<span class="label">${this.label}</span>${this.schema.value?`: ${this.schema.value}`:""}`}}r.styles=o.A`:host{display:block}.label{font-weight:var(--ha-font-weight-medium)}`,a._([l.M({attribute:!1})],r.prototype,"schema",void 0),a._([l.M()],r.prototype,"label",void 0),r=a._([l.E("ha-form-constant")],r),s.d(t,{HaFormConstant:()=>r})}};
+//# sourceMappingURL=56517.2ff2e9d63f551c1d.js.map

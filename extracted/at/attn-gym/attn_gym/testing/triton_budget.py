@@ -17,7 +17,7 @@ from triton import knobs
 from triton.backends.compiler import GPUTarget
 from triton.runtime.jit import JITFunction
 
-from attn_gym._backends.cute.utils import get_device_properties
+from attn_gym._backends.arch import device_runs_sm100_kernels, get_device_properties
 from attn_gym._backends.triton.tune import TritonTuner
 from attn_gym._backends.tune import device_identity
 from attn_gym.warpdrive.cache import get_compile_target
@@ -37,10 +37,7 @@ class Launch:
 
     def fits(self, max_shared: int, max_tmem: float = float("inf")) -> bool:
         """Whether some config fits both limits, so tuning (or the fixed config) can run."""
-        return any(
-            shared <= max_shared and tmem <= max_tmem
-            for shared, tmem in zip(self.shared, self.tmem)
-        )
+        return any(shared <= max_shared and tmem <= max_tmem for shared, tmem in zip(self.shared, self.tmem))
 
 
 class EmulatedDeviceProperties:
@@ -70,25 +67,24 @@ def emulate_device_dispatch(capability: tuple[int, int], max_shared_mem: int) ->
     real_get_device_properties = torch.cuda.get_device_properties
 
     def device_properties(device=None):
-        return EmulatedDeviceProperties(
-            real_get_device_properties(device), capability, max_shared_mem
-        )
+        return EmulatedDeviceProperties(real_get_device_properties(device), capability, max_shared_mem)
 
     # Clear cached device facts before and after emulation to keep them from leaking across modes.
-    get_device_properties.cache_clear()
-    device_identity.cache_clear()
+    def clear_device_caches() -> None:
+        get_device_properties.cache_clear()
+        device_runs_sm100_kernels.cache_clear()
+        device_identity.cache_clear()
+
+    clear_device_caches()
     try:
         with (
-            mock.patch.object(
-                triton.runtime.driver.active, "get_current_target", return_value=local_target
-            ),
+            mock.patch.object(triton.runtime.driver.active, "get_current_target", return_value=local_target),
             mock.patch.object(torch.cuda, "get_device_capability", return_value=capability),
             mock.patch.object(torch.cuda, "get_device_properties", device_properties),
         ):
             yield
     finally:
-        get_device_properties.cache_clear()
-        device_identity.cache_clear()
+        clear_device_caches()
 
 
 def _skip_cubin_stage(*args):
@@ -104,9 +100,7 @@ def _skip_cubin_stage(*args):
 
 
 @contextmanager
-def compile_only_for_target(
-    capability: tuple[int, int], max_shared_mem: int
-) -> Iterator[list[Launch]]:
+def compile_only_for_target(capability: tuple[int, int], max_shared_mem: int) -> Iterator[list[Launch]]:
     """Record Triton launches as compile-only builds for ``capability``.
 
     Host dispatch is emulated as in ``emulate_device_dispatch``, but kernels compile for the
@@ -147,9 +141,7 @@ def compile_only_for_target(
 
     def tuner_getitem(self, grid):
         # ``autotune`` stays required but is unused: both launches build every candidate.
-        return lambda *args, autotune, **kwargs: launch_candidates(
-            self, grid, self.bind(args, kwargs)
-        )
+        return lambda *args, autotune, **kwargs: launch_candidates(self, grid, self.bind(args, kwargs))
 
     try:
         with (
@@ -157,9 +149,7 @@ def compile_only_for_target(
             mock.patch.object(JITFunction, "run", jit_run),
             mock.patch.object(knobs.runtime, "add_stages_inspection_hook", _skip_cubin_stage),
             mock.patch.object(TritonTuner, "__getitem__", tuner_getitem),
-            mock.patch.object(
-                triton.runtime.driver.active, "get_current_target", return_value=target
-            ),
+            mock.patch.object(triton.runtime.driver.active, "get_current_target", return_value=target),
         ):
             yield launches
     finally:

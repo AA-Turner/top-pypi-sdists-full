@@ -26,6 +26,19 @@ fn a_pattern_no_index_holds_compiles_once_until_forgotten() {
     assert!(matches_unindexed("a.*", "a"));
 }
 
+/// A pattern no index holds is read by the program of a validator holding its text, with
+/// none compiled for the query, and the query lets go of it as it ends.
+#[test]
+fn a_pattern_a_validator_holds_is_read_by_its_program() {
+    let text = r"^\w{1,40}shared$";
+    let held = program(text).expect("a pattern that builds");
+    assert!(matches_unindexed(text, "éshared"));
+    let read = UNINDEXED.with_borrow(|read| read.get(text).cloned().flatten());
+    assert!(read.is_some_and(|read| Arc::ptr_eq(&read, &held)));
+    forget_unindexed();
+    assert_eq!(Arc::strong_count(&held), 1);
+}
+
 /// A validator's patterns are bounded together by what each keeps: within an
 /// allowance of one program's bound two counted Unicode classes fit, and a
 /// third is refused with the pattern that takes them past it named. A text met
@@ -384,6 +397,138 @@ mod interpreter {
             assert!(tagged_union_plan(py, &shared, &pool).is_none());
             let unpinned = [record(literal(0)), record(Schema::Str), record(literal(3))];
             assert!(tagged_union_plan(py, &unpinned, &pool).is_none());
+        });
+    }
+
+    /// A `str` refined by `pattern`.
+    fn patterned(pattern: &str) -> Schema {
+        Schema::Refine {
+            base: Schema::Str.into(),
+            constraints: vec![Constraint::Regex(pattern.into())].into(),
+        }
+    }
+
+    /// A meet or a rule over a record is read at the record's tag, and a tag met with
+    /// its type, or under a rule, at its constants, as every value of either is one of
+    /// what it narrows. A meet of no record, a tag narrowing no constant, and one a
+    /// record leaves optional leave the union a scan.
+    #[test]
+    fn a_narrowed_record_and_a_narrowed_tag_fill_the_table() {
+        Python::attach(|py| {
+            let pool: Vec<Py<PyAny>> = ["a", "b", "c", "d"]
+                .map(|text| PyString::new(py, text).into_any().unbind())
+                .into();
+            let literal = |at: usize| Schema::Literal(ConstIx::new(at));
+            let meet = |members: Vec<Schema>| Schema::Intersection(members.into());
+            let ruled = |base: Schema| Schema::Refine {
+                base: base.into(),
+                constraints: vec![Constraint::MinLen(1)].into(),
+            };
+            let either = Schema::Union(vec![literal(2), literal(3)].into());
+            let members = |last: Schema| {
+                [
+                    ruled(kind_record(meet(vec![Schema::Str, literal(0)]))),
+                    meet(vec![Schema::Int, ruled(kind_record(ruled(literal(1))))]),
+                    last,
+                ]
+            };
+            let typed = kind_record(meet(vec![Schema::Str, either]));
+            let plan = tagged_union_plan(py, &members(typed), &pool).expect("one key pins each");
+            for (tag, named) in [
+                ("a", Tagged::Branch(0)),
+                ("b", Tagged::Branch(1)),
+                ("c", Tagged::Branch(2)),
+                ("d", Tagged::Branch(2)),
+                ("e", Tagged::Nothing),
+            ] {
+                let tag = PyString::new(py, tag).into_any();
+                assert_eq!(plan.branch(&tag), Some(named), "{tag}");
+            }
+            for other in [
+                meet(vec![Schema::Str, Schema::Int]),
+                kind_record(meet(vec![Schema::Str, ruled(Schema::Str)])),
+                kind_record(meet(vec![Schema::Str, literal(1)])),
+                ruled(Schema::Str),
+            ] {
+                assert!(tagged_union_plan(py, &members(other), &pool).is_none());
+            }
+            let positions = |schema: &Schema| pinned_constants(schema);
+            assert_eq!(
+                positions(&meet(vec![Schema::Str, literal(3)])),
+                Some(vec![3])
+            );
+            assert_eq!(positions(&ruled(literal(2))), Some(vec![2]));
+            assert_eq!(positions(&meet(vec![Schema::Str, patterned("a")])), None);
+        });
+    }
+
+    /// A pattern that lists its words puts them in the tables beside the constants: a
+    /// union's, where a text is a member exactly where a member lists it, and a tag's,
+    /// which names the record whose pattern lists it. A pattern listing none, one beside
+    /// another constraint, and one refining another base leave the union a scan, and so
+    /// do two records that share a word.
+    #[test]
+    fn a_pattern_of_words_fills_the_tables() {
+        Python::attach(|py| {
+            let pool: Vec<Py<PyAny>> = vec![PyString::new(py, "a").into_any().unbind()];
+            let literal = || Schema::Literal(ConstIx::new(0));
+            let text = |text: &str| PyString::new(py, text).into_any();
+            let members = [literal(), patterned("^(?:red|green)$"), patterned("x")];
+            let plan = literal_union_plan(py, &members, &pool).expect("every member lists");
+            for held in ["a", "red", "green", "x"] {
+                assert_eq!(plan.decide_object(&text(held)), Some(true), "{held}");
+            }
+            assert_eq!(plan.decide_object(&text("re")), Some(false));
+            let ranged = |base: Schema, constraints: Vec<Constraint>| Schema::Refine {
+                base: base.into(),
+                constraints: constraints.into(),
+            };
+            let word = || Constraint::Regex("x".into());
+            for other in [
+                patterned("a+"),
+                Schema::Str,
+                ranged(Schema::Str, vec![word(), Constraint::MinLen(1)]),
+                ranged(Schema::Str, vec![Constraint::MinLen(1)]),
+                ranged(patterned("y"), vec![word()]),
+            ] {
+                assert!(literal_union_plan(py, &[literal(), other], &pool).is_none());
+            }
+            let records = |third: &str| {
+                [
+                    kind_record(literal()),
+                    kind_record(patterned("^(?:red|green|red)$")),
+                    kind_record(patterned(third)),
+                ]
+            };
+            let plan = tagged_union_plan(py, &records("x"), &pool).expect("one key pins each");
+            for (tag, named) in [
+                ("a", Tagged::Branch(0)),
+                ("green", Tagged::Branch(1)),
+                ("x", Tagged::Branch(2)),
+                ("y", Tagged::Nothing),
+            ] {
+                assert_eq!(plan.branch(&text(tag)), Some(named), "{tag}");
+            }
+            let either = Schema::Union(vec![literal(), patterned("b|c")].into());
+            let mixed = [
+                kind_record(either),
+                kind_record(patterned("d")),
+                kind_record(patterned("e")),
+            ];
+            let plan = tagged_union_plan(py, &mixed, &pool).expect("one key pins each");
+            for (tag, named) in [("a", 0), ("c", 0), ("e", 2)] {
+                assert_eq!(
+                    plan.branch(&text(tag)),
+                    Some(Tagged::Branch(named)),
+                    "{tag}"
+                );
+            }
+            for shared in ["x|red", "a", "x+"] {
+                assert!(
+                    tagged_union_plan(py, &records(shared), &pool).is_none(),
+                    "{shared}"
+                );
+            }
         });
     }
 

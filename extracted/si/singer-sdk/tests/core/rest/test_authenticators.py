@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 import http
 import logging
 import os
@@ -35,6 +35,7 @@ from singer_sdk.authenticators import (
     OAuthJWTAuthenticator,
     SimpleAuthenticator,
 )
+from singer_sdk.exceptions import AuthenticationError
 from singer_sdk.helpers._compat import SingerSDKDeprecationWarning
 from singer_sdk.streams.rest import RESTStream
 
@@ -153,6 +154,7 @@ def test_oauth_jwt_authenticator():
 
 
 class _FakeOAuthAuthenticator(OAuthAuthenticator):
+    @override
     def oauth_request_body(self) -> dict:
         return {}
 
@@ -212,7 +214,7 @@ def test_oauth_authenticator_token_expiry_handling(
         default_expiration=default_expiration,
     )
     with time_machine.travel(
-        datetime.datetime(2023, 1, 1, tzinfo=datetime.timezone.utc),
+        dt.datetime(2023, 1, 1, tzinfo=dt.timezone.utc),
         tick=False,
     ):
         authenticator.update_access_token()
@@ -220,16 +222,91 @@ def test_oauth_authenticator_token_expiry_handling(
     assert authenticator.expires_in == result
 
     with time_machine.travel(
-        datetime.datetime(2023, 1, 1, 0, 1, tzinfo=datetime.timezone.utc),
+        dt.datetime(2023, 1, 1, 0, 1, tzinfo=dt.timezone.utc),
         tick=False,
     ):
         assert authenticator.is_token_valid()
 
     with time_machine.travel(
-        datetime.datetime(2023, 1, 1, 0, 5, tzinfo=datetime.timezone.utc),
+        dt.datetime(2023, 1, 1, 0, 5, tzinfo=dt.timezone.utc),
         tick=False,
     ):
         assert not authenticator.expires_in or not authenticator.is_token_valid()
+
+
+@pytest.mark.parametrize(
+    "expires_in,token_expiry_margin,valid_until",
+    [
+        pytest.param(3600, None, 3300, id="default-margin"),
+        pytest.param(3600, 120, 3480, id="custom-margin"),
+        pytest.param(3600, 0, 3600, id="no-margin"),
+        pytest.param(60, None, 30, id="margin-capped-at-half-lifetime"),
+        pytest.param(60, -10, 60, id="negative-margin-clamped"),
+    ],
+)
+def test_oauth_authenticator_token_expiry_margin(
+    rest_tap: Tap,
+    requests_mock: requests_mock.Mocker,
+    expires_in: int,
+    token_expiry_margin: int | None,
+    valid_until: int,
+):
+    """Validate that tokens are refreshed ahead of their stated expiry."""
+    requests_mock.post(
+        "https://example.com/oauth",
+        json={"access_token": "an-access-token", "expires_in": expires_in},
+    )
+
+    authenticator = _FakeOAuthAuthenticator(
+        stream=rest_tap.streams["some_stream"],
+        auth_endpoint="https://example.com/oauth",
+        token_expiry_margin=token_expiry_margin,
+    )
+    start = dt.datetime(2023, 1, 1, tzinfo=dt.timezone.utc)
+    with time_machine.travel(start, tick=False):
+        authenticator.update_access_token()
+
+    with time_machine.travel(
+        start + dt.timedelta(seconds=valid_until - 1),
+        tick=False,
+    ):
+        assert authenticator.is_token_valid()
+
+    with time_machine.travel(
+        start + dt.timedelta(seconds=valid_until),
+        tick=False,
+    ):
+        assert not authenticator.is_token_valid()
+
+
+@pytest.mark.parametrize(
+    "response_refresh_token, expected_refresh_token",
+    [
+        pytest.param("rotated-refresh-token", "rotated-refresh-token", id="returned"),
+        pytest.param(None, "existing-refresh-token", id="omitted"),
+    ],
+)
+def test_oauth_authenticator_refresh_token_handling(
+    rest_tap: Tap,
+    requests_mock: requests_mock.Mocker,
+    response_refresh_token: str | None,
+    expected_refresh_token: str,
+):
+    """Validate refresh tokens returned by the OAuth endpoint are retained."""
+    response: dict[str, t.Any] = {"access_token": "an-access-token"}
+    if response_refresh_token is not None:
+        response["refresh_token"] = response_refresh_token
+
+    requests_mock.post("https://example.com/oauth", json=response)
+    authenticator = _FakeOAuthAuthenticator(
+        stream=rest_tap.streams["some_stream"],
+        auth_endpoint="https://example.com/oauth",
+    )
+    authenticator.refresh_token = "existing-refresh-token"  # noqa: S105
+
+    authenticator.update_access_token()
+
+    assert authenticator.refresh_token == expected_refresh_token
 
 
 def test_oauth_authenticator_handle_error(
@@ -247,7 +324,7 @@ def test_oauth_authenticator_handle_error(
         status_code=401,
     )
     with (
-        pytest.raises(RuntimeError, match="Failed to update access token"),
+        pytest.raises(AuthenticationError, match="Failed to update access token"),
         caplog.at_level(logging.ERROR),
     ):
         authenticator.update_access_token()
@@ -599,6 +676,7 @@ def test_authenticator_invoked_on_each_retry(
             super().__init__(*args, **kwargs)
             self.auth_headers = {}
 
+        @override
         def authenticate_request(
             self,
             request: requests.PreparedRequest,
@@ -702,11 +780,13 @@ def test_oauth_authenticator_refreshes_token_on_retry(
     class TestOAuthAuthenticator(OAuthAuthenticator):
         """OAuth authenticator for testing token refresh on retry."""
 
+        @override
         @property
         def oauth_request_body(self) -> dict:
-            """Return minimal OAuth request body."""
+            """Minimal OAuth request body."""
             return {"grant_type": "client_credentials"}
 
+        @override
         def update_access_token(self) -> None:
             """Track token refresh and update version."""
             nonlocal token_refresh_count, current_token_version
@@ -758,13 +838,13 @@ def test_oauth_authenticator_refreshes_token_on_retry(
 
     # Set initial time and get initial token
     with time_machine.travel(
-        datetime.datetime(
+        dt.datetime(
             2023,
             1,
             1,
             0,
             0,
-            tzinfo=datetime.timezone.utc,
+            tzinfo=dt.timezone.utc,
         ),
         tick=False,
     ):
@@ -780,13 +860,13 @@ def test_oauth_authenticator_refreshes_token_on_retry(
     # Make first request (will fail and be retried)
     # Move time forward so token appears expired during retry check
     with time_machine.travel(
-        datetime.datetime(
+        dt.datetime(
             2023,
             1,
             1,
             0,
             2,
-            tzinfo=datetime.timezone.utc,
+            tzinfo=dt.timezone.utc,
         ),
         tick=False,
     ):
@@ -899,8 +979,8 @@ def test_oauth_authenticator_does_not_retry_client_errors(
         auth_endpoint="https://example.com/oauth",
     )
 
-    # Expect RuntimeError to be raised (existing error handling)
-    with pytest.raises(RuntimeError, match="Failed to update access token"):
+    # Expect AuthenticationError to be raised (existing error handling)
+    with pytest.raises(AuthenticationError, match="Failed to update access token"):
         authenticator.update_access_token()
 
     # Verify only 1 request was made (no retries for non-429 4xx)
@@ -930,9 +1010,9 @@ def test_oauth_authenticator_fails_after_max_retries(rest_tap: Tap):
         auth_endpoint="https://example.com/oauth",
     )
 
-    # Expect RuntimeError after max retries exhausted
+    # Expect AuthenticationError after max retries exhausted
     with pytest.raises(
-        RuntimeError,
+        AuthenticationError,
         match=r"Failed to update access token \(status=503\)",
     ):
         authenticator.update_access_token()

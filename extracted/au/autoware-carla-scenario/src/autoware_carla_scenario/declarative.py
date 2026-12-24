@@ -52,6 +52,7 @@ from .entity.vehicle_entity import (
     VehicleEntityConfig,
 )
 from .gate.probe import GateProbe
+from .route.model import ego_stop_depart_id
 from .number_settings import finite_number_setting
 from .run_timeout import check_run_timeout
 from .scenario_base import BaseScenario, EgoConfig
@@ -254,6 +255,17 @@ class DeclarativeScenario(BaseScenario):
         # route, the unit of that count (#3986).
         self._matches_counted = False
         self._gate_probe: Optional[GateProbe] = None
+        # The ego's spawn, goal and waypoints as the first setup() found them,
+        # before the route was laid: every later setup() of this object (a
+        # retry, a re-run) starts from them again (_prepare_route, #4102).
+        self._configured_route: Optional[
+            tuple[Optional[Lanelet2Pose], Optional[Lanelet2Pose], list[Lanelet2Pose]]
+        ] = None
+        # The ego stops' re-routing actions (``route.ego_stops``), by label
+        # (``ego_stop_<i>_depart``): published beside the document's actions
+        # in setup(), so an ``action_state`` condition can name one (#4138).
+        # Planned anew by every _prepare_route().
+        self._ego_stop_actions: dict[str, Any] = {}
         self._apply_spawn_overrides()
         self._apply_param_overrides()
         self._apply_ego_goal()
@@ -562,6 +574,8 @@ class DeclarativeScenario(BaseScenario):
         from .route.model import RouteMatch, parse_route_search  # noqa: PLC0415
 
         clear_scenario_route()
+        self._restore_configured_route()
+        self._ego_stop_actions = {}
         search = self._document.route
         if search is None:
             return
@@ -679,6 +693,30 @@ class DeclarativeScenario(BaseScenario):
         self._plan_ego_stops(spec.ego_stops, match, placed_at)
         self._send_ego_along(match, placed_at)
 
+    def _restore_configured_route(self) -> None:
+        """Start laying the route from the ego's spawn, goal and waypoints as
+        they were before the first :meth:`setup`.
+
+        Laying the route writes them -- the spawn the route places the ego at,
+        the first ego stop as its goal (:meth:`_plan_ego_stops`), the route's
+        lanelets as its waypoints (:meth:`_send_ego_along`) -- and they live on
+        the ego config, which outlasts an attempt.  The first call remembers
+        them, and every later one restores them, so a retry or a re-run of
+        this object lays the same route to the same goal as the first attempt
+        did, not one towards the first attempt's first stop (#4102).
+        """
+        if self._configured_route is None:
+            self._configured_route = (
+                self._spawn_pose,
+                self.goal_pose,
+                list(self.waypoint_poses),
+            )
+            return
+        spawn, goal, waypoints = self._configured_route
+        self._spawn_pose = spawn
+        self.goal_pose = goal
+        self.waypoint_poses = waypoints
+
     def _plan_ego_stops(
         self,
         stops: "Sequence[EgoStopSpec]",
@@ -715,6 +753,11 @@ class DeclarativeScenario(BaseScenario):
                 "ego (route.ego_goal, or its own); the ego is not stopped",
                 self._document.id,
             )
+            # Nothing departs: a condition naming a stop's departure sees it
+            # never started, as it sees an action a case leaves out.
+            for index in range(len(stops)):
+                label = ego_stop_depart_id(index)
+                self._ego_stop_actions[label] = _NotBuiltAction(label)
             return
         from .actions import RoutingAction  # noqa: PLC0415
         from .conditions import (  # noqa: PLC0415
@@ -781,39 +824,39 @@ class DeclarativeScenario(BaseScenario):
                 ids.index(target.lanelet_id) if target.lanelet_id in ids else len(ids)
             )
             dwell = stops[index].dwell_s
-            self.register_pre_tick(
-                RoutingAction(
-                    EGO_ROLE_NAME,
-                    target,
-                    condition=AndCondition(
-                        [
-                            RouteProgressCondition(
-                                EGO_ROLE_NAME,
-                                s - EGO_STOP_REACH_M,
-                                label=f"ego_stop_{index}_reached",
-                            ),
-                            RouteProgressCondition(
-                                EGO_ROLE_NAME,
-                                s + EGO_STOP_REACH_M,
-                                ComparisonRule.LESS_THAN_OR_EQUAL,
-                                label=f"ego_stop_{index}_not_passed",
-                            ),
-                            StandstillCondition(
-                                EGO_ROLE_NAME,
-                                dwell,
-                                label=f"ego_stop_{index}_dwell",
-                            ),
-                        ],
-                        label=f"ego_stop_{index}_done",
-                    ),
-                    ground_projection=self._ground_projection,
-                    waypoints=[
-                        Lanelet2Pose(lanelet_id=lanelet_id, s=0.0)
-                        for lanelet_id in ids[first:last]
+            depart = RoutingAction(
+                EGO_ROLE_NAME,
+                target,
+                condition=AndCondition(
+                    [
+                        RouteProgressCondition(
+                            EGO_ROLE_NAME,
+                            s - EGO_STOP_REACH_M,
+                            label=f"ego_stop_{index}_reached",
+                        ),
+                        RouteProgressCondition(
+                            EGO_ROLE_NAME,
+                            s + EGO_STOP_REACH_M,
+                            ComparisonRule.LESS_THAN_OR_EQUAL,
+                            label=f"ego_stop_{index}_not_passed",
+                        ),
+                        StandstillCondition(
+                            EGO_ROLE_NAME,
+                            dwell,
+                            label=f"ego_stop_{index}_dwell",
+                        ),
                     ],
-                    label=f"ego_stop_{index}_depart",
-                )
+                    label=f"ego_stop_{index}_done",
+                ),
+                ground_projection=self._ground_projection,
+                waypoints=[
+                    Lanelet2Pose(lanelet_id=lanelet_id, s=0.0)
+                    for lanelet_id in ids[first:last]
+                ],
+                label=ego_stop_depart_id(index),
             )
+            self._ego_stop_actions[depart.label] = depart
+            self.register_pre_tick(depart)
         logger.info(
             "DeclarativeScenario '%s': the ego stops %d time(s) on its way, at "
             "route s %s m",
@@ -969,6 +1012,10 @@ class DeclarativeScenario(BaseScenario):
         self._start_signal_controllers()
 
         ctx = BuildContext(scenario=self)
+        # The ego stops' departures first, under their labels: an
+        # ``action_state`` condition may wait on one (#4138).  The validator
+        # refuses a document action of the same id, so none is overwritten.
+        ctx.actions.update(self._ego_stop_actions)
         # An action this case leaves out (``enabled`` false, or its entity's)
         # is not built; a condition naming it sees it never started.
         for entity_id in self._compiled.disabled_entities:

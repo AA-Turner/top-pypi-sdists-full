@@ -33,8 +33,8 @@ class Crypto(QuantConnect.Securities.Security, QuantConnect.Securities.IBaseCurr
         
         :param symbol: The security's symbol
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
-        :param base_currency: The cash object that represent the base currency
+        :param quote_currency: The cash object that represents the quote currency
+        :param base_currency: The cash object that represents the base currency
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount
         instances into units of the account currency
@@ -49,8 +49,8 @@ class Crypto(QuantConnect.Securities.Security, QuantConnect.Securities.IBaseCurr
         Constructor for the Crypto security
         
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
-        :param base_currency: The cash object that represent the base currency
+        :param quote_currency: The cash object that represents the quote currency
+        :param base_currency: The cash object that represents the base currency
         :param config: The subscription configuration for this security
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount

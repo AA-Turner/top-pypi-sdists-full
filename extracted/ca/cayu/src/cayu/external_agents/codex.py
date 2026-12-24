@@ -10,7 +10,9 @@ import json
 import threading
 from collections import deque
 from collections.abc import AsyncGenerator, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, suppress
+from functools import partial
 from importlib import import_module
 from typing import Any
 
@@ -26,11 +28,12 @@ from cayu.external_agents.base import (
     ExternalAgentError,
     ExternalAgentEvent,
     ExternalAgentLaunch,
+    cli_ended_error,
     failure_codes,
     used_up_quota,
 )
 from cayu.external_agents.environment import (
-    CODEX_RUN_OVERRIDES,
+    CODEX_PROXY_PROVIDER,
     codex_proxy_overrides,
     join_cleanup,
     scrub_external_environment,
@@ -50,20 +53,6 @@ def _turn_codes(turn: dict[str, Any]) -> dict[str, Any]:
     return {"status": turn["status"], "error_info": info, "http_status_code": status_code}
 
 
-def _quota_codes(
-    codes: dict[str, Any], windows: dict[tuple[str | None, str], dict[str, Any]] | None
-) -> dict[str, Any]:
-    """The used-up window, when Codex says the usage limit is what ended the turn."""
-
-    if codes["error_info"] != "usageLimitExceeded":
-        return {}
-    return used_up_quota(
-        (name, window.get("resetsAt"))
-        for (_limit_id, name), window in (windows or {}).items()
-        if type(used := window.get("usedPercent")) is int and used >= 100
-    )
-
-
 class CodexAgentAdapter:
     """Run Codex as a Cayu session. See ``cayu guide external-agents``."""
 
@@ -81,6 +70,8 @@ class CodexAgentAdapter:
         config_overrides: tuple[str, ...] = (),
         fail_on_nonzero_exit: bool = False,
         raw_events: bool = False,
+        project_docs: bool = False,
+        web_search: bool = False,
     ) -> None:
         """``base_url`` routes model calls through a Cayu gateway capability.
 
@@ -90,15 +81,35 @@ class CodexAgentAdapter:
         ``model=None`` runs the model Codex picks for its login and records it.
         ``raw_events=True`` also records each app-server message as Codex wrote it,
         except deltas.
+
+        ``project_docs=True`` lets Codex read the folder's ``AGENTS.md``, and
+        ``web_search=True`` lets it search the live web. Both are off by default. The
+        search runs at the model provider, and a Cayu gateway forwards no request that
+        offers it, so ``web_search=True`` can't be used with ``base_url``, or with a launch
+        that passes ``codex_proxy_overrides``.
         """
+        self.web_search = web_search
+        if base_url is not None:
+            self._refuse_search_through_proxy(codex_proxy_overrides(base_url))
         self.raw_events = raw_events
         self.fail_on_nonzero_exit = fail_on_nonzero_exit
         self.model = model
         self.launch = launch
         self.effort = effort
         self.sandbox = sandbox
-        provider = CODEX_RUN_OVERRIDES if base_url is None else codex_proxy_overrides(base_url)
-        self.overrides = (*provider, *config_overrides)
+        self.overrides = (
+            *(() if base_url is None else codex_proxy_overrides(base_url)),
+            *(() if project_docs else ("project_doc_max_bytes=0",)),
+            f'web_search="{"live" if web_search else "disabled"}"',
+            *config_overrides,
+        )
+
+    def _refuse_search_through_proxy(self, overrides: tuple[str, ...]) -> None:
+        if self.web_search and CODEX_PROXY_PROVIDER in overrides:
+            raise ValueError(
+                "web_search=True can't be used through the Cayu gateway, which refuses "
+                "requests that offer the provider's own web search."
+            )
 
     async def stream(self, context: ExternalAgentContext) -> AsyncGenerator[ExternalAgentEvent]:
         try:
@@ -149,7 +160,7 @@ class CodexAgentAdapter:
         async with self.launch(context) as launch:
             client = None
             process = None
-            exited = False
+            exited = turn_ended = False
             raw_frames: deque[dict[str, Any]] = deque()
             raw_sequence = 0
 
@@ -160,10 +171,17 @@ class CodexAgentAdapter:
                     yield ExternalAgentEvent(
                         "raw", {"event": raw_frames.popleft()}, f"raw:{raw_sequence}"
                     )
+                if client is not None:
+                    client.took()
 
-            pending: asyncio.Task[Any] | None = None
+            pending: asyncio.Future[Any] | None = None
+            # Of its own: a call waits for frames that are read on only once the ones before
+            # were stored, and a store may need the loop's default executor for that.
+            sdk_thread = ThreadPoolExecutor(1, thread_name_prefix="cayu-codex")
+            raw_ready = asyncio.Event()
             try:
                 launch.protect_secrets(context.protect_secret)
+                self._refuse_search_through_proxy(launch.codex_config_overrides)
 
                 class Client(BoundedCodexTransport, sdk.CodexClient):
                     pass
@@ -180,16 +198,47 @@ class CodexAgentAdapter:
                 if self.raw_events:
                     client.raw_frames = raw_frames
 
+                    def wake() -> None:
+                        loop.call_soon_threadsafe(raw_ready.set)
+
+                    client.on_raw_frame = wake
+
                 # start() only spawns the local stdio tunnel. Keep it on the owning
                 # thread so cancellation cannot race a later process creation.
-                async def call(function, *args):
+                def call(function, *args) -> asyncio.Future[Any]:
                     nonlocal pending
-                    pending = asyncio.create_task(asyncio.to_thread(function, *args))
-                    return await asyncio.shield(pending)
+                    pending = asyncio.ensure_future(
+                        loop.run_in_executor(sdk_thread, partial(function, *args))
+                    )
+                    return pending
+
+                async def raw_before(answer: asyncio.Future[Any]) -> bool:
+                    """Wait for raw frames (true) or, once none is left, for the answer.
+
+                    Codex is read no further until they are taken, the answer included.
+                    """
+                    if not self.raw_events:
+                        await asyncio.shield(answer)
+                    while not raw_frames:
+                        if answer.done():
+                            return False
+                        raw_ready.clear()
+                        if raw_frames:
+                            break
+                        ready = asyncio.create_task(raw_ready.wait())
+                        try:
+                            await asyncio.wait((answer, ready), return_when=asyncio.FIRST_COMPLETED)
+                        finally:
+                            ready.cancel()
+                    return True
 
                 client.start()
-                await call(client.initialize)
-                thread = await call(
+                answer = call(client.initialize)
+                while await raw_before(answer):
+                    for raw in raw_observations():
+                        yield raw
+                answer.result()
+                answer = call(
                     client.thread_start,
                     {
                         **({} if self.model is None else {"model": self.model}),
@@ -201,8 +250,10 @@ class CodexAgentAdapter:
                         else self.sandbox,
                     },
                 )
-                for raw in raw_observations():
-                    yield raw
+                while await raw_before(answer):
+                    for raw in raw_observations():
+                        yield raw
+                thread = answer.result()
                 model = self.model
                 if model is None:
                     model = thread.model
@@ -219,15 +270,22 @@ class CodexAgentAdapter:
                     parameters["effort"] = self.effort
                 if context.output_schema is not None:
                     parameters["outputSchema"] = context.output_schema
-                turn = await call(client.turn_start, thread.thread.id, context.prompt, parameters)
+                answer = call(client.turn_start, thread.thread.id, context.prompt, parameters)
+                while await raw_before(answer):
+                    for raw in raw_observations():
+                        yield raw
+                turn = answer.result()
+                client.turn_id = turn.turn.id
                 counters: dict[str, int] = {}
                 final_text: str | None = None
                 fallback_text: str | None = None
                 sequence = 0
                 while True:
-                    notification = await call(client.next_turn_notification, turn.turn.id)
-                    for raw in raw_observations():
-                        yield raw
+                    answer = call(client.next_turn_notification, turn.turn.id)
+                    while await raw_before(answer):
+                        for raw in raw_observations():
+                            yield raw
+                    notification = answer.result()
                     if not hasattr(notification.payload, "model_dump"):
                         # A notification newer than the SDK; only its raw frame is known.
                         continue
@@ -293,9 +351,12 @@ class CodexAgentAdapter:
                                 f"item:{sequence}",
                             )
                     elif method == "turn/completed":
+                        turn_ended = True
+                        client.release()
                         if payload["turn"]["status"] != "completed":
                             codes = _turn_codes(payload["turn"])
-                            codes |= _quota_codes(codes, client.quota_windows)
+                            if codes["error_info"] == "usageLimitExceeded":
+                                codes |= used_up_quota(client.used_up_windows())
                             raise ExternalAgentError(
                                 "Codex turn did not complete.",
                                 codes=failure_codes(context, codes),
@@ -316,15 +377,26 @@ class CodexAgentAdapter:
                         process = client._proc
                         exited = await natural_exit(process, synchronous=True)
                         break
-            except Exception:
+            except Exception as failure:
                 # What Codex said before the failure explains it.
                 for raw in raw_observations():
                     yield raw
-                raise
+                quota = {}
+                if client is not None and client.guest_ended and not turn_ended:
+                    # Codex died without ending its turn, so it never said why.
+                    quota = failure_codes(context, used_up_quota(client.used_up_windows()))
+                error = cli_ended_error(failure, launch, quota)
+                if error is failure:
+                    raise
+                raise error from None
             finally:
 
                 async def close() -> None:
                     closing.set()
+                    if client is not None:
+                        # Nobody takes frames now, and a launcher may close only once what
+                        # the CLI wrote was read.
+                        client.release()
                     with futures_lock:
                         for future in tuple(futures):
                             future.cancel()
@@ -345,10 +417,14 @@ class CodexAgentAdapter:
                             finally:
                                 if pending is not None:
                                     await asyncio.gather(pending, return_exceptions=True)
+                                sdk_thread.shutdown(wait=False)
 
                 await join_cleanup(close())
             for raw in raw_observations():
                 yield raw
             observation = exit_observation(process, exited)
             yield observation
-            require_successful_exit(observation, enabled=self.fail_on_nonzero_exit)
+            try:
+                require_successful_exit(observation, enabled=self.fail_on_nonzero_exit)
+            except ExternalAgentError as failure:
+                raise cli_ended_error(failure, launch, {}) from None

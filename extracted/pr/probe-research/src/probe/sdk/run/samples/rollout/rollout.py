@@ -513,10 +513,11 @@ class RolloutCapture:
                        strict=False)  # fmt: skip
 
     def _export_turns(self) -> dict:
+        from ....keep_secrets import make_text_scrub
         from ..wire import MAX_INLINE_TEXT_BYTES, fit_turns, measure_bytes, scrub_part
 
         turns = _join_tool_runs(fit_turns(self._turns or []), self._tool_runs, self._unnamed_runs)
-        turns = scrub_part({"turns": turns}, _scrub_text)["turns"]
+        turns = scrub_part({"turns": turns}, make_text_scrub(self._run.id, "a sample's text"))["turns"]
         if measure_bytes(turns) <= MAX_INLINE_TEXT_BYTES:
             return {"turns": turns}
         ref = self._store_blob(json.dumps(turns, default=str))
@@ -616,12 +617,6 @@ def _to_trial_file(found: Mapping[str, Any]) -> dict:
     from ..wire import fit_trial_file
 
     return fit_trial_file({key: value for key, value in found.items() if key != "is_log"})
-
-
-def _scrub_text(text: str) -> str:
-    from ....redaction import scrub_string
-
-    return scrub_string(text)
 
 
 def _get_now() -> str:

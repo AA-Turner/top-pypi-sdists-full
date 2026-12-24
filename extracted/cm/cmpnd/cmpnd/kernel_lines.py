@@ -57,8 +57,8 @@ class KernelLine:
     ``id`` is what a deploy names, such as ``dspy-3.5``. ``dspy_minor`` is the minor
     it runs, and ``dspy_version`` the exact DSPy its kernel runs now. ``state`` is
     ``supported``, ``deprecated`` or ``retired``. ``selectable`` says whether a new
-    version may run on it. ``default`` marks the line a new program runs on when
-    nothing else chooses.
+    version may run on it. ``default`` marks the line a fresh deploy uses when
+    you omit the DSPy minor.
     """
 
     id: str

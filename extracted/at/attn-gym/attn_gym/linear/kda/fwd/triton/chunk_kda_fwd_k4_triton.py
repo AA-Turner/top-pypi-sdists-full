@@ -20,7 +20,7 @@ import triton
 import triton.language as tl
 from torch._subclasses.fake_tensor import FakeTensor
 
-from attn_gym._backends.triton.utils import requires_int64_offsets
+from attn_gym._backends.triton.utils import launch_addressed
 from attn_gym.linear._delta_rule.triton.chunk_scheduler import (
     RaggedChunkMetadata,
     load_ragged_chunk_count,
@@ -34,9 +34,7 @@ _SUPPORTED_OUTPUT_DTYPES = (torch.float16, torch.bfloat16)
 
 
 @triton.jit
-def load_diagonal_block(
-    Akkd, token_start, head, block, valid_rows, H: tl.constexpr, BC: tl.constexpr
-):
+def load_diagonal_block(Akkd, token_start, head, block, valid_rows, H: tl.constexpr, BC: tl.constexpr):
     """Load one pre-inverted BC16 diagonal block and enforce its causal shape."""
     row = tl.arange(0, BC)
     column = tl.arange(0, BC)
@@ -104,18 +102,7 @@ def store_block(
     )
 
 
-@triton.heuristics(
-    {
-        "IS_RAGGED": lambda args: args["cu_seqlens"] is not None,
-        "USE_INT64_OFFSETS": lambda args: requires_int64_offsets(
-            args["AkkOD"],
-            args["Akkd"],
-            args["output"],
-            args["cu_seqlens"],
-            args["chunk_offsets"],
-        ),
-    }
-)
+@triton.heuristics({"IS_RAGGED": lambda args: args["cu_seqlens"] is not None})
 @triton.jit(do_not_specialize=["T", "num_sequences"])
 def chunk_kda_fwd_k4b_triton_kernel(
     AkkOD,
@@ -135,6 +122,10 @@ def chunk_kda_fwd_k4b_triton_kernel(
     """Assemble one KDA BT64 inverse for each statically scheduled chunk and head."""
     chunk = tl.program_id(0)
     head = tl.program_id(1)
+    if USE_INT64_OFFSETS:
+        # The packed token start is formed from the chunk index: widen it first.
+        chunk = chunk.to(tl.int64)
+        head = head.to(tl.int64)
     if IS_RAGGED:
         if chunk >= load_ragged_chunk_count(chunk_offsets, num_sequences):
             return
@@ -145,15 +136,7 @@ def chunk_kda_fwd_k4b_triton_kernel(
             num_sequences,
             BT,
         )
-        if USE_INT64_OFFSETS:
-            chunk = chunk.to(tl.int64)
-            head = head.to(tl.int64)
-            token_start = token_start.to(tl.int64)
     else:
-        if USE_INT64_OFFSETS:
-            chunk = chunk.to(tl.int64)
-            head = head.to(tl.int64)
-            T = T.to(tl.int64)
         token_start = chunk * BT
         valid_tokens = T - token_start
 
@@ -168,24 +151,12 @@ def chunk_kda_fwd_k4b_triton_kernel(
     inverse22 = load_diagonal_block(Akkd, token_start, head, 2, valid2, H, BC)
     inverse33 = load_diagonal_block(Akkd, token_start, head, 3, valid3, H, BC)
 
-    block10 = load_offdiagonal_block(
-        AkkOD, chunk, head, 0, valid1, valid0, H, BC, OFFDIAGONAL_BLOCKS
-    )
-    block20 = load_offdiagonal_block(
-        AkkOD, chunk, head, 1, valid2, valid0, H, BC, OFFDIAGONAL_BLOCKS
-    )
-    block21 = load_offdiagonal_block(
-        AkkOD, chunk, head, 2, valid2, valid1, H, BC, OFFDIAGONAL_BLOCKS
-    )
-    block30 = load_offdiagonal_block(
-        AkkOD, chunk, head, 3, valid3, valid0, H, BC, OFFDIAGONAL_BLOCKS
-    )
-    block31 = load_offdiagonal_block(
-        AkkOD, chunk, head, 4, valid3, valid1, H, BC, OFFDIAGONAL_BLOCKS
-    )
-    block32 = load_offdiagonal_block(
-        AkkOD, chunk, head, 5, valid3, valid2, H, BC, OFFDIAGONAL_BLOCKS
-    )
+    block10 = load_offdiagonal_block(AkkOD, chunk, head, 0, valid1, valid0, H, BC, OFFDIAGONAL_BLOCKS)
+    block20 = load_offdiagonal_block(AkkOD, chunk, head, 1, valid2, valid0, H, BC, OFFDIAGONAL_BLOCKS)
+    block21 = load_offdiagonal_block(AkkOD, chunk, head, 2, valid2, valid1, H, BC, OFFDIAGONAL_BLOCKS)
+    block30 = load_offdiagonal_block(AkkOD, chunk, head, 3, valid3, valid0, H, BC, OFFDIAGONAL_BLOCKS)
+    block31 = load_offdiagonal_block(AkkOD, chunk, head, 4, valid3, valid1, H, BC, OFFDIAGONAL_BLOCKS)
+    block32 = load_offdiagonal_block(AkkOD, chunk, head, 5, valid3, valid2, H, BC, OFFDIAGONAL_BLOCKS)
 
     inverse10 = -narrow_dot(narrow_dot(inverse11, block10, output_type), inverse00, output_type)
     inverse21 = -narrow_dot(narrow_dot(inverse22, block21, output_type), inverse11, output_type)
@@ -251,10 +222,7 @@ def chunk_kda_fwd_k4b_triton(
         raise ValueError(f"Akkd must be 4D, got shape {tuple(Akkd.shape)}")
     batch, tokens, heads, diagonal_width = Akkd.shape
     if batch != 1 or diagonal_width != _SUBCHUNK_SIZE or heads < 1:
-        raise ValueError(
-            "Triton K4 requires Akkd shape [1, T, H, 16] with at least one head, "
-            f"got {tuple(Akkd.shape)}"
-        )
+        raise ValueError(f"Triton K4 requires Akkd shape [1, T, H, 16] with at least one head, got {tuple(Akkd.shape)}")
     if AkkOD.ndim != 2:
         raise ValueError(f"AkkOD must be 2D, got shape {tuple(AkkOD.shape)}")
     if output_dtype not in _SUPPORTED_OUTPUT_DTYPES:
@@ -292,7 +260,8 @@ def chunk_kda_fwd_k4b_triton(
     if isinstance(Akkd, FakeTensor) or capacity == 0:
         return output
 
-    chunk_kda_fwd_k4b_triton_kernel[(capacity, heads)](
+    launch_addressed(
+        chunk_kda_fwd_k4b_triton_kernel[(capacity, heads)],
         AkkOD=AkkOD,
         Akkd=Akkd,
         output=output,

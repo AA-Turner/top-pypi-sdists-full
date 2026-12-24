@@ -16,7 +16,7 @@ from packaging.markers import (
     default_environment,
 )
 from packaging.specifiers import Specifier, SpecifierSet
-from packaging.tags import Tag
+from packaging.tags import Tag, android_platforms
 from packaging.version import InvalidVersion, Version
 
 from nab_provider.targets.boundaries import (
@@ -865,6 +865,89 @@ class TestNewPlatformIdsExpand:
         )
         labels = {t.label for t in matrix.expand()}
         assert labels == {"py312-linux_armv7l"}
+
+
+@pytest.mark.parametrize(
+    "arch", ["ppc64", "ppc64le", "s390x", "riscv64", "loongarch64"]
+)
+def test_linux_target_uses_the_same_machine_for_markers_and_wheels(arch: str) -> None:
+    platform_id = f"linux_{arch}"
+    matrix = Matrix(
+        python="==3.13",
+        platforms=(PlatformSpec(platform_id, runs_on_libc=(2, 34)),),
+    )
+    (target,) = matrix.expand()
+
+    assert target.marker_env["platform_machine"] == arch
+    assert target.marker_env["sys_platform"] == "linux"
+    assert target.tags.accepts(f"demo-1-cp313-cp313-{platform_id}.whl")
+    assert target.tags.accepts(f"demo-1-cp313-cp313-manylinux_2_34_{arch}.whl")
+    assert not target.tags.accepts(f"demo-1-cp313-cp313-manylinux_2_35_{arch}.whl")
+    assert not target.tags.accepts(f"demo-1-cp313-cp313-musllinux_1_2_{arch}.whl")
+
+    musl = ResolveTarget.for_declared(
+        python_version="3.13", spec=PlatformSpec(platform_id, libc="musl")
+    )
+    assert musl.tags.accepts(f"demo-1-cp313-cp313-musllinux_1_2_{arch}.whl")
+    assert not musl.tags.accepts(f"demo-1-cp313-cp313-manylinux_2_34_{arch}.whl")
+
+
+def test_powerpc_byte_orders_are_distinct() -> None:
+    target = ResolveTarget.for_declared(
+        python_version="3.13", spec=PlatformSpec("linux_ppc64le")
+    )
+
+    assert target.tags.accepts("demo-1-cp313-cp313-manylinux2014_ppc64le.whl")
+    assert not target.tags.accepts("demo-1-cp313-cp313-manylinux2014_ppc64.whl")
+
+
+@pytest.mark.parametrize(
+    ("platform_id", "machine"),
+    [("windows_x86", "x86"), ("windows_x86_on_amd64", "AMD64")],
+)
+def test_windows_x86_separates_machine_and_wheel_architecture(
+    platform_id: str, machine: str
+) -> None:
+    (target,) = Matrix("==3.13", (PlatformSpec(platform_id),)).expand()
+
+    assert target.marker_env["platform_machine"] == machine
+    assert target.marker_env["sys_platform"] == "win32"
+    assert target.tags.accepts("demo-1-cp313-cp313-win32.whl")
+    assert target.tags.accepts("demo-1-cp39-abi3-win32.whl")
+    assert not target.tags.accepts("demo-1-cp313-cp313-win_amd64.whl")
+    assert not target.tags.accepts("demo-1-cp313-cp313-win_x86.whl")
+
+
+@pytest.mark.parametrize(
+    ("abi", "machine"), [("arm64_v8a", "aarch64"), ("x86_64", "x86_64")]
+)
+def test_android_machine_and_api_level(abi: str, machine: str) -> None:
+    spec = PlatformSpec(f"android_{abi}", android_api_level=24)
+    target = ResolveTarget.for_declared(python_version="3.13", spec=spec)
+
+    assert target.marker_env["sys_platform"] == "android"
+    assert target.marker_env["platform_system"] == "Android"
+    assert target.marker_env["platform_machine"] == machine
+    assert target.marker_env["os_name"] == "posix"
+    assert spec.label != PlatformSpec(spec.platform_id).label
+    assert [tag.platform for tag in target.tags.ordered if tag.abi == "cp313"] == list(
+        android_platforms(24, abi)
+    )
+    assert target.tags.accepts(f"demo-1-cp313-cp313-android_24_{abi}.whl")
+    assert target.tags.accepts(f"demo-1-cp313-cp313-android_23_{abi}.whl")
+    assert not target.tags.accepts(f"demo-1-cp313-cp313-android_25_{abi}.whl")
+    assert not target.tags.accepts(f"demo-1-cp313-cp313-manylinux_2_17_{machine}.whl")
+
+
+@pytest.mark.parametrize("level", [15, 100, 10**8])
+def test_android_api_level_limits(level: int) -> None:
+    with pytest.raises(ValueError, match="android-api-level"):
+        PlatformSpec("android_x86_64", android_api_level=level)
+
+
+def test_android_api_level_is_specific_to_android() -> None:
+    with pytest.raises(ValueError, match="android-api-level"):
+        PlatformSpec("linux_x86_64", android_api_level=24)
 
 
 class TestPythonAxisEnvironment:

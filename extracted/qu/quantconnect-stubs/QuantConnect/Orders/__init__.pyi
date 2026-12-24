@@ -30,7 +30,7 @@ class OrderSizing(System.Object):
     @staticmethod
     def adjust_by_lot_size(security: QuantConnect.Securities.Security, quantity: float) -> float:
         """
-        Adjusts the provided order quantity to respect the securities lot size.
+        Adjusts the provided order quantity to respect the security's lot size.
         If the quantity is missing 1M part of the lot size it will be rounded up
         since we suppose it's due to floating point error, this is required to avoid diff
         between Py and C#
@@ -74,7 +74,7 @@ class OrderSizing(System.Object):
         :param algorithm: The algorithm instance
         :param target: The portfolio target
         :param security: The target security
-        :param account_for_fees: True for taking into account the fee's in the order quantity.
+        :param account_for_fees: True for taking into account the fees in the order quantity.
         False, otherwise.
         :returns: The signed remaining quantity to be ordered.
         """
@@ -196,7 +196,7 @@ class OrderRequestType(IntEnum):
     """The request is a SubmitOrderRequest (0)"""
 
     UPDATE = 1
-    """The request is a UpdateOrderRequest (1)"""
+    """The request is an UpdateOrderRequest (1)"""
 
     CANCEL = 2
     """The request is a CancelOrderRequest (2)"""
@@ -220,6 +220,9 @@ class OrderRequestStatus(IntEnum):
 
 class OrderRequest(System.Object, metaclass=abc.ABCMeta):
     """Represents a request to submit, update, or cancel an order"""
+
+    MAX_TAG_LENGTH: int = 200
+    """Maximum length of an order tag, longer ones are truncated"""
 
     @property
     @abc.abstractmethod
@@ -303,7 +306,7 @@ class OrderType(IntEnum):
     """Stop Market Order Type - Fill at market price when break target price (2)"""
 
     STOP_LIMIT = 3
-    """Stop limit order type - trigger fill once pass the stop price; but limit fill to limit price (3)"""
+    """Stop limit order type - trigger fill once past the stop price; but limit fill to limit price (3)"""
 
     MARKET_ON_OPEN = 4
     """Market on open type - executed on exchange open (4)"""
@@ -597,7 +600,7 @@ class SubmitOrderRequest(QuantConnect.Orders.OrderRequest):
 
     @property
     def order_type(self) -> QuantConnect.Orders.OrderType:
-        """Gets the order type od the order"""
+        """Gets the order type of the order"""
         ...
 
     @property
@@ -667,8 +670,8 @@ class SubmitOrderRequest(QuantConnect.Orders.OrderRequest):
         :param security_type: The symbol's security_type
         :param symbol: The symbol to be traded
         :param quantity: The number of units to be ordered
-        :param stop_price: The stop price for stop orders, non-stop orders this value is ignored
-        :param limit_price: The limit price for limit orders, non-limit orders this value is ignored
+        :param stop_price: The stop price for stop orders, for non-stop orders this value is ignored
+        :param limit_price: The limit price for limit orders, for non-limit orders this value is ignored
         :param trigger_price: The trigger price for limit if touched orders, for non-limit if touched orders this value is ignored
         :param trailing_amount: The trailing amount to be used to update the stop price
         :param trailing_as_percentage: Whether the trailing_amount is a percentage or an absolute currency value
@@ -692,8 +695,8 @@ class SubmitOrderRequest(QuantConnect.Orders.OrderRequest):
         :param security_type: The symbol's security_type
         :param symbol: The symbol to be traded
         :param quantity: The number of units to be ordered
-        :param stop_price: The stop price for stop orders, non-stop orders this value is ignored
-        :param limit_price: The limit price for limit orders, non-limit orders this value is ignored
+        :param stop_price: The stop price for stop orders, for non-stop orders this value is ignored
+        :param limit_price: The limit price for limit orders, for non-limit orders this value is ignored
         :param trigger_price: The trigger price for limit if touched orders, for non-limit if touched orders this value is ignored
         :param time: The time this request was created
         :param tag: A custom tag for this request
@@ -714,8 +717,8 @@ class SubmitOrderRequest(QuantConnect.Orders.OrderRequest):
         :param security_type: The symbol's security_type
         :param symbol: The symbol to be traded
         :param quantity: The number of units to be ordered
-        :param stop_price: The stop price for stop orders, non-stop orders this value is ignored
-        :param limit_price: The limit price for limit orders, non-limit orders this value is ignored
+        :param stop_price: The stop price for stop orders, for non-stop orders this value is ignored
+        :param limit_price: The limit price for limit orders, for non-limit orders this value is ignored
         :param time: The time this request was created
         :param tag: A custom tag for this request
         :param properties: The order properties for this request
@@ -776,7 +779,7 @@ class Leg(System.Object):
 
     @property
     def symbol(self) -> QuantConnect.Symbol:
-        """The legs symbol"""
+        """The leg's symbol"""
         ...
 
     @symbol.setter
@@ -974,7 +977,7 @@ class OrderStatus(IntEnum):
     def is_fill(self) -> bool:
         """
         Determines if the specified status is a fill, that is, OrderStatus.FILLED
-        order OrderStatus.PARTIALLY_FILLED
+        or OrderStatus.PARTIALLY_FILLED
         
         :returns: True if the status is OrderStatus.FILLED or OrderStatus.PARTIALLY_FILLED, false otherwise.
         """
@@ -1763,7 +1766,7 @@ class OrderResponse(System.Object):
 
 
 class OrderEvent(System.Object):
-    """Order Event - Messaging class signifying a change in an order state and record the change in the user's algorithm portfolio"""
+    """Order Event - Messaging class signifying a change in an order state and recording the change in the user's algorithm portfolio"""
 
     @property
     def order_id(self) -> int:
@@ -1848,7 +1851,7 @@ class OrderEvent(System.Object):
 
     @property
     def fill_quantity(self) -> float:
-        """Number of shares of the order that was filled in this event."""
+        """Number of shares of the order that were filled in this event."""
         ...
 
     @fill_quantity.setter
@@ -1981,7 +1984,7 @@ class OrderEvent(System.Object):
 
     @property
     def ticket(self) -> QuantConnect.Orders.OrderTicket:
-        """The order ticket associated to the order"""
+        """The order ticket associated with the order"""
         ...
 
     @ticket.setter
@@ -2102,7 +2105,7 @@ class OrderTicket(System.Object):
     @property
     def quantity_filled(self) -> float:
         """
-        Gets the total qantity filled for this ticket. If no fills have been processed
+        Gets the total quantity filled for this ticket. If no fills have been processed
         then this will return a value of zero.
         """
         ...
@@ -2248,7 +2251,7 @@ class OrderTicket(System.Object):
     def update_limit_price(self, limit_price: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
         """
         Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticker with limit price specified in limit_price and with tag specified in tag
+        the ticket with limit price specified in limit_price and with tag specified in tag
         
         :param limit_price: The new limit price for this order ticket
         :param tag: The new tag for this order ticket
@@ -2270,7 +2273,7 @@ class OrderTicket(System.Object):
     def update_stop_price(self, stop_price: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
         """
         Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticker with stop price specified in stop_price and with tag specified in tag
+        the ticket with stop price specified in stop_price and with tag specified in tag
         
         :param stop_price: The new stop price  for this order ticket
         :param tag: The new tag for this order ticket
@@ -2281,7 +2284,7 @@ class OrderTicket(System.Object):
     def update_stop_trailing_amount(self, trailing_amount: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
         """
         Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticker with stop trailing amount specified in trailing_amount and with tag specified in tag
+        the ticket with stop trailing amount specified in trailing_amount and with tag specified in tag
         
         :param trailing_amount: The new trailing amount for this order ticket
         :param tag: The new tag for this order ticket
@@ -2302,7 +2305,7 @@ class OrderTicket(System.Object):
     def update_trigger_price(self, trigger_price: float, tag: str = None) -> QuantConnect.Orders.OrderResponse:
         """
         Submits an UpdateOrderRequest with the SecurityTransactionManager to update
-        the ticker with trigger price specified in trigger_price and with tag specified in tag
+        the ticket with trigger price specified in trigger_price and with tag specified in tag
         
         :param trigger_price: The new price which, when touched, will trigger the setting of a limit order.
         :param tag: The new tag for this order ticket
@@ -2312,7 +2315,7 @@ class OrderTicket(System.Object):
 
 
 class GroupOrderExtensions(System.Object):
-    """Group (combo) orders extension methods for easiest combo order manipulation"""
+    """Group (combo) orders extension methods for easier combo order manipulation"""
 
     @staticmethod
     def get_error_message(securities: System.Collections.Generic.Dictionary[QuantConnect.Orders.Order, QuantConnect.Securities.Security], has_sufficient_buying_power_result: QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult) -> str:
@@ -2363,7 +2366,7 @@ class GroupOrderExtensions(System.Object):
         """
         Gets the combo order leg ratio from its group quantity and the group order quantity
         
-        :param leg_group_quantity: The total number of shares to be bought/sold from this leg, that is, the result of the let ratio times the group quantity
+        :param leg_group_quantity: The total number of shares to be bought/sold from this leg, that is, the result of the leg ratio times the group quantity
         :param group_order_manager: The group order manager
         :returns: The ratio of this combo order leg.
         """
@@ -2594,7 +2597,7 @@ class ClearStreetOrderProperties(QuantConnect.Orders.OrderProperties):
 
 
 class ContingentOrderExtensions(System.Object):
-    """Contingent orders (OCO, OTO, OUO, brackets) extension methods for easiest manipulation"""
+    """Contingent orders (OCO, OTO, OUO, brackets) extension methods for easier manipulation"""
 
     @staticmethod
     def get_contingency_link(order: QuantConnect.Orders.Order, role: QuantConnect.Orders.ContingencyRole) -> QuantConnect.Orders.ContingencyLink:
@@ -2714,7 +2717,7 @@ class ContingentOrderExtensions(System.Object):
 
 
 class TradierOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Provides an implementation of the OrderProperties specific to Tradier order."""
+    """Provides an implementation of the OrderProperties specific to Tradier orders."""
 
     @property
     def outside_regular_trading_hours(self) -> bool:
@@ -3369,7 +3372,7 @@ class ContingentOrderCache(System.Object):
 
 class OrderUpdateEvent(System.Object):
     """
-    Event that fires each time an order is updated in the brokerage side.
+    Event that fires each time an order is updated on the brokerage side.
     These are not status changes but mainly price changes, like the stop price of a trailing stop order.
     """
 
@@ -3451,7 +3454,7 @@ class OrderExtensions(System.Object):
     def is_fill(status: QuantConnect.Orders.OrderStatus) -> bool:
         """
         Determines if the specified status is a fill, that is, OrderStatus.FILLED
-        order OrderStatus.PARTIALLY_FILLED
+        or OrderStatus.PARTIALLY_FILLED
         
         :param status: The status to check
         :returns: True if the status is OrderStatus.FILLED or OrderStatus.PARTIALLY_FILLED, false otherwise.
@@ -3739,7 +3742,7 @@ class QuantBridgeOrderProperties(QuantConnect.Orders.OrderProperties):
 
     @property
     def notes(self) -> str:
-        """The EMSX Instructions is the free form instructions that may be sent to the broker"""
+        """The EMSX Instructions are the free form instructions that may be sent to the broker"""
         ...
 
     @notes.setter
@@ -3917,7 +3920,7 @@ class ReadOrdersResponseJsonConverter:
     """Api orders read response json converter"""
 
     def can_convert(self, object_type: typing.Type) -> bool:
-        """Determines if can convert the given open type"""
+        """Determines if it can convert the given object type"""
         ...
 
     def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
@@ -4105,7 +4108,7 @@ class TrailingStopOrder(QuantConnect.Orders.StopMarketOrder):
         :param updated_stop_price: The updated stop price
         :returns: Whether the stop price was updated.
         This only happens when the distance between the current stop price and the current market price is greater than the trailing amount,
-        which will happen when the market price raises/falls for sell/buy orders respectively.
+        which will happen when the market price rises/falls for sell/buy orders respectively.
         """
         ...
 
@@ -4190,7 +4193,7 @@ class KrakenOrderProperties(QuantConnect.Orders.OrderProperties):
 
     @property
     def conditional_order(self) -> QuantConnect.Orders.Order:
-        """Conditional close orders are triggered by execution of the primary order in the same quantity and opposite direction. Ordertypes can be the same with primary order."""
+        """Conditional close orders are triggered by execution of the primary order in the same quantity and opposite direction. Ordertypes can be the same as primary order."""
         ...
 
     @conditional_order.setter
@@ -4330,7 +4333,7 @@ class OptionExerciseOrder(QuantConnect.Orders.Order):
     def __init__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, time: typing.Union[datetime.datetime, datetime.date], tag: str = ..., properties: QuantConnect.Interfaces.IOrderProperties = None) -> None:
         """
         New option exercise order constructor. We model option exercising as an underlying asset long/short order with strike equal to limit price.
-        This means that by exercising a call we get into long asset position, by exercising a put we get into short asset position.
+        This means that by exercising a call we get into a long asset position, by exercising a put we get into a short asset position.
         
         :param symbol: Option symbol we're seeking to exercise
         :param quantity: Quantity of the option we're seeking to exercise. Must be a positive value.
@@ -4355,7 +4358,7 @@ class OptionExerciseOrder(QuantConnect.Orders.Order):
 
     def get_value_impl(self, security: QuantConnect.Securities.Security) -> float:
         """
-        Gets the order value in option contracts quoted in options's currency
+        Gets the order value in option contracts quoted in option's currency
         
         
         This Class is protected.
@@ -4366,7 +4369,7 @@ class OptionExerciseOrder(QuantConnect.Orders.Order):
 
 
 class AlpacaOrderProperties(QuantConnect.Orders.OrderProperties):
-    """Provides an implementation of the OrderProperties specific to Alpaca order."""
+    """Provides an implementation of the OrderProperties specific to Alpaca orders."""
 
     @property
     def outside_regular_trading_hours(self) -> bool:

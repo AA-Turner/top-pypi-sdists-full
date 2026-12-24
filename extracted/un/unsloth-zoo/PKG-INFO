@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: unsloth_zoo
-Version: 2026.12.11
+Version: 2026.12.13
 Summary: Utils for Unsloth
 Author: Unsloth AI team
 Author-email: info@unsloth.ai
@@ -15,7 +15,7 @@ Requires-Python: <3.15,>=3.9
 Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: COPYING
-Requires-Dist: torch<2.16.0,>=2.4.0; sys_platform != "darwin" or platform_machine != "arm64"
+Requires-Dist: torch<2.17.0,>=2.4.0; sys_platform != "darwin" or platform_machine != "arm64"
 Requires-Dist: torchao>=0.13.0; sys_platform != "darwin" or platform_machine != "arm64"
 Requires-Dist: triton>=3.0.0; "linux" in sys_platform
 Requires-Dist: accelerate>=0.34.1; sys_platform != "darwin" or platform_machine != "arm64"
@@ -26,7 +26,7 @@ Requires-Dist: einops; sys_platform != "darwin" or platform_machine != "arm64"
 Requires-Dist: mlx==0.33.0; (sys_platform == "darwin" and platform_machine == "arm64") and python_version >= "3.11" and "23." not in platform_release
 Requires-Dist: mlx==0.32.5; (sys_platform == "darwin" and platform_machine == "arm64") and (python_version < "3.11" or "23." in platform_release)
 Requires-Dist: mlx-lm<=0.32.2,>=0.31.3; sys_platform == "darwin" and platform_machine == "arm64"
-Requires-Dist: mlx-vlm<=0.8.5,>=0.6.4; sys_platform == "darwin" and platform_machine == "arm64"
+Requires-Dist: mlx-vlm<=0.8.6,>=0.6.4; sys_platform == "darwin" and platform_machine == "arm64"
 Requires-Dist: packaging>=24.1
 Requires-Dist: transformers!=4.53.0,!=4.54.0,!=4.55.0,!=4.55.1,!=4.57.4,!=4.57.5,!=5.0.0,!=5.1.0,<=5.27.1,>=4.52.4
 Requires-Dist: datasets!=4.0.*,!=4.1.0,!=4.4.*,!=4.5.0,<=5.2.0,>=3.4.1
@@ -49,7 +49,7 @@ Provides-Extra: mlx
 Requires-Dist: mlx==0.33.0; (python_version >= "3.11" and (sys_platform != "darwin" or "23." not in platform_release)) and extra == "mlx"
 Requires-Dist: mlx==0.32.5; (python_version < "3.11" or sys_platform == "darwin" and "23." in platform_release) and extra == "mlx"
 Requires-Dist: mlx-lm<=0.32.2,>=0.31.3; extra == "mlx"
-Requires-Dist: mlx-vlm<=0.8.5,>=0.6.4; extra == "mlx"
+Requires-Dist: mlx-vlm<=0.8.6,>=0.6.4; extra == "mlx"
 Provides-Extra: core
 Requires-Dist: packaging>=24.1; extra == "core"
 Requires-Dist: transformers!=4.53.0,!=4.54.0,!=4.55.0,!=4.55.1,!=4.57.4,!=4.57.5,!=5.0.0,!=5.1.0,<=5.27.1,>=4.52.4; extra == "core"

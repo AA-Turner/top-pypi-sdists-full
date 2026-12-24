@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkhome_assistant_frontend=self.rspackChunkhome_assistant_frontend||[]).push([[28172],{55015(r,e,s){s.r(e);var t=s(96250),o=s(44190),a=s(57775);class n extends o.W{render(){return o.q`<hr/>`}}n.styles=o.A`:host{display:block}hr{border:none;border-top:1px solid var(--ha-color-border-neutral-quiet);margin:0}`,t._([a.M({attribute:!1})],n.prototype,"schema",void 0),n=t._([a.E("ha-form-divider")],n),s.d(e,{HaFormDivider:()=>n})}}]);
+//# sourceMappingURL=28172.7a4b935222ad13fe.js.map

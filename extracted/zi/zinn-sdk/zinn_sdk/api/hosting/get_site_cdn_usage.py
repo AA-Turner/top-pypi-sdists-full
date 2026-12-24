@@ -77,11 +77,13 @@ def sync_detailed(
     """This month's CDN allowance on a pool CDN, and how much of it the site has used.
 
      Every site served by one of our pooled CDNs includes a monthly CDN allowance (the provider's cost of
-    serving it, `cap_micros`, $0.25 by default, plus any top-ups bought this month). The customer is
-    warned at `warn_low_pct` and `warn_high_pct`; at 100% the site's CDN is paused (`status: paused`)
-    until the month ends or a top-up is added. A site on an unmetered CDN reads `metered: false` and
-    `status: unmetered` (included, no cap). `tiers` are the one-off top-ups on sale, priced in integer
-    minor units with their ISO currency. Requires `sites.view`.
+    serving it, `cap_micros`, $0.25 by default, plus the site's active monthly bandwidth packs, each
+    lifting it by the pack's GB at the vendor's per-GB rate, and any confirmed top-ups bought this month
+    before top-ups were retired). The customer is warned at `warn_low_pct` and `warn_high_pct`; at 100%
+    the site's CDN is paused (`status: paused`) until the month ends or a bandwidth pack is added. A
+    site on an unmetered CDN reads `metered: false` and `status: unmetered` (included, no cap). `tiers`
+    lists the retired one-off top-ups for older clients only: they are no longer sold (see
+    `createSiteCdnUsageTopUp`). Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -114,11 +116,13 @@ def sync(
     """This month's CDN allowance on a pool CDN, and how much of it the site has used.
 
      Every site served by one of our pooled CDNs includes a monthly CDN allowance (the provider's cost of
-    serving it, `cap_micros`, $0.25 by default, plus any top-ups bought this month). The customer is
-    warned at `warn_low_pct` and `warn_high_pct`; at 100% the site's CDN is paused (`status: paused`)
-    until the month ends or a top-up is added. A site on an unmetered CDN reads `metered: false` and
-    `status: unmetered` (included, no cap). `tiers` are the one-off top-ups on sale, priced in integer
-    minor units with their ISO currency. Requires `sites.view`.
+    serving it, `cap_micros`, $0.25 by default, plus the site's active monthly bandwidth packs, each
+    lifting it by the pack's GB at the vendor's per-GB rate, and any confirmed top-ups bought this month
+    before top-ups were retired). The customer is warned at `warn_low_pct` and `warn_high_pct`; at 100%
+    the site's CDN is paused (`status: paused`) until the month ends or a bandwidth pack is added. A
+    site on an unmetered CDN reads `metered: false` and `status: unmetered` (included, no cap). `tiers`
+    lists the retired one-off top-ups for older clients only: they are no longer sold (see
+    `createSiteCdnUsageTopUp`). Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -146,11 +150,13 @@ async def asyncio_detailed(
     """This month's CDN allowance on a pool CDN, and how much of it the site has used.
 
      Every site served by one of our pooled CDNs includes a monthly CDN allowance (the provider's cost of
-    serving it, `cap_micros`, $0.25 by default, plus any top-ups bought this month). The customer is
-    warned at `warn_low_pct` and `warn_high_pct`; at 100% the site's CDN is paused (`status: paused`)
-    until the month ends or a top-up is added. A site on an unmetered CDN reads `metered: false` and
-    `status: unmetered` (included, no cap). `tiers` are the one-off top-ups on sale, priced in integer
-    minor units with their ISO currency. Requires `sites.view`.
+    serving it, `cap_micros`, $0.25 by default, plus the site's active monthly bandwidth packs, each
+    lifting it by the pack's GB at the vendor's per-GB rate, and any confirmed top-ups bought this month
+    before top-ups were retired). The customer is warned at `warn_low_pct` and `warn_high_pct`; at 100%
+    the site's CDN is paused (`status: paused`) until the month ends or a bandwidth pack is added. A
+    site on an unmetered CDN reads `metered: false` and `status: unmetered` (included, no cap). `tiers`
+    lists the retired one-off top-ups for older clients only: they are no longer sold (see
+    `createSiteCdnUsageTopUp`). Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -181,11 +187,13 @@ async def asyncio(
     """This month's CDN allowance on a pool CDN, and how much of it the site has used.
 
      Every site served by one of our pooled CDNs includes a monthly CDN allowance (the provider's cost of
-    serving it, `cap_micros`, $0.25 by default, plus any top-ups bought this month). The customer is
-    warned at `warn_low_pct` and `warn_high_pct`; at 100% the site's CDN is paused (`status: paused`)
-    until the month ends or a top-up is added. A site on an unmetered CDN reads `metered: false` and
-    `status: unmetered` (included, no cap). `tiers` are the one-off top-ups on sale, priced in integer
-    minor units with their ISO currency. Requires `sites.view`.
+    serving it, `cap_micros`, $0.25 by default, plus the site's active monthly bandwidth packs, each
+    lifting it by the pack's GB at the vendor's per-GB rate, and any confirmed top-ups bought this month
+    before top-ups were retired). The customer is warned at `warn_low_pct` and `warn_high_pct`; at 100%
+    the site's CDN is paused (`status: paused`) until the month ends or a bandwidth pack is added. A
+    site on an unmetered CDN reads `metered: false` and `status: unmetered` (included, no cap). `tiers`
+    lists the retired one-off top-ups for older clients only: they are no longer sold (see
+    `createSiteCdnUsageTopUp`). Requires `sites.view`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

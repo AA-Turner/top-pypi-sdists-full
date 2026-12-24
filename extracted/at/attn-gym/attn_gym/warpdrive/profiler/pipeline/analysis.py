@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import itertools
 import statistics
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
@@ -146,9 +146,7 @@ class PipelineAnalysis:
             "recurrence_mii": self.logical_critical_cycle.initiation_interval,
             "resource_mii": self.logical_critical_cycle.resource_initiation_interval,
             "critical_cycle": " -> ".join(self.logical_critical_cycle.nodes),
-            "critical_path": " -> ".join(
-                format_node(node) for node in self.measured_critical_path.path
-            ),
+            "critical_path": " -> ".join(format_node(node) for node in self.measured_critical_path.path),
         }
         for ring in self.rings:
             summary[f"ring.{ring.resource}.peak"] = ring.peak_occupancy
@@ -289,9 +287,7 @@ def critical_path(
     earliest: dict[NodeKey, float] = {}
     binding: dict[NodeKey, ConcreteEdge] = {}
     for node in order:
-        candidates = [
-            (earliest[edge.source] + weights[edge.source], edge) for edge in predecessors[node]
-        ]
+        candidates = [(earliest[edge.source] + weights[edge.source], edge) for edge in predecessors[node]]
         if candidates:
             end, edge = max(
                 candidates,
@@ -409,11 +405,7 @@ def ring_lifetimes(
     readers = tuple(dict.fromkeys(dependency.source for dependency in dependencies))
 
     def last_end(regions: tuple[str, ...], iteration: int) -> list[int]:
-        ends = [
-            measured_by_key[(name, iteration)].end_ns
-            for name in regions
-            if (name, iteration) in measured_by_key
-        ]
+        ends = [measured_by_key[(name, iteration)].end_ns for name in regions if (name, iteration) in measured_by_key]
         return [max(ends) - measured.origin_ns] if ends else []
 
     fills: list[int] = []
@@ -424,26 +416,30 @@ def ring_lifetimes(
     return fills, releases
 
 
+def _ring_events(
+    timeline: Timeline, measured: MeasuredCapture, dependencies: tuple[Dependency, ...]
+) -> list[tuple[int, int]]:
+    """Occupancy after all fills and releases at each event timestamp."""
+    fills, releases = ring_lifetimes(timeline, measured, dependencies)
+    deltas = Counter(fills)
+    deltas.subtract(releases)
+    occupancy = 0
+    events = []
+    for timestamp, delta in sorted(deltas.items()):
+        occupancy += delta
+        events.append((timestamp, occupancy))
+    return events
+
+
 def ring_occupancy_samples(
     timeline: Timeline,
     measured: MeasuredCapture,
 ) -> dict[str, tuple[tuple[int, int], ...]]:
     """Origin-relative occupancy samples of every ring, starting from ``(0, 0)``."""
-    samples = {}
-    for resource, dependencies in reuse_rings(timeline).items():
-        fills, releases = ring_lifetimes(timeline, measured, dependencies)
-        deltas: dict[int, int] = defaultdict(int)
-        for timestamp in fills:
-            deltas[timestamp] += 1
-        for timestamp in releases:
-            deltas[timestamp] -= 1
-        occupancy = 0
-        resource_samples = [(0, 0)]
-        for timestamp, delta in sorted(deltas.items()):
-            occupancy += delta
-            resource_samples.append((timestamp, occupancy))
-        samples[resource] = tuple(resource_samples)
-    return samples
+    return {
+        resource: ((0, 0), *_ring_events(timeline, measured, dependencies))
+        for resource, dependencies in reuse_rings(timeline).items()
+    }
 
 
 def ring_analysis(
@@ -456,26 +452,15 @@ def ring_analysis(
     results = []
     for resource_name, dependencies in reuse_rings(timeline).items():
         resource = resources[resource_name]
-        fills, releases = ring_lifetimes(timeline, measured, dependencies)
-        events = sorted([(timestamp, 1) for timestamp in fills] + [(t, -1) for t in releases])
-        occupancy = 0
-        peak = 0
+        events = _ring_events(timeline, measured, dependencies)
+        span = max(events[-1][0] - events[0][0], 1)
         area = 0
         full_time = 0
-        previous_time = events[0][0]
-        for timestamp, delta in events:
-            duration = timestamp - previous_time
-            area += occupancy * duration
+        for (start, occupancy), (end, _) in itertools.pairwise(events):
+            area += occupancy * (end - start)
             if occupancy == resource.depth:
-                full_time += duration
-            occupancy += delta
-            peak = max(peak, occupancy)
-            previous_time = timestamp
-        span = max(events[-1][0] - events[0][0], 1)
-        max_run_ahead = 0
-        for fill_index, timestamp in enumerate(sorted(fills), start=1):
-            released = sum(release <= timestamp for release in releases)
-            max_run_ahead = max(max_run_ahead, fill_index - released)
+                full_time += end - start
+        peak = max(0, max(occupancy for _, occupancy in events))
         reuse_wait_ns = sum(
             stage.wait_inside_ns
             for stage in blockers
@@ -486,10 +471,10 @@ def ring_analysis(
                 resource=resource_name,
                 depth=resource.depth,
                 peak_occupancy=peak,
-                final_occupancy=occupancy,
+                final_occupancy=events[-1][1],
                 mean_occupancy=area / span,
                 full_fraction=full_time / span,
-                max_run_ahead=max_run_ahead,
+                max_run_ahead=peak,  # fills minus releases through the same timestamp
                 reuse_wait_ns=reuse_wait_ns,
             )
         )
@@ -542,9 +527,7 @@ def critical_cycle(
     weights_by_region: dict[str, list[float]] = defaultdict(list)
     for (name, _), weight in logical_weights.items():
         weights_by_region[name].append(weight)
-    region_weights = {
-        name: statistics.median(weights) for name, weights in weights_by_region.items()
-    }
+    region_weights = {name: statistics.median(weights) for name, weights in weights_by_region.items()}
     symbolic: dict[str, list[tuple[str, str, int]]] = defaultdict(list)
     roles: dict[str, list[object]] = defaultdict(list)
     for item in timeline.regions:
@@ -570,24 +553,18 @@ def critical_cycle(
                     total_distance = distance + edge_distance
                     if total_distance:
                         total_weight = sum(region_weights[item] for item in path)
-                        cycles.append(
-                            (tuple(path), tuple(kinds + [kind]), total_weight, total_distance)
-                        )
+                        cycles.append((tuple(path), tuple(kinds + [kind]), total_weight, total_distance))
                         if len(cycles) > cycle_cap:
                             raise ValueError(f"Cycle enumeration exceeded cap {cycle_cap}")
                 elif target not in path and target >= start:
-                    stack.append(
-                        (target, path + [target], kinds + [kind], distance + edge_distance)
-                    )
+                    stack.append((target, path + [target], kinds + [kind], distance + edge_distance))
     if not cycles:
         raise ValueError("Modulo schedule contains no positive-distance cycle")
     nodes, kinds, total_weight, total_distance = max(
         cycles,
         key=lambda cycle: (cycle[2] / cycle[3], cycle[0]),
     )
-    role_busy = max(
-        sum(region_weights[region.name] for region in regions) for regions in roles.values()
-    )
+    role_busy = max(sum(region_weights[region.name] for region in regions) for regions in roles.values())
     return CriticalCycle(
         initiation_interval=total_weight / total_distance,
         resource_initiation_interval=role_busy,

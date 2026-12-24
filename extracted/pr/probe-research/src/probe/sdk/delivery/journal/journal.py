@@ -121,7 +121,8 @@ class Journal(_JournalParts):
         context: dict | None = None,
         attribution: str = "ambient",
     ):
-        self.dir = Path(directory).expanduser() if directory else default_dir()
+        # In full: the watch entry, the capture record and the service read it from folders of their own.
+        self.dir = (Path(directory).expanduser() if directory else default_dir()).absolute()
         self.ops_dir = self.dir / "ops"
         self.failed_dir = self.dir / "failed"
         #: A big file's dead letters (`settle`), never the shared failed/, where an older release's retry would requeue one.

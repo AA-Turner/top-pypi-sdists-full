@@ -20,8 +20,8 @@ _NEXT = {
     WaitOutcome.PAUSED: "`probe outbox resume` sends them",
     WaitOutcome.STALLED: "they are retried every hour; `probe outbox retry` tries them now",
     WaitOutcome.UNREACHABLE: "the background worker keeps trying for a day; `probe outbox status` shows them",
-    WaitOutcome.WORKER_CRASH_LOOP: "see the outbox's drainer.log; `probe outbox drain` sends them in the foreground",
-    WaitOutcome.NO_SENDER: "`probe outbox drain` sends them where a Probe service can run (it starts one)",
+    WaitOutcome.WORKER_CRASH_LOOP: "see the outbox's drainer.log; `{command}` sends them in the foreground",
+    WaitOutcome.NO_SENDER: "`{command}` sends them where a Probe service can run (it starts one)",
     WaitOutcome.KEY_NOT_HANDED: (
         "to send them, run `PROBE_TOKEN=<that key> probe outbox drain` with PROBE_OUTBOX_DIR={outbox}{server} "
         "where a Probe service can run (it starts one), before this container or job exits; where none can, "
@@ -89,7 +89,7 @@ def describe(result: WaitResult, *, minutes: int = 10) -> str:
         f"run {result.run_ref}: {left} write(s) not {'confirmed ' if result.outcome == WaitOutcome.UNSENT else ''}"
         f"delivered: {why}{error}. "
         f"They are kept on disk; "
-        f"{next_step.format(outbox=result.outbox or '<the outbox>', server=server, newer_service_advice=_get_newer_service_advice())}."
+        f"{next_step.format(outbox=result.outbox or '<the outbox>', server=server, newer_service_advice=_get_newer_service_advice(), command=result.drain_command or 'probe outbox drain')}."
     )
 
 

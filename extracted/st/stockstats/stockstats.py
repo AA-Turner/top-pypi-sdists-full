@@ -432,7 +432,7 @@ class StockDataFrame(pd.DataFrame):
         n = len(arr)
         out = np.zeros(n, dtype=float)
         # Use cumsum for efficient rolling sum
-        cumsum = np.cumsum(arr)
+        cumsum = np.nancumsum(arr)
         # For positions >= window, subtract cumsum[i-window] from cumsum[i]
         out[window:] = cumsum[window:] - cumsum[:-window]
         # For positions < window, just use cumsum (partial window)
@@ -1324,7 +1324,7 @@ class StockDataFrame(pd.DataFrame):
         direction = np.sign(diff)
         steps = np.zeros(n, dtype=float)
         steps[1:] = direction * vol_arr[1:]
-        out = np.cumsum(steps)
+        out = np.nancumsum(steps)
 
         return pd.Series(out, index=close.index, name="obv")
 
@@ -2235,8 +2235,7 @@ class StockDataFrame(pd.DataFrame):
 
         :return: StockDataFrame
         """
-        tail = self.tail(n).index
-        ret = self.drop(tail)
+        ret = self.iloc[:len(self) - len(self.tail(n))].copy()
         if inplace:
             self._replace_with(ret)
             return self
@@ -2247,8 +2246,7 @@ class StockDataFrame(pd.DataFrame):
 
         :return: StockDataFrame
         """
-        head = self.head(n).index
-        ret = self.drop(head)
+        ret = self.iloc[len(self.head(n)):].copy()
         if inplace:
             self._replace_with(ret)
             return self
@@ -2378,11 +2376,16 @@ class StockDataFrame(pd.DataFrame):
     def retype(value, index_column=None):
         """if the input is a `DataFrame`, convert it to this class.
 
+        Without ``index_column``, a ``date`` column becomes the index.  A
+        column like ``Date`` is copied to the index and kept, provided the
+        frame still has a ``RangeIndex``.
+
         :param index_column: name of the index column, default to `date`
         :param value: value to convert
         :return: this extended class
         """
-        if index_column is None:
+        use_default = index_column is None
+        if use_default:
             index_column = "date"
 
         if isinstance(value, StockDataFrame):
@@ -2392,6 +2395,8 @@ class StockDataFrame(pd.DataFrame):
             value = value.rename(_lower_col_name, axis="columns")
             if index_column in value.columns:
                 value = value.set_index(index_column)
+            elif use_default:
+                value = _index_by_date_column(value)
             ret = StockDataFrame(value)
             return ret
         return value
@@ -2407,6 +2412,19 @@ def _drop_single_ticker_level(df):
     columns = df.columns
     if columns.nlevels == 2 and columns.get_level_values(1).nunique() == 1:
         return df.droplevel(1, axis="columns")
+    return df
+
+
+def _index_by_date_column(df):
+    """index by a ``Date`` or ``DATE`` column, keeping the column itself.
+
+    Only a ``RangeIndex`` is replaced, so an index set by the caller stays.
+    """
+    if not isinstance(df.index, pd.RangeIndex):
+        return df
+    for name in df.columns:
+        if isinstance(name, str) and name.lower() == "date":
+            return df.set_index(name, drop=False).rename_axis("date")
     return df
 
 

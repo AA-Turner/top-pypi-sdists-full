@@ -66,6 +66,7 @@ class C2CTransport:
         *,
         route: list[str] | None = None,
         session_id: str | None = None,
+        request_id: str | None = None,
         timeout: float = 5,
     ) -> socket.socket:
         connection = self.open_socket(timeout)
@@ -76,6 +77,7 @@ class C2CTransport:
                 channel,
                 route=route,
                 session_id=session_id,
+                request_id=request_id,
             )
             connection.settimeout(None)
             return connection

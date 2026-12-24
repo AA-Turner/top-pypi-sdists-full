@@ -63,8 +63,8 @@ class WorkItem(System.Object):
 
 class WeightedWorkScheduler(QuantConnect.Lean.Engine.DataFeeds.WorkScheduling.WorkScheduler):
     """
-    This singleton class will create a thread pool to processes work
-    that will be prioritized based on it's weight
+    This singleton class will create a thread pool to process work
+    that will be prioritized based on its weight
     """
 
     WORK_BATCH_SIZE: int = 50
@@ -73,7 +73,7 @@ class WeightedWorkScheduler(QuantConnect.Lean.Engine.DataFeeds.WorkScheduling.Wo
     max_work_weight: int
     """
     This is the maximum size a work item can weigh,
-    if reached, it will be ignored and not executed until its less
+    if reached, it will be ignored and not executed until it's less
     """
 
     INSTANCE: QuantConnect.Lean.Engine.DataFeeds.WorkScheduling.WeightedWorkScheduler

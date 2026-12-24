@@ -11,6 +11,7 @@ import threading
 from typing import Any, Iterator
 
 from probe.sdk import errors
+from probe.sdk.delivery.outbox.held import HeldCause, is_never_all_sent, is_waiting_for_outputs, is_waiting_for_run
 from probe.sdk.session_marker import SIGN_IN_HINT
 
 
@@ -199,6 +200,7 @@ class DrainSendersMixin:
         # What a client_factory is told: the route, so it matches the right key.
         asked = {**context, "route": "ingest"} if (ingest and isinstance(context, dict)) else context
         with _use_bounded_credential_reads():
+            self._refuse_ended_token(op, None if ingest else stamped_fp)
             self._refuse_refused_credential(stamped_fp, ingest, asked)
             self._refuse_adopted_route(op, stamped_fp, ingest, asked)
             if isinstance(self.clients.get(key), CredentialNotHere):
@@ -208,6 +210,16 @@ class DrainSendersMixin:
             if key not in self.clients:
                 self._build_client(context, key, asked, stamp, stamped_fp, ingest)
         return self.clients[key]
+
+    def _refuse_ended_token(self, op: dict | None, stamped_fp: str | None) -> None:
+        """Raise `CredentialNotHere` for a write whose run token ended, whoever still holds that token: it never works
+        again. Per write, as `probe outbox retry` may put one back while a worker already runs."""
+        if op is None or not stamped_fp or not op.get(RUN_TOKEN_ENDED_KEY) or self.is_adopted(stamped_fp):
+            return
+        raise CredentialNotHere(
+            f"its run token ended, so it is not sent with it again: `probe outbox adopt --credential {stamped_fp}` "
+            "sends it with the login stored here, when that is the account that made the token"
+        )
 
     def _refuse_refused_credential(self, stamped_fp, ingest: bool, asked) -> None:
         """Raise `CredentialNotHere` for a credential the API refused, this pass or (cooling) before."""
@@ -280,9 +292,14 @@ class DrainSendersMixin:
             raise
         if not settings.token and not settings.ingest_token:
             raise errors.AuthError(
-                f"no credentials for context {key[0] or '<default>'} ({SIGN_IN_HINT})"
+                f"no credentials for context {key[0] or '<default>'} ({NO_LOGIN_HINT})"
             )
-        self.clients[key] = self.sender_clients.take_client(key, settings, self.client_class)
+        client = self.sender_clients.take_client(key, settings, self.client_class)
+        self.clients[key] = client
+        transport = getattr(client, "transport", None)
+        if transport is not None:
+            # What an answer hid is the writer's to hear, not this drain's (`keep_secrets/notices.py`).
+            transport.hidden_secrets_dir = self.journal.dir
 
     def _send_upload_window(self, position: int) -> bool:
         """Send the uploads in the window ahead of ``position`` in parallel. False ends the pass."""
@@ -352,6 +369,9 @@ class DrainSendersMixin:
         # through `settle_failure` again after it landed (review of #2053).
         try:
             client = self.choose_client(op.get("context"), op=op)
+            ended = next((each for _path, each in batch if each.get(RUN_TOKEN_ENDED_KEY)), None)
+            if ended is not None:  # behind a head that was never sent: one token, so none of them goes
+                self.choose_client(ended.get("context"), op=ended)
         except OpHeldHere as held:
             # Every op of the batch shares the head's context (it is in
             # `_merge_key`), so none of them is this drainer's to send.
@@ -397,6 +417,17 @@ class DrainSendersMixin:
     def _send_one(self, path: Path, op: dict, lane: Any) -> bool:
         """Send one op and settle what came back. False ends the pass."""
         went_away = self.drain_hold.let_go  # the count before this op's attempt
+        if is_waiting_for_outputs(self.journal, op):
+            if self._set_best_effort_aside(path, op, lane, cause=HeldCause.WAITS_FOR_OUTPUTS):
+                self.report.held_again += 1
+            return True  # else still queued: the next pass asks again
+        if is_never_all_sent(self.journal, op):
+            self._drop_untrue(path, op)
+            return True
+        if is_waiting_for_run(self.journal, op):
+            if self._set_best_effort_aside(path, op, lane, cause=HeldCause.WAITS_FOR_RUN):
+                self.report.held_again += 1
+            return True
         try:
             self._deliver(path, op, lane)
         except OpInProgress as progress:
@@ -457,8 +488,8 @@ class DrainSendersMixin:
 from probe.sdk.delivery.outbox.drain.adoption import AdoptedRouteRefused  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotHere  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotRead, CredentialUnconfirmed  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.credentials import CredentialSource  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import DELIVERY_SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.credentials import NO_LOGIN_HINT, CredentialSource  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import DELIVERY_SCHEMA, RUN_TOKEN_ENDED_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import LaneStall  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import OpHeldHere  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import OpInProgress  # noqa: E402 -- pieces need each other; the front door loads this one first

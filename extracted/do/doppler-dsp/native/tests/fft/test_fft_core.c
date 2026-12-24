@@ -4,6 +4,11 @@
 #include "doppler/fft/fft_private.h"
 #include "doppler/pocketfft/pocketfft_private.h"
 #include "dp_alloc_inject_test.h"
+/* What CMake registered has to be what this build is, or the refusals would
+   be skipped where they can run. */
+#if defined(DP_ALLOC_INJECT) != DP_EXPECT_ALLOC_INJECT
+#error "DP_EXPECT_ALLOC_INJECT: set by native/src/fft/CMakeLists.txt"
+#endif
 #include "dp_fft_bound_test.h"
 #include "dp_rng_test.h"
 #include "dp_test.h"
@@ -332,6 +337,300 @@ test_many (size_t tile_override)
     }
 }
 
+/* A CF64 batch runs its sequences in pairs and dp_fft_execute_cf64() runs
+   one, so their last bits may differ (#3768).  Every figure here is in
+   u sum_j |x_j w_j|.  Two checks, as above: the header's guarantee, 2 B(n)
+   with B computed for each length, and MANY_DIFF_PIN, tighter at every
+   length (2 B is 48 at the least), a regression check.  Both are the
+   triangle inequality, |batch - one| <= |batch - exact| + |one - exact|:
+   B bounds each term for the first, MANY_PIN for the second.  Three sequences:
+   a pair, and an odd last one.  13, 17 and 97 run the odd generic pass alone.
+   The control sits just past the pin: one lane's imaginary part, 16 u sum_j
+   |x_j w_j| high, must fail. */
+#define MANY_DIFF_PIN (2 * MANY_PIN)
+#define MANY_DIFF_CONTROL 16.0
+static int
+test_many_cf64_against_one (void)
+{
+  static const size_t ns[]
+      = { 8, 13, 16, 17, 40, 64, 90, 97, 128, 800, 1021, 1024, 2046, 4096 };
+  enum
+  {
+    COUNT = 3,
+    MAX_N = 4096
+  };
+  double _Complex *x   = malloc (sizeof *x * COUNT * MAX_N);
+  double _Complex *y   = malloc (sizeof *y * COUNT * MAX_N);
+  double _Complex *w   = malloc (sizeof *w * MAX_N);
+  double _Complex *seq = malloc (sizeof *seq * MAX_N);
+  double _Complex *one = malloc (sizeof *one * COUNT * MAX_N);
+  uint32_t         st  = 0x3768u;
+  DP_REQUIRE (x && y && w && seq && one);
+  for (size_t i = 0; i < COUNT * MAX_N; i++)
+    x[i] = dp_cgauss (&st) / 3.0;
+  for (size_t j = 0; j < MAX_N; j++)
+    w[j] = dp_cgauss (&st) / 3.0;
+  for (size_t i = 0; i < 2 * (sizeof ns / sizeof *ns); i++)
+    {
+      const size_t    n        = ns[i / 2];
+      const int       weighted = i % 2;
+      const size_t    len      = weighted ? n * 3 / 4 : n;
+      dp_fft_state_t *f        = dp_fft_create (n, -1, 1);
+      double          worst = 0, control = INFINITY, l1[COUNT];
+      DP_REQUIRE (f != NULL);
+      DP_CHECK (dp_fft_execute_many_cf64 (f, x, len, COUNT, 1, (ptrdiff_t)len,
+                                          weighted ? w : NULL, y, 1,
+                                          (ptrdiff_t)n, COUNT * n)
+                == COUNT * n);
+      for (size_t k = 0; k < COUNT; k++)
+        {
+          memset (seq, 0, n * sizeof *seq);
+          memcpy (seq, x + k * len, len * sizeof *seq);
+          if (weighted)
+            dp_cmul_cf64 (seq, len, w, len, seq);
+          l1[k] = 0;
+          for (size_t j = 0; j < len; j++)
+            l1[k] += cabs (seq[j]);
+          dp_fft_execute_cf64 (f, seq, n, one + k * n, n);
+        }
+      for (size_t k = 0; k < COUNT; k++)
+        {
+          const double u = 0x1p-53 * l1[k];
+          for (size_t b = 0; b < n; b++)
+            {
+              const double _Complex d = y[k * n + b] - one[k * n + b];
+              worst                   = fmax (worst, cabs (d) / u);
+              control
+                  = fmin (control, cabs (d + MANY_DIFF_CONTROL * u * I) / u);
+            }
+        }
+      printf ("  cf64 batch against one, n %5zu%s: %.3f u sum|x w| "
+              "(2 B = %.0f, pin %.1f)\n",
+              n, weighted ? " weighted" : "", worst, 2 * dp_fft_bound (n),
+              MANY_DIFF_PIN);
+      DP_CHECK_MSG (worst <= 2 * dp_fft_bound (n),
+                    "a CF64 batch is within 2 B(n) of execute_cf64");
+      DP_CHECK_MSG (worst <= MANY_DIFF_PIN, "and within twice the pin");
+      DP_CHECK_MSG (control > MANY_DIFF_PIN,
+                    "control: a lane 16 u high is not");
+      dp_fft_destroy (f);
+    }
+  free (x);
+  free (y);
+  free (w);
+  free (seq);
+  free (one);
+  return 0;
+}
+
+/* The bound's second term, B(n) 2 n m: what underflow can cost, m the
+   smallest normal number.  Samples are whole numbers of a unit 2^e, with e
+   from the bottom of the subnormals up to where the first term rules again;
+   the weighted rows have normal samples and weights whose products are the
+   ones that underflow.  This binary may flush subnormals to zero, so they
+   are built and read back by their bits, and the reference runs in units of
+   2^e, where nothing is small.  The control: B(n) u sum_j |x_j w_j| alone,
+   the bound without the term, must fail somewhere. */
+#define TINY_DEFINE(SUF, T, F, UINT, MANT, EMIN, BIAS_MASK, U)                \
+  /* k 2^e, |k| < 2^20, as bits: normal or subnormal, never rounded. */       \
+  static F tiny_make_##SUF (int64_t k, int e)                                 \
+  {                                                                           \
+    UINT a = (UINT)(k < 0 ? -k : k), bits = 0;                                \
+    F    v;                                                                   \
+    int  top = -1;                                                            \
+    for (UINT t = a; t; t >>= 1)                                              \
+      top++;                                                                  \
+    if (a && e + top >= (EMIN))                                               \
+      bits = (UINT)((UINT)(e + top - (EMIN) + 1) << (MANT))                   \
+             | (UINT)((a << ((MANT) - top)) & (((UINT)1 << (MANT)) - 1));     \
+    else if (a)                                                               \
+      bits = a << (e - ((EMIN) - (MANT)));                                    \
+    if (k < 0)                                                                \
+      bits |= (UINT)1 << (8 * sizeof (F) - 1);                                \
+    memcpy (&v, &bits, sizeof v);                                             \
+    return v;                                                                 \
+  }                                                                           \
+  /* v / 2^e, read from the bits. */                                          \
+  static double tiny_read_##SUF (F v, int e)                                  \
+  {                                                                           \
+    UINT bits;                                                                \
+    memcpy (&bits, &v, sizeof bits);                                          \
+    const int    ex = (int)((bits >> (MANT)) & (BIAS_MASK));                  \
+    const UINT   fr = bits & (((UINT)1 << (MANT)) - 1);                       \
+    const double m  = (double)(ex ? fr | ((UINT)1 << (MANT)) : fr);           \
+    const double r  = ldexp (m, (ex ? ex : 1) - 1 + (EMIN) - (MANT) - e);     \
+    return bits >> (8 * sizeof (F) - 1) ? -r : r;                             \
+  }                                                                           \
+  static double tiny_case_##SUF (size_t n, int e, int weighted,               \
+                                 double *without)                             \
+  {                                                                           \
+    enum                                                                      \
+    {                                                                         \
+      COUNT = 5,                                                              \
+      MAX_N = 1024                                                            \
+    };                                                                        \
+    static T x[COUNT * MAX_N], w[MAX_N], y[COUNT * MAX_N];                    \
+    static double _Complex p[MAX_N], cs[MAX_N];                               \
+    uint32_t        st    = 0x7137u;                                          \
+    double          worst = 0;                                                \
+    dp_fft_state_t *f     = dp_fft_create (n, -1, 1);                         \
+    /* weights of 2^we times up to 2^8, samples of 2^(e - we) */              \
+    const int we = weighted ? (EMIN) / 2 : 0;                                 \
+    int64_t   xi[2 * MAX_N * COUNT], wi[2 * MAX_N];                           \
+    if (!f || n > MAX_N)                                                      \
+      return INFINITY;                                                        \
+    for (size_t i = 0; i < 2 * n * COUNT; i++)                                \
+      xi[i] = (int64_t)(dp_xs32 (&st) % 4095) - 2047;                         \
+    for (size_t i = 0; i < 2 * n; i++)                                        \
+      wi[i] = weighted ? (int64_t)(dp_xs32 (&st) % 511) - 255 : !(i & 1);     \
+    for (size_t i = 0; i < n * COUNT; i++)                                    \
+      {                                                                       \
+        F c[2] = { tiny_make_##SUF (xi[2 * i], e - we),                       \
+                   tiny_make_##SUF (xi[2 * i + 1], e - we) };                 \
+        memcpy (&x[i], c, sizeof c);                                          \
+      }                                                                       \
+    for (size_t j = 0; j < n; j++)                                            \
+      {                                                                       \
+        F c[2] = { tiny_make_##SUF (wi[2 * j], we),                           \
+                   tiny_make_##SUF (wi[2 * j + 1], we) };                     \
+        memcpy (&w[j], c, sizeof c);                                          \
+        const double a = -2 * 3.14159265358979323846 * (double)j / (double)n; \
+        cs[j]          = cos (a) + I * sin (a);                               \
+      }                                                                       \
+    if (dp_fft_execute_many_##SUF (f, x, n, COUNT, 1, (ptrdiff_t)n,           \
+                                   weighted ? w : NULL, y, 1, (ptrdiff_t)n,   \
+                                   COUNT * n)                                 \
+        != COUNT * n)                                                         \
+      worst = INFINITY;                                                       \
+    for (size_t k = 0; k < COUNT; k++)                                        \
+      {                                                                       \
+        double l1 = 0;                                                        \
+        for (size_t j = 0; j < n; j++)                                        \
+          {                                                                   \
+            const int64_t *a = xi + 2 * (k * n + j), *b = wi + 2 * j;         \
+            p[j] = (double)(a[0] * b[0] - a[1] * b[1])                        \
+                   + I * (double)(a[0] * b[1] + a[1] * b[0]);                 \
+            l1 += cabs (p[j]);                                                \
+          }                                                                   \
+        /* the reference's own error, double on doubles, is the slack */      \
+        const double B     = dp_fft_bound (n);                                \
+        const double slack = (double)(n + 4) * 0x1p-53 * l1;                  \
+        const double first = B * (U) * l1;                                    \
+        const double full                                                     \
+            = first + B * 2 * (double)n * ldexp (1, (EMIN) - e);              \
+        for (size_t b = 0; b < n; b++)                                        \
+          {                                                                   \
+            double _Complex r = 0;                                            \
+            F c[2];                                                           \
+            for (size_t j = 0; j < n; j++)                                    \
+              r += p[j] * cs[b * j % n];                                      \
+            memcpy (c, &y[k * n + b], sizeof c);                              \
+            const double err = hypot (tiny_read_##SUF (c[0], e) - creal (r),  \
+                                      tiny_read_##SUF (c[1], e) - cimag (r)); \
+            worst            = fmax (worst, err / (full + slack));            \
+            *without         = fmax (*without, err / (first + slack));        \
+          }                                                                   \
+      }                                                                       \
+    dp_fft_destroy (f);                                                       \
+    return worst;                                                             \
+  }
+TINY_DEFINE (cf32, float _Complex, float, uint32_t, 23, -126, 0xff, 0x1p-24)
+TINY_DEFINE (cf64, double _Complex, double, uint64_t, 52, -1022, 0x7ff,
+             0x1p-53)
+
+static void
+test_many_underflow (void)
+{
+  static const size_t ns[] = { 13, 40, 48, 90, 128, 1024 };
+  /* above the smallest subnormal: into it, across the smallest normal, and
+     past where the second term matters */
+  static const int up32[] = { 0, 8, 16, 23, 40, 70 };
+  static const int up64[] = { 0, 20, 40, 52, 80, 160 };
+  double           w32 = 0, w64 = 0, no32 = 0, no64 = 0;
+  for (size_t i = 0; i < sizeof ns / sizeof *ns; i++)
+    for (size_t j = 0; j < sizeof up32 / sizeof *up32; j++)
+      for (int weighted = 0; weighted < 2; weighted++)
+        {
+          w32 = fmax (w32,
+                      tiny_case_cf32 (ns[i], -149 + up32[j], weighted, &no32));
+          w64 = fmax (
+              w64, tiny_case_cf64 (ns[i], -1074 + up64[j], weighted, &no64));
+        }
+  printf ("  underflow: worst share of B(n) (u sum|x w| + 2 n m) is %.2g "
+          "CF32, %.2g CF64; of B(n) u sum|x w| alone, %.2g and %.2g\n",
+          w32, w64, no32, no64);
+  DP_CHECK_MSG (w32 <= 1, "CF32 is within the bound where it underflows");
+  DP_CHECK_MSG (w64 <= 1, "CF64 is within the bound where it underflows");
+  DP_CHECK_MSG (no32 > 1, "control: CF32 is not, without the 2 n m");
+  DP_CHECK_MSG (no64 > 1, "control: CF64 is not, without the 2 n m");
+}
+
+/* How many pairs a CF64 batch gathers, on both sides of the byte limit, and
+   that the scratch is sized to them.  The limit is passed in, so this holds
+   on every target; the last rows are the shipped one. */
+static int
+test_many_width_cf64 (void)
+{
+  const size_t G = DP_FFT_MANY_GATHER, L = 64 * 1024;
+  DP_CHECK_MSG (dp__fft_many_pairs_cf64 (512, 512, 512, G, L) == 4,
+                "eight columns that just fit the limit are gathered");
+  DP_CHECK_MSG (dp__fft_many_pairs_cf64 (513, 513, 513, G, L) == 2,
+                "and half as many where eight would pass it");
+  DP_CHECK_MSG (dp__fft_many_pairs_cf64 (65536, 8, 8, G, L) == 2,
+                "halved once, however long");
+  DP_CHECK_MSG (dp__fft_many_pairs_cf64 (65536, 8, 8, G, SIZE_MAX) == 4,
+                "no limit, never halved");
+  DP_CHECK_MSG (dp__fft_many_pairs_cf64 (16, 1, 1, G, L) == 1,
+                "contiguous sequences go a pair at a time");
+  DP_CHECK_MSG (dp__fft_many_pairs_cf64 (16, 1, 3, G, L) == 4
+                    && dp__fft_many_pairs_cf64 (16, 3, 1, G, L) == 4,
+                "strided on one side is strided");
+  DP_CHECK_MSG (dp__fft_many_pairs_cf64 (4096, 8, 8, 2 * G, L) == 4
+                    && dp__fft_many_pairs_cf64 (4096, 8, 8, 8, L) == 2
+                    && dp__fft_many_pairs_cf64 (4096, 8, 8, 1, L) == 1,
+                "a width a bench sets is not limited");
+#if defined(__aarch64__) || defined(_M_ARM64)
+  const size_t past = 2;
+#else
+  const size_t past = 4;
+#endif
+  DP_CHECK_MSG (
+      dp__fft_many_pairs_cf64 (512, 8, 8, G, DP_FFT_MANY_GATHER64_BYTES) == 4,
+      "as shipped: eight columns at 512 points");
+  DP_CHECK_MSG (
+      dp__fft_many_pairs_cf64 (513, 8, 8, G, DP_FFT_MANY_GATHER64_BYTES)
+          == past,
+      "as shipped: four past it on aarch64, eight elsewhere");
+
+  enum
+  {
+    N = 1024,
+    C = 8
+  };
+  double _Complex *x = calloc (N * C, sizeof *x);
+  double _Complex *y = calloc (N * C, sizeof *y);
+  dp_fft_state_t  *f = dp_fft_create (N, -1, 1);
+  DP_REQUIRE (x && y && f);
+  if (DP_EXPECT_LANES)
+    {
+      const size_t one = N * sizeof *x;
+      DP_CHECK (
+          dp_fft_execute_many_cf64 (f, x, N, C, 1, N, NULL, y, 1, N, N * C)
+          == N * C);
+      DP_CHECK_MSG (f->many_bytes == 2 * one && !f->many_out,
+                    "a contiguous CF64 batch holds one pair, no more");
+      DP_CHECK (
+          dp_fft_execute_many_cf64 (f, x, N, C, C, 1, NULL, y, C, 1, N * C)
+          == N * C);
+      DP_CHECK_MSG (f->many_bytes == 2 * past * one && !f->many_out,
+                    "a strided one the pairs it gathers, and no scatter");
+    }
+  dp_fft_destroy (f);
+  free (x);
+  free (y);
+  return 0;
+}
+
 /* A shorter call after a longer one on the same plan: the gather's zero
    padding past len must be restored, or the old samples leak into the
    bins; and a CF64 call after a CF32 one on the same gather. */
@@ -364,6 +663,249 @@ test_many_shrinking_len (void)
       many_case_cf64 (f, many_g64, 40, 17, MANY_C, 1, z64, 1, 48, 17 * 48, 0),
       "zero weights give exactly zero bins (cf64)");
   dp_fft_destroy (f);
+}
+
+/* Adjacent sequences, columns of a row-major grid, are gathered by a path of
+   their own (gather_adjacent_* in fft_core.c), which may change the cost and
+   not a byte.  Each column is held, as bytes, to a batch of that column
+   alone.  Every count to 18, past the gather width of
+   16, and every len, even and odd, reach each tail.  The samples start one
+   float off a 16-byte boundary, as a caller's may, and the rows are wider
+   than the batch: the columns beside it must stay as they were. */
+#define ADJ_N 48
+#define ADJ_C 23
+#define MANY_ADJACENT_DEFINE(SUF, T, SCALAR)                                  \
+  static int many_adjacent_##SUF (const T *grid, size_t gather)               \
+  {                                                                           \
+    static SCALAR raw[2 * ADJ_N * ADJ_C + 1], res[2 * ADJ_N * ADJ_C + 1];     \
+    T            *in = (T *)(raw + 1), *out = (T *)(res + 1);                 \
+    T             col[ADJ_N], want[ADJ_N];                                    \
+    int           bad = 0;                                                    \
+    memcpy (in, grid, ADJ_N * ADJ_C * sizeof (T));                            \
+    dp_fft_state_t *f = dp_fft_create (ADJ_N, -1, 1);                         \
+    if (!f)                                                                   \
+      return 1;                                                               \
+    if (gather)                                                               \
+      f->many_gather = gather;                                                \
+    for (size_t count = 1; count <= 18; count++)                              \
+      for (size_t len = 1; len <= ADJ_N; len++)                               \
+        {                                                                     \
+          for (size_t i = 0; i < ADJ_N * ADJ_C; i++)                          \
+            out[i] = 7;                                                       \
+          bad += dp_fft_execute_many_##SUF (f, in, len, count, ADJ_C, 1,      \
+                                            NULL, out, ADJ_C, 1,              \
+                                            ADJ_N * count)                    \
+                 != ADJ_N * count;                                            \
+          for (size_t k = 0; k < ADJ_C; k++)                                  \
+            {                                                                 \
+              for (size_t j = 0; j < ADJ_N; j++)                              \
+                {                                                             \
+                  col[j]  = j < len ? in[j * ADJ_C + k] : 0;                  \
+                  want[j] = 7;                                                \
+                }                                                             \
+              if (k < count)                                                  \
+                dp_fft_execute_many_##SUF (f, col, ADJ_N, 1, 1, 1, NULL,      \
+                                           want, 1, 1, ADJ_N);                \
+              for (size_t b = 0; b < ADJ_N; b++)                              \
+                bad += memcmp (&want[b], &out[b * ADJ_C + k], sizeof (T))     \
+                       != 0;                                                  \
+            }                                                                 \
+        }                                                                     \
+    dp_fft_destroy (f);                                                       \
+    return bad;                                                               \
+  }
+MANY_ADJACENT_DEFINE (cf32, float _Complex, float)
+MANY_ADJACENT_DEFINE (cf64, double _Complex, double)
+
+/* A few packed columns (in_stride equal to the count) run one at a time
+ * up to the plan's many_alone (DP_FFT_MANY_ALONE): every column at counts
+ * 1 to 8, at every input length, is the bytes of that column alone, with
+ * many_alone at the shipped value, at 3 and at 8, so both sides of the
+ * boundary are held on every target, aarch64's 0 included.  The output
+ * is laid out two ways: interleaved like the input (out_dist 1), and one
+ * spectrum after another (out_dist ADJ_N), so a column written at out + k
+ * rather than k * out_dist turns it red.  One float off alignment, as
+ * test_many_adjacent's grid is. */
+#define MANY_PACKED_DEFINE(SUF, T, SCALAR)                                    \
+  static int many_packed_##SUF (const T *grid)                                \
+  {                                                                           \
+    static SCALAR       raw[2 * ADJ_N * 8 + 1], res[2 * ADJ_N * 8 + 1];       \
+    T                  *in = (T *)(raw + 1), *out = (T *)(res + 1);           \
+    T                   col[ADJ_N], want[ADJ_N];                              \
+    static const size_t alone[] = { DP_FFT_MANY_ALONE, 3, 8 };                \
+    int                 bad     = 0;                                          \
+    memcpy (in, grid, ADJ_N * 8 * sizeof (T));                                \
+    dp_fft_state_t *f = dp_fft_create (ADJ_N, -1, 1);                         \
+    if (!f)                                                                   \
+      return 1;                                                               \
+    for (int lay = 0; lay < 2; lay++)                                         \
+      for (size_t a = 0; a < 3; a++)                                          \
+        for (size_t count = 1; count <= 8; count++)                           \
+          for (size_t len = 1; len <= ADJ_N; len++)                           \
+            {                                                                 \
+              const ptrdiff_t os = lay ? 1 : (ptrdiff_t)count;                \
+              const ptrdiff_t od = lay ? ADJ_N : 1;                           \
+              f->many_alone      = alone[a];                                  \
+              for (size_t i = 0; i < ADJ_N * count; i++)                      \
+                out[i] = 7;                                                   \
+              bad += dp_fft_execute_many_##SUF (f, in, len, count,            \
+                                                (ptrdiff_t)count, 1, NULL,    \
+                                                out, os, od, ADJ_N * count)   \
+                     != ADJ_N * count;                                        \
+              for (size_t k = 0; k < count; k++)                              \
+                {                                                             \
+                  for (size_t j = 0; j < ADJ_N; j++)                          \
+                    col[j] = j < len ? in[j * count + k] : 0;                 \
+                  dp_fft_execute_many_##SUF (f, col, ADJ_N, 1, 1, 1, NULL,    \
+                                             want, 1, 1, ADJ_N);              \
+                  for (size_t b = 0; b < ADJ_N; b++)                          \
+                    bad += memcmp (                                           \
+                               &want[b],                                      \
+                               &out[(ptrdiff_t)b * os + (ptrdiff_t)k * od],   \
+                               sizeof (T))                                    \
+                           != 0;                                              \
+                }                                                             \
+            }                                                                 \
+    dp_fft_destroy (f);                                                       \
+    return bad;                                                               \
+  }
+MANY_PACKED_DEFINE (cf32, float _Complex, float)
+MANY_PACKED_DEFINE (cf64, double _Complex, double)
+
+static void
+test_many_adjacent (void)
+{
+  DP_CHECK_MSG (many_adjacent_cf32 (many_g32, 0) == 0,
+                "cf32: adjacent columns are the bytes of each alone");
+  DP_CHECK_MSG (many_adjacent_cf64 (many_g64, 0) == 0,
+                "cf64: adjacent columns are the bytes of each alone");
+  /* A gather one sequence wide, as a refused allocation leaves it: every
+     count then runs the one-wide copies a batch of one runs (count 1
+     above). */
+  DP_CHECK_MSG (many_adjacent_cf32 (many_g32, 1) == 0,
+                "cf32: one wide, each column is the bytes of it alone");
+  DP_CHECK_MSG (many_adjacent_cf64 (many_g64, 1) == 0,
+                "cf64: one wide, each column is the bytes of it alone");
+  DP_CHECK_MSG (many_packed_cf32 (many_g32) == 0,
+                "cf32: packed columns, either side of many_alone, are the "
+                "bytes of each alone");
+  DP_CHECK_MSG (many_packed_cf64 (many_g64) == 0,
+                "cf64: packed columns are the bytes of each alone");
+}
+
+/* Did a call run its sequences one at a time (last_alone)?  len is below
+ * n, so no call here is a contiguous sequence transformed in place. */
+#define ALONE_RAN_DEFINE(SUF, T)                                              \
+  static int alone_ran_##SUF (int nthreads, size_t alone, size_t count,       \
+                              ptrdiff_t stride, size_t *shares)               \
+  {                                                                           \
+    enum                                                                      \
+    {                                                                         \
+      N = 64                                                                  \
+    };                                                                        \
+    static T        g[N * 16], o[N * 16];                                     \
+    dp_fft_state_t *f = dp_fft_create (N, -1, nthreads);                      \
+    DP_REQUIRE (f != NULL);                                                   \
+    if (alone != SIZE_MAX)                                                    \
+      f->many_alone = alone;                                                  \
+    DP_REQUIRE (dp_fft_execute_many_##SUF (f, g, N / 2, count, stride, 1,     \
+                                           NULL, o, stride, 1, N * 16)        \
+                == N * count);                                                \
+    const int ran = f->last_alone;                                            \
+    if (shares)                                                               \
+      *shares = f->last_shares;                                               \
+    dp_fft_destroy (f);                                                       \
+    return ran;                                                               \
+  }
+ALONE_RAN_DEFINE (cf32, float _Complex)
+ALONE_RAN_DEFINE (cf64, double _Complex)
+
+/* Packed by stride but not by start: 3 columns with rows 3 wide, a
+ * column 2 elements after the last (in_dist 2), so column k starts at 2k
+ * and the three never share an element.  The stride equals the count, so
+ * only in_dist keeps this batch from running one at a time; it must
+ * gather, and every column must be the bytes of that column alone, which
+ * a call that went alone and read column k at in + k would not be. */
+static int
+alone_in_dist_cf32 (void)
+{
+  enum
+  {
+    N = 64,
+    C = 3,
+    D = 2
+  };
+  static float _Complex g[N * C + D * C], o[N * C], col[N], want[N];
+  for (size_t i = 0; i < sizeof g / sizeof *g; i++)
+    g[i] = (float)(i % 13) - 6.0f + I * (float)(i % 7);
+  dp_fft_state_t *f = dp_fft_create (N, -1, 1);
+  DP_REQUIRE (f != NULL);
+  f->many_alone = 3;
+  int bad = dp_fft_execute_many_cf32 (f, g, N, C, C, D, NULL, o, C, 1, N * C)
+            != N * C;
+  bad += f->last_alone != 0;
+  for (size_t k = 0; k < C; k++)
+    {
+      for (size_t j = 0; j < N; j++)
+        col[j] = g[k * D + j * C];
+      dp_fft_execute_cf32 (f, col, N, want, N);
+      for (size_t b = 0; b < N; b++)
+        bad += memcmp (&want[b], &o[b * C + k], sizeof *o) != 0;
+    }
+  /* An empty batch after one that went alone: last_alone back to 0. */
+  f->many_alone = 3;
+  bad += dp_fft_execute_many_cf32 (f, g, N, C, C, 1, NULL, o, C, 1, N * C)
+         != N * C;
+  bad += f->last_alone != 1;
+  bad += dp_fft_execute_many_cf32 (f, g, N, 0, C, 1, NULL, o, C, 1, N * C)
+         != 0;
+  bad += f->last_alone != 0;
+  dp_fft_destroy (f);
+  return bad;
+}
+
+/* Which batches run one at a time.  The shipped value first (SIZE_MAX
+ * leaves the plan's many_alone as dp_fft_create() set it): on x86-64, 3
+ * packed CF32 columns run one at a time and 4 gather; anywhere else, even
+ * 2 gather.  Then many_alone forced to 3 on every target, so the rule is
+ * held where the shipped value is 0: the count, the stride (a row exactly
+ * the count wide) and CF32 only.  A batch that runs one at a time is one
+ * share on a plan with workers, decided on the whole batch: at the
+ * shipped values that is every batch under four sequences, which never
+ * split, so it is held with many_alone forced to 8, where the same 8
+ * columns gathered split in two. */
+static void
+test_many_alone_decision (void)
+{
+  size_t sh = 0;
+#if defined(__x86_64__) || defined(_M_X64)
+  DP_CHECK_MSG (alone_ran_cf32 (1, SIZE_MAX, 3, 3, NULL),
+                "x86-64: 3 packed CF32 columns run one at a time");
+  DP_CHECK_MSG (!alone_ran_cf32 (1, SIZE_MAX, 4, 4, NULL),
+                "x86-64: 4 packed CF32 columns gather");
+#else
+  DP_CHECK_MSG (!alone_ran_cf32 (1, SIZE_MAX, 2, 2, NULL),
+                "not x86-64: 2 packed CF32 columns gather");
+#endif
+  DP_CHECK_MSG (alone_ran_cf32 (1, 3, 1, 1, NULL),
+                "forced to 3: one packed column runs alone");
+  DP_CHECK_MSG (alone_ran_cf32 (1, 3, 3, 3, NULL),
+                "forced to 3: 3 packed columns run one at a time");
+  DP_CHECK_MSG (!alone_ran_cf32 (1, 3, 4, 4, NULL),
+                "forced to 3: 4 packed columns gather");
+  DP_CHECK_MSG (!alone_ran_cf32 (1, 3, 3, 4, NULL),
+                "forced to 3: 3 columns of rows 4 wide gather");
+  DP_CHECK_MSG (!alone_ran_cf32 (1, 0, 1, 1, NULL),
+                "forced to 0: nothing runs one at a time");
+  DP_CHECK_MSG (!alone_ran_cf64 (1, 3, 2, 2, NULL),
+                "forced to 3: CF64 gathers");
+  DP_CHECK_MSG (!alone_ran_cf32 (4, 3, 8, 8, &sh) && sh == 2,
+                "4 workers: 8 packed columns gather in two shares");
+  DP_CHECK_MSG (alone_ran_cf32 (4, 8, 8, 8, &sh) && sh == 1,
+                "4 workers, forced to 8: one at a time is one share");
+  DP_CHECK_MSG (alone_in_dist_cf32 () == 0,
+                "forced to 3: packed rows with in_dist 2 gather, each "
+                "column its bytes alone; an empty batch clears last_alone");
 }
 
 /* Refusals: nothing read, written or counted. */
@@ -458,11 +1000,24 @@ tt_many_body (size_t i, void *vctx)
  * POCKETFFT_NO_VECTORS or another compiler (DP_EXPECT_LANES, set by
  * native/src/fft/CMakeLists.txt).  A lane build that fell back to the
  * stubs would pass every accuracy check here on the slow path, so it is
- * asked directly.  A pffft length and a Bluestein length have no lane
- * plan in either build. */
+ * asked directly.  A pffft length has no CF32 lane plan, and a Bluestein
+ * length none of either type, in either build. */
 #ifndef DP_EXPECT_LANES
 #error "DP_EXPECT_LANES: set by native/src/fft/CMakeLists.txt"
 #endif
+/* Does this instance run CF64 batches in lanes?  Asked after a batch, which
+   is what makes them; an instance that has run none must hold none. */
+static int
+lanes_after_a_batch (dp_fft_state_t *f)
+{
+  static double _Complex x[2046], y[2046];
+  DP_CHECK_MSG (!dp_pocketfft_has_lanes_cf64 (f->plan_f64),
+                "no CF64 lane scratch before the first CF64 batch");
+  DP_CHECK (dp_fft_execute_many_cf64 (f, x, f->n, 1, 1, 1, NULL, y, 1, 1, f->n)
+            == f->n);
+  return dp_pocketfft_has_lanes_cf64 (f->plan_f64);
+}
+
 static int
 test_many_lane_build (void)
 {
@@ -473,6 +1028,8 @@ test_many_lane_build (void)
       DP_REQUIRE (f != NULL);
       DP_CHECK_MSG (dp_pocketfft_has_lanes (f->plan_f32) == DP_EXPECT_LANES,
                     "the lane build is the one CMake asked for");
+      DP_CHECK_MSG (lanes_after_a_batch (f) == DP_EXPECT_LANES,
+                    "and the CF64 pair lanes come with it");
       dp_fft_destroy (f);
     }
   /* pffft one at a time beats the lanes at its own lengths, so a pffft
@@ -484,12 +1041,15 @@ test_many_lane_build (void)
       DP_REQUIRE (f != NULL);
       DP_CHECK_MSG (!dp_pocketfft_has_lanes (f->plan_f32),
                     "a pffft length keeps pffft, not the lanes");
+      DP_CHECK_MSG (lanes_after_a_batch (f) == DP_EXPECT_LANES,
+                    "CF64 has no pffft: it takes the lanes there too");
       dp_fft_destroy (f);
     }
   dp_fft_state_t *f = dp_fft_create (1021, -1, 1);
   DP_REQUIRE (f != NULL);
   DP_CHECK_MSG (!dp_pocketfft_has_lanes (f->plan_f32),
                 "a Bluestein length has no lane plan");
+  DP_CHECK_MSG (!lanes_after_a_batch (f), "in either type");
   dp_fft_destroy (f);
   printf ("  execute_many: %s build\n",
           DP_EXPECT_LANES ? "float-lane" : "one-at-a-time (no lanes)");
@@ -503,12 +1063,11 @@ test_many_lane_build (void)
  * copy, so the width cannot change a bit). 4 rather than 1: a 4-wide
  * gather is the narrowest that holds one group of the float lanes, so
  * below it the sequences go one at a time, a different path with
- * different last bits. Without the injection (sanitizers, another libc)
- * the test says so and checks nothing. */
+ * different last bits. */
+#ifdef DP_ALLOC_INJECT
 static void
 test_many_tile_fallback (void)
 {
-#ifdef DP_ALLOC_INJECT
   enum
   {
     N    = 4096,
@@ -549,11 +1108,8 @@ test_many_tile_fallback (void)
   free (g);
   free (ref);
   free (got);
-#else
-  printf ("test_many_tile_fallback: skipped (no allocator injection on "
-          "this build)\n");
-#endif
 }
+#endif
 
 /* ── a transform allocates nothing (#3767) ─────────────────────────────
  * pocketfft's passes take their scratch from the plan, made with it, so
@@ -566,10 +1122,10 @@ test_many_tile_fallback (void)
  * allocation dp_fft_create() makes is refused in turn, the plan scratch
  * among them: each either fails the create or leaves an engine whose
  * double transform gives the reference bytes. */
+#ifdef DP_ALLOC_INJECT
 static int
 test_no_alloc_per_transform (void)
 {
-#ifdef DP_ALLOC_INJECT
   enum
   {
     NMAX = 2046,
@@ -658,19 +1214,24 @@ test_no_alloc_per_transform (void)
       DP_CHECK_MSG (bad == 0, "a degraded engine's double path is unchanged");
       dp_fft_destroy (ref);
     }
-#else
-  printf ("test_no_alloc_per_transform: skipped (no allocator injection on "
-          "this build)\n");
-#endif
   return 0;
 }
+#endif
 
 /* ── a sequence's place in the batch ──────────────────────────────────
  * One column, with and without weights, put at every place of batches of
  * 1 to 33 among columns of noise.  Its bins must be the bytes it gives
  * alone, or, where a CF32 group of four runs in the float lanes, the bytes
  * it gives as column 0 of four: the lanes are the one path allowed to
- * round differently (fft_core.h).  The / 3.0 fills a double's fraction:
+ * round differently (fft_core.h).  A weighted column's bins are also the
+ * bytes of its dp_cmul() product transformed unweighted (#3806): a product
+ * fused under fast math rounds alike in the vector body and the scalar
+ * tail on x86-64 with FMA, so it is the same at every place and only that
+ * comparison sees it.  What each build can show: where the target has FMA
+ * (aarch64, x86-64 at -march=native) a fused product is red here; on the
+ * portable x86-64 baseline (x86-64-v2) there is no fused instruction, so
+ * fast math has nothing to fuse and the test cannot go red there.  The
+ * / 3.0 fills a double's fraction:
  * dp_cgauss() is float, and a product of two widened floats is exact in
  * double, so nothing would round and nothing could differ.  It failed on
  * aarch64 for weighted columns while the weight was multiplied across the
@@ -719,6 +1280,19 @@ enum
                      != 0;                                                    \
           }                                                                   \
       }                                                                       \
+    /* and the bytes are dp_cmul()'s product transformed: where vector and */ \
+    /* scalar code contract alike, a fused product is the same at every */    \
+    /* place, so only this comparison sees it */                              \
+    if (w && bad == 0)                                                        \
+      {                                                                       \
+        T xw[PLC_LEN];                                                        \
+        dp_cmul_##SUF (col, PLC_LEN, w, PLC_LEN, xw);                         \
+        if (dp_fft_execute_many_##SUF (f, xw, PLC_LEN, 1, 1, 1, NULL, y, 1,   \
+                                       (ptrdiff_t)n, n)                       \
+            != n)                                                             \
+          bad++;                                                              \
+        bad += memcmp (y, one, n * sizeof *y) != 0;                           \
+      }                                                                       \
     dp_fft_destroy (f);                                                       \
     free (x);                                                                 \
     free (y);                                                                 \
@@ -755,7 +1329,8 @@ test_many_place (void)
       DP_CHECK_MSG (p32 == 0 && p64 == 0,
                     "a column's bytes do not depend on its place");
       DP_CHECK_MSG (w_32 == 0 && w_64 == 0,
-                    "a weighted column's bytes do not depend on its place");
+                    "a weighted column's bytes are its dp_cmul() product's, "
+                    "at every place");
     }
   return 0;
 }
@@ -823,6 +1398,209 @@ thr_shares (const dp_fft_state_t *f, size_t count)
 THR_SAME (cf32, float _Complex)
 THR_SAME (cf64, double _Complex)
 
+/* The workers that ran a batch one sequence at a time, seen by what they
+ * wrote and not by how it rounds: the two paths can round alike (Clang 21 on
+ * x86-64 gave CF64 the same bytes on both at 63 of 71 lengths measured, 4 to
+ * 4096), so a comparison of outputs cannot be relied on to tell them apart.
+ * The lanes transform in the engine's own gather buffer; whole contiguous
+ * sequences one at a time go from in to out and leave it alone.  So each
+ * engine's buffer is marked, the batch is run, and a mark still there is a
+ * worker without the lanes.  A first batch has to have made the buffers.
+ * An engine with no buffer at all never gathered, so it ran one at a time:
+ * it is counted as such and never written through (#3904), so a library
+ * that sends a worker down the scalar path fails here by name, not by a
+ * crash.
+ *
+ * That a contiguous sequence alone does not use the buffer is how fft_core.c
+ * is written, not something fft_core.h promises; if it changes, the controls
+ * below find no mark left and go red, they do not go blind. */
+static dp_fft_state_t *
+thr_engine (dp_fft_state_t *f, int t)
+{
+  return t ? f->sub[t - 1] : f;
+}
+
+#define THR_SCALAR(SUF, T, REAL, MARK)                                        \
+  static int thr_scalar_workers_##SUF (dp_fft_state_t *f, const T *x,         \
+                                       size_t count, T *out)                  \
+  {                                                                           \
+    for (int t = 0; t < f->threads; t++)                                      \
+      if (thr_engine (f, t)->many_in)                                         \
+        ((REAL *)thr_engine (f, t)->many_in)[0] = (MARK);                     \
+    DP_CHECK (thr_call_##SUF (f, x, count, 2, NULL, out) == count * f->n);    \
+    DP_CHECK_MSG (f->last_shares == (size_t)f->threads, "every worker ran");  \
+    int scalar = 0;                                                           \
+    for (int t = 0; t < f->threads; t++)                                      \
+      {                                                                       \
+        const REAL *in = (const REAL *)thr_engine (f, t)->many_in;            \
+        scalar += in == NULL || in[0] == (MARK);                              \
+      }                                                                       \
+    return scalar;                                                            \
+  }
+THR_SCALAR (cf32, float _Complex, float, 0x1p100f)
+THR_SCALAR (cf64, double _Complex, double, 0x1p1000)
+
+/* After a CF32 batch: the workers whose last group of four did not start at a
+ * multiple of four in it.  The group is still in the worker's buffer, bin 0
+ * first (four real parts, then four imaginary), and is looked up in out.  A
+ * share runs its groups from its first sequence, so a share that starts
+ * inside a group is counted here, whatever the bytes it gives.  A worker with
+ * no buffer holds no group, so it is counted too, without a read (#3904). */
+static int
+thr_groups_off (dp_fft_state_t *f, size_t count, const float _Complex *out)
+{
+  int off = 0;
+  for (int t = 0; t < f->threads; t++)
+    {
+      const float *l     = (const float *)thr_engine (f, t)->many_in;
+      int          found = 0;
+      if (l == NULL)
+        {
+          off++;
+          continue;
+        }
+      for (size_t k = 0; k + 4 <= count; k += 4)
+        {
+          int same = 1;
+          for (size_t q = 0; q < 4; q++)
+            same &= l[q] == crealf (out[(k + q) * f->n])
+                    && l[4 + q] == cimagf (out[(k + q) * f->n]);
+          found |= same;
+        }
+      off += !found;
+    }
+  return off;
+}
+
+/* Every worker of a CF32 batch takes the lanes, in the batch's own groups of
+ * four.  The control gives one worker at a time a buffer too narrow for a
+ * group, which sends it one at a time on any build.  A worker that got a new
+ * buffer during the call has lost its mark and is not counted by it; it holds
+ * no group of the batch either, so the second check sees it.  61 sequences
+ * leave the last worker a tail of one. */
+static int
+test_many_threads_lanes_cf32 (void)
+{
+  if (!DP_EXPECT_LANES)
+    {
+      printf ("test_many_threads_lanes_cf32: skipped (no lanes on this "
+              "build)\n");
+      return 0;
+    }
+  static const size_t ns[]       = { 40, 90 };
+  static const int    nthreads[] = { 1, 2, 3, 7 };
+  enum
+  {
+    C = 61
+  };
+  float _Complex *x = malloc (sizeof *x * 90 * C);
+  float _Complex *y = malloc (sizeof *y * 90 * C);
+  DP_REQUIRE (x && y);
+  uint32_t st = 0x3897u;
+  for (size_t i = 0; i < 90 * C; i++)
+    x[i] = dp_cgauss (&st);
+  int runs = 0;
+  for (size_t ni = 0; ni < sizeof ns / sizeof *ns; ni++)
+    for (size_t ti = 0; ti < sizeof nthreads / sizeof *nthreads; ti++)
+      for (int lose = 0; lose < nthreads[ti]; lose++)
+        {
+          const size_t    n = ns[ni];
+          const int       T = nthreads[ti];
+          dp_fft_state_t *f = dp_fft_create (n, -1, T);
+          DP_REQUIRE (f != NULL && f->threads == T);
+          DP_CHECK (thr_call_cf32 (f, x, C, 2, NULL, y) == C * n);
+          DP_CHECK_MSG (thr_scalar_workers_cf32 (f, x, C, y) == 0,
+                        "every worker of a CF32 batch runs in lanes");
+          DP_CHECK_MSG (thr_groups_off (f, C, y) == 0,
+                        "a CF32 share starts at a group of four");
+          DP_CHECK_MSG (thr_groups_off (f, C - 2, y + 2 * n) > 0,
+                        "control: a group off by two sequences is seen");
+          dp_fft_state_t *e = thr_engine (f, lose);
+          free (e->many_in);
+          e->many_bytes = n * sizeof *x;
+          e->many_in    = calloc (1, e->many_bytes);
+          e->many_hi    = 0;
+          DP_REQUIRE (e->many_in != NULL);
+          f->many_gather = 1; /* or the call would widen it again */
+          DP_CHECK_MSG (thr_scalar_workers_cf32 (f, x, C, y) == 1,
+                        "control: a CF32 worker on the scalar path is seen");
+          dp_fft_destroy (f);
+          runs++;
+        }
+  printf ("  CF32 workers seen by path: %d instances, one worker's lanes "
+          "taken in each\n",
+          runs);
+  free (x);
+  free (y);
+  return 0;
+}
+
+/* Every worker of a CF64 batch takes the lanes.  The control takes them from
+ * one worker at a time, which needs no refused allocation and so runs on
+ * every build, and that one is counted.  With none left the batch is each
+ * sequence alone, byte for byte: what a refused instance gives. */
+static int
+test_many_threads_lanes_cf64 (void)
+{
+  if (!DP_EXPECT_LANES)
+    {
+      printf ("test_many_threads_lanes_cf64: skipped (no lanes on this "
+              "build)\n");
+      return 0;
+    }
+  static const size_t ns[]       = { 40, 64, 90 };
+  static const int    nthreads[] = { 1, 2, 3, 7 };
+  enum
+  {
+    C = 64
+  };
+  double _Complex *x   = malloc (sizeof *x * 90 * C);
+  double _Complex *y   = malloc (sizeof *y * 90 * C);
+  double _Complex *one = malloc (sizeof *one * 90 * C);
+  DP_REQUIRE (x && y && one);
+  uint32_t st = 0x3896u;
+  for (size_t i = 0; i < 90 * C; i++)
+    x[i] = (double _Complex)dp_cgauss (&st);
+  int runs = 0;
+  for (size_t ni = 0; ni < sizeof ns / sizeof *ns; ni++)
+    for (size_t ti = 0; ti < sizeof nthreads / sizeof *nthreads; ti++)
+      {
+        const size_t n = ns[ni];
+        const int    T = nthreads[ti];
+        for (int lose = 0; lose < T; lose++)
+          {
+            dp_fft_state_t *f = dp_fft_create (n, -1, T);
+            DP_REQUIRE (f != NULL && f->threads == T);
+            DP_CHECK (thr_call_cf64 (f, x, C, 2, NULL, y) == C * n);
+            DP_CHECK_MSG (thr_scalar_workers_cf64 (f, x, C, y) == 0,
+                          "every worker of a CF64 batch runs in lanes");
+            dp_fft_state_t *e = thr_engine (f, lose);
+            dp_pocketfft_drop_lanes_cf64 (e->plan_f64);
+            DP_CHECK_MSG (thr_scalar_workers_cf64 (f, x, C, y) == 1,
+                          "control: a CF64 worker on the scalar path is seen");
+            dp_pocketfft_drop_lanes_cf64 (f->plan_f64);
+            for (int t = 1; t < T; t++)
+              dp_pocketfft_drop_lanes_cf64 (f->sub[t - 1]->plan_f64);
+            DP_CHECK_MSG (thr_scalar_workers_cf64 (f, x, C, y) == T,
+                          "control: and so is every one");
+            for (size_t k = 0; k < C; k++)
+              DP_CHECK (dp_fft_execute_cf64 (f, x + k * n, n, one + k * n, n)
+                        == n);
+            DP_CHECK_MSG (memcmp (y, one, sizeof *y * C * n) == 0,
+                          "with no lanes a batch is each sequence alone");
+            dp_fft_destroy (f);
+            runs++;
+          }
+      }
+  printf ("  CF64 workers seen by path: %d instances, one worker's lanes "
+          "taken in each\n",
+          runs);
+  free (x);
+  free (y);
+  free (one);
+  return 0;
+}
+
 static int
 test_many_threads (void)
 {
@@ -854,22 +1632,9 @@ test_many_threads (void)
       w32[j]    = (float _Complex)w64[j];
     }
 
-  /* The control: the memcmp below can see a split that puts a sequence
-     on the other path.  Sequence 0 of a group of four through the lanes
-     and the same sequence alone (one at a time) differ in their last
-     bits at a lane length, so a share boundary inside a group would turn
-     the comparison red. */
-  if (DP_EXPECT_LANES)
-    {
-      dp_fft_state_t *f = dp_fft_create (90, -1, 1);
-      DP_REQUIRE (f != NULL);
-      DP_REQUIRE (thr_call_cf32 (f, x32, 4, 0, NULL, a32) == 4 * 90);
-      DP_REQUIRE (thr_call_cf32 (f, x32, 1, 0, NULL, b32) == 90);
-      DP_CHECK_MSG (memcmp (a32, b32, 90 * sizeof *a32) != 0,
-                    "control: the lanes and one at a time differ in bits");
-      dp_fft_destroy (f);
-    }
-
+  /* That the bytes agree is the promise.  It cannot also show that every
+     worker took the same path, since the two can round alike:
+     test_many_threads_lanes_cf32() and _cf64() look at the path itself. */
   int cases = 0, bad = 0;
   printf ("execute_many, split against the caller alone (cases whose bytes "
           "differ / cases that split):\n");
@@ -914,6 +1679,104 @@ test_many_threads (void)
   return 0;
 }
 
+#ifdef DP_ALLOC_INJECT
+/* No CF64 batch of contiguous sequences can end the process: refused any one
+   allocation it makes, the first runs as dp_fft_execute_cf64() does, byte
+   for byte, as it did before there were lanes.  And no refusal takes the
+   lanes' pair away later: a strided batch that is refused a wider gather runs
+   in the pair, and a CF32 one that is refused does not shrink it.  An
+   abort here is the failure. */
+static void
+test_cf64_refusals (void)
+{
+  enum
+  {
+    N = 40,
+    C = 8
+  };
+  double _Complex x[N * C], one[N * C], batch[N * C], y[N * C];
+  float _Complex x32[N * C], y32[N * C], z32[N * C] = { 0 };
+  uint32_t st    = 0x3768u;
+  int      calls = 0, scalar = 0, lanes = 0, bad = 0;
+  int      grow = 0, narrow = 0, least = 0;
+  for (size_t i = 0; i < N * C; i++)
+    x[i] = x32[i] = dp_cgauss (&st);
+  dp_fft_state_t *f = dp_fft_create (N, -1, 1);
+  if (!f)
+    {
+      DP_CHECK (f != NULL);
+      return;
+    }
+  for (size_t k = 0; k < C; k++)
+    dp_fft_execute_cf64 (f, x + k * N, N, one + k * N, N);
+  dp_fft_execute_many_cf64 (f, x, N, C, 1, N, NULL, batch, 1, N, N * C);
+  dp_fft_destroy (f);
+  for (long k = 0;; k++)
+    {
+      f                = dp_fft_create (N, -1, 1);
+      dp_alloc_fail_at = k;
+      dp_fft_execute_many_cf64 (f, x, N, C, 1, N, NULL, y, 1, N, N * C);
+      const int past   = dp_alloc_fail_at >= 0;
+      dp_alloc_fail_at = -1;
+      const int has    = dp_pocketfft_has_lanes_cf64 (f->plan_f64);
+      bad += memcmp (y, has ? batch : one, sizeof y) != 0;
+      lanes += has;
+      scalar += !has;
+      if (has)
+        {
+          /* CF32 with a strided output wants two wide buffers, CF64 with
+             strides one: the first of each is refused. */
+          dp_alloc_fail_at = 0;
+          dp_fft_execute_many_cf32 (f, x32, N, C, 1, N, NULL, y32, C, 1,
+                                    N * C);
+          grow += f->many_bytes < 2 * N * sizeof *x;
+          dp_alloc_fail_at = 0;
+          dp_fft_execute_many_cf64 (f, x, N, C, 1, N, NULL, y, C, 1, N * C);
+          dp_alloc_fail_at = -1;
+          for (size_t c = 0; c < C; c++)
+            for (size_t b = 0; b < N; b++)
+              grow
+                  += memcmp (&y[b * C + c], &batch[c * N + b], sizeof *y) != 0;
+          /* Unrefused, the same batch makes the gather wide enough for CF32,
+             with no scatter.  A strided CF32 batch asks for one, once, and is
+             refused: it runs in the pair, which CF64 still has after it. */
+          dp_fft_execute_many_cf64 (f, x, N, C, 1, N, NULL, y, C, 1, N * C);
+          narrow += f->many_out != NULL
+                    || f->many_bytes < f->many_gather * N * sizeof *x32;
+          dp_fft_state_t *g = dp_fft_create (N, -1, 1);
+          DP_CHECK (g != NULL);
+          if (g)
+            dp_fft_execute_many_cf32 (g, x32, N, C, 1, N, NULL, z32, C, 1,
+                                      N * C);
+          dp_fft_destroy (g);
+          memset (y32, 0, sizeof y32);
+          dp_alloc_fail_at = 0;
+          dp_fft_execute_many_cf32 (f, x32, N, C, 1, N, NULL, y32, C, 1,
+                                    N * C);
+          least += dp_alloc_fail_at != -1;
+          dp_alloc_fail_at = -1;
+          least += f->many_bytes != 2 * N * sizeof *x;
+          least += memcmp (y32, z32, sizeof y32) != 0;
+          dp_fft_execute_many_cf64 (f, x, N, C, 1, N, NULL, y, 1, N, N * C);
+          least += memcmp (y, batch, sizeof y) != 0;
+        }
+      dp_fft_destroy (f);
+      calls++;
+      if (past)
+        break;
+    }
+  printf ("  a first CF64 batch refused each of its %d allocations: %d ran "
+          "one at a time, %d in lanes\n",
+          calls - 1, scalar, lanes);
+  DP_CHECK_MSG (bad == 0, "a refused CF64 batch gives a plan's own bytes");
+  DP_CHECK_MSG (grow == 0, "a refused wider gather leaves the lanes' pair");
+  DP_CHECK_MSG (narrow == 0, "CF64 columns leave a wide gather, no scatter");
+  DP_CHECK_MSG (least == 0, "a refused scatter falls to the lanes' pair");
+  if (DP_EXPECT_LANES)
+    DP_CHECK_MSG (lanes == 1 && scalar == calls - 1 && scalar >= 4,
+                  "any refusal, the pair's included, means no lanes");
+}
+
 /* A worker whose engine cannot be built is dropped, never a failed
  * create, and threads says so.  Every allocation dp_fft_create() makes
  * before its pool is refused once in turn: the instance's own engine
@@ -929,7 +1792,6 @@ test_many_threads (void)
 static int
 test_many_threads_degrade (void)
 {
-#ifdef DP_ALLOC_INJECT
   enum
   {
     N = 90,
@@ -994,12 +1856,75 @@ test_many_threads_degrade (void)
   free (x);
   free (a);
   free (b);
-#else
-  printf ("test_many_threads_degrade: skipped (no allocator injection on "
-          "this build)\n");
-#endif
+
+  /* The CF64 lanes come with the first CF64 batch, so a refusal lands
+     there: every engine has them or none does, whichever was refused, and
+     the split batch still gives the bytes of four sequences a call.  N64 is
+     a length whose two paths differ under GCC on both architectures; Clang
+     on x86-64 rounds them alike, and there the counts below are the check. */
+  enum
+  {
+    N64 = 40
+  };
+  double _Complex *x64 = malloc (sizeof *x64 * THR_LEN * C);
+  double _Complex *a64 = malloc (sizeof *a64 * N64 * C);
+  double _Complex *b64 = malloc (sizeof *b64 * N64 * C);
+  DP_REQUIRE (x64 && a64 && b64);
+  for (size_t i = 0; i < (size_t)THR_LEN * C; i++)
+    x64[i] = (double _Complex)dp_cgauss (&st);
+  int with = 0, without = 0, mixed = 0, bad64 = 0;
+  for (long k = 0;; k++)
+    {
+      dp_fft_state_t *f = dp_fft_create (N64, -1, T);
+      DP_REQUIRE (f != NULL && f->threads == T);
+      /* one sequence runs on the caller, so nothing else is counting */
+      dp_alloc_fail_at = k;
+      DP_CHECK (thr_call_cf64 (f, x64, 1, 0, NULL, a64) == N64);
+      const int past   = dp_alloc_fail_at >= 0;
+      dp_alloc_fail_at = -1;
+      const int has    = dp_pocketfft_has_lanes_cf64 (f->plan_f64);
+      for (int t = 1; t < T; t++)
+        mixed += dp_pocketfft_has_lanes_cf64 (f->sub[t - 1]->plan_f64) != has;
+      with += has;
+      without += !has;
+      DP_CHECK (thr_call_cf64 (f, x64, C, 0, NULL, a64) == N64 * C);
+      DP_CHECK (f->last_shares == thr_shares (f, C));
+      for (size_t c = 0; c < C; c += 4)
+        DP_CHECK (
+            thr_call_cf64 (f, x64 + c * THR_LEN, 4, 0, NULL, b64 + c * N64)
+            == N64 * 4);
+      bad64 += memcmp (a64, b64, sizeof *a64 * N64 * C) != 0;
+      dp_fft_destroy (f);
+      if (past)
+        break;
+    }
+  printf ("  CF64 lanes under refused allocations: %d instances with them, "
+          "%d without, %d mixed\n",
+          with, without, mixed);
+  DP_CHECK_MSG (mixed == 0, "every engine has the CF64 lanes or none does");
+  DP_CHECK_MSG (bad64 == 0, "so a refusal changes no byte across workers");
+  if (DP_EXPECT_LANES)
+    DP_CHECK_MSG (with > 0 && without >= 2 * T,
+                  "each engine was refused its scratch and its pair");
+  free (x64);
+  free (a64);
+  free (b64);
   return 0;
 }
+
+/* Everything above that refuses an allocation: `test_fft_core --refusals`,
+ * a CTest entry of its own (test_fft_refusals).  A build that cannot refuse
+ * one reports that entry as skipped, where a line printed by a passing test
+ * was counted by nobody (#3821). */
+static void
+test_refusals (void)
+{
+  test_many_tile_fallback ();
+  DP_CHECK (test_no_alloc_per_transform () == 0);
+  DP_CHECK (test_many_threads_degrade () == 0);
+  test_cf64_refusals ();
+}
+#endif
 
 /* ── the split decision ───────────────────────────────────────────────
  * A thread count the caller passes is a switch: above 1, every batch of
@@ -1062,8 +1987,18 @@ test_many_split_decision (void)
 }
 
 int
-main (void)
+main (int argc, char **argv)
 {
+  if (argc > 1)
+    {
+      DP_REQUIRE (argc == 2 && strcmp (argv[1], "--refusals") == 0);
+#ifdef DP_ALLOC_INJECT
+      test_refusals ();
+#else
+      DP_CHECK_MSG (0, "--refusals needs a build that can refuse");
+#endif
+      DP_TEST_END ("test_fft_core --refusals");
+    }
   const size_t N = 16;
 
   /* ── lifecycle ──────────────────────────────────────────────────── */
@@ -1374,13 +2309,17 @@ main (void)
   test_many (1); /* one sequence a gather: the plain per-sequence path */
   test_many (DP_FFT_MANY_GATHER);
   test_many_shrinking_len ();
+  test_many_adjacent ();
+  test_many_alone_decision ();
   test_many_refusals ();
   DP_CHECK (test_many_lane_build () == 0);
-  test_many_tile_fallback ();
   DP_CHECK (test_many_place () == 0);
-  DP_CHECK (test_no_alloc_per_transform () == 0);
+  DP_CHECK (test_many_cf64_against_one () == 0);
+  test_many_underflow ();
+  DP_CHECK (test_many_width_cf64 () == 0);
   DP_CHECK (test_many_threads () == 0);
-  DP_CHECK (test_many_threads_degrade () == 0);
+  DP_CHECK (test_many_threads_lanes_cf32 () == 0);
+  DP_CHECK (test_many_threads_lanes_cf64 () == 0);
   DP_CHECK (test_many_split_decision () == 0);
 
   printf ("execute_many (many) and execute (one) against the exact DFT, "

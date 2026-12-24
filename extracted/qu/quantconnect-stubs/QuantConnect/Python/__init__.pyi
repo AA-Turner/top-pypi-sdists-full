@@ -337,7 +337,7 @@ class VolatilityModelPythonWrapper(QuantConnect.Securities.Volatility.BaseVolati
 
     def get_history_requirements(self, security: QuantConnect.Securities.Security, utc_time: typing.Union[datetime.datetime, datetime.date]) -> typing.Sequence[QuantConnect.Data.HistoryRequest]:
         """
-        Returns history requirements for the volatility model expressed in the form of history request
+        Returns history requirements for the volatility model expressed in the form of history requests
         
         :param security: The security of the request
         :param utc_time: The date/time of the request
@@ -365,7 +365,7 @@ class VolatilityModelPythonWrapper(QuantConnect.Securities.Volatility.BaseVolati
 
 
 class PandasIgnoreMembersAttribute(System.Attribute):
-    """Attribute to indicate the pandas converter to ignore all members of the class when converting an instance to a pandas DataFrame row."""
+    """Attribute to indicate to the pandas converter to ignore all members of the class when converting an instance to a pandas DataFrame row."""
 
 
 class MarginInterestRateModelPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.Securities.IMarginInterestRateModel], QuantConnect.Securities.IMarginInterestRateModel):
@@ -394,7 +394,7 @@ class _Typed_PandasConverter_GetDataFrame(typing.Generic[QuantConnect_Python_Pan
     @overload
     def __call__(self, data: typing.List[QuantConnect_Python_PandasConverter_GetDataFrame_T], symbol_only_index: bool = False, force_multi_value_symbol: bool = False, flatten: bool = False) -> pandas.DataFrame:
         """
-        Converts an enumerable of IBaseData in a pandas.DataFrame
+        Converts an enumerable of IBaseData into a pandas.DataFrame
         
         :param data: Enumerable of Slice
         :param symbol_only_index: Whether to make the index only the symbol, without time or any other index levels
@@ -413,12 +413,12 @@ class _PandasConverter_GetDataFrame:
     @overload
     def __call__(self, data: typing.List[QuantConnect.Data.Slice], flatten: bool = False, data_type: typing.Type = None) -> pandas.DataFrame:
         """
-        Converts an enumerable of Slice in a pandas.DataFrame
+        Converts an enumerable of Slice into a pandas.DataFrame
         
         :param data: Enumerable of Slice
         :param flatten: Whether to flatten collections into rows and columns
         :param data_type: Optional type of bars to add to the data frame
-        If true, the base data items time will be ignored and only the base data collection time will be used in the index
+        If true, the base data items' time will be ignored and only the base data collection time will be used in the index
         :returns: PyObject containing a pandas.DataFrame.
         """
         ...
@@ -441,7 +441,7 @@ class _Typed_PandasConverter_ConcatDataFrames(typing.Generic[QuantConnect_Python
         :param names: The optional names of the new index level (and the existing ones if they need to be changed)
         :param sort: Whether to sort the resulting data frame
         :param dropna: Whether to drop columns containing NA values only (Nan, None, etc)
-        :returns: A new data frame result from concatenating the input.
+        :returns: A new data frame resulting from concatenating the input.
         """
         ...
 
@@ -458,7 +458,7 @@ class _PandasConverter_ConcatDataFrames:
 
 
 class PandasConverter(System.Object):
-    """Collection of methods that converts lists of objects in pandas.DataFrame"""
+    """Collection of methods that convert lists of objects into pandas.DataFrame"""
 
     @property
     def get_data_frame(self) -> QuantConnect.Python._PandasConverter_GetDataFrame:
@@ -469,7 +469,7 @@ class PandasConverter(System.Object):
     @overload
     def get_indicator_data_frame(self, data: typing.Any) -> pandas.DataFrame:
         """
-        Converts a dictionary with a list of IndicatorDataPoint in a pandas.DataFrame
+        Converts a dictionary with a list of IndicatorDataPoint into a pandas.DataFrame
         
         :param data: PyObject that should be a dictionary (convertible to PyDict) of string to list of IndicatorDataPoint
         :returns: PyObject containing a pandas.DataFrame.
@@ -479,7 +479,7 @@ class PandasConverter(System.Object):
     @overload
     def get_indicator_data_frame(self, data: typing.List[System.Collections.Generic.KeyValuePair[str, typing.List[QuantConnect.Indicators.IndicatorDataPoint]]], extra_data: typing.List[System.Collections.Generic.KeyValuePair[str, typing.List[System.ValueTuple[datetime.datetime, System.Object]]]] = None) -> pandas.DataFrame:
         """
-        Converts a dictionary with a list of IndicatorDataPoint in a pandas.DataFrame
+        Converts a dictionary with a list of IndicatorDataPoint into a pandas.DataFrame
         
         :param data: Dictionary with a list of IndicatorDataPoint
         :param extra_data: Optional dynamic properties to include in the DataFrame.
@@ -488,7 +488,7 @@ class PandasConverter(System.Object):
         ...
 
     def to_string(self) -> str:
-        """Returns a string that represent the current object"""
+        """Returns a string that represents the current object"""
         ...
 
 
@@ -507,7 +507,7 @@ class FeeModelPythonWrapper(QuantConnect.Orders.Fees.FeeModel):
         """
         Get the fee for this order
         
-        :param parameters: A OrderFeeParameters object
+        :param parameters: An OrderFeeParameters object
         containing the security and order
         :returns: The cost of the order in units of the account currency.
         """
@@ -728,7 +728,7 @@ class SignalExportTargetPythonWrapper(QuantConnect.Python.BasePythonWrapper[Quan
         ...
 
     def send(self, parameters: QuantConnect.Algorithm.Framework.Portfolio.SignalExports.SignalExportTargetParameters) -> bool:
-        """Interface to send positions holdings to different 3rd party API's"""
+        """Interface to send position holdings to different 3rd party APIs"""
         ...
 
 
@@ -738,7 +738,7 @@ class PythonInitializer(System.Object):
     @staticmethod
     def activate_python_virtual_environment(path_to_virtual_env: str) -> bool:
         """
-        "Activate" a virtual Python environment by prepending its library storage to Pythons
+        "Activate" a virtual Python environment by prepending its library storage to Python's
         path. This allows the libraries in this venv to be selected prior to our base install.
         Requires PYTHONNET_PYDLL to be set to base install.
         """
@@ -819,7 +819,7 @@ class _Typed_BasePythonWrapper_InvokeMethod(typing.Generic[QuantConnect_Python_B
         
         :param method_name: The name of the method
         :param args: The arguments to call the method with
-        :returns: The returned valued converted to the given type.
+        :returns: The returned value converted to the given type.
         """
         ...
 
@@ -851,7 +851,7 @@ class _Typed_BasePythonWrapper_InvokeMethodAndEnumerate(typing.Generic[QuantConn
         
         :param method_name: The name of the method
         :param args: The arguments to call the method with
-        :returns: The returned valued converted to the given type.
+        :returns: The returned value converted to the given type.
         """
         ...
 
@@ -873,7 +873,7 @@ class _Typed_BasePythonWrapper_InvokeMethodAndGetDictionary(typing.Generic[Quant
         
         :param method_name: The name of the method
         :param args: The arguments to call the method with
-        :returns: The returned valued converted to the given type.
+        :returns: The returned value converted to the given type.
         """
         ...
 
@@ -895,9 +895,9 @@ class _Typed_BasePythonWrapper_InvokeMethodWithOutParameters(typing.Generic[Quan
         
         :param method_name: The name of the method
         :param out_parameters_types: The types of the out parameters
-        :param out_parameters: The out parameters values
+        :param out_parameters: The out parameters' values
         :param args: The arguments to call the method with
-        :returns: The returned valued converted to the given type.
+        :returns: The returned value converted to the given type.
         """
         ...
 
@@ -963,7 +963,7 @@ class BasePythonWrapper(typing.Generic[QuantConnect_Python_BasePythonWrapper_TIn
     """Base class for Python wrapper classes"""
 
     class PythonRuntimeChecker(System.Object):
-        """Set of helper methods to invoke Python methods with runtime checks for return values and out parameter's conversions."""
+        """Set of helper methods to invoke Python methods with runtime checks for return values and out parameters' conversions."""
 
         invoke_method: QuantConnect.Python._BasePythonWrapper.PythonRuntimeChecker_InvokeMethod
 
@@ -1080,7 +1080,7 @@ class BasePythonWrapper(typing.Generic[QuantConnect_Python_BasePythonWrapper_TIn
 
     def get_method(self, method_name: str, python_only: bool = False) -> typing.Any:
         """
-        Gets the Python instances method with the specified name and caches it
+        Gets the Python instance's method with the specified name and caches it
         
         :param method_name: The name of the method
         :param python_only: Whether to only return python methods
@@ -1223,7 +1223,7 @@ class BrokerageModelPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantCon
     @property
     def required_free_buying_power_percent(self) -> float:
         """
-        Gets the brokerages model percentage factor used to determine the required unused buying power for the account.
+        Gets the brokerage model percentage factor used to determine the required unused buying power for the account.
         From 1 to 0. Example: 0 means no unused buying power is required. 0.5 means 50% of the buying power should be left unused.
         """
         ...
@@ -1237,7 +1237,7 @@ class BrokerageModelPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantCon
         """
         Constructor for initialising the BrokerageModelPythonWrapper class with wrapped PyObject object
         
-        :param model: Models brokerage transactions, fees, and order
+        :param model: Models brokerage transactions, fees, and orders
         """
         ...
 
@@ -1282,7 +1282,7 @@ class BrokerageModelPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantCon
         
         :param security: The security of the order
         :param order: The order to be updated
-        :param request: The requested updated to be made to the order
+        :param request: The requested update to be made to the order
         :param message: If this function returns false, a brokerage message detailing why the order may not be updated
         :returns: True if the brokerage would allow updating the order, false otherwise.
         """
@@ -1329,7 +1329,7 @@ class BrokerageModelPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantCon
         """
         Gets the brokerage's leverage for the specified security
         
-        :param security: The security's whose leverage we seek
+        :param security: The security whose leverage we seek
         :returns: The leverage for the specified security.
         """
         ...
@@ -1389,7 +1389,7 @@ class BrokerageModelPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantCon
 
 
 class DataConsolidatorPythonWrapper(QuantConnect.Data.Consolidators.ConsolidatorBase):
-    """Provides an Data Consolidator that wraps a PyObject object that represents a custom Python consolidator"""
+    """Provides a Data Consolidator that wraps a PyObject object that represents a custom Python consolidator"""
 
     @property
     def working_data(self) -> QuantConnect.Data.IBaseData:
@@ -1523,7 +1523,7 @@ class FillModelPythonWrapper(QuantConnect.Orders.Fills.FillModel):
         """
         Limit if Touched Fill Model. Return an order event with the fill details.
         
-        :param asset: Asset we're trading this order
+        :param asset: Asset we're trading with this order
         :param order: LimitIfTouchedOrder Order to Check, return filled if true
         :returns: Order fill information detailing the average price and quantity filled.
         """
@@ -1533,7 +1533,7 @@ class FillModelPythonWrapper(QuantConnect.Orders.Fills.FillModel):
         """
         Model the slippage on a market order: fixed percentage of order price
         
-        :param asset: Asset we're trading this order
+        :param asset: Asset we're trading with this order
         :param order: Order to update
         :returns: Order fill information detailing the average price and quantity filled.
         """
@@ -1563,7 +1563,7 @@ class FillModelPythonWrapper(QuantConnect.Orders.Fills.FillModel):
         """
         Stop Limit Fill Model. Return an order event with the fill details.
         
-        :param asset: Asset we're trading this order
+        :param asset: Asset we're trading with this order
         :param order: Stop Limit Order to Check, return filled if true
         :returns: Order fill information detailing the average price and quantity filled.
         """
@@ -1573,7 +1573,7 @@ class FillModelPythonWrapper(QuantConnect.Orders.Fills.FillModel):
         """
         Stop Market Fill Model. Return an order event with the fill details.
         
-        :param asset: Asset we're trading this order
+        :param asset: Asset we're trading with this order
         :param order: Trailing Stop Order to check, return filled if true
         :returns: Order fill information detailing the average price and quantity filled.
         """
@@ -1583,7 +1583,7 @@ class FillModelPythonWrapper(QuantConnect.Orders.Fills.FillModel):
         """
         Trailing Stop Fill Model. Return an order event with the fill details.
         
-        :param asset: Asset we're trading this order
+        :param asset: Asset we're trading with this order
         :param order: Stop Order to Check, return filled if true
         :returns: Order fill information detailing the average price and quantity filled.
         """
@@ -1605,7 +1605,7 @@ class BuyingPowerModelPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantC
         """
         Gets the buying power available for a trade
         
-        :param parameters: A parameters object containing the algorithm's potrfolio, security, and order direction
+        :param parameters: A parameters object containing the algorithm's portfolio, security, and order direction
         :returns: The buying power available for the trade.
         """
         ...
@@ -1649,7 +1649,7 @@ class BuyingPowerModelPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantC
     def get_maximum_order_quantity_for_delta_buying_power(self, parameters: QuantConnect.Securities.GetMaximumOrderQuantityForDeltaBuyingPowerParameters) -> QuantConnect.Securities.GetMaximumOrderQuantityResult:
         """
         Get the maximum market order quantity to obtain a delta in the buying power used by a security.
-        The deltas sign defines the position side to apply it to, positive long, negative short.
+        The delta's sign defines the position side to apply it to, positive long, negative short.
         
         :param parameters: An object containing the portfolio, the security and the delta buying power
         :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
@@ -1770,7 +1770,7 @@ class BrokerageMessageHandlerPythonWrapper(QuantConnect.Python.BasePythonWrapper
 
     def handle_order(self, event_args: QuantConnect.Brokerages.NewBrokerageOrderNotificationEventArgs) -> bool:
         """
-        Handles a new order placed manually in the brokerage side
+        Handles a new order placed manually on the brokerage side
         
         :param event_args: The new order event
         :returns: Whether the order should be added to the transaction handler.

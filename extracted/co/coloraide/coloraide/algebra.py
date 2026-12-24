@@ -1936,12 +1936,6 @@ def cross(a: ArrayTLike[StrictNumber], b: ArrayTLike[StrictNumber]) -> Any:
 
     # Calculate cases of vector crossed either 2-D or N-D matrix and vice versa
     if dims_a == 1 or dims_b == 1:
-        # Calculate target shape
-        mdim = max(dims_a, dims_b)
-        new_shape = list(_broadcast_shape([shape_a, shape_b], mdim))
-        if mdim > 1 and new_shape[-1] == 2:
-            new_shape.pop(-1)
-
         if dims_a == 2:
             # Cross a 2-D matrix and a vector
             result: Any = [vcross(r, b) for r in a]  # type: ignore[arg-type, type-var]
@@ -1950,17 +1944,18 @@ def cross(a: ArrayTLike[StrictNumber], b: ArrayTLike[StrictNumber]) -> Any:
             # Cross a vector and a 2-D matrix
             result = [vcross(a, r) for r in b]  # type: ignore[arg-type, type-var]
 
-        elif dims_a > 2:
-            # Cross an N-D matrix and a vector
-            m = new_shape[-2]
-            rows = _extract_rows(a, shape_a)
-            result = [[vcross(next(rows), b) for _ in range(m)] for _ in range(m)]  # type: ignore[type-var]
-
         else:
-            # Cross a vector and an N-D matrix
-            m = new_shape[-2]
-            rows = _extract_rows(b, shape_b)
-            result = [[vcross(a, next(rows)) for _ in range(m)] for _ in range(m)]  # type: ignore[type-var]
+            # Cross an N-D matrix and a vector, or a vector and an N-D matrix.
+            # The result keeps the stack shape of the N-D matrix (all but the last dimension).
+            result = []
+            if dims_a > 2:
+                with ArrayBuilder(result, shape_a[:-1]) as build:
+                    for r in _extract_rows(a, shape_a):
+                        next(build).append(vcross(r, b))  # type: ignore[type-var]
+            else:
+                with ArrayBuilder(result, shape_b[:-1]) as build:
+                    for r in _extract_rows(b, shape_b):
+                        next(build).append(vcross(a, r))  # type: ignore[type-var]
 
         return result
 
@@ -2689,65 +2684,46 @@ class _BroadcastTo(Generic[Number]):
 
     We need 3 things to do this:
     - The original array.
-    - The stage 1 array shape (with prepended 1s). This helps us calculate our loop iterations.
+    - The stage 1 array shape (with prepended 1s). This tells us which dimensions must be expanded.
     - The new shape.
     """
 
     def __init__(self, array: ArrayTLike[Number] | Number, old: Shape, adjusted: Shape, new: Shape) -> None:
         """Initialize."""
 
+        self.shape: Shape = new
+
         # Unravel the data as it will be quicker to slice the data in a flattened form
         # than iterating over the dimensions to replicate the data.
-        self.data: VectorT[Number] = ravel(array, shape=old)
-        self.shape = new
+        data: VectorT[Number] = ravel(array, shape=old)
 
-        # Is the new shape actually different than the original?
-        self.different = adjusted != new
+        # Expand one dimension at a time, starting with the innermost. At each step, `size` is
+        # the number of values in a single entry of the current dimension.
+        size: int = 1
+        for x, y in zip(reversed(adjusted), reversed(new)):
+            if not y:
+                # One of the common dimensions makes this result empty
+                data = []
+                break
+            if x != y:
+                if size == len(data):
+                    # Nothing outside this dimension yet, so just repeat the whole thing.
+                    data = data * y
+                else:
+                    expanded: VectorT[Number] = []
+                    extend = expanded.extend
+                    for i in range(0, len(data), size):
+                        extend(data[i:i + size] * y)
+                    data = expanded
+            size *= y
 
-        if 0 in new:
-            # One of the common dimensions makes this result empty
-            self.amount = self.length = self.expand = self.repeat = 0
-        elif self.different:
-            # Calculate the shape of the data.
-            if len(adjusted) > 1:
-                self.amount = math.prod(adjusted[:-1])
-                self.length = adjusted[-1]
-            else:
-                # Vectors have to be handled a bit special as they only have 1-D
-                self.amount = adjusted[-1]
-                self.length = 1
-
-            # Calculate how many times we should replicate data both horizontally and vertically
-            # We need to flip them based on whether the original shape has an even or odd number of
-            # dimensions.
-            diff = [int(x / y) if y else y for x, y in zip(new, adjusted)]
-            self.repeat = math.prod(diff[:-1]) if len(adjusted) > 1 else 1
-            self.expand = diff[-1]
-            if len(diff) > 1 and diff[-2] > 1:
-                self.repeat, self.expand = self.expand, self.repeat
-        else:
-            # There is no modifications that need to be made on this array,
-            # So we'll be chunking it without any cleverness.
-            self.amount = math.prod(new)
-            self.length = self.expand = self.repeat = 1
-
+        self.data: VectorT[Number] = data
         self.reset()
 
     def reset(self) -> None:
         """Reset."""
 
-        if not self.different:
-            self._iter: Iterator[Number] = iter(self.data)
-        else:
-            self._iter = it.chain.from_iterable(
-                (
-                    it.chain.from_iterable(
-                        self.data[i * self.length:(i + 1) * self.length] * self.expand
-                        for i in range(self.amount)
-                    )
-                )
-                for _ in range(self.repeat)
-            )
+        self._iter: Iterator[Number] = iter(self.data)
 
     def __next__(self) -> Number:
         """Next."""
@@ -2777,7 +2753,7 @@ class _SimpleBroadcast(Generic[Number]):
 
         self.empty = 0 in new
 
-        total = len(arrays)
+        self.total = total = len(arrays)
         if total == 0:
             self.a: ArrayTLike[Number] | Number = []
             self.b: ArrayTLike[Number] | Number = []
@@ -2786,9 +2762,9 @@ class _SimpleBroadcast(Generic[Number]):
         else:
             self.a, self.b = arrays
 
-        self.dims_a = len(shapes[0]) if self.a else 0
-        self.shape_a = shapes[0] if self.a else ()
-        self.dims_b = len(shapes[1]) if self.b else 0
+        self.dims_a = len(shapes[0]) if total else 0
+        self.shape_a = shapes[0] if total else ()
+        self.dims_b = len(shapes[1]) if total > 1 else 0
 
         self.reset()
 
@@ -2814,8 +2790,8 @@ class _SimpleBroadcast(Generic[Number]):
             return
 
         # Broadcast a single array case or empty set of arrays.
-        if not self.b:
-            if self.a:
+        if self.total < 2:
+            if self.total:
                 yield from ((i,) for i in flatiter(self.a, shape=self.shape_a))
             return
 
@@ -3029,18 +3005,10 @@ def broadcast_to(a: ArrayTLike[Number] | Number, s: int | Shape) -> Number | Arr
         s1 = ([1] * (ndim_target - ndim_orig)) + s1
 
     for d1, d2 in zip(s1, _s):
-        if d1 != d2 and (d1 != 1 or d1 > d2):
+        if d1 != d2 and d1 != 1:
             raise ValueError(f"Cannot broadcast {s_orig} to {_s}")
 
-    bcast = _BroadcastTo(a, s_orig, tuple(s1), tuple(_s))
-    if len(_s) > 1:
-        result: ArrayT[Number] = []
-        with ArrayBuilder(result, _s) as build:
-            for data in bcast:
-                next(build).append(data)
-        return result
-
-    return list(bcast)
+    return _build(_BroadcastTo(a, s_orig, tuple(s1), tuple(_s)).data, tuple(_s))
 
 
 class vectorize:
@@ -3098,20 +3066,24 @@ class vectorize:
             # with the vectorized iteration while building up the array.
             bcast = broadcast(*vinputs)
             new_shape = bcast.shape
+
+            # All inputs are scalars, so the result is a scalar
+            if not new_shape:
+                return self.func(*inputs, **kwargs) if kwargs else self.func(*inputs)
+
             # Build up the matrix
-            m: ArrayT[float] = []
-            with ArrayBuilder(m, new_shape) as build:
-                for vargs in bcast:
-                    # Update arguments with vectorized arguments
-                    for e, i in enumerate(indexes):
-                        inputs[i] = vargs[e]
+            m: VectorT[Any] = []
+            for vargs in bcast:
+                # Update arguments with vectorized arguments
+                for e, i in enumerate(indexes):
+                    inputs[i] = vargs[e]
 
-                    # Update keyword arguments with vectorized keyword argument
-                    kwargs.update(zip(keys, vargs[size:]))
+                # Update keyword arguments with vectorized keyword argument
+                kwargs.update(zip(keys, vargs[size:]))
 
-                    # Create the final dimension, writing all the data
-                    next(build).append(self.func(*inputs, **kwargs) if kwargs else self.func(*inputs))
-            return m
+                # Create the final dimension, writing all the data
+                m.append(self.func(*inputs, **kwargs) if kwargs else self.func(*inputs))
+            return _build(m, new_shape)
 
         # Nothing to vectorize, just run the function with the arguments
         return self.func(*inputs, **kwargs) if kwargs else self.func(*inputs)
@@ -3161,12 +3133,8 @@ class _vectorize1:
             return [[func(c) for c in r] for r in a]  # type: ignore[union-attr]
 
         # Unknown size or larger than 2D (slow)
-        m: ArrayT[float] = []
         s = shape(a)
-        with ArrayBuilder(m, s) as build:
-            for f in flatiter(a, shape=s):
-                next(build).append(func(f))
-        return m
+        return _build([func(f) for f in flatiter(a, shape=s)], s)
 
 
 class _vectorize2:
@@ -3220,37 +3188,24 @@ class _vectorize2:
 
             # Handle matrices of N-D and M-D size
             if dims_a > 2 or dims_b > 2:
-                m: ArrayT[float] = []
-                # Apply math to two N-D matrices
-                if dims_a == dims_b:
-                    empty = (not shape_a or 0 in shape_a) and (not shape_b or 0 in shape_b)
-                    if not empty and math.prod(shape_a) != math.prod(shape_b):  # pragma: no cover
-                        raise ValueError(f'Shape {shape_a} does not match the data total of {shape_b}')
-                    with ArrayBuilder(m, shape_a) as build:
-                        for x, y in zip(flatiter(a, shape=shape_a), flatiter(b, shape=shape_b)):
-                            next(build).append(func(x, y))
+                # Apply math to two N-D matrices of the same shape
+                if shape_a == shape_b:
+                    return _build(
+                        [func(x, y) for x, y in zip(flatiter(a, shape=shape_a), flatiter(b, shape=shape_b))],
+                        shape_a
+                    )
 
-                elif not dims_a or not dims_b:
-                    # Apply math to a number and an N-D matrix
-                    if not dims_a:
-                        with ArrayBuilder(m, shape_b) as build:
-                            for x in flatiter(b, shape=shape_b):
-                                next(build).append(func(a, x))
+                # Apply math to a number and an N-D matrix
+                if not dims_a:
+                    return _build([func(a, x) for x in flatiter(b, shape=shape_b)], shape_b)
 
-                    # Apply math to an N-D matrix and a number
-                    else:
-                        with ArrayBuilder(m, shape_a) as build:
-                            for x in flatiter(a, shape=shape_a):
-                                next(build).append(func(x, b))
+                # Apply math to an N-D matrix and a number
+                if not dims_b:
+                    return _build([func(x, b) for x in flatiter(a, shape=shape_a)], shape_a)
 
-                # Apply math to an N-D matrix and an M-D matrix by broadcasting to a common shape.
-                else:
-                    bcast = broadcast(a, b)
-                    with ArrayBuilder(m, bcast.shape) as build:
-                        for x, y in bcast:
-                            next(build).append(func(x, y))
-
-                return m
+                # Apply math to matrices of different shapes by broadcasting to a common shape.
+                bcast = broadcast(a, b)
+                return _build([func(x, y) for x, y in bcast], bcast.shape)
         else:
             dims_a, dims_b = dims
 
@@ -3610,15 +3565,13 @@ def linspace(
         return m1
 
     # To apply over N x M inputs, apply the steps over the broadcasted results (slower)
-    m: TensorT[float] = []
     bcast = broadcast(start, stop)
-    new_shape = (num,) + bcast.shape
-    with ArrayBuilder(m, new_shape) as build:
-        for r in range(num):
-            bcast.reset()
-            for a2, b2 in bcast:
-                next(build).append(lerp(float(a2), float(b2), r / d if d != 0 else 0.0))
-    return m
+    pairs = [(float(a2), float(b2)) for a2, b2 in bcast]
+    m: VectorT[float] = []
+    for r in range(num):
+        t = r / d if d != 0 else 0.0
+        m.extend([lerp(a2, b2, t) for a2, b2 in pairs])
+    return _build(m, (num,) + bcast.shape)
 
 
 def _isclose(a: StrictNumber, b: StrictNumber, *, equal_nan: bool = False, **kwargs: Any) -> bool:
@@ -4303,15 +4256,17 @@ def full(array_shape: int | Shape, fill_value: Number | ArrayTLike[Number]) -> A
 
     # Normalize `fill_value` to be an array.
     elif not isinstance(fill_value, Sequence):
-        m: ArrayT[Number] = []
-        with ArrayBuilder(m, s) as build:
-            for v in [fill_value] * math.prod(s):
-                next(build).append(v)
-        return m
+        return _build([fill_value] * math.prod(s), s)
 
     # If the shape doesn't fit the data, try and broadcast it.
     # If it does fit, just reshape it.
-    if shape(fill_value) != s:
+    s2 = shape(fill_value)
+    if s2 != s:
+        # Like assignment in `numpy`, extra leading dimensions are allowed if they are all 1.
+        extra = len(s2) - len(s)
+        if extra > 0 and s2[:extra] == (1,) * extra:
+            for _ in range(extra):
+                fill_value = fill_value[0]  # type: ignore[index]
         return broadcast_to(fill_value, s)  # type: ignore[arg-type]
     return ascopy(fill_value)
 
@@ -4408,8 +4363,11 @@ class ArrayBuilder(Generic[Number]):
     def _new_array_builder(a: ArrayT[Number], s: Shape) -> Iterator[Any]:
         """Generate a new array based on the specified size returning each row for appending."""
 
+        empty = not s or 0 in s
+        if empty and s:
+            # Nothing to yield. Only build the nested lists up to the first empty dimension.
+            s = s[:s.index(0) + 1]
         dims = len(s)
-        empty = not s or s[-1] == 0
         for idx in ndindex(s if not empty else (s[:-1] + (1,))):
             t: Any = a
             for d in range(dims - 1):
@@ -4602,6 +4560,22 @@ def _unflatten(data: VectorT[Number], s: Shape) -> ArrayT[Number]:
     return [_unflatten(data[i:i + step], s) for i in range(0, len(data), step)]  # type: ignore[return-value]
 
 
+def _build(data: VectorT[Number], s: Shape) -> ArrayT[Number]:
+    """
+    Build an array of the given shape from flat data.
+
+    Slicing is much faster than building the array one value at a time, but it cannot
+    express empty dimensions, so those are left to `ArrayBuilder`.
+    """
+
+    if not s or 0 in s:
+        m: ArrayT[Number] = []
+        with ArrayBuilder(m, s):
+            pass
+        return m
+    return _unflatten(data, s)
+
+
 @overload
 def reshape(array: ArrayTLike[Number] | Number, new_shape: EmptyShape) -> Number:
     ...
@@ -4770,6 +4744,7 @@ def fill_diagonal(
             if current < r:
                 if idx == dlast:
                     t[current] = val[pos]
+                    pos = pos + 1 if pos < dlen else 0
                 else:
                     t = t[current]
                 x[idx] += 1
@@ -4778,8 +4753,6 @@ def fill_diagonal(
             else:
                 x[0] = mx
                 break
-
-        pos = pos + 1 if pos < dlen else 0
 
 
 def eye(n: int, m: int | None = None, k: int = 0) -> MatrixT[float]:
@@ -5131,11 +5104,11 @@ def lu(
     elif wide:
         l = [r[:-diff] for r in l][:-diff]
         u = u[:-diff]
-        p = p[:-diff] if p_indices else [r[:-diff] for r in p][:-diff]
+        p = p[:-diff] if p_indices or permute_l else [r[:-diff] for r in p][:-diff]
 
     # Transpose the indexes and return LU after permuting L
     if permute_l:
-        pt = [0] * size
+        pt = [0] * len(p)
         for e, i in enumerate(p):
             pt[i] = e
         p = pt
@@ -5829,13 +5802,14 @@ def _qr(a: MatrixT[float], m: int, n: int, mode: str = 'reduced') -> (
         tau = [0.0] * (m if not tall else n)
 
     for k in range(0, m - 1 if not tall else n):
-        # Calculate the householder reflections
+        # Calculate the householder reflections. A zero pivot must still be given a sign,
+        # otherwise, no reflection is applied and the values below the pivot are lost.
         norm = math.sqrt(sum([r[i][k] ** 2 for i in range(k, m)]))
-        sig = -sgn(r[k][k])
+        sig = -1.0 if r[k][k] >= 0 else 1.0
         u0 = r[k][k] - sig * norm
-        w = [[(r[i][k] / u0) if u0 else 1] for i in range(k, m)]
-        w[0][0] = 1
-        t = (-sig * u0 / norm) if norm else 0
+        w = [[(r[i][k] / u0) if u0 else 0.0] for i in range(k, m)]
+        w[0][0] = 1.0
+        t = (-sig * u0 / norm) if norm else 0.0
 
         # Capture householder reflections and tau
         if mode_raw:
@@ -5870,8 +5844,9 @@ def _qr(a: MatrixT[float], m: int, n: int, mode: str = 'reduced') -> (
         for j, i in enumerate(range(k + 1, m), 1):
             r[i][k] = h[k][j][0] if mode_raw else 0.0
 
-    # Trim unnecessary columns and rows
-    if tall and not mode_complete and not empty:
+    # Trim unnecessary columns and rows.
+    # Raw mode must keep all the rows of a tall matrix as they contain the householder reflections.
+    if tall and not mode_complete and not mode_raw and not empty:
         for row in q:
             del row[-diff:]
         del r[-diff:]
@@ -5989,7 +5964,7 @@ def qr(
     - "reduced": returns Q, R with dimensions `(…, M, K)`, `(…, K, N)`
     - "complete": returns Q, R with dimensions `(…, M, M)`, `(…, M, N)`
     - "r": returns R only with dimensions `(…, K, N)`
-    - "raw": returns h, tau with dimensions `(…, N, M)`, `(…, K,)` where
+    - "raw": returns h, tau with dimensions `(…, M, N)`, `(…, K,)` where
       h is the R matrix with the householder reflections in the lower triangle.
       Unlike Numpy, we do not provide the transposed matrix for Fortran.
     """
@@ -5999,7 +5974,7 @@ def qr(
 
     s = shape(a)
     dims = len(s)
-    mode_r = mode == 'r' or mode == 'raw'
+    mode_r = mode == 'r'
 
     # Ensure we have at least a matrix
     if dims < 2:
@@ -6014,6 +5989,7 @@ def qr(
         m, n = last
         r: MatrixT[float] = []
         if not mode_r:
+            # In raw mode, these are actually `h` and `tau`
             q: MatrixT[float] = []
             builder = MultiArrayBuilder([q, r], [first, first])
         else:

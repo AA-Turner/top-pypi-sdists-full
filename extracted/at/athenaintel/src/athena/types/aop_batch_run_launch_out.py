@@ -23,7 +23,7 @@ class AopBatchRunLaunchOut(UniversalBaseModel):
 
     deduplicated: typing.Optional[bool] = pydantic.Field(default=None)
     """
-    True when this run replays an earlier launch with the same `idempotency_key` / `client_ref` in this batch; no new run was started.
+    True when this run replays an earlier launch with the same `idempotency_key` / `client_ref` in this batch, or, for a run with neither, at the same position of a request sent again with its `Idempotency-Key` header; no new run was started.
     """
 
     error: typing.Optional[str] = pydantic.Field(default=None)

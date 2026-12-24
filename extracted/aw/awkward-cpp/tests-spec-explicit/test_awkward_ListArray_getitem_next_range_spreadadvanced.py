@@ -46,3 +46,14 @@ def test_awkward_ListArray_getitem_next_range_spreadadvanced_4():
 	assert toadvanced == pytest_toadvanced
 
 
+def test_awkward_ListArray_getitem_next_range_spreadadvanced_5():
+	toadvanced = [123, 123, 123, 123, 123, 123, 123, 123]
+	fromadvanced = [6, 7, 8]
+	fromoffsets = [3, 3, 5, 6]
+	lenstarts = 3
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_range_spreadadvanced')
+	funcPy(toadvanced = toadvanced,fromadvanced = fromadvanced,fromoffsets = fromoffsets,lenstarts = lenstarts)
+	pytest_toadvanced = [123, 123, 123, 7, 7, 8, 123, 123]
+	assert toadvanced == pytest_toadvanced
+
+

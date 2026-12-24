@@ -16,6 +16,8 @@ from ..losses import LossKind, render_finish_lines, to_finish_lines
 from .pod_spill import SPILL_SECONDS, UNLISTED_DETAIL, get_run_queue, send_run_spill
 from ...delivery.outbox.home_copy import describe_copy_fate
 from ...delivery.journal.flusher import flush_journal
+from ...delivery.outbox.held import queue_all_sent
+from ...delivery.outbox.waiter import render_drain_command
 from ...delivery.outbox.waiter.outcome import SET_ASIDE_WHY
 
 
@@ -87,8 +89,10 @@ class CloseMixin:
             # nothing left to explain about it. Left registered, the entry would
             # become a vanished pid the moment the interpreter exits -- and a
             # "process disappeared" note on a run that closed itself cleanly is
-            # exactly the false alarm this whole design exists to avoid.
-            self._deregister_with_node_agent()
+            # exactly the false alarm this whole design exists to avoid. A run whose
+            # outputs are still to be swept keeps it until they are (`_end_watch`).
+            if self._capture is None:
+                self._deregister_with_node_agent()
             # The resume guard's final counts (plan 2.4), queued before the drain.
             self._close_resume_span()
             # RL samples still held for their step's bundles, and the bundles (never raises).
@@ -149,8 +153,11 @@ class CloseMixin:
         drain_deadline = deadline - _close_reserve(timeout)
         # D17: the run's log and folder queue before the drain, never blocking it.
         self._finalize_capture(
-            budget=min(_outputs.close_budget(), max(0.0, drain_deadline - time.monotonic()))
+            budget=min(_outputs.close_budget(), max(0.0, drain_deadline - time.monotonic())),
+            # Sent from here, not by the outbox's own drain: a process killed at it is recovered too.
+            should_keep_record=not self._delivers_by_worker(),
         )
+        self._end_watch()
         should_warn = status == "completed" and os.environ.get("PROBE_AUTO_SNAPSHOT", "1") != "0"
         # Scan-held uploads become ops FIRST: the terminal status queues behind them.
         stuck = self._promote_uploads_before_close(
@@ -396,7 +403,7 @@ class CloseMixin:
         _diagnostics.warn(
             f"probe: run {self.id} closing with {undelivered} write(s) still "
             f"queued on disk: {why}, then mark the run {status} "
-            "(probe_finish.deferred). See `probe outbox status`.",
+            f"(probe_finish.deferred). {self._describe_drain()} See `probe outbox status`.",
             stacklevel=5,
         )
 
@@ -446,7 +453,7 @@ class CloseMixin:
         warning = None if lost_with else (
             f"probe: run {self.id} closed {status} on SIGTERM ahead of {left} queued write(s): the Probe "
             "service sending them stops with this job; what it has not sent stays on disk for the next "
-            "one there (probe_finish.undelivered)."
+            f"one there (probe_finish.undelivered). {self._describe_drain()}"
         )
         self.stop_heartbeat()
         with deadline_scope(deadline):
@@ -479,9 +486,8 @@ class CloseMixin:
         Then, on a throwaway disk, the outbox is PUT to the run's spill URL (T9.24) until
         ``spill_deadline`` (default: the SIGTERM's grace, else `SPILL_SECONDS`; 0 skips it)."""
         accounting = {**accounting, "undelivered": undelivered, "outbox": lost_with}
-        close_summary = _with_finish_accounting(
-            summary, {**accounting, "session_id": self.session_id}
-        )
+        whose = {"session_id": self.session_id, "undelivered_session": self.session_id}
+        close_summary = _with_finish_accounting(summary, {**accounting, **whose})
         preempted = _preempt.ending()
         if preempted is not None and preempted.exit_code is not None:
             # The exit span `finish()` queued sits behind that same data: sent
@@ -507,8 +513,9 @@ class CloseMixin:
         if spill is not None and spill.is_sent:
             return self._report_spilled(status, result, undelivered, delivered, accounting, lost_with, spill.left_out,
                                         unlisted=spill.unlisted)
+        self._queue_all_sent(undelivered)
         if lost_with != SERVICE_STOPS_WITH_JOB:
-            self.losses.add(LossKind.WRITES, undelivered, "lost with this machine: the outbox is on a throwaway disk")
+            self.losses.add(LossKind.WRITES, undelivered, "not sent yet when this job ended, from a throwaway disk")
             if not self._has_own_finish():  # counted after the close's report went: post the new total (PR19)
                 self._post_losses_onto_run(to_finish_lines(self.losses.get_losses()))
         on_sigterm = " on SIGTERM" if preempted is not None else ""
@@ -516,8 +523,9 @@ class CloseMixin:
         if warning is None and result is None:
             # It fell open into the same outbox: the close goes with the machine too.
             warning = (f"probe: run {self.id} could not be closed{on_sigterm}: the server did not take its close, so "
-                       f"it and {undelivered} write(s) are lost with this machine (they stay in {folder}, on "
-                       f"{lost_with}, which goes with this machine); the server marks the run crashed once it goes quiet.")
+                       f"it and {undelivered} write(s) are not sent yet. They stay in {folder}, on {lost_with}, which "
+                       "goes with this machine, and are lost if it goes first; the server then marks the run crashed "
+                       f"once it goes quiet. {self._describe_drain()}")
         # A server still storing the run's data keeps the close and ends the run once it is stored (I15d).
         ended = (f"sent its close ({status}){on_sigterm}; the server ends it once its data is stored,"
                  if is_close_kept(result) else f"closed {status}{on_sigterm}")
@@ -528,10 +536,10 @@ class CloseMixin:
         else:
             unsent = f"sending them to Probe's storage failed ({spill.error})"
         _diagnostics.warn(
-            warning or (f"probe: run {self.id} {ended} with {undelivered} write(s) lost with this machine: the "
+            warning or (f"probe: run {self.id} {ended} with {undelivered} write(s) not sent yet: the "
                         f"outbox is on {lost_with}, which goes with this machine, and {unsent}; they stay in {folder} "
                         "until it goes, and Probe's service here sends them if it can first (probe_finish.undelivered). "
-                        f"{describe_copy_fate()}"),
+                        f"{self._describe_drain()} {describe_copy_fate()}"),
             stacklevel=5,
         )
         self._warn_unrecoverable(accounting, recorded=getattr(self, "_closed_status", None) is not None)
@@ -542,6 +550,19 @@ class CloseMixin:
             "remaining": undelivered,
             **accounting,
         }
+
+    def _queue_all_sent(self, undelivered: int) -> None:
+        """Queue the write that takes this close's mark away once all it left behind has arrived (`held/run_sent.py`)."""
+        if not undelivered or not self._has_own_finish():
+            return
+        try:
+            queue_all_sent(self._client, self.id, self.session_id)
+        except Exception:  # noqa: BLE001 -- a full disk: the mark stays, said too high
+            pass
+
+    def _describe_drain(self) -> str:
+        """How a person sends what this run left in the outbox."""
+        return f"To send them yourself: `{render_drain_command(self._client, self.id)}`."
 
     def _report_spilled(
         self, status: str, result: Any, undelivered: int, delivered: int, accounting: dict, lost_with: str,
@@ -706,7 +727,7 @@ class CloseMixin:
             if not getattr(self, "_left_without_token", None):  # else nothing here sends them, as it said
                 _diagnostics.warn(
                     f"probe: run {self.id} is {state}; {undelivered} of its write(s) are "
-                    f"still queued on disk: {why}. See `probe outbox status`.",
+                    f"still queued on disk: {why}. {self._describe_drain()} See `probe outbox status`.",
                     stacklevel=5,
                 )
             self._client.hand_off_delivery()

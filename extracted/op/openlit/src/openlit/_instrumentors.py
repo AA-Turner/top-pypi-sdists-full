@@ -50,6 +50,7 @@ MODULE_NAME_MAP = {
     "firecrawl": "firecrawl",
     "letta": "letta_client",
     "together": "together",
+    "typesafe": "typesafe_sdk",
     "pydo": "pydo",
     "gradient": "gradient",
     "openai-agents": "agents",
@@ -77,30 +78,43 @@ MODULE_NAME_MAP = {
     # Official OpenTelemetry HTTP Client instrumentations
     "aiohttp-client": "aiohttp",
     "httpx": "httpx",
+    "httpx2": "httpx2",
     "requests": "requests",
     "urllib": "urllib",
     "urllib3": "urllib3",
 }
 
 # Common aliases so users can pass intuitive names (e.g. "aiohttp") that
-# differ from the canonical hyphenated keys used in MODULE_NAME_MAP.
+# differ from the canonical keys used in MODULE_NAME_MAP.  The canonical keys
+# are not consistent about hyphens versus underscores, so every key whose
+# separator can be written the other way is aliased in both directions.
 INSTRUMENTOR_ALIASES = {
     "aiohttp": "aiohttp-client",
+    "aiohttp_client": "aiohttp-client",
     "oci_genai": "oci",
     "oci-genai": "oci",
     "openai_agents": "openai-agents",
     "google_ai_studio": "google-ai-studio",
     "azure_ai_inference": "azure-ai-inference",
     "reka": "reka-api",
+    "reka_api": "reka-api",
     "browser_use": "browser-use",
     "google_adk": "google-adk",
     "claude_agent_sdk": "claude-agent-sdk",
     "agent_framework": "agent-framework",
     "psycopg_pool": "psycopg-pool",
+    "llamaindex": "llama_index",
+    "llama-index": "llama_index",
+    "pydantic-ai": "pydantic_ai",
     "http": "httpx",
     "digitalocean": "pydo",
     "digital_ocean": "pydo",
     "do_gradient": "gradient",
+    "jev": "typesafe",
+    "typesafe-ai": "typesafe",
+    "typesafe_ai": "typesafe",
+    "typesafe_sdk": "typesafe",
+    "typesafe-sdk": "typesafe",
 }
 
 
@@ -174,6 +188,7 @@ INSTRUMENTOR_MAP = {
     "firecrawl": "openlit.instrumentation.firecrawl.FireCrawlInstrumentor",
     "letta": "openlit.instrumentation.letta.LettaInstrumentor",
     "together": "openlit.instrumentation.together.TogetherInstrumentor",
+    "typesafe": "openlit.instrumentation.typesafe.TypeSafeInstrumentor",
     "pydo": "openlit.instrumentation.pydo.PydoInstrumentor",
     "gradient": "openlit.instrumentation.gradient.GradientInstrumentor",
     "openai-agents": "openlit.instrumentation.openai_agents.OpenAIAgentsInstrumentor",
@@ -201,6 +216,7 @@ INSTRUMENTOR_MAP = {
     # Official OpenTelemetry HTTP Client instrumentations
     "aiohttp-client": "opentelemetry.instrumentation.aiohttp_client.AioHttpClientInstrumentor",
     "httpx": "opentelemetry.instrumentation.httpx.HTTPXClientInstrumentor",
+    "httpx2": "opentelemetry.instrumentation.httpx.HTTPX2ClientInstrumentor",
     "requests": "opentelemetry.instrumentation.requests.RequestsInstrumentor",
     "urllib": "opentelemetry.instrumentation.urllib.URLLibInstrumentor",
     "urllib3": "opentelemetry.instrumentation.urllib3.URLLib3Instrumentor",

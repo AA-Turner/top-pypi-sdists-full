@@ -2,8 +2,6 @@ import dataclasses
 import logging
 from typing import Any
 
-import starlark
-
 _STARLARK_PRIMITIVES = (str, int, float, bool, type(None))
 
 logger = logging.getLogger(__name__)
@@ -16,12 +14,15 @@ def to_starlark(obj: Any) -> Any:
     Everything else is wrapped in an ``OpaquePythonObject`` so it can be passed
     through Starlark without triggering JSON serialisation.
     """
+    # Local import so that import_starlark() can report that the 'scriptable' extra is missing
+    import starlark
+
     if isinstance(obj, _STARLARK_PRIMITIVES):
         return obj
     if isinstance(obj, starlark.OpaquePythonObject):
         return obj  # already wrapped
     if dataclasses.is_dataclass(obj):
-        return to_starlark(dataclasses.asdict(obj))  # type:ignore
+        return to_starlark(dataclasses.asdict(obj))
     if isinstance(obj, dict):
         return {k: to_starlark(v) for k, v in obj.items()}
     if isinstance(obj, list | tuple):

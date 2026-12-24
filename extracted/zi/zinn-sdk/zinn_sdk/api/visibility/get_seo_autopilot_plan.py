@@ -7,14 +7,24 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.seo_autopilot_plan import SeoAutopilotPlan
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
-def _get_kwargs() -> dict[str, Any]:
+def _get_kwargs(
+    *,
+    locale: str | Unset = UNSET,
+) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["locale"] = locale
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/v1/seo-autopilot/plan",
+        "params": params,
     }
 
     return _kwargs
@@ -58,6 +68,7 @@ def _build_response(
 def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | SeoAutopilotPlan]:
     """The SEO Autopilot plans on sale and the plan this organisation pays for.
 
@@ -67,6 +78,9 @@ def sync_detailed(
     each paid plan and the brand it pays for (one plan per brand); `subscriptions` are its brands' plan
     rows with their monthly link budget. Readable by any member; spends nothing.
 
+    Args:
+        locale (str | Unset):
+
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
         httpx.TimeoutException: If the request takes longer than Client.timeout.
@@ -75,7 +89,9 @@ def sync_detailed(
         Response[Error | SeoAutopilotPlan]
     """
 
-    kwargs = _get_kwargs()
+    kwargs = _get_kwargs(
+        locale=locale,
+    )
 
     response = client.get_httpx_client().request(
         **kwargs,
@@ -87,6 +103,7 @@ def sync_detailed(
 def sync(
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Error | SeoAutopilotPlan | None:
     """The SEO Autopilot plans on sale and the plan this organisation pays for.
 
@@ -95,6 +112,9 @@ def sync(
     `granted_plan` is the highest plan the organisation pays for today (null when none); `plans` lists
     each paid plan and the brand it pays for (one plan per brand); `subscriptions` are its brands' plan
     rows with their monthly link budget. Readable by any member; spends nothing.
+
+    Args:
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -106,12 +126,14 @@ def sync(
 
     return sync_detailed(
         client=client,
+        locale=locale,
     ).parsed
 
 
 async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Response[Error | SeoAutopilotPlan]:
     """The SEO Autopilot plans on sale and the plan this organisation pays for.
 
@@ -121,6 +143,9 @@ async def asyncio_detailed(
     each paid plan and the brand it pays for (one plan per brand); `subscriptions` are its brands' plan
     rows with their monthly link budget. Readable by any member; spends nothing.
 
+    Args:
+        locale (str | Unset):
+
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
         httpx.TimeoutException: If the request takes longer than Client.timeout.
@@ -129,7 +154,9 @@ async def asyncio_detailed(
         Response[Error | SeoAutopilotPlan]
     """
 
-    kwargs = _get_kwargs()
+    kwargs = _get_kwargs(
+        locale=locale,
+    )
 
     response = await client.get_async_httpx_client().request(**kwargs)
 
@@ -139,6 +166,7 @@ async def asyncio_detailed(
 async def asyncio(
     *,
     client: AuthenticatedClient | Client,
+    locale: str | Unset = UNSET,
 ) -> Error | SeoAutopilotPlan | None:
     """The SEO Autopilot plans on sale and the plan this organisation pays for.
 
@@ -147,6 +175,9 @@ async def asyncio(
     `granted_plan` is the highest plan the organisation pays for today (null when none); `plans` lists
     each paid plan and the brand it pays for (one plan per brand); `subscriptions` are its brands' plan
     rows with their monthly link budget. Readable by any member; spends nothing.
+
+    Args:
+        locale (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,5 +190,6 @@ async def asyncio(
     return (
         await asyncio_detailed(
             client=client,
+            locale=locale,
         )
     ).parsed

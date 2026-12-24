@@ -175,6 +175,8 @@ else:
 # so dynamic Carapace completion resolves in any CLI that imports click_extra.
 from . import (
     carapace as carapace,
+)
+from . import (
     context,
 )
 from ._utils import deep_merge
@@ -763,13 +765,13 @@ _scrub_foreign_modules()
 del _scrub_foreign_modules
 
 
-__version__ = "10.6.0"
+__version__ = "10.6.1"
 __git_branch__ = ""
 __git_date__ = ""
 __git_long_hash__ = ""
 __git_short_hash__ = ""
 __git_tag__ = ""
-__git_tag_sha__ = "92b0865513ec7059b4ed45ef1dfdc086de15fc7d"
+__git_tag_sha__ = "2f72a8a177910875e85d02e1c38d7a4acb8782dc"
 
 
 _LAZY_TEST_TOOLING = {

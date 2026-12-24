@@ -9,6 +9,7 @@ Supported imports:
                       SerializationMismatchError,
                       UnserveableUrlError, UnsupportedWheelError, WheelHashMismatchError
     nab_index.fetch  PrefetchSettings, RangeMetadataResult, RangeOutcome
+    nab_index.metadata  metadata_header_block, requires_python_header
     nab_index.simple.config  DEFAULT_INDEX_NAME, DEFAULT_INDEX_URL, IndexConfig,
                              SimpleSerialization
     nab_index.simple.files  DistFile, SdistFile, WheelFile, defer_hashes,
@@ -39,7 +40,7 @@ Supported imports:
                               raise_unless_ok
     nab_index.http.urllib3  Urllib3AsyncTransport
     nab_index.simple.cached  CachedAsyncSimpleClient, ParsedCacheStats,
-                             SdistArchiveHold, read_fresh_listing
+                             SdistArchiveHold, read_bound_listing, read_fresh_listing
     nab_index.simple.client  AsyncSimpleClient
     nab_index.simple.local  LocalIndexClient, UnreadableLocalIndexError
     nab_index.simple.routing  IndexClient, MultiIndexClient

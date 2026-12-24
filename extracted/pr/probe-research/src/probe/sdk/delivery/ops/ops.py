@@ -462,6 +462,16 @@ def mark_possibly_sent(op: dict, at: float) -> bool:
     return True
 
 
+def keep_text_on_retry(op: dict, why: str | None) -> bool:
+    """`probe outbox retry --keep-secrets`: the op now keeps its text for ``why``. False, and unchanged, for one that may
+    have landed: its key stands for the request as first sent, reason included, and the server reads another reason under
+    it as another request, which would drop this one as already landed."""
+    if FIRST_SENT_KEY in op:
+        return op.get("keep_secrets") == why
+    op["keep_secrets"] = why
+    return True
+
+
 def is_key_past_life(op: dict) -> bool:
     """Whether this op's first possibly-landed send is older than the client trusts its key (I4):
     a resend could then run a second time, so the op is set aside instead."""

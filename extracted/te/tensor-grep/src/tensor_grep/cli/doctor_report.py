@@ -192,7 +192,7 @@ def _doctor_lsp_probe_timeout_seconds() -> float:
             parsed_timeout = float(raw_timeout)
         except ValueError:
             parsed_timeout = 0.0
-        if parsed_timeout > 0:
+        if math.isfinite(parsed_timeout) and parsed_timeout > 0:
             return parsed_timeout
     if sys.platform.startswith("win"):
         return _self._DOCTOR_LSP_WINDOWS_PROBE_TIMEOUT_SECONDS
@@ -632,7 +632,9 @@ def _doctor_rust_binary_remediation(
 ) -> str | None:
     if python_package_version_status == "stale_editable":
         if rust_binary_version is not None and source_version is not None:
-            if _doctor_version_tuple(rust_binary_version) == _doctor_version_tuple(source_version):
+            rust_tuple = _doctor_version_tuple(rust_binary_version)
+            source_tuple = _doctor_version_tuple(source_version)
+            if rust_tuple is not None and rust_tuple == source_tuple:
                 return (
                     "The native tg binary is up to date, but the .venv dist-info metadata is lagging behind pyproject.toml. "
                     "Run 'tg repair-env' or 'uv pip install -e . --no-deps' to re-sync editable package metadata."
@@ -667,7 +669,7 @@ def _doctor_version_tuple(version_text: str | None) -> tuple[int, ...] | None:
             break
     if not stripped:
         return None
-    if not all(ch.isdigit() or ch == "." for ch in stripped):
+    if not all((ch.isascii() and ch.isdigit()) or ch == "." for ch in stripped):
         return None
     if stripped.startswith(".") or stripped.endswith(".") or ".." in stripped:
         return None
@@ -1410,8 +1412,14 @@ def _doctor_ast_cache_status(root_path: str, config_path: str) -> dict[str, Any]
     root = Path(root_path).resolve()
     cache_file = root / ".tg_cache" / "ast" / ast_cache_filename(config_path, root=root)
     status: dict[str, Any] = {"exists": False}
-    if cache_file.exists():
+    try:
         stat = cache_file.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        stat = None
+    except OSError as exc:
+        stat = None
+        status["stat_error"] = str(exc)
+    if stat is not None:
         status["exists"] = True
         status["size_bytes"] = stat.st_size
         status["mtime"] = stat.st_mtime

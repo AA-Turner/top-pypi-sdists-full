@@ -8,6 +8,6 @@ def unknown_name(
     kind: str,
     name: object,
     names: Iterable[str],
-    listing: str,
+    listing: str | None = None,
     error: type[UnknownNameError] = UnknownNameError,
 ) -> UnknownNameError: ...

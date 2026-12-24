@@ -89,7 +89,11 @@ from autoware_carla_scenario.canvas import CanvasUnavailableError, use_canvas
 from autoware_carla_scenario.conditions import ScenarioResult
 from autoware_carla_scenario.config_flags import check_flag
 from autoware_carla_scenario import crash_report
-from autoware_carla_scenario.constants import DEFAULT_TM_PORT
+from autoware_carla_scenario.constants import (
+    DEFAULT_TM_PORT,
+    FIXED_DELTA_SECONDS,
+    tick_multiple,
+)
 from autoware_carla_scenario.gate.errored import (
     remove_case_errored,
     write_case_errored,
@@ -164,6 +168,7 @@ from autoware_carla_scenario.scenario_config import (
     vehicle_type_setting,
 )
 from autoware_carla_scenario.scenario_hash import (
+    OTHER_SECTIONS,
     SCENARIO_SECTIONS,
     SCENARIO_SETTINGS,
     scenario_hash,
@@ -256,6 +261,7 @@ if TYPE_CHECKING:
     from autoware_carla_scenario.driver import ControlConfig, DriverClientConfig
     from autoware_carla_scenario.driver.autoware_lateral import LateralChainConfig
     from autoware_carla_scenario.entity.hils_entity import HilsEgoConfig
+    from autoware_carla_scenario.sweeper.job_status import GivenUp
 
 logger = logging.getLogger(__name__)
 
@@ -1396,6 +1402,7 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
 
         driver_cfg = _entity_group(cfg, "carla_driver", "driver")
         driver_dict = _with_fog_density_scale(_to_dict(driver_cfg), cfg)
+        driver_dict["simulation_timestep_s"] = _fixed_delta_seconds(cfg)
         # ``driver.control: null`` means the default gains, as ``ros2.control`` does.
         control = _control_config(driver_dict, "driver")
         lateral = _lateral_config(driver_dict)
@@ -1404,6 +1411,7 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
             return CarlaDriverEntity(
                 DriverClientConfig.from_mapping(driver_dict),
                 control,
+                server_backend=server_backend(cfg),
                 lateral_config=lateral,
             )
         # A stack serving the policy's world (splatsim, say) dials the bridge the
@@ -1419,6 +1427,7 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
         return CarlaDriverEntity(
             DriverClientConfig.from_mapping(driver_dict),
             control,
+            server_backend=server_backend(cfg),
             bridge=GrpcAutowareBridgeServer(driver_bridge, autostart=False),
             bridge_config=driver_bridge,
             episode_name=str(scenario_cfg.get("name", "")),
@@ -1449,7 +1458,11 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
             )
         ros2_dict = _to_dict(ros2_cfg)
         control = _control_config(ros2_dict, "ros2")
-        return Ros2EgoEntity(Ros2EgoConfig.from_mapping(ros2_dict), control)
+        return Ros2EgoEntity(
+            Ros2EgoConfig.from_mapping(ros2_dict),
+            control,
+            server_backend=server_backend(cfg),
+        )
 
     if entity == "hils":
         # ECUs under test drive the ego, through the HILS bridge resident on
@@ -1463,6 +1476,7 @@ def build_ego_entity(cfg: DictConfig) -> EgoVehicle | None:
         return HilsEgoEntity(
             _hils_config(cfg),
             episode_name=str(scenario_cfg.get("name", "")),
+            server_backend=server_backend(cfg),
         )
 
     # Unreachable: ego_entity_name() refused any other name.
@@ -1622,6 +1636,7 @@ def run_scenario_with_queue(
     output_dir: Path = Path("scenario_outputs"),
     timeout_seconds: float = 60.0,
     max_tick_rate_hz: float | None = None,
+    fixed_delta_seconds: float = FIXED_DELTA_SECONDS,
     projector_type: str | None = None,
     traffic_backend: TrafficBackend | None = None,
     odd: str | None = None,
@@ -1689,6 +1704,7 @@ def run_scenario_with_queue(
         output_dir=output_dir,
         timeout_seconds=timeout_seconds,
         max_tick_rate_hz=max_tick_rate_hz,
+        fixed_delta_seconds=fixed_delta_seconds,
         projector_type=projector_type,
         traffic_backend=traffic_backend,
         odd=odd,
@@ -1778,6 +1794,15 @@ def _paced(cfg: DictConfig) -> bool:
         return _max_tick_rate_hz(cfg) is not None
     except ValueError:
         return False
+
+
+def _fixed_delta_seconds(cfg: DictConfig) -> float:
+    """The duration of a physics tick in simulated seconds."""
+    value = _server_number(cfg, "fixed_delta_seconds", None, positive=True)
+    if value is None:
+        return FIXED_DELTA_SECONDS
+    tick_multiple(value, "server.fixed_delta_seconds", 1e-6)
+    return value
 
 
 def world_reset_settings(cfg: DictConfig) -> tuple[str, int]:
@@ -2321,10 +2346,14 @@ def build_t4scene_exporter(*cfgs: DictConfig) -> T4SceneExporter | None:
     ``step_s`` and ``max_distance_m``; ``None`` otherwise.  An absent or null
     ``step_s`` is 0.1 s (#2161) and an absent ``max_distance_m`` 100 m; a null
     ``max_distance_m`` takes every road user, as it always did.
+    ``lidar`` and ``cameras`` put the sensor data of the run's T4 dataset in
+    it, so they need ``t4.enabled`` and that sensor.
 
     Raises:
-        ValueError: ``t4scene.step_s`` is a bool, not a number or not a
-            positive multiple of the tick, or ``t4scene.max_distance_m`` is a
+        ValueError: ``t4scene.lidar`` or ``t4scene.cameras`` without
+            ``t4.enabled`` or without the sensor, ``t4scene.sensor_step_s`` is
+            not a multiple of the step, ``t4scene.step_s`` is a bool, not a
+            number or not a positive multiple of the tick, or ``t4scene.max_distance_m`` is a
             bool, not a number or not positive and finite.
     """
     for cfg in cfgs:
@@ -2335,9 +2364,34 @@ def build_t4scene_exporter(*cfgs: DictConfig) -> T4SceneExporter | None:
         # would turn into a 1 s step or a 1 m distance (#1502, #1231).
         return T4SceneExporter(
             step_s=_given(t4scene_cfg, "step_s", 0.1),
+            tick_s=_fixed_delta_seconds(cfg),
             max_distance_m=t4scene_cfg.get("max_distance_m", 100.0),
+            lidar=_t4scene_sensor(cfg, "lidar"),
+            cameras=_t4scene_sensor(cfg, "cameras"),
+            sensor_step_s=t4scene_cfg.get("sensor_step_s"),
         )
     return None
+
+
+def _t4scene_sensor(cfg: DictConfig, key: str) -> bool:
+    """``t4scene.lidar`` or ``t4scene.cameras`` (*key*) of *cfg*.
+
+    Raises:
+        ValueError: If it is set and the run writes no T4 dataset with that
+            sensor, which the scene's sensor data comes from.
+    """
+    if not _switch(cfg, "t4scene", key):
+        return False
+    settings = _t4_settings(cfg)
+    if settings is None:
+        raise ValueError(
+            f"t4scene.{key} takes the sensor data from the run's T4 dataset: "
+            "set t4.enabled=true too"
+        )
+    source = "lidars" if key == "lidar" else "cameras"
+    if not getattr(settings, source):
+        raise ValueError(f"t4scene.{key} needs a sensor: set driver.{source}")
+    return True
 
 
 def canvas_config(*cfgs: DictConfig) -> str | None:
@@ -2995,6 +3049,7 @@ def _batch_queue(
         cooldown_max_retries=max_retries,
         output_dir=output_dir,
         max_tick_rate_hz=_max_tick_rate_hz(first_cfg),
+        fixed_delta_seconds=_fixed_delta_seconds(first_cfg),
         projector_type=map_paths.projector_type,
         traffic_backend=build_traffic_backend(first_cfg),
         odd=_odd_spec(first_cfg),
@@ -3098,6 +3153,24 @@ def _check_host_setting(cfg: DictConfig) -> None:
         )
 
 
+def _check_driver_tick(
+    cfg: DictConfig, tick: float, driver: "DriverClientConfig | None"
+) -> None:
+    """Check every case, including ones that share cached server settings."""
+    if tick != FIXED_DELTA_SECONDS:
+        if (
+            driver is None
+            or driver.output_mode != "control"
+            or driver.cameras
+            or driver.lidars
+            or _switch(cfg, "t4", "enabled")
+        ):
+            raise ValueError(
+                "a custom server.fixed_delta_seconds requires a CARLA policy in control "
+                "mode without cameras, LiDAR or T4 dataset sensors"
+            )
+
+
 def _check_batch_queue_settings(cfg: DictConfig) -> None:
     """Refuse what :func:`_batch_queue` would refuse of *cfg*, building nothing
     that starts: no queue, no CARLA, no Autoware.
@@ -3155,7 +3228,8 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
         _switch(cfg, "rerun", "lidar")
         _switch(cfg, "rerun", "cameras")
         _switch(cfg, "t4", "enabled")
-        _switch(cfg, "t4scene", "enabled")
+        for key in ("enabled", "lidar", "cameras"):
+            _switch(cfg, "t4scene", key)
     # The first case's, as the queue reads them (none with no case).
     _t4_settings(*configs[:1])
     # Holds nothing that starts: built to be checked, and dropped.
@@ -3781,6 +3855,7 @@ def check_batch_configs(
         raise RunConfigError(str(exc)) from exc
     names = labels if labels is not None else []
     queue_settings: set[str] = set()
+    batch_tick: float | None = None
     # Resolved once a distinct spec: a sweep's cases mostly share one.
     odd_specs: set[str | None] = set()
     for i, cfg in enumerate(configs):
@@ -3798,8 +3873,10 @@ def check_batch_configs(
             background_traffic_settings(cfg)
             environment_settings(cfg)
             _check_weather_rules(cfg)
-            _check_driver_settings(cfg)
-            _check_rerun_sensors(cfg)
+            tick = _fixed_delta_seconds(cfg)
+            driver = _check_driver_settings(cfg, tick)
+            _check_driver_tick(cfg, tick, driver)
+            _check_rerun_sensors(cfg, driver)
             _check_ros2_settings(cfg)
             _check_hils_settings(cfg)
             _check_backend_settings(cfg)
@@ -3815,6 +3892,12 @@ def check_batch_configs(
                 and not (sweeping and _sweeps_spawn(cfg)),
             )
             _native_autoware_interface(cfg)
+            if batch_tick is None:
+                batch_tick = tick
+            elif tick != batch_tick:
+                raise ValueError(
+                    "batch scenarios must share server.fixed_delta_seconds"
+                )
             # Each case's alone: that the cases name one is checked below.
             canvas_config(cfg)
             # Every case's, though apply_metrics reads only the first set.
@@ -4611,7 +4694,7 @@ def _check_seeds(cfg: DictConfig) -> None:
         check_sample_settings(odd_sample)
 
 
-def _check_driver_settings(cfg: DictConfig) -> None:
+def _check_driver_settings(cfg: DictConfig, tick: float) -> "DriverClientConfig | None":
     """Refuse the ``driver`` settings of an ``ego.entity=carla_driver`` case
     as :func:`build_ego_entity` would (``driver.random_seed``, a LiDAR's
     ``noise_seed``, ``driver.control.kp``, ...), building only the configs:
@@ -4632,14 +4715,16 @@ def _check_driver_settings(cfg: DictConfig) -> None:
             ``driver.send_renderer_data``.
     """
     if _ego_entity_setting(cfg) != "carla_driver":
-        return
+        return None
     driver_cfg = _entity_group(cfg, "carla_driver", "driver")
     from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
 
     driver_dict = _with_fog_density_scale(_to_dict(driver_cfg), cfg)
+    driver_dict["simulation_timestep_s"] = tick
     _control_config(driver_dict, "driver")
-    _lateral_config(driver_dict)
+    lateral = _lateral_config(driver_dict)
     driver = DriverClientConfig.from_mapping(driver_dict)
+    driver.check_lateral_controller(lateral.enabled)
     # Built to be checked, and dropped: no bridge server is started (#2791).
     _driver_bridge_config(driver_dict)
     if (
@@ -4652,6 +4737,7 @@ def _check_driver_settings(cfg: DictConfig) -> None:
             "from its renderer_data: driver.lidars needs "
             "driver.send_renderer_data"
         )
+    return driver
 
 
 def _rerun_sensor_keys(cfg: DictConfig) -> list[str]:
@@ -4713,7 +4799,7 @@ def _rerun_driver_problem(keys: list[str], driver: "DriverClientConfig") -> str 
     return None
 
 
-def _check_rerun_sensors(cfg: DictConfig) -> None:
+def _check_rerun_sensors(cfg: DictConfig, driver: "DriverClientConfig | None") -> None:
     """Refuse ``rerun.lidar`` and ``rerun.cameras`` of a case asking for
     recordings when its ego cannot record them (#3580): only an
     ``ego.entity=carla_driver`` ego writes sensors into the recording
@@ -4739,17 +4825,9 @@ def _check_rerun_sensors(cfg: DictConfig) -> None:
     entity = _ego_entity_setting(cfg)
     if not keys or entity == "autopilot":
         return
-    if entity != "carla_driver":
+    if driver is None:
         raise ValueError(_rerun_sensors_unrecorded(keys, f"ego.entity={entity}"))
-    from autoware_carla_scenario.driver import DriverClientConfig  # noqa: PLC0415
-
-    driver_cfg = _entity_group(cfg, "carla_driver", "driver")
-    problem = _rerun_driver_problem(
-        keys,
-        DriverClientConfig.from_mapping(
-            _with_fog_density_scale(_to_dict(driver_cfg), cfg)
-        ),
-    )
+    problem = _rerun_driver_problem(keys, driver)
     if problem is not None:
         raise ValueError(problem)
 
@@ -4991,7 +5069,16 @@ CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
         {"enabled", "strict", "draw_radius_m", "lidar", "lidar_max_points", "cameras"}
     ),
     "t4": frozenset({"enabled", "max_distance_m", "workers", "mcap"}),
-    "t4scene": frozenset({"enabled", "step_s", "max_distance_m"}),
+    "t4scene": frozenset(
+        {
+            "enabled",
+            "step_s",
+            "max_distance_m",
+            "lidar",
+            "cameras",
+            "sensor_step_s",
+        }
+    ),
     "metrics": frozenset({"heavy"}),
     "canvas": frozenset({"config"}),
     # Only its port, read by _legacy_traffic_manager_options and
@@ -4999,6 +5086,33 @@ CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
     # traffic.options' (#3882).
     "traffic_manager": frozenset({"port"}),
 }
+
+#: The top-level blocks of a run's config: every section of the shipped
+#: config and its groups (``SCENARIO_SECTIONS`` and ``OTHER_SECTIONS`` of
+#: :mod:`~autoware_carla_scenario.scenario_hash`, which
+#: ``test_scenario_hash.py`` holds to the composed config, ``odd_case``, set
+#: by a sweep drawing from an ODD, and ``launcher``, by a launcher group,
+#: among them), and ``hydra``.  An unknown top-level key this close to one
+#: (:data:`CONFIG_ROOT_KEY_CUTOFF`) is refused by :func:`check_config_keys`;
+#: any other is a scenario package's own (an interpolation anchor, say), and
+#: taken.
+CONFIG_ROOT_KEYS: frozenset[str] = frozenset(
+    {
+        *SCENARIO_SECTIONS,
+        *OTHER_SECTIONS,
+        "hydra",
+        *(name.split(".")[0] for name in CONFIG_BLOCK_KEYS),
+    }
+)
+
+#: How like a block of :data:`CONFIG_ROOT_KEYS` an unknown top-level key is
+#: refused as its misspelling: ``difflib``'s ratio, ``2 * matches / (len(a) +
+#: len(b))``.  One letter dropped, doubled or swapped in a name of five or
+#: more (``backround_traffic``, 0.97; ``metric``, 0.92; ``scenaro``, 0.93),
+#: or dropped or added in one of three (``maps``, 0.86; ``eg``, 0.8), is at
+#: least 0.8; a name of a package's own rarely is, and no two of the blocks
+#: are (``scenario`` and ``scenario_rules``, the closest, are 0.73).
+CONFIG_ROOT_KEY_CUTOFF = 0.8
 
 
 def _unresolved_block(cfg: DictConfig, name: str) -> Mapping[Any, Any] | None:
@@ -5030,17 +5144,36 @@ def check_config_keys(cfg: DictConfig) -> None:
     with the default.  Hydra's struct mode refuses a plain override of such a
     key, but neither a ``++`` one nor one a scenario's YAML merges in.
 
+    A top-level key that is no block of :data:`CONFIG_ROOT_KEYS` but is
+    close to one (``backround_traffic``, ``metric``; at least
+    :data:`CONFIG_ROOT_KEY_CUTOFF` alike) is refused first (#4108): the run
+    would have used the block's defaults.  A key further from every block is
+    a scenario package's own, and taken.
+
     Whether or not the block is on (``rerun.enabled``,
     ``background_traffic.enabled``), and resolving nothing: the key alone is
     read.  A block that is absent, null or no mapping is left to what reads
     it, which refuses the last.
 
     Raises:
-        ValueError: naming the first unknown key, the closest known one where
-            there is one, and the block's keys.
+        ValueError: naming the first top-level key refused and the block it
+            is close to; or the first unknown key of a block, the closest
+            known one where there is one, and the block's keys.
     """
     import difflib  # noqa: PLC0415
 
+    blocks = sorted(CONFIG_ROOT_KEYS)
+    for key in cfg:
+        if key in CONFIG_ROOT_KEYS:
+            continue
+        close = difflib.get_close_matches(
+            str(key), blocks, n=1, cutoff=CONFIG_ROOT_KEY_CUTOFF
+        )
+        if close:
+            raise ValueError(
+                f"{key!s} is no top-level block (did you mean {close[0]}?): "
+                f"the blocks are {', '.join(blocks)}"
+            )
     for name, known in CONFIG_BLOCK_KEYS.items():
         block = _unresolved_block(cfg, name)
         if block is None:
@@ -5854,6 +5987,7 @@ def _run_scenario(
         # an Autoware stack needs to localize, route and engage.
         timeout_seconds=run_timeout_seconds(cfg),
         max_tick_rate_hz=_max_tick_rate_hz(cfg),
+        fixed_delta_seconds=_fixed_delta_seconds(cfg),
         projector_type=map_paths.projector_type,
         traffic_backend=build_traffic_backend(cfg),
         odd=_odd_spec(cfg),
@@ -5886,6 +6020,13 @@ def _run_scenario(
 #: it raises ``SweepFailedError`` itself.
 _multirun_failed: list[str] = []
 _multirun_ran: list[str] = []
+#: The job directory of each ``--multirun`` case run in this process (Hydra's
+#: basic sweeper runs them one after another in it), with what the marker of
+#: the first case given up there without a gate record of its own says
+#: (``None`` while none was): a later case in that directory, one they share
+#: (one ``hydra.sweep.subdir`` for all), leaves that marker again rather than
+#: replace or remove it, as the lanelet sweeper does (#4079, #4082).
+_multirun_dirs: dict[Path, GivenUp | None] = {}
 
 
 #: What a run raises when it refuses to start, before anything ran: a scenario
@@ -5908,7 +6049,15 @@ def _hydra_main(cfg: DictConfig) -> None:
     marker_dir = _case_errored_dir()
     # Around the handlers too: what the last one captures is the run's.
     with _crash_report_context(cfg):
-        _hydra_case(cfg, marker_dir)
+        try:
+            _hydra_case(cfg, marker_dir)
+        except KeyboardInterrupt:
+            # Ctrl-C, or SIGTERM (_Terminated): in a directory shared with a
+            # case given up, that case's marker is left again, as the
+            # lanelet sweeper does, whatever this case wrote (#4082).
+            # Elsewhere this case's unfinished marker stays (#1833).
+            _leave_shared_given_up(marker_dir)
+            raise
 
 
 def _hydra_case(cfg: DictConfig, marker_dir: Path | None) -> None:
@@ -6060,6 +6209,11 @@ def _case_errored_dir() -> Path | None:
 
     A case the lanelet sweeper forked (``SWEEPER_OWNS_RETRIES_ENV``) leaves
     it alone: the sweeper owns its retries, and so its marker.
+
+    In a directory an earlier case run in this process wrote in too, where
+    one was given up (:data:`_multirun_dirs`), the unfinished marker carries
+    that case's marker (its ``"given_up"`` member), which is left again once
+    this case ends (#4082).
     """
     from ..sweeper.isolation import (  # noqa: PLC0415
         SWEEPER_OWNS_RETRIES_ENV,
@@ -6072,8 +6226,16 @@ def _case_errored_dir() -> Path | None:
     except Exception:  # noqa: BLE001 - the case runs anyway
         logger.warning("Cannot tell the case's output directory", exc_info=True)
         return None
+    given_up = _multirun_dirs.setdefault(directory, None)
+    member: dict[str, Any] | None = None
+    if given_up is not None:
+        from ..sweeper.job_status import given_up_member  # noqa: PLC0415
+
+        member = given_up_member(given_up)
     try:
-        write_case_unfinished(directory, overrides=_task_overrides(), attempt=1)
+        write_case_unfinished(
+            directory, overrides=_task_overrides(), attempt=1, given_up=member
+        )
     except Exception:  # noqa: BLE001 - the case runs anyway
         logger.warning("Cannot write the case's unfinished marker", exc_info=True)
         try:
@@ -6108,10 +6270,32 @@ def _clear_case_errored(directory: Path | None) -> None:
     is ``None``; never raises."""
     if directory is None:
         return
+    if _leave_shared_given_up(directory):
+        # The marker of the earlier case given up there stays, dated after
+        # what this case wrote (#4082).
+        return
     try:
         remove_case_errored(directory)
     except Exception:  # noqa: BLE001 - the verdict is what is reported
         logger.warning("Cannot remove the case's unfinished marker", exc_info=True)
+
+
+def _leave_shared_given_up(directory: Path | None) -> bool:
+    """Write the marker of the first case given up in *directory* again
+    (:func:`~autoware_carla_scenario.sweeper.job_status.leave_given_up`),
+    when an earlier case run in this process was given up there without a
+    gate record of its own (:data:`_multirun_dirs`): a directory the cases
+    share.  Whether it was one; never raises (#4082)."""
+    given_up = None if directory is None else _multirun_dirs.get(directory)
+    if directory is None or given_up is None:
+        return False
+    from ..sweeper.job_status import leave_given_up  # noqa: PLC0415
+
+    try:
+        leave_given_up(directory, given_up)
+    except Exception:  # noqa: BLE001 - what the case did is what is reported
+        logger.warning("Cannot write the error marker again", exc_info=True)
+    return True
 
 
 def _mark_case_errored(
@@ -6120,19 +6304,35 @@ def _mark_case_errored(
     """Leave the marker of a ``--multirun`` case that raised (*exc*) in
     *directory* (:func:`_case_errored_dir`), so that ``scenario-gate`` does
     not judge the cases that survived alone (#1830).  Nothing when
-    *directory* is ``None``; never raises."""
+    *directory* is ``None``; never raises.
+
+    In a directory where an earlier case run in this process was given up
+    (:data:`_multirun_dirs`), that case's marker is left again instead: it
+    refuses the directory as this one's would, and the first stays (#4082).
+    Otherwise this case's is kept for the later cases there, unless its own
+    gate record judges it: a case given up after it wrote its record is
+    judged by that record (#2416)."""
     if directory is None:
         return
+    if _leave_shared_given_up(directory):
+        return
+    from ..sweeper.job_status import GivenUp, judged_by_record  # noqa: PLC0415
+
+    overrides = _task_overrides()
+    reason = f"raised {type(exc).__name__}: {exc}"
     try:
         write_case_errored(
             directory,
-            overrides=_task_overrides(),
+            overrides=overrides,
             exit_code=exit_code,
             attempts=1,
-            reason=f"raised {type(exc).__name__}: {exc}",
+            reason=reason,
         )
     except Exception:  # noqa: BLE001 - what the case raised is what is reported
         logger.warning("Cannot write the case's error marker", exc_info=True)
+        return
+    if directory in _multirun_dirs and not judged_by_record(directory):
+        _multirun_dirs[directory] = GivenUp(overrides, exit_code, 1, reason)
 
 
 def _exit_if_multirun_failed() -> None:
@@ -6731,6 +6931,7 @@ def _dispatch(resume_from: int, resume_into: str | None = None) -> None:
         # this process (tests, an embedding runner).
         _multirun_failed.clear()
         _multirun_ran.clear()
+        _multirun_dirs.clear()
         if (
             not no_job
             and _multirun_requested_in_argv(sys.argv)

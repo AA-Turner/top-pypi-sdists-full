@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pycti
-Version: 7.261215.0
+Version: 7.261223.0
 Summary: Python API client for OpenCTI.
 Home-page: https://github.com/OpenCTI-Platform/opencti/client-python
 Author: Filigran
@@ -20,16 +20,16 @@ Classifier: Topic :: Security
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.7
 Description-Content-Type: text/markdown
-Requires-Dist: boto3<1.44,>=1.38.27
+Requires-Dist: boto3<1.46,>=1.38.27
 Requires-Dist: datefinder~=0.7.3
-Requires-Dist: pika~=1.4.4
+Requires-Dist: pika~=1.5.2
 Requires-Dist: pydantic<3,>=2.8.2
 Requires-Dist: python_json_logger~=4.0.0
 Requires-Dist: PyYAML~=6.0
 Requires-Dist: requests<2.35.0,>=2.32.5
 Requires-Dist: setuptools~=82.0.0
 Requires-Dist: cachetools~=7.0.1
-Requires-Dist: prometheus-client~=0.26.0
+Requires-Dist: prometheus-client~=0.27.0
 Requires-Dist: opentelemetry-api~=1.35.0
 Requires-Dist: opentelemetry-sdk~=1.35.0
 Requires-Dist: deprecation~=2.1.0
@@ -45,7 +45,7 @@ Requires-Dist: isort~=9.0.2; extra == "dev"
 Requires-Dist: types-pytz~=2026.6.0.20261031; extra == "dev"
 Requires-Dist: pre-commit~=4.7.0; extra == "dev"
 Requires-Dist: pytest-cov~=7.1.0; extra == "dev"
-Requires-Dist: pytest_randomly~=5.0.0; extra == "dev"
+Requires-Dist: pytest_randomly~=5.1.0; extra == "dev"
 Requires-Dist: pytest~=9.2.0; extra == "dev"
 Requires-Dist: types-python-dateutil~=2.9.0; extra == "dev"
 Requires-Dist: wheel~=0.48.0; extra == "dev"

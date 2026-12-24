@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -204,5 +204,29 @@ def test_unit_cpuawkward_ListArray_getitem_jagged_shrink_64_8():
     assert tolargeoffsets[:len(pytest_tolargeoffsets)] == pytest.approx(pytest_tolargeoffsets)
     pytest_tosmalloffsets = [0, 2, 3, 3, 6]
     assert tosmalloffsets[:len(pytest_tosmalloffsets)] == pytest.approx(pytest_tosmalloffsets)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray_getitem_jagged_shrink_64_9():
+    tocarry = [123, 123, 123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    tosmalloffsets = [123, 123, 123, 123]
+    tosmalloffsets = (ctypes.c_int64*len(tosmalloffsets))(*tosmalloffsets)
+    tolargeoffsets = [123, 123, 123, 123]
+    tolargeoffsets = (ctypes.c_int64*len(tolargeoffsets))(*tolargeoffsets)
+    slicestarts = [2, 2, 5]
+    slicestarts = (ctypes.c_int64*len(slicestarts))(*slicestarts)
+    slicestops = [2, 5, 7]
+    slicestops = (ctypes.c_int64*len(slicestops))(*slicestops)
+    length = 3
+    missing = [-1, 0, 1, -1, 2, -1, 4]
+    missing = (ctypes.c_int64*len(missing))(*missing)
+    funcC = getattr(lib, 'awkward_ListArray_getitem_jagged_shrink_64')
+    ret_pass = funcC(tocarry, tosmalloffsets, tolargeoffsets, slicestarts, slicestops, length, missing)
+    pytest_tocarry = [2, 4, 6]
+    assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
+    pytest_tosmalloffsets = [2, 2, 4, 5]
+    assert tosmalloffsets[:len(pytest_tosmalloffsets)] == pytest.approx(pytest_tosmalloffsets)
+    pytest_tolargeoffsets = [2, 2, 5, 7]
+    assert tolargeoffsets[:len(pytest_tolargeoffsets)] == pytest.approx(pytest_tolargeoffsets)
     assert not ret_pass.str
 

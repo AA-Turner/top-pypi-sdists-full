@@ -282,7 +282,10 @@ class TemplateDataCreator(object):
             mhc_allele_status=None,
             tumor_board_dossier=None,
             tumor_board_overrides_audit=None,
-            interactive_review_html=False):
+            interactive_review_html=False,
+            prediction_configuration=None,
+            proxy_expression_summary=None,
+            run_provenance=None):
         """
         Build a report from ranked candidates and actual assembly products.
 
@@ -328,9 +331,17 @@ class TemplateDataCreator(object):
             tumor_board_overrides_audit or self.selection.get('tumor_board_overrides')
         )
         self.interactive_review_html = bool(interactive_review_html)
-        self.prediction_configuration = args_for_report.get('_effective_prediction_configuration', {})
+        self.prediction_configuration = (
+            prediction_configuration
+            if prediction_configuration is not None
+            else args_for_report.get('_effective_prediction_configuration', {})
+        )
         self.processing_enabled = args_for_report.get('processing_aware_annotation')
-        self.proxy_expression_summary = args_for_report.get('_proxy_expression_summary')
+        self.proxy_expression_summary = (
+            proxy_expression_summary
+            if proxy_expression_summary is not None
+            else args_for_report.get('_proxy_expression_summary')
+        )
         self.cancer_type = args_for_report.get('cancer_type')
         self.cancer_lineage = args_for_report.get('cancer_lineage')
         self.proxy_expression_cancer_type = args_for_report.get('proxy_expression_cancer_type')
@@ -370,6 +381,8 @@ class TemplateDataCreator(object):
         # Retain resolved biological scope, while assembly graphs, policy
         # internals and future runtime fields stay in their native artifacts.
         provenance_arguments = run_provenance_arguments(args_for_report)
+        if run_provenance:
+            provenance_arguments = {**provenance_arguments, **run_provenance_arguments(run_provenance)}
         args_to_display_in_report = {
             k: v for k, v in args_for_report.items()
             if not k.startswith("output")
@@ -379,6 +392,8 @@ class TemplateDataCreator(object):
             and v != '==SUPPRESS=='
             and (not k.startswith("_") or k in provenance_arguments)
         }
+        for k, v in provenance_arguments.items():
+            args_to_display_in_report.setdefault(k, v)
 
         self.template_data: dict[str, Any] = {
             'args': sorted(args_to_display_in_report.items()),
@@ -2169,6 +2184,18 @@ def make_minimal_neoepitope_report(
                     # three input paths emit identical core columns and
                     # the same missing-value convention. The RNA-read
                     # count is this path's only source-specific column.
+                    fragment = vaccine_peptide.mutant_protein_fragment
+                    antigen = getattr(vaccine_peptide, 'antigen', None)
+                    gene_name = (
+                        fragment.gene_name if fragment is not None
+                        else getattr(antigen, 'gene_name', '') or ''
+                    )
+                    variant_desc = (
+                        getattr(variant, 'short_description', None)
+                        or getattr(antigen, 'display_identifier', None)
+                        or getattr(antigen, 'source_identifier', None)
+                        or str(variant)
+                    )
                     from .epitope_io import neoepitope_core_row, neoepitope_comparison_row
                     row = neoepitope_core_row(
                         allele=p.allele,
@@ -2176,14 +2203,13 @@ def make_minimal_neoepitope_report(
                         mutant_affinity=p.value,
                         wt_peptide=wt_peptide_sequence,
                         wt_affinity=wt_ic50,
-                        gene_name=(
-                            vaccine_peptide.mutant_protein_fragment.gene_name),
-                        variant=variant.short_description,
+                        gene_name=gene_name,
+                        variant=variant_desc,
                         score=vaccine_peptide.target_epitope_score)
                     row.update(neoepitope_comparison_row(epitope, p.allele, p.predictor_name,
                                                         p.predictor_version))
                     row['Variant allele RNA read count'] = (
-                        vaccine_peptide.mutant_protein_fragment.n_alt_reads)
+                        fragment.n_alt_reads if fragment is not None else None)
                     rows.append(row)
 
     if excel_report_path:

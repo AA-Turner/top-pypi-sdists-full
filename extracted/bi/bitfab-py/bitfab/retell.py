@@ -22,6 +22,7 @@ import contextvars
 import copy
 import inspect
 import json
+import math
 import os
 import re
 import time
@@ -42,6 +43,7 @@ from zoneinfo import ZoneInfo
 from bitfab.client import get_current_span, get_current_trace
 from bitfab.constants import INTEGRATION_FIXTURES_KEY, _replay_context
 from bitfab.integration_fixture import create_integration_fixture_context
+from bitfab.mock_matching import comparable_arguments
 from bitfab.shared_span_content import SharedSpanContent
 from bitfab.stable_ids import stable_ids, stable_uuid
 from bitfab.stream_finalization import StreamFinalizationError
@@ -51,6 +53,9 @@ from bitfab.unrecorded_tools import (
     RECORDED_OR_PLACEHOLDER,
     UNRECORDED_TOOLS_KEY,
     MockToolsOnReplay,
+    mocks_tool,
+    recorded_calls_description,
+    shown_arguments,
 )
 from bitfab.voice_turn import (
     HISTORY_BUDGET_BYTES,
@@ -71,6 +76,8 @@ UNRECORDED_TOOL_OUTPUT = json.dumps(
         )
     }
 )
+
+_LLM_PRODUCT = re.compile(r"(?:gpt|claude|gemini)[-_](?!.*testing)")
 
 _AGENT_SIDE_ROLES = frozenset(
     {
@@ -100,7 +107,6 @@ _MOCKED_TOOL_TYPES = frozenset(
 _EXECUTION_MESSAGE_ARGUMENT = "execution_message"
 _TRANSFER_TOOL_TYPES = frozenset({"transfer_call", "bridge_transfer"})
 _OUTCOME_TOOL_TYPES = _TRANSFER_TOOL_TYPES | {"send_sms", "escalate_chat"}
-MOCKED_WITH_OTHER_ARGUMENTS_KEY = "retell.mocked_with_other_arguments"
 CALL_ENDED_KEY = "retell.call_ended"
 KNOWLEDGE_BASE_SPAN = "knowledge_base"
 SIMULATED_CALLER_KEY = "retell.simulated_caller"
@@ -404,8 +410,10 @@ def _chosen_arguments(
     result: Mapping[str, Any], unchosen_arguments: Mapping[str, list[str]] | None
 ) -> Any:
     arguments = result.get("arguments")
-    unchosen = (unchosen_arguments or {}).get(str(result.get("name")))
-    if unchosen is None or not isinstance(arguments, Mapping):
+    unchosen = (unchosen_arguments or {}).get(
+        str(result.get("name")), [_EXECUTION_MESSAGE_ARGUMENT]
+    )
+    if not isinstance(arguments, Mapping):
         return arguments
     return {k: v for k, v in arguments.items() if k not in unchosen}
 
@@ -1011,6 +1019,81 @@ def _call_messages(
     return [entry for entry, _ in pairs], [message for _, message in pairs]
 
 
+def _is_count(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    )
+
+
+def _request_tokens(data: Mapping[str, Any]) -> list[Any]:
+    usage = data.get("llm_token_usage")
+    values = usage.get("values") if isinstance(usage, Mapping) else None
+    if not isinstance(values, list):
+        return []
+    return [value for value in values if _is_count(value)]
+
+
+def _model_costs(data: Mapping[str, Any]) -> list[tuple[str, Any]]:
+    call_cost = data.get("call_cost")
+    products = (
+        call_cost.get("product_costs") if isinstance(call_cost, Mapping) else None
+    )
+    return [
+        (product["product"], product["cost"])
+        for product in (products if isinstance(products, list) else [])
+        if isinstance(product, Mapping)
+        and isinstance(product.get("product"), str)
+        and _LLM_PRODUCT.match(product["product"])
+        and _is_count(product.get("cost"))
+    ]
+
+
+def call_usage_context(call: Any) -> dict[str, Any] | None:
+    data = _unwrap_call(call)
+    tokens = _request_tokens(data)
+    if not tokens:
+        return None
+    context: dict[str, Any] = {"provider": INSTRUMENTATION, "inputTokens": sum(tokens)}
+    costs = _model_costs(data)
+    models = {model for model, _cost in costs}
+    if len(models) == 1:
+        context["model"] = models.pop()
+    if costs:
+        context["costUsd"] = round(sum(cost for _model, cost in costs) / 100, 10)
+    return context
+
+
+def _response_ids(entries: list[dict[str, Any]]) -> list[int]:
+    ids = [
+        entry["metadata"].get("response_id")
+        for entry in entries
+        if entry.get("role") == "agent" and isinstance(entry.get("metadata"), Mapping)
+    ]
+    return [i for i in ids if isinstance(i, int) and not isinstance(i, bool)]
+
+
+def _tokens_by_turn(
+    tokens: list[Any],
+    entries: list[dict[str, Any]],
+    bounds: list[tuple[int, int, int]],
+) -> list[Any] | None:
+    ids = _response_ids(entries)
+    if not tokens or not bounds or not ids:
+        return None
+    answered = [_response_ids(entries[start:end]) for start, end, _caller in bounds]
+    if ids != sorted(ids) or ids[-1] != len(tokens) or not all(answered):
+        return None
+    before = max(_response_ids(entries[: bounds[0][0]]), default=0)
+    split: list[Any] = []
+    for turn_ids in answered:
+        split.append(sum(tokens[before : turn_ids[-1]]))
+        before = turn_ids[-1]
+    return split
+
+
 def call_to_turns(call: Any) -> list[dict[str, Any]]:
     """Split a finished Retell call into the agent's turns.
 
@@ -1044,7 +1127,9 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
     ``disconnection_reason`` is why the call ended, when Retell says. When
     the call ended on an error (a ``disconnection_reason`` starting with
     ``error``), the last turn carries ``failure``; a caller's words the
-    agent never answered become that last turn, with an empty output. Word
+    agent never answered become that last turn, with an empty output.
+    ``input_tokens`` is the prompt tokens Retell counted for the turn's model
+    requests, when the transcript's response ids account for every request. Word
     timings and key presses are left out of ``state``, since the playground
     takes neither.
     """
@@ -1106,7 +1191,11 @@ def call_to_turns(call: Any) -> list[dict[str, Any]]:
         return turn
 
     error = _ended_on_error(data)
-    turns = [turn_at(*bounds) for bounds in _turn_bounds(messages, error is not None)]
+    bounds = _turn_bounds(messages, error is not None)
+    turns = [turn_at(*bound) for bound in bounds]
+    split = _tokens_by_turn(_request_tokens(data), entries, bounds)
+    for turn, input_tokens in zip(turns, split or []):
+        turn["input_tokens"] = input_tokens
     if error is not None and turns:
         turns[-1]["failure"] = f"The call ended with {error}"
     for index, turn in enumerate(turns):
@@ -1452,13 +1541,14 @@ def tool_mocks_for(
     For each mocked tool: one mock per recorded call matching its arguments,
     leaving out ``unchosen_arguments`` (argument names by tool name) and put
     from most to fewest arguments, since Retell uses the first mock that
-    matches. Calls whose arguments match an earlier call's, or that have no
-    arguments left, get no mock of their own. Then one answering any arguments
-    with that tool's first recorded result, or with
-    :data:`UNRECORDED_TOOL_OUTPUT` when the call never used it. Mocks for the
-    tools named in ``outcome_tools`` (transfers, text messages, escalations)
-    also say whether the recorded call succeeded, which Retell needs to use
-    them.
+    matches. Calls whose arguments match an earlier call's get no mock of
+    their own. A call recorded with no arguments left can only be matched by
+    a mock for any arguments, so it gets one after the others. Every other
+    call of a mocked tool gets :data:`UNRECORDED_TOOL_OUTPUT`, never a result
+    recorded for other arguments. Tools named in ``outcome_tools``
+    (transfers, text messages, escalations), which Retell simulates itself,
+    keep their first recorded outcome for any arguments, and their mocks say
+    whether the recorded call succeeded, which Retell needs to use them.
     ``mock_tools=True`` mocks every tool and ends with a catch-all for tools
     the call never used; ``"recorded-or-placeholder"`` does the same, but the
     catch-all answers with :data:`PLACEHOLDER_TOOL_RESULT`; ``False`` returns
@@ -1469,13 +1559,14 @@ def tool_mocks_for(
         return []
     named = set(mock_tools) if isinstance(mock_tools, (list, tuple)) else None
     matched: list[dict[str, Any]] = []
-    first_result_by_tool: dict[str, dict[str, Any]] = {}
+    result_for_any_arguments: dict[str, dict[str, Any]] = {}
     for result in tool_results:
         name = result.get("name")
         if not name or (named is not None and name not in named):
             continue
-        first_result_by_tool.setdefault(name, result)
         arguments = _chosen_arguments(result, unchosen_arguments)
+        if name in outcome_tools or not (isinstance(arguments, Mapping) and arguments):
+            result_for_any_arguments.setdefault(name, result)
         if (
             isinstance(arguments, Mapping)
             and arguments
@@ -1499,7 +1590,7 @@ def tool_mocks_for(
     mocks = sorted(
         matched, key=lambda mock: len(mock["input_match_rule"]["args"]), reverse=True
     )
-    for name, result in first_result_by_tool.items():
+    for name, result in result_for_any_arguments.items():
         mocks.append(
             {
                 "tool_name": name,
@@ -1520,7 +1611,7 @@ def tool_mocks_for(
             }
         )
         return mocks
-    for name in sorted(named - set(first_result_by_tool)):
+    for name in sorted(named - set(result_for_any_arguments)):
         mocks.append(
             {
                 "tool_name": name,
@@ -1672,79 +1763,101 @@ def _turn_root_output(turn: dict[str, Any]) -> Any:
     return finalize
 
 
-def _arguments_match(recorded: Any, replayed: Any) -> bool:
-    if isinstance(recorded, Mapping) and isinstance(replayed, Mapping):
-        return all(k in replayed and replayed[k] == v for k, v in recorded.items())
-    return recorded == replayed
-
-
-def tools_mocked_with_other_arguments(
-    produced: list[dict[str, Any]],
+def _recorded_arguments_by_tool(
     tool_results: list[dict[str, Any]],
-    mock_tools: MockToolsOnReplay = True,
-    unchosen_arguments: Mapping[str, list[str]] | None = None,
-) -> list[str]:
-    """Tools a replay called with arguments no recorded call of that tool had.
-
-    The playground answers such a call with the tool's first recorded result,
-    which was recorded for other arguments. Differences in
-    ``unchosen_arguments`` (argument names by tool name) do not count. Retell's
-    own actions (ending or transferring the call, extracting variables) are
-    never mocked, so they are left out.
-    """
-    if mock_tools is False:
-        return []
-    named = set(mock_tools) if isinstance(mock_tools, (list, tuple)) else None
-    recorded: dict[str, list[Any]] = {}
+    unchosen_arguments: Mapping[str, list[str]] | None,
+) -> dict[str, list[str]]:
+    recorded: dict[str, list[str]] = {}
     for result in tool_results:
         recorded.setdefault(str(result.get("name")), []).append(
-            _chosen_arguments(result, unchosen_arguments)
+            comparable_arguments(_chosen_arguments(result, unchosen_arguments))
         )
-    names: set[str] = set()
-    for m in produced:
-        name = m.get("name")
-        if (
-            m.get("role") != "tool_call_invocation"
-            or not isinstance(name, str)
-            or name not in recorded
-            or (named is not None and name not in named)
-            or m.get("type", "custom") not in _MOCKED_TOOL_TYPES
-        ):
-            continue
-        arguments = parse_json(m.get("arguments"))
-        if not any(_arguments_match(r, arguments) for r in recorded[name]):
-            names.add(name)
-    return sorted(names)
+    return recorded
 
 
 def _answered_by_placeholder(
     tool_call: dict[str, Any],
-    tool_results: list[dict[str, Any]],
+    recorded: Mapping[str, list[str]],
     mock_tools: MockToolsOnReplay,
+    unchosen_arguments: Mapping[str, list[str]] | None,
 ) -> bool:
     return (
         mock_tools == RECORDED_OR_PLACEHOLDER
         and tool_call.get("output") == PLACEHOLDER_TOOL_RESULT
-        and not any(r.get("name") == tool_call.get("name") for r in tool_results)
+        and comparable_arguments(_chosen_arguments(tool_call, unchosen_arguments))
+        not in recorded.get(str(tool_call.get("name")), [])
     )
 
 
-def _refuse_unrecorded_tool_calls(produced: list[dict[str, Any]]) -> None:
-    names = {
-        m.get("tool_call_id"): m.get("name")
+def refuse_unrecorded_tool_calls(
+    produced: list[dict[str, Any]],
+    tool_results: list[dict[str, Any]],
+    mock_tools: MockToolsOnReplay = True,
+    unchosen_arguments: Mapping[str, list[str]] | None = None,
+) -> None:
+    recorded = _recorded_arguments_by_tool(tool_results, unchosen_arguments)
+    answers = {
+        m.get("tool_call_id"): m.get("content")
         for m in produced
-        if m.get("role") == "tool_call_invocation"
+        if m.get("role") == "tool_call_result"
     }
     for m in produced:
         if (
-            m.get("role") == "tool_call_result"
-            and m.get("content") == UNRECORDED_TOOL_OUTPUT
+            m.get("role") != "tool_call_invocation"
+            or m.get("tool_call_id") not in answers
         ):
-            name = names.get(m.get("tool_call_id")) or "a tool"
-            raise RuntimeError(
-                f'No recorded Retell tool result for "{name}"; refusing to run '
-                "the live tool during replay."
+            continue
+        name = str(m.get("name") or "a tool")
+        answer = answers[m.get("tool_call_id")]
+        arguments = _chosen_arguments(
+            {"name": name, "arguments": parse_json(m.get("arguments"))},
+            unchosen_arguments,
+        )
+        got_another_calls_result = (
+            answer != UNRECORDED_TOOL_OUTPUT
+            and name in recorded
+            and mocks_tool(mock_tools, name)
+            and m.get("type", "custom") in _MOCKED_TOOL_TYPES
+            and comparable_arguments(arguments) not in recorded[name]
+            and not (
+                mock_tools == RECORDED_OR_PLACEHOLDER
+                and answer == PLACEHOLDER_TOOL_RESULT
             )
+        )
+        if answer != UNRECORDED_TOOL_OUTPUT and not got_another_calls_result:
+            continue
+        misled = (
+            " Retell answered it with another recorded call's result, so this "
+            "reply cannot be used."
+            if got_another_calls_result
+            else ""
+        )
+        raise RuntimeError(
+            f'No recorded Retell tool result for "{name}" with the arguments '
+            f"{shown_arguments(arguments)}. "
+            f"{recorded_calls_description(recorded.get(name, []))}{misled} "
+            "The live tool was not run."
+        )
+
+
+def results_not_yet_given(
+    tool_results: list[dict[str, Any]],
+    earlier_calls: list[dict[str, Any]],
+    unchosen_arguments: Mapping[str, list[str]] | None = None,
+) -> list[dict[str, Any]]:
+    def identity(call: dict[str, Any]) -> tuple[Any, str]:
+        return (
+            call.get("name"),
+            comparable_arguments(_chosen_arguments(call, unchosen_arguments)),
+        )
+
+    left = [(identity(result), result) for result in tool_results]
+    for call in earlier_calls:
+        called = identity(call)
+        same = [index for index, (recorded, _) in enumerate(left) if recorded == called]
+        if len(same) > 1:
+            del left[same[0]]
+    return [result for _, result in left]
 
 
 class _CallStart(NamedTuple):
@@ -1838,18 +1951,10 @@ def _replayed_call_output(
     return output
 
 
-def _results_before(start: _CallStart, recorded_tools: list[dict[str, Any]]) -> int:
-    whole_call = [*start.conversation, *start.recorded_after]
-    from_start_on = len(_recorded_tool_results(whole_call)) - len(
-        _recorded_tool_results(start.conversation)
-    )
-    return len(recorded_tools) - from_start_on
-
-
 def _mocked_results(
     state: Mapping[str, Any],
     settings: _AgentSettings,
-    results_before_start: int = 0,
+    earlier_calls: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     results = with_left_out_fields_filled(
         state.get("tool_results") or [],
@@ -1857,15 +1962,13 @@ def _mocked_results(
         settings.argument_variables,
         state.get("collected_dynamic_variables"),
     )
-    return [*results[results_before_start:], *results[:results_before_start]]
+    return results_not_yet_given(
+        results, list(earlier_calls), settings.unchosen_arguments
+    )
 
 
-def _replay_metadata(
-    other_arguments: set[str], placeholders: set[str], call_ended: bool
-) -> dict[str, Any]:
+def _replay_metadata(placeholders: set[str], call_ended: bool) -> dict[str, Any]:
     metadata: dict[str, Any] = {}
-    if other_arguments:
-        metadata[MOCKED_WITH_OTHER_ARGUMENTS_KEY] = ", ".join(sorted(other_arguments))
     if placeholders:
         metadata[UNRECORDED_TOOLS_KEY] = ", ".join(sorted(placeholders))
     if call_ended:
@@ -1978,6 +2081,13 @@ class BitfabRetellIntegration:
         traced function. Retell is never called. Nothing is sent when client
         capture is off. Returns the number of turns recorded.
 
+        The call's trace records the tokens its model was sent, added up from
+        ``llm_token_usage``, with the model and its cost when ``call_cost``
+        lists them. Retell counts input tokens only, so no output tokens are
+        recorded. Each turn's own trace records its share when the transcript
+        shows which model requests were the turn's. A custom LLM or realtime
+        model call has no counts, and none are recorded.
+
         Never raises, so the webhook handler that calls it keeps running: a
         value that is not a call or webhook payload, a payload it cannot
         read, or a turn it fails to record logs one ``bitfab:`` warning per
@@ -2065,6 +2175,9 @@ class BitfabRetellIntegration:
         )
         def whole_call(_started_with: dict[str, Any]) -> dict[str, Any]:
             _label_call_trace(data, record, turns)
+            usage = call_usage_context(data)
+            if usage is not None:
+                get_current_span().add_context(usage)
             self._record_whole_call_state(data)
             for turn, content in zip(turns, contents):
                 self._record_turn_span(key, turn, content)
@@ -2141,6 +2254,10 @@ class BitfabRetellIntegration:
             _share_span_content(content.turn)
             _label_trace(turn)
             _record_state(key, turn)
+            if turn.get("input_tokens"):
+                get_current_span().add_context(
+                    {"provider": INSTRUMENTATION, "inputTokens": turn["input_tokens"]}
+                )
             for tool_call, shared in zip(turn["tool_calls"], content.tool_calls):
                 self._record_tool_call(tool_call, shared_content=shared)
             return turn["output"]
@@ -2417,23 +2534,24 @@ class BitfabRetellIntegration:
         recorded_tools: list[dict[str, Any]],
         unchosen_arguments: Mapping[str, list[str]],
         key: str | None = None,
-    ) -> tuple[set[str], list[str]]:
+    ) -> set[str]:
         retrieved = answer.get("knowledge_base_retrieved_contents")
         if retrieved:
             self._record_knowledge_base(user_input, list(retrieved), key)
         mock_tools = self._mock_tools()
+        recorded = _recorded_arguments_by_tool(recorded_tools, unchosen_arguments)
         placeholders: set[str] = set()
         for tool_call in _recorded_tool_results(produced):
             placeholder = _answered_by_placeholder(
-                tool_call, recorded_tools, mock_tools
+                tool_call, recorded, mock_tools, unchosen_arguments
             )
             if placeholder:
                 placeholders.add(str(tool_call.get("name")))
             self._record_tool_call(tool_call, key, placeholder=placeholder)
-        _refuse_unrecorded_tool_calls(produced)
-        return placeholders, tools_mocked_with_other_arguments(
+        refuse_unrecorded_tool_calls(
             produced, recorded_tools, mock_tools, unchosen_arguments
         )
+        return placeholders
 
     def run_turn(
         self,
@@ -2450,11 +2568,13 @@ class BitfabRetellIntegration:
         and saves nothing. Tool calls reach the real tool unless
         ``mock_tools_on_replay`` mocks them, which returns their recorded
         results instead (``client.replay(..., mock="all")`` mocks every tool regardless); a
-        mocked tool call with no recording fails the replay item (under
-        ``"recorded-or-placeholder"`` it gets a placeholder result instead,
-        named in the replay trace's ``bitfab.unrecorded_tools`` metadata, with
-        ``bitfab.placeholder`` metadata on its span), and one answered with a result recorded for other arguments is named in the
-        replay trace's ``retell.mocked_with_other_arguments`` metadata. When
+        mocked tool call whose arguments match no recorded call fails the
+        replay item (under ``"recorded-or-placeholder"`` it gets a placeholder
+        result instead, named in the replay trace's
+        ``bitfab.unrecorded_tools`` metadata, with ``bitfab.placeholder``
+        metadata on its span). A call Retell answered with another call's
+        result, because it has that call's arguments and more, always fails
+        the item. When
         the agent ends or transfers the call, the replay trace's
         ``retell.call_ended`` metadata is true, and the knowledge base
         passages Retell retrieved for the turn are recorded as a
@@ -2526,16 +2646,14 @@ class BitfabRetellIntegration:
                 integration._replayed_variables(state, settings),
             )
             produced, answer = await integration._completion(target, request)
-            placeholders, other_arguments = integration._record_replayed_reply(
+            placeholders = integration._record_replayed_reply(
                 user_input,
                 produced,
                 answer,
                 recorded_tools,
                 settings.unchosen_arguments,
             )
-            metadata = _replay_metadata(
-                set(other_arguments), placeholders, bool(answer.get("call_ended"))
-            )
+            metadata = _replay_metadata(placeholders, bool(answer.get("call_ended")))
             if metadata:
                 get_current_trace().set_metadata(metadata)
             return _output_of(produced)
@@ -2590,8 +2708,7 @@ class BitfabRetellIntegration:
         id as its session id, the name "Retell call <call id>", and the
         ``retell.call_id``, ``retell.agent_id``, ``retell.agent_version``,
         ``retell.direction``, ``retell.turn_count`` (turns played),
-        ``retell.call_ended``, ``retell.mocked_with_other_arguments``, and
-        ``bitfab.unrecorded_tools`` metadata. Only calls recorded by this SDK
+        ``retell.call_ended``, and ``bitfab.unrecorded_tools`` metadata. Only calls recorded by this SDK
         version or later can replay; recording an older call again makes it
         replayable.
 
@@ -2704,7 +2821,6 @@ class BitfabRetellIntegration:
             state = integration._recorded_whole_call()
             target, version = _replay_target(state, key, agent_version, agent_id)
             caller_turns = list(state.get("caller_turns") or [])
-            other_arguments: set[str] = set()
             placeholders: set[str] = set()
             played = 0
             call_ended = False
@@ -2773,7 +2889,6 @@ class BitfabRetellIntegration:
                         version,
                     )
                     placeholders |= turn["placeholders"]
-                    other_arguments |= set(turn["other_arguments"])
                     conversation.extend(turn["replied"])
                     played += 1
                     call_ended = turn["call_ended"] or _ended_the_call(turn["replied"])
@@ -2782,7 +2897,7 @@ class BitfabRetellIntegration:
                     elif played == turns_to_play:
                         ended_by = "turn_limit"
             finally:
-                metadata = _replay_metadata(other_arguments, placeholders, call_ended)
+                metadata = _replay_metadata(placeholders, call_ended)
                 metadata["retell.turn_count"] = played
                 if caller_function is None and played < turns_to_play:
                     metadata["retell.unplayed_turns"] = turns_to_play - played
@@ -2910,13 +3025,13 @@ class BitfabRetellIntegration:
         request = self._playground_request(
             list(conversation),
             _where_the_agent_was(conversation),
-            _mocked_results(state, settings, _results_before(start, recorded_tools)),
+            _mocked_results(state, settings, _recorded_tool_results(conversation)),
             settings,
             version,
             self._replayed_variables(turn_state, settings),
         )
         produced, answer = await self._completion(target, request)
-        placeholders, other_arguments = self._record_replayed_call_turn(
+        placeholders = self._record_replayed_call_turn(
             index,
             _caller_words(caller_turn),
             produced,
@@ -2928,7 +3043,6 @@ class BitfabRetellIntegration:
             "replied": _playground_messages(produced),
             "call_ended": bool(answer.get("call_ended")),
             "placeholders": placeholders,
-            "other_arguments": other_arguments,
         }
 
     def _record_replayed_call_turn(
@@ -2939,9 +3053,9 @@ class BitfabRetellIntegration:
         answer: Mapping[str, Any],
         recorded_tools: list[dict[str, Any]],
         unchosen_arguments: Mapping[str, list[str]],
-    ) -> tuple[set[str], list[str]]:
+    ) -> set[str]:
         key = self.call_trace_function_key
-        recorded: list[tuple[set[str], list[str]]] = []
+        recorded: list[set[str]] = []
 
         @self._client._integration_span(
             key,
@@ -2991,14 +3105,13 @@ class BitfabRetellIntegration:
             entries = entries[: len(messages)]
         call_ended = bool(snapshot.get("callEnded")) or _ended_the_call(messages)
         recorded_tools = state.get("tool_results") or []
-        other_arguments: set[str] = set()
         placeholders: set[str] = set()
         played = 0
         heard_through = -1
         try:
             for start, end, caller_index in _turn_bounds(messages, True):
                 caller_lines = messages[heard_through + 1 : caller_index + 1]
-                turn_placeholders, turn_arguments = self._record_replayed_call_turn(
+                placeholders |= self._record_replayed_call_turn(
                     played,
                     " ".join(_spoken_by("user", caller_lines)),
                     entries[start:end],
@@ -3006,12 +3119,10 @@ class BitfabRetellIntegration:
                     recorded_tools,
                     unchosen_arguments,
                 )
-                placeholders |= turn_placeholders
-                other_arguments |= set(turn_arguments)
                 heard_through = caller_index
                 played += 1
         finally:
-            metadata = _replay_metadata(other_arguments, placeholders, call_ended)
+            metadata = _replay_metadata(placeholders, call_ended)
             metadata["retell.turn_count"] = played
             if stopped_in_a_loop:
                 metadata[SIMULATION_STOPPED_KEY] = explanation

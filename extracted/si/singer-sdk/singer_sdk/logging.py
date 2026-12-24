@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {"json", "linecache", "singer_sdk"}
+
 import json
 import linecache
 import logging
@@ -15,6 +17,11 @@ if sys.version_info >= (3, 11):
     from typing import Required  # noqa: ICN003
 else:
     from typing_extensions import Required
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 
 class _FrameData(t.TypedDict):
@@ -35,6 +42,7 @@ class _ExceptionData(t.TypedDict, total=False):
     traceback: list[_FrameData]
     cause: _ExceptionData | None
     context: _ExceptionData | None
+    notes: list[str]
 
 
 DEFAULT_FORMAT = "{asctime:23s} | {levelname:8s} | {name:30s} | {message}"
@@ -118,6 +126,10 @@ class StructuredFormatter(logging.Formatter):
                 tb = tb.tb_next
             exception_data["traceback"] = frames
 
+        # This attribute is created when add_note() is called, thus we use getattr
+        if notes := getattr(exc_value, "__notes__", []):
+            exception_data["notes"] = notes
+
         # Handle exception chaining (__cause__ and __context__)
         if hasattr(exc_value, "__cause__") and exc_value.__cause__:
             exception_data["cause"] = self._format_exception((
@@ -134,6 +146,7 @@ class StructuredFormatter(logging.Formatter):
 
         return exception_data
 
+    @override
     def format(self, record: logging.LogRecord) -> str:
         """Format the log record as structured JSON.
 
@@ -189,8 +202,8 @@ class StructuredFormatter(logging.Formatter):
         }
 
         # Handle exception information
-        if record.exc_info and (exc_info := self._format_exception(record.exc_info)):
-            log_data["exception"] = exc_info
+        if record.exc_info and (exc_dict := self._format_exception(record.exc_info)):
+            log_data["exception"] = exc_dict
 
         # Handle metric information
         if (

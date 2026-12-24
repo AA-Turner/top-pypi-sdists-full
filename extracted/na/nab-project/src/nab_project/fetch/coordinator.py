@@ -17,9 +17,12 @@ __lazy_modules__ = (
     "nab_index.cache.prepared_listing",
     "nab_index.http.transport",
     "nab_index.simple.cached",
+    "nab_index.simple.listing",
     "nab_index.simple.local",
     "nab_index.simple.routing",
     "nab_index.wheel.range",
+    "nab_project._build.errors",
+    "nab_project._build.pyproject",
     "nab_project._build.remote",
     "nab_project._sources.materialize",
     "nab_project.build_policy",
@@ -39,9 +42,11 @@ __lazy_modules__ = (
 import asyncio
 import logging
 import threading
-from collections import defaultdict
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from functools import partial
 from itertools import islice
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -64,8 +69,9 @@ from nab_index.simple.cached import (
     CachedAsyncSimpleClient,
     ParsedCacheStats,
     SdistArchiveHold,
-    read_fresh_listing,
+    read_bound_listing,
 )
+from nab_index.simple.listing import ListingResult
 from nab_index.simple.local import LocalIndexClient
 from nab_index.simple.routing import MultiIndexClient
 from nab_index.wheel.range import WheelRangeReader
@@ -73,9 +79,14 @@ from nab_provider.errors import IndexAccessError
 from nab_provider.fetch_port import RangeOutcome
 from nab_provider.index.store import InMemoryIndex, sdist_artifact_key
 from nab_provider.metadata import static_project_from_table
-from nab_provider.requirements.project import project_with_static_requires_python
+from nab_provider.requirements.project import (
+    InvalidProjectRequirementError,
+    project_with_static_requires_python,
+)
 from nab_provider.yanked.files import YankedListing
 
+from .._build.errors import BuildBackendError
+from .._build.pyproject import extract_static_metadata
 from .._build.remote import build_remote_sdist
 from .._concurrency import validate_max_concurrency
 from .._sources.materialize import materialize_source
@@ -87,22 +98,31 @@ from ._prefetch import (
     metadata_prefetch_groups,
     resolve_prefetch_settings,
 )
-from .indexes import coordinator_cache, disk_index_cache, resolve_indexes
+from .indexes import coordinator_caches, resolve_indexes
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
-    from pathlib import Path
+    from collections.abc import (
+        AsyncGenerator,
+        Callable,
+        Iterable,
+        Iterator,
+        Mapping,
+        Sequence,
+    )
 
     from typing_extensions import Self
 
     from nab_index.cache import CacheBackend
     from nab_index.http.transport import AsyncHttpTransport
-    from nab_provider.fetch_port import PrefetchSettings
+    from nab_provider.fetch_port import PrefetchSettings, Waitable
     from nab_provider.index.config import IndexConfig
     from nab_provider.index.files import SdistFile, WheelFile
-    from nab_provider.index.listing import ListingResult
     from nab_provider.metadata import WheelMetadata
-    from nab_provider.sources.model import SourceMaterialization, SourceRequest
+    from nab_provider.sources.model import (
+        LocalSource,
+        SourceMaterialization,
+        SourceRequest,
+    )
 
     from ..inputs import ResolveInputs
 
@@ -181,6 +201,59 @@ class WarmSyncStats(Record):
 
 # Queue items: single request, batch of requests, or None (shutdown).
 _QueueItem = fetch_requests.FetchRequest | list[fetch_requests.FetchRequest] | None
+
+
+class _FetchSlots:
+    """Share a fixed number of fetch slots, serving required archives first."""
+
+    def __init__(self, limit: int) -> None:
+        self._free = limit
+        self._archives: deque[asyncio.Future[None]] = deque()
+        self._other: deque[asyncio.Future[None]] = deque()
+
+    @asynccontextmanager
+    async def slot(
+        self, request: fetch_requests.FetchRequest
+    ) -> AsyncGenerator[None, None]:
+        """Keep both queues in submission order without interrupting active reads."""
+        if self._free:
+            self._free -= 1
+        else:
+            waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            # Archive requests block the caller. Listings, sidecars and wheel
+            # ranges can be speculative and may already fill the queue.
+            if isinstance(
+                request,
+                (
+                    fetch_requests.SdistMetadata,
+                    fetch_requests.SdistArchive,
+                    fetch_requests.DirectArchive,
+                ),
+            ):
+                self._archives.append(waiter)
+            else:
+                self._other.append(waiter)
+
+            try:
+                await waiter
+            except asyncio.CancelledError:
+                # A cancellation can arrive after a slot has been handed over.
+                if not waiter.cancelled():
+                    self._release()
+                raise
+
+        try:
+            yield
+        finally:
+            self._release()
+
+    def _release(self) -> None:
+        while self._archives or self._other:
+            waiter = (self._archives or self._other).popleft()
+            if not waiter.cancelled():
+                waiter.set_result(None)
+                return
+        self._free += 1
 
 
 class _RangePrefetch:
@@ -264,18 +337,19 @@ class FetchCoordinator:
         self.prefetch_settings = resolve_prefetch_settings(transport, prefetch_settings)
         self._metadata_prefetch_filters: dict[str, Callable[[str], bool]] = {}
         self._metadata_prefetch_defer: Callable[[str], bool] | None = None
-        self._metadata_prefetch_admit: Callable[[list[WheelFile]], bool] | None = None
+        self._metadata_prefetch_admission: tuple[
+            Callable[[list[WheelFile]], bool] | None, frozenset[str]
+        ] = (None, frozenset())
         self._metadata_prefetch_selector: (
             Callable[[list[WheelFile]], WheelFile] | None
         ) = None
         self._offline = offline
         self._start_on_demand = start_on_demand
 
-        self._cache = coordinator_cache(
+        self._cache, self._stores = coordinator_caches(
             self.indexes, cache_backend=cache_backend, cache_dir=cache_dir
         )
 
-        self._cache_dir = cache_dir
         self._index_routes = dict(index_routes or {})
         self._index_cache_floors = dict(index_cache_floors or {})
 
@@ -286,7 +360,7 @@ class FetchCoordinator:
         self._holds_sdist_archives = builds_remote_sdists(build_config)
         self._sdist_archive_hold: SdistArchiveHold | None = None
 
-        self._sync_listing_enabled, self._sync_metadata_enabled, self._file_filters = (
+        self._sync_listing_enabled, self._inline_cache, self._file_filters = (
             self._cache_reads(cache_backend, cache_file_filters=cache_file_filters)
         )
 
@@ -317,7 +391,7 @@ class FetchCoordinator:
 
     def _cache_reads(
         self, cache_backend: CacheBackend | None, *, cache_file_filters: bool
-    ) -> tuple[bool, bool, dict[str, PreparedListingCache]]:
+    ) -> tuple[bool, OnDiskCache | None, dict[str, PreparedListingCache]]:
         """Select cache reads whose routing matches this coordinator's index."""
         # Inline listing reads require one unrouted remote index.
         sync_listings = (
@@ -326,21 +400,24 @@ class FetchCoordinator:
             and not is_file_url(self.indexes[0].url)
             and isinstance(self._cache, OnDiskCache)
         )
-        sync_metadata = (
+
+        # An explicit backend can serve inline listings while the worker
+        # uses a different cache directory. Only the worker can confirm misses.
+        inline = None
+        if (
             sync_listings
             and type(self._cache) is OnDiskCache
-            and not (cache_backend is not None and self._cache_dir is not None)
-        )
+            and not (cache_backend is not None and self._stores)
+        ):
+            inline = self._cache
 
         filters = {}
-        if cache_file_filters and cache_backend is None and self._cache_dir is not None:
-            for cfg in self.indexes:
-                if not is_file_url(cfg.url):
-                    disk = disk_index_cache(self._cache_dir, cfg)
-                    filters[cfg.name] = PreparedListingCache(
-                        disk, self._prefetch_count, listing_prefetch_window
-                    )
-        return sync_listings, sync_metadata, filters
+        if cache_file_filters and cache_backend is None:
+            for name, disk in self._stores.items():
+                filters[name] = PreparedListingCache(
+                    disk, self._prefetch_count, listing_prefetch_window
+                )
+        return sync_listings, inline, filters
 
     @property
     def offline(self) -> bool:
@@ -353,7 +430,7 @@ class FetchCoordinator:
 
         if (
             self._start_on_demand
-            and self._sync_metadata_enabled
+            and self._inline_cache is not None
             and not self._started
             and self._idle_transport is None
             and isinstance(transport, IdleClosableTransport)
@@ -584,33 +661,35 @@ class FetchCoordinator:
         raise RuntimeError(msg)
 
     def _try_listing_sync(self, package: str) -> ListingResult | PreparedListing | None:
-        """Read a fresh parsed listing on the caller's thread, or ``None``.
-
-        ``read_fresh_listing`` never raises, so the caller's pending is
-        never stranded. On a decline the policy is re-read to attribute a reason
-        counter rather than threading it out of the pure helper.
-        """
+        """Use the same response policy for lookup and decline statistics."""
         stats = self._warm_sync_stats
         if not self._sync_listing_enabled:
             stats.declined_ineligible += 1
             return None
 
-        filters = self._file_filters.get(self.indexes[0].name)
-        parsed = (
-            filters.read(package, offline=self._offline)
-            if filters is not None
-            else read_fresh_listing(self._cache, package, offline=self._offline)
-        )
-        if parsed is not None:
-            return parsed
-        policy = self._cache.get_simple_policy(package)
+        if self._inline_cache is None:
+            policy = self._cache.get_simple_policy(package)
+        else:
+            policy, missing = self._inline_cache.get_response_policy(package)
+            if missing is not None and (self._offline or missing.is_fresh()):
+                return ListingResult([])
+
         if policy is None:
             stats.declined_no_policy += 1
-        elif not (policy.is_fresh() or self._offline):
+            return None
+        if not (self._offline or policy.is_fresh()):
             stats.declined_stale_online += 1
-        else:
+            return None
+
+        filters = self._file_filters.get(self.indexes[0].name)
+        parsed = (
+            filters.read_confirmed(package, policy)
+            if filters is not None
+            else read_bound_listing(self._cache, package, policy)
+        )
+        if parsed is None:
             stats.declined_no_blob += 1
-        return None
+        return parsed
 
     def _overlap_gate_admits(self, package: str) -> bool:
         """Whether a warm listing may be served inline, or must go async.
@@ -702,10 +781,10 @@ class FetchCoordinator:
 
     def _try_metadata_sync(self, package: str, version: str, url: str) -> bool:
         """Fulfill a claimed metadata request from the owned immutable cache."""
-        if not self._sync_metadata_enabled:
+        if self._inline_cache is None:
             return False
 
-        text = self._cache.get_metadata(package, url)
+        text = self._inline_cache.get_metadata(package, url)
         if text is None:
             return False
 
@@ -815,6 +894,33 @@ class FetchCoordinator:
                 )
             )
         return event
+
+    def workspace_metadata_while_waiting(
+        self, waiter: Waitable, members: Iterator[LocalSource]
+    ) -> Iterator[WheelMetadata]:
+        """Read one manifest at a time while the fetch worker is busy."""
+        if self._offline or not isinstance(waiter, threading.Event):
+            return
+
+        # A full queue already overlaps the download. Leave the members for a
+        # later wait so their requests do not delay the next required download.
+        with self._submission_lock:
+            if len(self._outstanding) >= self._max_concurrency:
+                return
+
+        while not waiter.is_set():
+            member = next(members, None)
+            if member is None:
+                return
+
+            # Never start a backend or report a speculative read as a build error.
+            try:
+                metadata = extract_static_metadata(Path(member.path))
+            except (BuildBackendError, InvalidProjectRequirementError):
+                continue
+
+            if metadata is not None and metadata.name == member.name:
+                yield metadata
 
     def request_sdist(
         self,
@@ -956,16 +1062,10 @@ class FetchCoordinator:
         """
         self._check_alive()
         cache = None
-        if (
-            cache_built_metadata
-            and self._build_config is not None
-            and self._cache_dir is not None
-        ):
+        if cache_built_metadata and self._build_config is not None:
             serving_index = self.index.get_listing_index(package)
-            for cfg in self.indexes:
-                if cfg.name == serving_index and not is_file_url(cfg.url):
-                    cache = OnDiskCache(self._cache_dir, cfg.url)
-                    break
+            if serving_index is not None:
+                cache = self._stores.get(serving_index)
 
         return build_remote_sdist(
             self,
@@ -1065,21 +1165,16 @@ class FetchCoordinator:
     ) -> CachedAsyncSimpleClient | LocalIndexClient:
         """Build a single index client for ``cfg``.
 
-        Either RFC 8089 form of a ``file:`` URL goes to
-        :class:`LocalIndexClient` (no caching; the filesystem is the
-        cache).  Everything else goes to :class:`CachedAsyncSimpleClient`
-        with a per-URL :class:`OnDiskCache` when ``cache_dir`` is set.
+        Both RFC 8089 forms of a ``file:`` URL use :class:`LocalIndexClient`.
+        Remote indexes use :class:`CachedAsyncSimpleClient` with a per-URL
+        :class:`OnDiskCache` when ``cache_dir`` is set.
         Any freshness floor registered for ``cfg.name`` is passed as
         ``min_fresh_seconds``.
         """
         if is_file_url(cfg.url):
-            return LocalIndexClient(cfg.url)
+            return LocalIndexClient(cfg.url, store_metadata=self.index.store_metadata)
 
-        backend: CacheBackend
-        if self._cache_dir is not None:
-            backend = disk_index_cache(self._cache_dir, cfg)
-        else:
-            backend = self._cache
+        backend = self._stores.get(cfg.name, self._cache)
         return CachedAsyncSimpleClient(
             self._transport,
             backend,
@@ -1120,7 +1215,7 @@ class FetchCoordinator:
         )
 
         queue: asyncio.Queue[_QueueItem] = asyncio.Queue()
-        sem = asyncio.Semaphore(self._max_concurrency)
+        slots = _FetchSlots(self._max_concurrency)
         tasks: set[asyncio.Task[None]] = set()
 
         try:
@@ -1151,7 +1246,7 @@ class FetchCoordinator:
                 if item is None:
                     stopping = True
                 else:
-                    self._dispatch(item, client, sem, tasks)
+                    self._dispatch(item, client, slots, tasks)
         finally:
             await client.aclose()
 
@@ -1159,13 +1254,13 @@ class FetchCoordinator:
         self,
         item: fetch_requests.FetchRequest | list[fetch_requests.FetchRequest],
         client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
-        sem: asyncio.Semaphore,
+        slots: _FetchSlots,
         tasks: set[asyncio.Task[None]],
     ) -> None:
         """Create async tasks for a single request or a batch."""
         batch = item if isinstance(item, list) else (item,)
         for request in batch:
-            handler = self._handle(client, request, sem)
+            handler = self._handle(client, request, slots)
             try:
                 task = asyncio.create_task(handler)
             except BaseException as exc:
@@ -1208,10 +1303,10 @@ class FetchCoordinator:
         self,
         client: CachedAsyncSimpleClient | LocalIndexClient | MultiIndexClient,
         req: fetch_requests.FetchRequest,
-        sem: asyncio.Semaphore,
+        slots: _FetchSlots,
     ) -> None:
         """Run one limited request and record fetch failures for its waiter."""
-        async with sem:
+        async with slots.slot(req):
             try:
                 if isinstance(req, fetch_requests.Listing):
                     await self._fetch_listing(client, req)
@@ -1399,9 +1494,17 @@ class FetchCoordinator:
         self, admit: Callable[[list[WheelFile]], bool] | None
     ) -> None:
         """Apply automatic admission only within the default version window."""
-        self._metadata_prefetch_admit = (
-            admit if self.prefetch_settings.metadata_versions is None else None
-        )
+        self.set_scoped_metadata_prefetch_admission(admit, frozenset())
+
+    def set_scoped_metadata_prefetch_admission(
+        self,
+        admit: Callable[[list[WheelFile]], bool] | None,
+        exceptions: frozenset[str],
+    ) -> None:
+        """Publish a single snapshot for the fetch thread to read per listing."""
+        if self.prefetch_settings.metadata_versions is not None:
+            admit = None
+        self._metadata_prefetch_admission = admit, exceptions
 
     @property
     def _prefetch_count(self) -> int:
@@ -1433,7 +1536,10 @@ class FetchCoordinator:
         # Keep one target's ranking for this listing's speculative requests.
         selector = self._metadata_prefetch_selector
         defer = self._metadata_prefetch_defer
-        admit = self._metadata_prefetch_admit
+        admit, exceptions = self._metadata_prefetch_admission
+        if package in exceptions:
+            admit = None
+
         for wheels in reversed(newest.values()):
             # Ranking ties keep the listing's original wheel order.
             wheels.reverse()

@@ -334,6 +334,14 @@ class CommandLogger:
 
     # --- Dry-run awareness ---
 
+    def dry_run_refused_summary(self, timing_suffix: str = "") -> None:
+        """The one summary of a dry run whose policy verdict refuses the real run (#7426)."""
+        _rich_warning(
+            "Dry run completed: policy would refuse this install, so nothing "
+            f"would be installed or configured{timing_suffix}.",
+            symbol="warning",
+        )
+
     def dry_run_notice(self, what_would_happen: str):
         """Log what would happen in dry-run mode."""
         _rich_info(f"[dry-run] {what_would_happen}", symbol="info")
@@ -445,6 +453,7 @@ class InstallLogger(CommandLogger):
         self._dry_run_apm_update_count = 0
         self._dry_run_incomplete = False
         self._lockfile_written = False
+        self._lockfile_watch: tuple[object, int] | None = None  # (lock path, publishes)
         self._personal_changed = 0  # personal (receipted) files written or retired
         self._kept_edited: set[str] = set()  # edited files kept in place, each named once
         self._kept_unverified: set[str] = set()  # kept because APM could not read them
@@ -637,6 +646,30 @@ class InstallLogger(CommandLogger):
     def record_lockfile_write(self) -> None:
         """Keep metadata-only persistence out of the unchanged summary."""
         self._lockfile_written = True
+
+    def watching_lockfile(self, apm_dir):
+        """Watch the scope's apm.lock.yaml for the summary; returns *apm_dir* (#7112).
+
+        The summary asks the lockfile's one write owner whether this command
+        published, staged or removed it since, so a lock any writer rewrote (an MCP
+        config, a team-harness record) never reads as "No changes". Nothing is read.
+        """
+        from apm_cli.deps.lockfile import get_lockfile_path
+        from apm_cli.deps.lockfile_write_authority import lockfile_publishes
+
+        path = get_lockfile_path(apm_dir)
+        self._lockfile_watch = (path, lockfile_publishes(path))
+        return apm_dir
+
+    def _lockfile_changed(self) -> bool:
+        if self._lockfile_written:
+            return True
+        if self._lockfile_watch is None:
+            return False
+        from apm_cli.deps.lockfile_write_authority import has_staged_lockfile, lockfile_publishes
+
+        path, publishes = self._lockfile_watch
+        return lockfile_publishes(path) != publishes or has_staged_lockfile(path) is not None
 
     def record_personal_changes(self, count: int) -> None:
         """Personal-harness files this run wrote or retired: never an unchanged run."""
@@ -1326,6 +1359,7 @@ class InstallLogger(CommandLogger):
         stale_cleaned: int = 0,
         elapsed_seconds: float | None = None,
         disposition: InstallDisposition = InstallDisposition.SUCCESS,
+        refused: bool = False,
     ):
         """Log final install summary.
 
@@ -1341,6 +1375,8 @@ class InstallLogger(CommandLogger):
                 When provided, appended as `` in {x:.1f}s`` before the
                 terminating period so the user can see how long the
                 whole command took (F5, microsoft/apm#1116).
+            refused: A dry run whose policy verdict refuses the real run: its
+                summary says so and counts nothing (#7426).
         """
         parts = []
         if apm_count > 0:
@@ -1363,6 +1399,9 @@ class InstallLogger(CommandLogger):
             timing_suffix = f" in {elapsed_seconds:.1f}s"
 
         if disposition is InstallDisposition.DRY_RUN:
+            if refused:
+                self.dry_run_refused_summary(timing_suffix)
+                return
             if self._dry_run_incomplete:
                 noun = "dependency" if apm_count == 1 else "dependencies"
                 _rich_warning(
@@ -1466,7 +1505,7 @@ class InstallLogger(CommandLogger):
                 f"Removed {count} stale MCP {noun}{timing_suffix}.",
                 symbol="sparkles",
             )
-        elif self._lockfile_written:
+        elif self._lockfile_changed():
             _rich_success(f"Updated apm.lock.yaml{timing_suffix}.", symbol="success")
         elif self._personal_changed:
             count = self._personal_changed

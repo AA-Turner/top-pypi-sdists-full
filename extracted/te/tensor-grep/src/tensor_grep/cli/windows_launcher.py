@@ -539,7 +539,12 @@ def _windows_stale_tensor_grep_com_bridges(
             or _windows_path_part_key(str(candidate_path.parent)) not in managed_compat_dirs
         ):
             continue
-        target = _capture_windows_bridge_target(candidate_path)
+        if not os.path.lexists(candidate_path.parent):
+            continue
+        try:
+            target = _capture_windows_bridge_target(candidate_path)
+        except FileNotFoundError:
+            continue
         marker = target.get("marker")
         if not isinstance(marker, dict) or marker.get("file_identity") is None:
             continue
@@ -785,6 +790,10 @@ def _windows_python_subprocess_resolution_blocker(
         if directory is None:
             continue
         candidate = Path(os.path.abspath(directory / "tg.exe"))
+        if _windows_path_part_key(str(directory)) != _windows_path_part_key(
+            str(managed_dir)
+        ) and _windows_fixed_dir_lacks_tg_exe(directory, candidate):
+            continue
         foreign_path = candidate
         break
     if foreign_path is None or _windows_path_part_key(str(foreign_path.parent)) == (
@@ -802,6 +811,49 @@ def _windows_python_subprocess_resolution_blocker(
         f"Remediation: move {managed_dir} earlier in Machine PATH than {foreign_dir}. "
         "Tensor-grep does not execute or modify PATH-discovered launchers."
     )
+
+
+def _windows_fixed_dir_lacks_tg_exe(directory: Path, candidate: Path) -> bool:
+    """Return True only when a non-reparse fixed local directory has no tg.exe entry.
+
+    Mapped drives and reparse-point directories stay unprobed (fail-closed) so PATH
+    diagnostics never traverse network shares or junctions pointing at UNC paths.
+    """
+    if os.name == "nt":
+        import ctypes
+
+        if not directory.drive:
+            return False
+        if ctypes.windll.kernel32.GetDriveTypeW(f"{directory.drive}\\") != 3:  # type: ignore[attr-defined]
+            return False
+    elif ":\\" in str(directory) or ":/" in str(directory):
+        # Non-Windows host with a simulated Windows drive-letter path (e.g. Z:\mapped-bin):
+        # drive type cannot be verified via GetDriveTypeW, so stay fail-closed.
+        return False
+    # Check every ancestor component with lstat so a parent junction/reparse point is never traversed.
+    parts = directory.parts
+    if not parts:
+        return False
+    current = Path(parts[0])
+    for part in parts[1:]:
+        current = current / part
+        try:
+            dir_info = os.lstat(current)
+        except (FileNotFoundError, NotADirectoryError):
+            return True
+        except OSError:
+            return False
+        if not stat.S_ISDIR(dir_info.st_mode) or (
+            getattr(dir_info, "st_file_attributes", 0) & 0x400
+        ):
+            return False
+    try:
+        os.lstat(candidate)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def _repair_windows_python_subprocess_launcher(*, allow_foreign_rename: bool) -> dict[str, Any]:
@@ -857,6 +909,8 @@ def _repair_windows_python_subprocess_launcher(*, allow_foreign_rename: bool) ->
         if directory is None:
             continue
         candidate = Path(os.path.abspath(directory / "tg.exe"))
+        if _windows_fixed_dir_lacks_tg_exe(directory, candidate):
+            continue
         candidate_path = candidate
         break
     if candidate_path is None:

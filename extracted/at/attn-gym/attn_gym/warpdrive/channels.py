@@ -80,7 +80,7 @@ from attn_gym.warpdrive.cluster import (
     rank_in,
     rank_value,
 )
-from attn_gym.warpdrive.compat import NATIVE_MULTI_ADVANCE, mbarrier_arrive
+from attn_gym.warpdrive.compat import NATIVE_MULTI_ADVANCE, mbarrier_arrive, mbarrier_try_wait, mbarrier_wait
 from attn_gym.warpdrive.fences import FENCE_KINDS, derived_fences
 from attn_gym.warpdrive.protocol import (
     FENCE_SKIPS,
@@ -89,6 +89,7 @@ from attn_gym.warpdrive.protocol import (
     ProtocolError,
     current_block,
     fence_skip,
+    parent_block,
     user_site,
 )
 from attn_gym.warpdrive.storage import SmemBuffer, StageView, project, stage_extent
@@ -115,17 +116,17 @@ class Tma:
         if type(self.tx_bytes) is not int or self.tx_bytes <= 0:
             raise ValueError(f"Tma.tx_bytes must be a positive int, got {self.tx_bytes!r}")
         modes = self.multicast
-        if not isinstance(modes, (str, tuple, list)) or any(
-            m not in MULTICAST_MODES for m in modes
-        ):
-            raise ValueError(
-                f"Tma.multicast must name cluster modes from {MULTICAST_MODES}, got {modes!r}"
-            )
+        if not isinstance(modes, (str, tuple, list)) or any(m not in MULTICAST_MODES for m in modes):
+            raise ValueError(f"Tma.multicast must name cluster modes from {MULTICAST_MODES}, got {modes!r}")
         object.__setattr__(self, "multicast", tuple(sorted(set(modes))))
 
 
 class Umma:
-    """Side signalled by one elected ``tcgen05.commit``."""
+    """Side signalled by one elected ``tcgen05.commit``.
+
+    A declared fence acts per thread, so every thread runs it, then the warp's ``bar.warp.sync``
+    orders the lanes' fenced accesses before the elected commit, as for ``Warps``.
+    """
 
 
 class Threads:
@@ -169,14 +170,9 @@ def _fences(side: str, value) -> tuple[str, ...]:
     if value is None:
         return ()
     kinds = (value,) if isinstance(value, str) else value
-    if (
-        not isinstance(kinds, tuple)
-        or any(k not in FENCE_KINDS for k in kinds)
-        or len(set(kinds)) != len(kinds)
-    ):
+    if not isinstance(kinds, tuple) or any(k not in FENCE_KINDS for k in kinds) or len(set(kinds)) != len(kinds):
         raise ValueError(
-            f"{side} must be None, one of {FENCE_KINDS}, or an ordered tuple of distinct kinds, "
-            f"got {value!r}"
+            f"{side} must be None, one of {FENCE_KINDS}, or an ordered tuple of distinct kinds, got {value!r}"
         )
     return kinds
 
@@ -208,9 +204,7 @@ class RoundRobin:
             or any(not isinstance(role, str) or not role for role in roles)
             or len(set(roles)) != len(roles)
         ):
-            raise ValueError(
-                f"RoundRobin needs at least two distinct nonempty role names, got {roles!r}"
-            )
+            raise ValueError(f"RoundRobin needs at least two distinct nonempty role names, got {roles!r}")
         object.__setattr__(self, "roles", roles)
 
 
@@ -236,11 +230,9 @@ class Channel:
     none. The side must be CTA-local and use mbarriers, with ``Sharing.JOIN`` or a named
     ``RoundRobin`` group. Each ``Umma`` role is a single-warp, single-instance role.
 
-    ``payload=(dtype, shape)``: a per-slot SMEM buffer the layer owns, exposed as
-    ``handle.data``. ``buffer=`` binds buffers of the kernel's ``SmemPlan`` instead (one
-    ``SmemBuffer``, or a ``{name: SmemBuffer}`` dict): ``handle.data`` is then the stage's
-    canonical view and ``handle.view(name)`` a registered partition (``storage.py``). Unlike a
-    payload, a buffer does not change ``remote_scope``, and pair-scoped channels may use one.
+    ``buffer=`` binds one ``SmemBuffer`` or a ``{name: SmemBuffer}`` dict from the kernel's
+    ``SmemPlan``. ``handle.data`` selects the local stage and ``handle.view(name)`` a registered
+    partition (``storage.py``). Omit it for a synchronization-only channel.
 
     ``commit_fence``/``release_fence`` order the producer's/consumer's accesses before signalling:
     ``"tmem_store"`` completes TMEM stores; ``"tmem_load"`` completes TMEM loads before the other
@@ -249,10 +241,10 @@ class Channel:
     exactly those fences in order.
 
     ``commit_fence`` defaults to ``"smem_async"`` on a ``Threads``/``Warps`` -> ``Umma`` channel
-    with SMEM storage (``payload=`` or ``buffer=``). Each writing thread must fence its generic
-    stores before arrival: tcgen05.mma reads through the async proxy (PTX ISA, tcgen05 "Shared
-    Memory Accesses"). Use ``commit_fence=()`` only if producers make no generic writes to that
-    storage or fence them by hand. Without SMEM storage, no commit fence is derived.
+    with a bound SMEM buffer. Each writing thread must fence its generic stores before arrival:
+    tcgen05.mma reads through the async proxy (PTX ISA, tcgen05 "Shared Memory Accesses").
+    Use ``commit_fence=()`` only if producers make no generic writes to that storage or
+    fence them by hand. Without SMEM storage, no commit fence is derived.
 
     ``release_fence`` defaults to ``"smem_async"`` on a ``Tma``-filled channel released by
     ``Threads`` or ``Warps``. Those threads may read the stage with generic loads, and the next
@@ -262,15 +254,20 @@ class Channel:
     to what the producer fills (they only issued TMA stores or MMAs from it, or fenced
     themselves); ``describe()`` prints any value that replaces either default.
 
-    ``remote_scope``: memory scope of thread arrivals on a pair-scoped channel's barriers in the
-    other CTA. ``"cta"`` only counts arrivals: right for TMEM/TMA/MMA handoffs ordered by their
-    own fences and for stage reuse, and what CUTLASS and FA4 pipelines use. ``"cluster"`` is a
-    cluster-scope release. The default is ``"cluster"`` when thread arrivals publish a layer
-    payload, else ``"cta"``; a ``Tma``-filled payload keeps ``"cta"``.
-    **Rule:** a pair-scoped channel whose signal publishes ordinary memory (SMEM read through
-    DSMEM, or global memory) that the other CTA reads outside a layer payload must set
-    ``remote_scope="cluster"``. The layer cannot detect this. Cluster scope is measurably
-    slower on hot channels.
+    ``remote_scope``: memory scope of cross-CTA arrivals and waits on a pair/cluster-scoped
+    channel's barriers. ``"cta"`` only counts arrivals: right for TMEM/TMA/MMA handoffs ordered
+    by their own completion mechanisms (such as ``Tma -> Umma``). ``"cluster"`` pairs
+    cluster-scope remote releases (``mbarrier.arrive.release.cluster.shared::cluster``; local
+    arrivals stay CTA-scoped) with cluster-scope acquire waits
+    (``mbarrier.try_wait.parity.acquire.cluster.shared::cta``). Unlike PTX ISA 9.5
+    §9.7.15.16.19 Example 4, mixed local/remote arrivals rely on the hardware assumption
+    in docs/warpdrive/clusters.md. Multicast ``Tma -> Threads/Warps`` and buffered thread
+    producers with both ``Umma`` and thread consumers derive ``"cluster"``. Buffered
+    ``Threads/Warps -> Umma`` channels derive ``"cluster_smem"``: relaxed cluster arrivals and
+    waits paired with restricted fences (PTX §9.7.15.4) publish only the signalling CTA's shared
+    memory on FULL. EMPTY waits for MMA completion at CTA scope. Other channels default to
+    ``"cta"``. Use ``"cluster"`` for global memory or peer writes outside the
+    signaller's local SMEM. No scope turns a local SMEM view into a peer address.
 
     ``override``: replace derived values of the channel's ``cluster.Scope``. The user value
     wins, and ``describe()`` prints it next to the derived one, flagging differences. Keys:
@@ -305,7 +302,6 @@ class Channel:
     consumer: object = Threads
     producer_role: str | None = None
     consumer_roles: tuple[str, ...] | None = None
-    payload: tuple | None = None
     buffer: SmemBuffer | dict | None = None
     commit_fence: str | tuple[str, ...] | None = None
     release_fence: str | tuple[str, ...] | None = None
@@ -321,6 +317,7 @@ class Channel:
     fixed: bool = field(default=False, init=False)
     producers: list = field(default_factory=list, init=False)  # (RoleInstance, slot | None)
     consumers: list = field(default_factory=list, init=False)
+    owner: object = field(default=None, init=False, repr=False, compare=False)
     # Derived by the layer from the kernel's cluster and role placement (cluster.derive_scope);
     # ``scope`` has the overrides applied, ``derived_scope`` does not.
     scope: object = field(default=None, init=False, repr=False)
@@ -334,6 +331,8 @@ class Channel:
     release_fence_overridden: bool = field(default=False, init=False, repr=False)
     # Layer-owned channels (the scheduler's rings) publish without TMA copies.
     internal: bool = field(default=False, init=False, repr=False)
+    # Per-CTA local channel whose roles differ by rank (the clustered local work ring).
+    local_only: bool = field(default=False, init=False, repr=False)
     # ``buffer`` normalized to {name: SmemBuffer}; a single buffer is keyed by its plan name.
     buffers: dict = field(default_factory=dict, init=False, repr=False)
     # sync="named": a NamedBarrier per slot for each side, allocated by the kernel.
@@ -353,8 +352,7 @@ class Channel:
             for mech in self.mechanisms(side):
                 if mech not in (Threads, Warps, Umma) and not isinstance(mech, Tma):
                     raise ValueError(
-                        f"channel {side} mechanism must be Threads, Warps, Umma, or Tma(bytes), "
-                        f"got {mech!r}"
+                        f"channel {side} mechanism must be Threads, Warps, Umma, or Tma(bytes), got {mech!r}"
                     )
         if any(isinstance(mech, Tma) for mech in self.mechanisms("consumer")):
             raise ValueError("TMA is a producer mechanism")
@@ -364,32 +362,21 @@ class Channel:
         self.release_fence = _fences("release_fence", self.release_fence)
         if self.per_role and self.release_fence and set(self.consumer.values()) == {Umma}:
             raise ValueError(
-                "release_fence applies to the Threads/Warps roles of a per-role consumer, and "
-                "this one has none"
+                "release_fence applies to the Threads/Warps roles of a per-role consumer, and this one has none"
             )
         if isinstance(self.producer, Tma) and self.commit_fence:
             raise ValueError("TMA producers do not arrive, so they have no commit to fence")
-        if self.remote_scope not in (None, "cta", "cluster"):
-            raise ValueError(f"remote_scope must be 'cta' or 'cluster', got {self.remote_scope!r}")
+        if self.remote_scope not in (None, "cta", "cluster", "cluster_smem"):
+            raise ValueError(f"remote_scope must be 'cta', 'cluster' or 'cluster_smem', got {self.remote_scope!r}")
         if self.buffer is not None:
-            if self.payload is not None:
-                raise ValueError("a channel takes payload= or buffer=, not both")
-            named = (
-                {self.buffer.name: self.buffer}
-                if isinstance(self.buffer, SmemBuffer)
-                else self.buffer
-            )
+            named = {self.buffer.name: self.buffer} if isinstance(self.buffer, SmemBuffer) else self.buffer
             if (
                 not isinstance(named, dict)
                 or not named
-                or any(
-                    not isinstance(k, str) or not isinstance(v, SmemBuffer)
-                    for k, v in named.items()
-                )
+                or any(not isinstance(k, str) or not isinstance(v, SmemBuffer) for k, v in named.items())
             ):
                 raise ValueError(
-                    "channel buffer must be a SmemBuffer or a non-empty {name: SmemBuffer} dict, "
-                    f"got {self.buffer!r}"
+                    f"channel buffer must be a SmemBuffer or a non-empty {{name: SmemBuffer}} dict, got {self.buffer!r}"
                 )
             self.buffers = dict(named)
         for side in SIDES:
@@ -401,17 +388,12 @@ class Channel:
                 )
             if isinstance(sharing, RoundRobin):
                 if self.named:
-                    raise ValueError(
-                        f"{side}_sharing=RoundRobin(...) needs an mbarrier ring, not sync='named'"
-                    )
+                    raise ValueError(f"{side}_sharing=RoundRobin(...) needs an mbarrier ring, not sync='named'")
                 if isinstance(self.producer, Tma) and self.producer.multicast:
-                    raise ValueError(
-                        f"{side}_sharing=RoundRobin(...) needs CTA-local TMA without multicast"
-                    )
+                    raise ValueError(f"{side}_sharing=RoundRobin(...) needs CTA-local TMA without multicast")
                 if {"full_mask", "empty_mask"}.intersection(self.override or {}):
                     raise ValueError(
-                        f"{side}_sharing=RoundRobin(...) is CTA-local; multicast mask overrides "
-                        "are not supported"
+                        f"{side}_sharing=RoundRobin(...) is CTA-local; multicast mask overrides are not supported"
                     )
         if self.sync not in SYNC_KINDS:
             raise ValueError(f"channel sync must be one of {SYNC_KINDS}, got {self.sync!r}")
@@ -449,9 +431,7 @@ class Channel:
                 )
         if self.external is not None:
             if self.external not in SIDES:
-                raise ValueError(
-                    f"external must be 'producer' or 'consumer', got {self.external!r}"
-                )
+                raise ValueError(f"external must be 'producer' or 'consumer', got {self.external!r}")
             if self.named:
                 raise ValueError(
                     f"external={self.external!r} needs an mbarrier channel: raw code drives the "
@@ -484,9 +464,7 @@ class Channel:
                 )
         if self.named:
             if self.producer is not Threads or self.consumer is not Threads:
-                raise ValueError(
-                    "a named-barrier channel counts threads: both sides must be Threads (not Warps)"
-                )
+                raise ValueError("a named-barrier channel counts threads: both sides must be Threads (not Warps)")
             if self.override:
                 raise ValueError(
                     "a named-barrier channel takes no override: its count is the producer and "
@@ -495,18 +473,20 @@ class Channel:
         unknown = set(self.override or {}) - set(SCOPE_OVERRIDES)
         if unknown:
             raise ValueError(f"unknown override keys {sorted(unknown)}; one of {SCOPE_OVERRIDES}")
-        # Thread arrivals publish a payload, so a remote reader needs a cluster-scope release.
-        # A Tma producer completes its payload by bytes instead (the scheduler's st.async into
-        # the work ring). The only thread arrival left is then the consumers' release, which
-        # hands the slot back and publishes nothing, so it counts at CTA scope as in CUTLASS's
-        # pipelines; a cluster-scope release costs a GPU-scope membar per thread.
-        published = self.payload is not None and not isinstance(self.producer, Tma)
-        self.derived_remote_scope = "cluster" if published else "cta"
+        self.derived_commit_fence, self.derived_release_fence = derived_fences(self)
+        # Peer writers publish both CTAs' operands to the MMA issuer. The lane-local
+        # proxy fence cannot replace a cluster release/acquire across that handoff.
+        multicast = isinstance(self.producer, Tma) and self.producer.multicast
+        mma_only = self.producer in (Threads, Warps) and set(self.mechanisms("consumer")) == {Umma}
+        if self.remote_scope == "cluster_smem" and not mma_only:
+            raise ValueError("remote_scope='cluster_smem' requires Threads/Warps -> Umma")
+        if self.derived_commit_fence:
+            self.derived_remote_scope = "cluster_smem" if mma_only else "cluster"
+        elif multicast and self.derived_release_fence:
+            self.derived_remote_scope = "cluster"
         self.remote_scope_overridden = self.remote_scope is not None
         if self.remote_scope is None:
             self.remote_scope = self.derived_remote_scope
-        # The proxy rules behind both defaults are fences.RULES.
-        self.derived_commit_fence, self.derived_release_fence = derived_fences(self)
         if not self.release_fence_overridden:
             self.release_fence = self.derived_release_fence
         if not self.commit_fence_overridden:
@@ -516,32 +496,23 @@ class Channel:
         """Check a ``{role: mechanism}`` consumer and set ``consumer_roles`` to its keys."""
         roles = self.consumer
         if not roles or any(not isinstance(k, str) for k in roles):
-            raise ValueError(
-                f"a per-role consumer must be a non-empty {{role name: mechanism}} dict, got "
-                f"{roles!r}"
-            )
+            raise ValueError(f"a per-role consumer must be a non-empty {{role name: mechanism}} dict, got {roles!r}")
         if self.consumer_roles is not None:
-            raise ValueError(
-                "a per-role consumer dict names the consumer roles itself; drop consumer_roles="
-            )
-        if self.consumer_sharing is not Sharing.JOIN and not isinstance(
-            self.consumer_sharing, RoundRobin
-        ):
+            raise ValueError("a per-role consumer dict names the consumer roles itself; drop consumer_roles=")
+        if self.consumer_sharing is not Sharing.JOIN and not isinstance(self.consumer_sharing, RoundRobin):
             raise ValueError(
                 f"per-role consumer mechanisms need consumer_sharing=Sharing.JOIN or "
                 f"RoundRobin(...), got {self.consumer_sharing}"
             )
         if self.sync != "mbarrier":
             raise ValueError(
-                "per-role consumer mechanisms need an mbarrier channel: a named barrier counts "
-                "threads on both sides"
+                "per-role consumer mechanisms need an mbarrier channel: a named barrier counts threads on both sides"
             )
         if self.external == "consumer":
             raise ValueError("external='consumer' takes no consumer mechanisms: raw code signals")
         if isinstance(self.producer, Tma) and self.producer.multicast:
             raise ValueError(
-                "per-role consumer mechanisms are CTA-local only: the producer's TMA copies take "
-                "no multicast"
+                "per-role consumer mechanisms are CTA-local only: the producer's TMA copies take no multicast"
             )
         self.consumer_roles = tuple(roles)
 
@@ -647,9 +618,7 @@ class Channel:
         if self.turns(side) > 1:
             # Rotating instances contribute equally: count epoch 0's owner and all joiners.
             bound = [(ri, slot) for ri, slot in bound if self.epoch_walk(side, ri)[0] == 0]
-        return [
-            sum(contribution(ri) for ri, slot in bound if slot in (None, j)) for j in range(self.n)
-        ]
+        return [sum(contribution(ri) for ri, slot in bound if slot in (None, j)) for j in range(self.n)]
 
     def named_counts(self) -> list[int]:
         """Per-slot thread count of a named channel's barriers: producers plus consumers."""
@@ -670,8 +639,7 @@ class Slots(Channel):
         for side in SIDES:
             if self.sharing(side) is not Sharing.JOIN:
                 raise ValueError(
-                    f"{side}_sharing={self.sharing(side)} needs a Ring: a Slots caller names the "
-                    "slot itself"
+                    f"{side}_sharing={self.sharing(side)} needs a Ring: a Slots caller names the slot itself"
                 )
         self.fixed = True
         if self.n > 31:
@@ -690,6 +658,7 @@ class Turnstile:
     enabled: bool = True
     name: str = field(default="", init=False)
     parties: list = field(default_factory=list, init=False)
+    owner: object = field(default=None, init=False, repr=False, compare=False)
 
 
 @dataclass
@@ -728,14 +697,9 @@ class Barriers:
             if (
                 not isinstance(self.labels, (list, tuple))
                 or len(self.labels) != self.n
-                or any(
-                    not isinstance(s, str) or not s.strip() or s.splitlines() != [s]
-                    for s in self.labels
-                )
+                or any(not isinstance(s, str) or not s.strip() or s.splitlines() != [s] for s in self.labels)
             ):
-                raise ValueError(
-                    f"Barriers needs {self.n} non-empty single-line labels, got {self.labels!r}"
-                )
+                raise ValueError(f"Barriers needs {self.n} non-empty single-line labels, got {self.labels!r}")
             self.labels = tuple(self.labels)
 
 
@@ -755,8 +719,12 @@ class HandleRecord(Lifetime):
     # (op, site, epochs apart) of the first later wait on its own end (and slot) whose epoch is
     # ready only after this handle closes (``_End._check_hold``), or None.
     held_across: tuple | None = None
-    # A span's loop body when it signals in that loop's last trip: it is held until the loop ends.
+    # A span's loop body when commit(i)/release(i) closed it there, signaling in the last trip.
+    closed_in: object = None
+    # That loop body when it runs more than one trip: the span is held until the loop ends.
     held_in: object = None
+    # Closed by a named channel's commit(wait=True), after which its stage stays readable.
+    rendezvous: bool = False
 
 
 @dataclass(frozen=True)
@@ -765,7 +733,7 @@ class StageBuffer:
 
     tensor: object
     axis: int
-    storage: str | None  # the SmemPlan buffer name; None for a layer payload
+    storage: str  # the SmemPlan buffer name
 
 
 AGENTS = ("threads", "tma", "umma")
@@ -790,6 +758,7 @@ class _Stage:
         (``h.view("A", None, None, kb)`` is ``tCrA[None, None, kb, h.index]``). ``read``/
         ``write`` with ``by`` ("threads", "tma", "umma") annotate the access for the alias
         diagnostic."""
+        self._check_live("view()", write)
         key, b = self._buffer(name)
         part = self._end._views.get(key)
         tensor, axis = (part.tensor, part.axis) if part is not None else (b.tensor, b.axis)
@@ -799,35 +768,53 @@ class _Stage:
             self._record_raw(b)
         return project(tensor, axis, self.index, coord)
 
-    def access(
-        self, name: str | None = None, *, read: bool = False, write: bool = False, by="threads"
-    ):
+    def access(self, name: str | None = None, *, read: bool = False, write: bool = False, by="threads"):
         """Annotate an access to buffer ``name`` at this stage made through a tensor obtained
         elsewhere (for example a TMA copy function that selects the stage itself). No IR."""
         if not (read or write):
             raise ValueError("access() needs read=True and/or write=True")
+        self._check_live("access()", write)
         _, b = self._buffer(name)
         self._record_access(b, read, write, by)
+
+    def _check_live(self, op: str, write: bool = False):
+        """Raise if ``op`` uses the stage after its handle closed. A span closed by
+        ``commit(i)``/``release(i)`` signals only in its loop's last trip: a use after the close
+        directly in that loop body runs after the signal there, but one nested in a branch or an
+        inner loop of the body may run only on earlier trips (or never, in a one-trip loop), so
+        it is not checked.
+
+        A named channel's ``commit(wait=True)`` leaves the stage readable: its next fill waits for
+        this producer's next acquire or, when producers share the stage in turn, for the next
+        turn, so a read must stay inside the turn. Consumers are assumed to only read it. A write
+        annotation still raises; ``h.data`` cannot tell a read from a write and is accepted."""
+        rec = self._owner()
+        if rec is None or rec.closed_at is None:
+            return
+        if rec.closed_in is not None and rec.closed_in in self._end._trace.blocks()[1:]:
+            return
+        chan = self._end._chan
+        in_turn = chan.turnstile is None or chan.turns("producer") == 1 or chan.turnstile in self._end._trace.open_turns
+        if rec.rendezvous and not write and in_turn:
+            return
+        raise ProtocolError(
+            f"{self._end._trace.role_name}: {self.describe()} {self._origin} is used ({op}) at "
+            f"{user_site()} after its handle closed ({rec.closed_op} at {rec.closed_at}). " + self._closed_hint
+        )
 
     def _buffer(self, name):
         buffers, chan = self._end._buffers, self._end._chan
         if name is None:
             if len(buffers) != 1:
-                raise ProtocolError(
-                    f"channel {chan.name} has buffers {sorted(buffers)}; name the one to view"
-                )
+                raise ProtocolError(f"channel {chan.name} has buffers {sorted(buffers)}; name the one to view")
             name = next(iter(buffers))
         if name not in buffers:
-            raise ProtocolError(
-                f"channel {chan.name} has no buffer {name!r} (have {sorted(buffers)})"
-            )
+            raise ProtocolError(f"channel {chan.name} has no buffer {name!r} (have {sorted(buffers)})")
         return name, buffers[name]
 
     def _record_access(self, b: StageBuffer, read: bool, write: bool, by):
         if by not in AGENTS:
             raise ValueError(f"access agent must be one of {AGENTS}, got {by!r}")
-        if b.storage is None:
-            return None  # a layer payload is never aliased
         return self._end._trace.event(
             "access",
             storage=("smem", b.storage),
@@ -839,8 +826,7 @@ class _Stage:
         )
 
     def _record_raw(self, b: StageBuffer):
-        if b.storage is not None:
-            self._end._trace.event("raw", storage=("smem", b.storage))
+        self._end._trace.event("raw", storage=("smem", b.storage), chan=self._end._chan.name, handle=self._owner())
 
 
 class Handle(_Stage):
@@ -851,20 +837,24 @@ class Handle(_Stage):
     its barriers at the same offsets). ``commit(signal=False)``/``release(signal=False)`` close
     the handle for the checker while the caller signals the barrier itself.
 
-    ``skip_fence=..., reason=...`` on the call that opened the handle (``acquire``, ``wait``,
-    ``span``) also covers its closing signal, which a ``with`` block runs implicitly; a
-    ``commit``/``release`` that passes its own replaces it.
+    Only the ``before`` part of ``skip_fence`` on ``acquire``, ``wait`` or ``span`` carries
+    over to the closing signal, which a ``with`` block runs implicitly. An explicit skip on
+    ``commit`` or ``release`` replaces it.
     """
 
-    def __init__(
-        self, end, index, phase, label, is_producer: bool, opened: bool = True, skip=None
-    ):
+    _closed_hint = (
+        "Use a stage only before its handle closes (commit, release or retire); with signal=False, close "
+        "after the stage's last use, and the raw signal may come later. After a named channel's "
+        "commit(wait=True) the stage stays readable, inside the turn when producers take it in turn"
+    )
+
+    def __init__(self, end, index, phase, label, is_producer: bool, opened: bool = True, skip=None):
         self._end = end
         self.index = index
         self.phase = phase
         self._label = label
         self._is_producer = is_producer
-        self._skip = skip  # the opening call's FenceSkip, which also covers the close
+        self._skip = skip  # the opening call's FenceSkip
         # Trace-time lifetime record, shared by loop-carried copies of this handle.
         key = index if end._chan.fixed else None
         self.rec = HandleRecord(
@@ -905,9 +895,7 @@ class Handle(_Stage):
         return new
 
     def describe(self) -> str:
-        return (
-            f"{self._end._chan.name}[{self._label}] {'acquire' if self._is_producer else 'wait'}"
-        )
+        return f"{self._end._chan.name}[{self._label}] {'acquire' if self._is_producer else 'wait'}"
 
     @property
     def full_barrier(self):
@@ -934,13 +922,13 @@ class Handle(_Stage):
 
     @property
     def data(self):
-        """This stage's canonical view of the channel's storage: the ``payload`` tensor, the
-        bound buffer, or ``{name: view}`` for named buffers, keeping every mode but the stage
-        mode. It records an unannotated use; for aliased storage prefer
-        ``view(..., read=/write=)``."""
+        """This stage's canonical view, or ``{name: view}`` for multiple buffers. Each view
+        keeps every mode but the stage mode. This records an unannotated use; for aliased
+        storage prefer ``view(..., read=/write=)``."""
+        self._check_live("data")
         buffers = self._end._buffers
         if not buffers:
-            raise ProtocolError(f"channel {self._end._chan.name} has no payload or buffer")
+            raise ProtocolError(f"channel {self._end._chan.name} has no bound buffer")
         for b in buffers.values():
             self._record_raw(b)
         views = {k: project(b.tensor, b.axis, self.index) for k, b in buffers.items()}
@@ -953,6 +941,10 @@ class Handle(_Stage):
     def _owner(self):
         return self.rec
 
+    @property
+    def _origin(self) -> str:
+        return f"opened at {self.rec.site}"
+
     def _close_skip(self, skip_fence, reason, op: str, allowed=("before",)):
         """The ``FenceSkip`` of a closing call: its own, else the opening call's."""
         skip = fence_skip(skip_fence, reason, f"{self.describe()} {op}", allowed)
@@ -964,7 +956,8 @@ class Handle(_Stage):
 
         ``wait=True`` (named channels only) makes the commit a rendezvous: the producer threads
         also wait on the full barrier. When it returns every producer and consumer thread has
-        arrived, and the producer threads see each other's writes made before the commit.
+        arrived, and the producer threads see each other's writes made before the commit. The
+        stage stays readable afterwards; writing it raises (``_check_live``).
         ``skip_fence="before"`` (``"after"``/``"both"`` with ``wait=True``) and ``reason``
         drop the tcgen05 thread-sync fences this signal emits (``thread_sync.py``)."""
         if wait and not self._end._chan.named:
@@ -977,10 +970,14 @@ class Handle(_Stage):
         skip = self._close_skip(skip_fence, reason, "commit", FENCE_SKIPS if wait else ("before",))
         self._close(True, "commit" if signal else "commit(raw signal)")
         if wait:
+            self.rec.rendezvous = True
             trace = self._end._trace
             trace.record(self._end._chan.name, "rendezvous", self._label, order=self.rec.order)
             _fence(self._end._chan.commit_fence)
-            self._end._named_wait(self._end._chan.full_barriers, self.index, "commit", skip)
+            # The opening call's 'after' covered EMPTY, not this FULL rendezvous.
+            self._end._named_wait(
+                self._end._chan.full_barriers, self.index, "commit", skip, skip if skip_fence else None
+            )
         elif signal:
             self._end._signal(self.index, skip=skip)
 
@@ -1070,10 +1067,7 @@ class Span(Handle):
         return f"{self._end._chan.name}[{self._label}] span"
 
     def _where(self, op: str) -> str:
-        return (
-            f"{self._end._trace.role_name}: {self.describe()} opened at {self.rec.site}: "
-            f"{op} at {user_site()}"
-        )
+        return f"{self._end._trace.role_name}: {self.describe()} opened at {self.rec.site}: {op} at {user_site()}"
 
     def _check_begun(self):
         if self._progress.begin_site is None:
@@ -1087,7 +1081,7 @@ class Span(Handle):
         and that ``i`` is the loop's index; returns the trip count."""
         block = current_block()
         loop = _counted_loop(block)
-        if loop is None or _parent_block(block) != self.rec.block:
+        if loop is None or parent_block(block) != self.rec.block:
             raise ProtocolError(
                 f"{self._where(f'{op}(i)')} must run directly in the body of a "
                 "`for i in cutlass.range(n)` loop with a Python int n >= 1 (start 0, step 1) "
@@ -1103,10 +1097,7 @@ class Span(Handle):
         """Wait for the stage (producer: empty, consumer: full) when ``i == 0``."""
         progress = self._progress
         if progress.begin_site is not None:
-            raise ProtocolError(
-                f"{self._where('begin()')} after begin() at {progress.begin_site}; a span "
-                "waits once"
-            )
+            raise ProtocolError(f"{self._where('begin()')} after begin() at {progress.begin_site}; a span waits once")
         self._trips(i, "begin")
         progress.begin_site, progress.loop = user_site(), current_block()
         self._end._check_hold(self.rec.slot, "span begin", self.rec.order)
@@ -1116,7 +1107,7 @@ class Span(Handle):
         def wait():
             bar = end._empty(self.index) if self._is_producer else end._full(self.index)
             with wait_range(end._trace, f"{end._chan.name}.{op}"):
-                _parity_wait(bar, self.phase, end._chan.wait)
+                _parity_wait(bar, self.phase, end._chan.wait, end._wait_scope())
             after_sync(end._trace, self._skip)
 
         if_generate(i == 0, wait)
@@ -1149,11 +1140,11 @@ class Span(Handle):
             trips = self._trips(i, op)
             if current_block() != progress.loop:
                 raise ProtocolError(
-                    f"{self._where(f'{op}(i)')} is in another loop than begin() at "
-                    f"{progress.begin_site}"
+                    f"{self._where(f'{op}(i)')} is in another loop than begin() at {progress.begin_site}"
                 )
+            self.rec.closed_in = progress.loop  # signals only in the loop's last trip
             if trips > 1:
-                self.rec.held_in = progress.loop  # signals only in the loop's last trip
+                self.rec.held_in = progress.loop
         self._close(
             producer,
             op if signal else f"{op}(raw signal)",
@@ -1179,6 +1170,8 @@ class Preview(_Stage):
 
     Raw state: ``index`` (stage or slot) and ``phase`` (the parity it waited on).
     """
+
+    _closed_hint = "Use a preview only before the wait that owns its epoch releases it"
 
     def __init__(self, end, index, phase, slot):
         self._end = end
@@ -1210,9 +1203,7 @@ class Preview(_Stage):
             self._read_only("view(..., write=True)" if write else "view(..., read=False)")
         return super().view(name, *coord, read=True, by=by)
 
-    def access(
-        self, name: str | None = None, *, read: bool = True, write: bool = False, by="threads"
-    ):
+    def access(self, name: str | None = None, *, read: bool = True, write: bool = False, by="threads"):
         """Annotate a read of buffer ``name`` at the previewed stage (as ``Handle.access``)."""
         if write or not read:
             self._read_only("access(..., write=True)" if write else "access(..., read=False)")
@@ -1237,22 +1228,20 @@ class Preview(_Stage):
     def _owner(self):
         return self._owner_rec
 
+    @property
+    def _origin(self) -> str:
+        return f"taken at {self._site}"
+
     def _record_access(self, b: StageBuffer, read: bool, write: bool, by):
-        who, site = self._end._trace.role_name, user_site()
         if current_block() != self._block:
             raise ProtocolError(
-                f"{who}: {self.describe()} taken at {self._site} is used at {site} in a different "
-                "dynamic region (loop or branch); a region running more often would read an "
-                "epoch the preview never waited for. Use a preview where it was taken"
-            )
-        owner = self._owner_rec
-        if owner is not None and owner.closed_at is not None:
-            raise ProtocolError(
-                f"{who}: {self.describe()} taken at {self._site} is used at {site}, after its "
-                f"epoch was handed back ({owner.closed_op} at {owner.closed_at}): a stale preview"
+                f"{self._end._trace.role_name}: {self.describe()} taken at {self._site} is used at "
+                f"{user_site()} in a different dynamic region (loop or branch); a region running "
+                "more often would read an epoch the preview never waited for. Use a preview where "
+                "it was taken"
             )
         ev = super()._record_access(b, read, write, by)
-        if ev is not None and owner is None:
+        if self._owner_rec is None:
             self._events.append(ev)
 
     def _adopt(self, rec: HandleRecord):
@@ -1324,7 +1313,7 @@ class Token:
         copy._block = block
         copy._epoch = (self._rec.resets, self._rec.taken(self._key))
         copy._bodies, copy._carried_in, copy._crossed = [], None, []
-        loops = [(b, entry) for b, entry in self._bodies if _parent_block(b) == block]
+        loops = [(b, entry) for b, entry in self._bodies if parent_block(b) == block]
         if loops:  # out of a loop: the last iteration's value, or (no trips) the entering one
             for body, entry in loops:
                 copy._stale = entry or _stale_back_edge(self._rec, self._key, body)
@@ -1333,9 +1322,7 @@ class Token:
             copy._stale = "a branch merged it"
             return copy
         if self._why_stale() is not None:
-            copy._stale = self._stale or (
-                f"the value entering at {user_site()} (probed at {self._site}) is stale"
-            )
+            copy._stale = self._stale or (f"the value entering at {user_site()} (probed at {self._site}) is stale")
         if _region_op(block) in ("scf.for", "scf.while"):  # into a loop body: the back-edge
             self._bodies.append((block, copy._stale))  # is checked when the body uses it
             copy._carried_in = block
@@ -1381,7 +1368,7 @@ class _End:
         self._role = role
         self._stride = stride  # round-robin: epochs between this end's turns
         self._bars = bars  # full barriers at [0, n), empty barriers at [n, 2n)
-        self._buffers = buffers  # {name: StageBuffer}: the payload or the bound plan buffers
+        self._buffers = buffers  # {name: StageBuffer}: the bound plan buffers
         self._trace = trace
         self._bound = bound_slot
         self._state = state
@@ -1423,15 +1410,13 @@ class _End:
         The returned end shares this end's state; use and return it in place of this one."""
         chan = self._chan
         for name, part in named.items():
-            if name not in self._buffers or self._buffers[name].storage is None:
+            if name not in self._buffers:
                 raise ProtocolError(
                     f"{self._trace.role_name}: {chan.name}.views({name}=...): the channel has no "
-                    f"buffer {name!r} (have {sorted(k for k, b in self._buffers.items() if b.storage)})"
+                    f"buffer {name!r} (have {sorted(self._buffers)})"
                 )
             if not isinstance(part, StageView):
-                raise ProtocolError(
-                    f"{chan.name}.views({name}=...) takes a StageView, got {type(part).__name__}"
-                )
+                raise ProtocolError(f"{chan.name}.views({name}=...) takes a StageView, got {type(part).__name__}")
             extent = stage_extent(part.tensor, part.axis, f"{chan.name}.views({name}=...)")
             if extent != chan.n:
                 raise ProtocolError(
@@ -1448,9 +1433,7 @@ class _End:
             )
         if handle is not None and isinstance(self._chan.producer, Tma):
             # The pointer a TMA copy completes on: where liveness places the stage's fill.
-            self._trace.record(
-                self._chan.name, "tma pointer", handle._label, order=handle.rec.order
-            )
+            self._trace.record(self._chan.name, "tma pointer", handle._label, order=handle.rec.order)
         else:
             self._trace.record(self._chan.name, "barrier pointer", None)
 
@@ -1463,13 +1446,13 @@ class _End:
         # Ring stages have consecutive IDs and one count.
         return Int32(barriers[0]._allocated_id()) + index, barriers[0].threads
 
-    def _named_wait(self, barriers, index, op, skip=None):
+    def _named_wait(self, barriers, index, op, before_skip, after_skip):
         """``bar.sync`` on a named channel's slot: an arrival and a wait, so in a tcgen05 role
         it takes both thread-sync fences."""
-        before_sync(self._trace, skip)
+        before_sync(self._trace, before_skip)
         with wait_range(self._trace, f"{self._chan.name}.{op}"):
             _named_sync(*self._named(barriers, index))
-        after_sync(self._trace, skip)
+        after_sync(self._trace, after_skip)
 
     def _named_arrive(self, barriers, index):
         _named_arrive(*self._named(barriers, index))
@@ -1496,6 +1479,16 @@ class _End:
                     self._named_arrive(self._chan.empty_barriers, j)
             else:
                 _named_arrive_if(cond, *self._named(self._chan.empty_barriers, j))
+
+    def _wait_scope(self) -> str:
+        if not self._chan.scope.pair:
+            return "cta"
+        scope = self._chan.remote_scope
+        # Only FULL publishes generic SMEM. EMPTY observes tcgen05.commit's completion
+        # signal on this CTA's own barrier (PTX 9.5 §9.7.18.12.1).
+        if scope == "cluster_smem" and isinstance(self, ProducerEnd):
+            return "cta"
+        return scope
 
     def _full(self, index):
         return self._bars + index
@@ -1615,10 +1608,18 @@ class _End:
             skip,
         )
 
+    def _signal_fences(self, mech, fence, skip):
+        _fence(fence)
+        if mech is Umma and fence:
+            # The elected commit tracks MMAs, not the other lanes' tcgen05.ld/st.
+            if "tmem_load" in fence or "tmem_store" in fence:
+                before_sync(self._trace, skip)
+            cute.arch.sync_warp()
+
     def _arrive(self, mech, bar, fence, mask, skip=None):
         """Signal ``bar`` in each CTA of ``self.targets``; ``mask``: the ``tcgen05.commit``
         multicast mask (an int, or ``{rank: mask}``)."""
-        _fence(fence)
+        self._signal_fences(mech, fence, skip)
         cluster, targets = self._chan.cluster, self.targets
         if mech is Umma:
             # A tcgen05.commit performs tcgen05.fence::before_thread_sync for its MMAs itself.
@@ -1630,9 +1631,7 @@ class _End:
             # (same offset) receives the arrival.
             key = "full_mask" if isinstance(self, ProducerEnd) else "empty_mask"
             multicast = cluster is not None and (
-                cluster.pair
-                or any(cs != (r,) for r, cs in targets.items())
-                or key in (self._chan.override or {})
+                cluster.pair or any(cs != (r,) for r, cs in targets.items()) or key in (self._chan.override or {})
             )
             if multicast and isinstance(mask, dict):
                 mask = rank_value({r: mask[r] for r in self.ctas}, cluster_rank)
@@ -1658,16 +1657,17 @@ class _End:
         if not self._chan.scope.pair:
             cute.arch.mbarrier_arrive(bar)
             return
-        # See Channel.remote_scope: a cluster-scope release orders generic-memory data for
-        # the other CTA's waiter; "cta" (CUTLASS's default) only counts the arrival.
-        # Ordering this thread's reads before remote refill is an assumption at CTA scope
-        # (docs/warpdrive/guarantees.md, Hardware assumptions).
-        scope = _nvvm.MemScopeKind.CLUSTER if self._chan.remote_scope == "cluster" else None
+        scope = self._chan.remote_scope
+        # All restricted arrivals, including the leader's, must be mutually strong (§8.7).
+        # A mapped address works for either rank; split only to avoid a full local GPU membar.
+        local_scope = "cta" if scope == "cluster" else scope
         shared = set(targets.values())
         if len(shared) == 1:  # every CTA of the role signals the same ranks
             for c in shared.pop():
                 if self.ctas == (c,):
-                    mbarrier_arrive(bar, scope=scope)
+                    mbarrier_arrive(bar, scope=local_scope)
+                elif scope != local_scope and c in self.ctas:
+                    _arrive_local_or_remote(bar, c)
                 else:
                     mbarrier_arrive(bar, c, scope=scope)
             return
@@ -1676,19 +1676,23 @@ class _End:
         assert len(widths) == 1, targets
         rank = cluster_rank()
         for k in range(widths.pop()):
-            c = rank_value({r: cs[k] for r, cs in targets.items()}, rank)
-            mbarrier_arrive(bar, c, scope=scope)
+            by_rank = {r: cs[k] for r, cs in targets.items()}
+            c = rank_value(by_rank, rank)
+            if all(r == t for r, t in by_rank.items()):
+                mbarrier_arrive(bar, scope=local_scope)
+            elif scope != local_scope and any(r == t for r, t in by_rank.items()):
+                _arrive_local_or_remote(bar, c)
+            else:
+                mbarrier_arrive(bar, c, scope=scope)
 
-    def _next(self, slot, op):
-        """(index, phase, label) of the next use, advancing this end's state."""
-        index, phase, label = self._current(slot, op)
+    def _next(self, slot: int | None):
+        """Advance the end and return (index, phase, label) for the validated slot."""
+        index, phase, label = self._current(slot)
         if self._chan.fixed:
             self._state = self._state ^ (1 << slot)
         elif self._stride == self._chan.n > 1 and not self._rec.resets:
             # A full lap keeps the stage. After raw state access, preserve in-place advance.
-            self._state = pipeline.PipelineState(
-                self._stride, self._state.count + self._stride, index, phase ^ 1
-            )
+            self._state = pipeline.PipelineState(self._stride, self._state.count + self._stride, index, phase ^ 1)
         else:
             advance_state(self._state, self._stride)
         self._advanced(slot, 1 if self._chan.fixed else self._stride)
@@ -1730,9 +1734,7 @@ class _End:
                 continue
             # Only a wait that runs in every trip of the span's loop provably runs before its
             # last-trip signal.
-            if held.closed_at is not None and (
-                held.held_in is None or current_block() != held.held_in
-            ):
+            if held.closed_at is not None and (held.held_in is None or current_block() != held.held_in):
                 continue
             apart = sum(n for n, block in steps[held.order : step] if block in enclosing)
             if apart < lap:
@@ -1757,9 +1759,8 @@ class _End:
             f"so the wait never returns (deadlock). Hand it back first{fix}"
         )
 
-    def _current(self, slot, op):
-        """(index, phase, label) of the next use, without advancing."""
-        self._check_slot(slot, op)
+    def _current(self, slot: int | None):
+        """(index, phase, label) for the validated slot, without advancing."""
         self._check_current()
         if not self._chan.fixed:
             return self._state.index, self._state.phase, "i"
@@ -1800,9 +1801,10 @@ class _End:
     def _probe(self, slot, op: str, bar) -> Token:
         """One ``mbarrier.try_wait.parity`` on ``bar(index)`` for the end's next use."""
         self._probeable(op)
-        index, phase, label = self._current(slot, op)
+        self._check_slot(slot, op)
+        index, phase, label = self._current(slot)
         self._trace.record(self._chan.name, op, label)
-        token = Token(self, slot, cute.arch.mbarrier_try_wait(bar(index), phase))
+        token = Token(self, slot, mbarrier_try_wait(bar(index), phase, scope=self._wait_scope()))
         token._minted = True
         return token
 
@@ -1829,9 +1831,7 @@ class _End:
             raise ProtocolError(f"{where}: this token was not returned by {chan.name}.{probe}()")
         self._check_slot(slot, op)
         if token._key != slot:
-            raise ProtocolError(
-                f"{where}: the token probed slot {token._key} (at {token._site}), not {slot}"
-            )
+            raise ProtocolError(f"{where}: the token probed slot {token._key} (at {token._site}), not {slot}")
         if token._stale is not None:
             raise ProtocolError(
                 f"{where}: the token probed at {token._site} was carried through a loop or "
@@ -1871,7 +1871,8 @@ class _End:
                 "hold a span (a named wait is an arrival, and a Tma producer arms its stage "
                 "when it acquires); use an ordinary handle"
             )
-        index, phase, label = self._next(slot, op)
+        self._check_slot(slot, op)
+        index, phase, label = self._next(slot)
         self._trace.record(chan.name, op, label, order=self._rec.taken(slot) - 1, span=True)
         return Span(self, index, phase, label, producer, skip)
 
@@ -1879,20 +1880,23 @@ class _End:
         """Take the next stage for ``acquire``/``wait``: check ``token`` before advancing, then
         wait for empty (producer) or full (consumer). Only an mbarrier wait may be skipped when
         the token's probe found it ready. Returns (index, phase, label)."""
-        ready = None if token is None else self._take_token(token, slot, op)
-        self._check_slot(slot, op)
+        if token is None:
+            self._check_slot(slot, op)
+            ready = None
+        else:
+            ready = self._take_token(token, slot, op)
         self._check_hold(slot, op)
-        index, phase, label = self._next(slot, op)
+        index, phase, label = self._next(slot)
         chan, producer = self._chan, isinstance(self, ProducerEnd)
         self._trace.record(chan.name, op, label, order=self._rec.taken(slot) - 1)
         if chan.named:
             self._check_turn("producer" if producer else "consumer", op)
             barriers = chan.empty_barriers if producer else chan.full_barriers
-            self._named_wait(barriers, index, op, skip)
+            self._named_wait(barriers, index, op, skip, skip)
         else:
             with wait_range(self._trace, f"{chan.name}.{op}"):
                 bar = self._empty(index) if producer else self._full(index)
-                _wait(bar, phase, ready, chan.wait)
+                _wait(bar, phase, ready, chan.wait, self._wait_scope())
             after_sync(self._trace, skip)
         return index, phase, label
 
@@ -1926,9 +1930,7 @@ class ProducerEnd(_End):
         loop: ``begin(i)`` waits until it is empty in the first iteration, ``commit(i)``
         publishes it in the last (``commit()`` after the loop). ``skip_fence`` as for
         ``acquire``."""
-        return self._span(
-            slot, "acquire", fence_skip(skip_fence, reason, f"{self._chan.name}.span")
-        )
+        return self._span(slot, "acquire", fence_skip(skip_fence, reason, f"{self._chan.name}.span"))
 
     def _arm(self, full, skip=None):
         """Expect the stage's transaction bytes on every waited full barrier. In a cross-CTA
@@ -1956,23 +1958,22 @@ class ProducerEnd(_End):
         role exit on pair-scoped channels whose consumer signals from another CTA.
         ``skip_fence="after"`` and ``reason`` as for ``acquire``."""
         if self._chan.named:
-            raise ProtocolError(
-                f"{self._chan.name}.tail() needs empty mbarriers, not sync='named'"
-            )
+            raise ProtocolError(f"{self._chan.name}.tail() needs empty mbarriers, not sync='named'")
         skip = fence_skip(skip_fence, reason, f"{self._chan.name}.tail", ("after",))
         self._check_current()
         self._trace.record(self._chan.name, "tail", None)
         n = self._chan.n
+        scope = self._wait_scope()
         with wait_range(self._trace, f"{self._chan.name}.tail"):
             if self._chan.fixed:
                 # Only slots this end acquired: another instance's slot keeps its own parity.
                 for j in sorted(self._rec.steps):
-                    cute.arch.mbarrier_wait(self._empty(j), (self._state >> j) & 1)
+                    mbarrier_wait(self._empty(j), (self._state >> j) & 1, scope=scope)
             else:
                 st = self._state.clone()
                 # Only drain this producer's stages, even when another producer ends earlier.
                 for _ in range(n // self._stride):
-                    cute.arch.mbarrier_wait(self._empty(st.index), st.phase)
+                    mbarrier_wait(self._empty(st.index), st.phase, scope=scope)
                     advance_state(st, self._stride)
         after_sync(self._trace, skip)
 
@@ -2006,14 +2007,14 @@ class ConsumerEnd(_End):
         handle = self.wait(slot, skip_fence=skip_fence, reason=reason)
         close = handle._close(False, "release")
         # A peek traced *later* may reach this release across a loop backedge. Start fenced;
-        # elide only once the entire role proves this end/slot preview-free. Group just the
-        # optional fences, never the thread-sync or the EMPTY arrival, in removable host IR.
+        # elide only once the entire role proves this end/slot preview-free. Keep the
+        # per-lane fences and their Umma warp sync together, outside the EMPTY arrival.
         kinds = self._chan.fences("consumer", self._role)
         region = None
         if kinds:
             region = scf.ExecuteRegionOp([])
             with ir.InsertionPoint(region.region.blocks.append()):
-                _fence(kinds)
+                self._signal_fences(self._chan.mechanism("consumer", self._role), kinds, handle._skip)
                 scf.YieldOp([])
 
         def elide_if_never_peeked():
@@ -2070,11 +2071,12 @@ class ConsumerEnd(_End):
         ``skip_fence="after"`` and ``reason`` as for ``wait``."""
         skip = fence_skip(skip_fence, reason, f"{self._chan.name}.peek", ("after",))
         self._probeable("peek")
-        index, phase, label = self._current(slot, "peek")
+        self._check_slot(slot, "peek")
+        index, phase, label = self._current(slot)
         self._check_hold(slot, "peek")
         self._trace.record(self._chan.name, "peek", label)
         with wait_range(self._trace, f"{self._chan.name}.peek"):
-            _parity_wait(self._full(index), phase, self._chan.wait)
+            _parity_wait(self._full(index), phase, self._chan.wait, self._wait_scope())
         after_sync(self._trace, skip)
         preview = Preview(self, index, phase, slot)
         self._rec.previews.append(preview)
@@ -2122,13 +2124,6 @@ def _counted_loop(block) -> tuple[ir.Value, int] | None:
     return (block.arguments[0], upper) if lower == 0 and step == 1 and upper >= 1 else None
 
 
-def _parent_block(block):
-    try:
-        return block.owner.operation.block
-    except (AttributeError, ValueError, RuntimeError):
-        return None
-
-
 def _stale_back_edge(rec: _EndRecord, key, body) -> str | None:
     """Why a token a loop ``body`` passes to its next iteration (or out of the loop) may not
     name the end's next epoch: an acquire/wait on the end after its probe. None if fresh."""
@@ -2162,39 +2157,45 @@ def advance_state(state: pipeline.PipelineState, count: int | Int32) -> pipeline
     return state
 
 
-def _wait(bar, phase, ready, mode: str):
+@cute.jit
+def _arrive_local_or_remote(bar, target):
+    if cluster_rank() == Int32(target):
+        mbarrier_arrive(bar)
+    else:
+        mbarrier_arrive(bar, target, scope="cluster")
+
+
+def _wait(bar, phase, ready, mode: str, scope: str):
     """Blocking parity wait on ``bar``; with a probe's ``ready``, only if the probe failed."""
     if ready is None:
-        _parity_wait(bar, phase, mode)
+        _parity_wait(bar, phase, mode, scope)
     else:
-        if_generate(ready == 0, lambda: _parity_wait(bar, phase, mode))
+        if_generate(ready == 0, lambda: _parity_wait(bar, phase, mode, scope))
 
 
-def _parity_wait(bar, phase, mode: str):
+def _parity_wait(bar, phase, mode: str, scope: str):
     """Wait for ``bar`` to complete phase ``phase``: ``"suspend"`` with the suspend-time hint,
     ``"spin"`` by retrying a hint-less ``try_wait`` (``Channel.wait``)."""
     if mode == "spin":
-        _spin_wait(bar, phase)
+        _spin_wait(bar, phase, scope)
     else:
-        cute.arch.mbarrier_wait(bar, phase)
+        mbarrier_wait(bar, phase, scope=scope)
 
 
 @cute.jit
-def _spin_wait(bar, phase):
+def _spin_wait(bar, phase, scope: cutlass.Constexpr):
     # The peeled first probe is the fast path of a satisfied wait: a single-site loop is smaller
     # but made the GDN backward summary 4% slower (229.0 vs 220.9 us at 1x131072 H2).
-    ready = cute.arch.mbarrier_try_wait(bar, phase)
+    ready = mbarrier_try_wait(bar, phase, scope=scope)
     while not ready:
-        ready = cute.arch.mbarrier_try_wait(bar, phase)
+        ready = mbarrier_try_wait(bar, phase, scope=scope)
 
 
 def _named_sync(barrier_id, threads: int):
     """Unaligned ``barrier.cta.sync``: roles reach a named barrier (a channel's, a
     ``NamedBarrier``, TMEM teardown) from different code sites, and lanes of one warp may
     arrive from divergent paths."""
-    _nvvm.barrier_cta_sync(
-        Int32(barrier_id).ir_value(), thread_count=Int32(threads).ir_value(), aligned=False
-    )
+    _nvvm.barrier_cta_sync(Int32(barrier_id).ir_value(), thread_count=Int32(threads).ir_value(), aligned=False)
 
 
 def _named_arrive(barrier_id, threads: int):

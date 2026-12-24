@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -103,7 +104,13 @@ def _metadata(value: Any) -> dict[str, Any]:
 def registry_receipts(
     dependencies: list[dict[str, Any]], *, deadline_monotonic: float | None = None
 ) -> dict[str, Any]:
-    deadline = min(deadline_monotonic or float("inf"), time.monotonic() + 5.0)
+    if deadline_monotonic is not None and math.isnan(deadline_monotonic):
+        deadline = float("-inf")
+    else:
+        deadline = min(
+            deadline_monotonic if deadline_monotonic is not None else float("inf"),
+            time.monotonic() + 5.0,
+        )
     receipts: list[dict[str, Any]] = []
     root = _cache_root()
     for row in dependencies[:MAX_REQUESTS]:
@@ -146,7 +153,11 @@ def registry_receipts(
                     continue
             except (OSError, ValueError, KeyError, TypeError, RecursionError):
                 pass
-            remaining = min(5.0, max(0.001, deadline - time.monotonic()))
+            remaining = min(5.0, deadline - time.monotonic())
+            if remaining <= 0:
+                receipt.update(status="unavailable", reason="shared_deadline")
+                receipts.append(receipt)
+                break
             completed = subprocess.run(
                 [sys.executable, "-I", "-c", _FETCH, url, str(remaining), str(MAX_RESPONSE_BYTES)],
                 capture_output=True,

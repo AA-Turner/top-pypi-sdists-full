@@ -183,8 +183,8 @@ class CryptoFuture(QuantConnect.Securities.Security, QuantConnect.Securities.IBa
         
         :param symbol: The symbol
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
-        :param base_currency: The cash object that represent the base currency
+        :param quote_currency: The cash object that represents the quote currency
+        :param base_currency: The cash object that represents the base currency
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount
         instances into units of the account currency

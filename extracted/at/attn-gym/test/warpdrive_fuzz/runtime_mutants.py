@@ -56,7 +56,8 @@ def ring_wait_phase(mp):
     """Ring consumers wait on the wrong parity (a fresh full barrier passes immediately)."""
 
     def wait(self, slot=None):
-        index, phase, label = self._next(slot, "wait")
+        self._check_slot(slot, "wait")
+        index, phase, label = self._next(slot)
         if not self._chan.fixed and not self._chan.internal:
             phase = phase ^ 1
         self._trace.record(self._chan.name, "wait", label)
@@ -72,8 +73,8 @@ def slots_shared_phase(mp):
     """Using one slot flips every slot's phase bit (slots lose their independence)."""
     orig = _End._next
 
-    def _next(self, slot, op):
-        out = orig(self, slot, op)
+    def _next(self, slot):
+        out = orig(self, slot)
         chan = self._chan
         if chan.fixed and not chan.internal and chan.n > 1:
             self._state = self._state ^ (((1 << chan.n) - 1) ^ (1 << slot))
@@ -248,9 +249,7 @@ def view_endpoint_stage(mp):
         return moved
 
     mp.setattr(Handle, "data", property(lambda self: data(at_endpoint(self))))
-    mp.setattr(
-        Handle, "view", lambda self, *args, **kwargs: view(at_endpoint(self), *args, **kwargs)
-    )
+    mp.setattr(Handle, "view", lambda self, *args, **kwargs: view(at_endpoint(self), *args, **kwargs))
 
 
 def shared_instance_static(mp):
@@ -260,10 +259,7 @@ def shared_instance_static(mp):
 
     def _role_args(self, unit, instance, ctx, trace):
         args = orig(self, unit, instance, ctx, trace)
-        return [
-            unit[0].index if ann is kernel.Instance else a
-            for (_, ann), a in zip(unit[0].params, args)
-        ]
+        return [unit[0].index if ann is kernel.Instance else a for (_, ann), a in zip(unit[0].params, args)]
 
     mp.setattr(kernel.WarpSpecialized, "_role_args", _role_args)
 
@@ -273,7 +269,8 @@ def unread_no_wait(mp):
     epoch's phase, so the producer refills a stage the other consumer still reads."""
 
     def consume_unread(self, slot=None):
-        index, _, _ = self._next(slot, "wait")
+        self._check_slot(slot, "wait")
+        index, _, _ = self._next(slot)
         self._signal(index, fenced=False)
 
     mp.setattr(ConsumerEnd, "consume_unread", consume_unread)
@@ -323,7 +320,7 @@ MUTANTS = {
     "slots_shared_phase": (
         slots_shared_phase,
         "test_warpdrive.py",
-        "test_slots_payload_round_trip",
+        "test_slots_buffer_round_trip",
     ),
     "static_stride": (
         static_stride,

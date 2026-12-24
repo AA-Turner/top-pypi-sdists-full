@@ -32,8 +32,8 @@ use super::scalar::{
 use super::tree::tree_list_read;
 use super::{
     Base, Frame, Scan, check_union, child_stops, class_at, held_iter, homogeneous_scalar,
-    is_exactly_a, is_fatal, member, mutated, reads_its_elements, record_fatal, record_if_fatal,
-    scalar_admits, scalar_of, stop, tagged_branch,
+    is_exactly_a, is_fatal, may_hold_a_table, member, mutated, reads_its_elements, record_fatal,
+    record_if_fatal, scalar_admits, scalar_of, stop, tagged_branch,
 };
 use crate::check::ctx::{Ctx, MAX_WALK_DEPTH, WalkMode};
 use crate::check::index::{Exact, LeafPlan, ListPlan, Tagged};
@@ -334,7 +334,7 @@ fn union_array_matches(
         return None;
     };
     let Some(scalars) = homogeneous_scalar_union(&[], members, frame.ctx) else {
-        if matches!(members.first(), Some(Schema::Literal(_))) {
+        if may_hold_a_table(members) {
             return literal_array_matches(element, members, py, items, frame);
         }
         return tagged_array_matches(members, py, items, frame);
@@ -348,8 +348,7 @@ fn union_array_matches(
 
 /// Membership for a parsed array whose every element is a union of literals,
 /// read by the union's table where it has one, the walk is the deciding one and
-/// the union's level and its branch's are free under the array
-/// ([`Ctx::room_for_a_union`]), and `None` elsewhere.
+/// the union's level and its branch's are free under the array, and `None` elsewhere.
 ///
 /// Each string or machine integer is the table's answer
 /// ([`UnionPlan::decide_parsed`](crate::check::index::UnionPlan::decide_parsed)),
@@ -369,10 +368,14 @@ fn literal_array_matches(
     frame: &mut Frame<'_, '_>,
 ) -> Option<bool> {
     let ctx = frame.ctx;
-    if ctx.mode != WalkMode::Fast || !ctx.room_for_a_union() {
+    if ctx.mode != WalkMode::Fast {
         return None;
     }
     let plan = ctx.index.unions.get(&(members.as_ptr() as usize))?;
+    // The union's own level, held as its walk holds it, and its branch's.
+    if !ctx.room_for(1 + plan.levels) {
+        return None;
+    }
     #[cfg(test)]
     super::taken::note(super::taken::Reading::ParsedLiteralArray);
     let mut ok = true;
@@ -1622,14 +1625,15 @@ fn length_range_list(
 
 /// [`refined_list_loop`] over integers under bounds a machine word holds.
 ///
-/// An exact `int` that fits a word is in the set exactly when it lies in the
-/// range, read without a call into the interpreter, where a comparison takes 121
+/// An `int` that fits a word is in the set exactly when it lies in the range,
+/// read without a call into the interpreter, where a comparison takes 121
 /// instructions on `CPython` 3.15: a thousand integers under one bound read 74%
 /// fewer instructions on the profiled wheel. Any other element is
-/// [`check_refine`]'s, which asks the comparisons. A value past the word raises
-/// where it is read, so the first ends the reading for the list, and a list of
-/// them pays one raise. A fatal signal only that check can record refuses its
-/// element, which ends the scan, so a word is read with none recorded.
+/// [`check_refine`]'s: an `int` past the word, compared as the number it holds,
+/// and a value of another kind, refused at its base. A value past the word
+/// raises where it is read, so the first ends the reading for the list, and a
+/// list of them pays one raise. No element runs Python, so no fatal signal is
+/// recorded while the list is read.
 #[inline(never)]
 fn machine_range_list(
     list: &Bound<'_, PyList>,
@@ -1687,7 +1691,7 @@ fn float_range_list(
     let scan = scan_list(list, |_, item| {
         ok &= match item.cast_exact::<PyFloat>() {
             Ok(float) => range.holds(float.value()),
-            Err(_) => check_refine(base, constraints, &Value::Py(item), frame),
+            Err(_) => float_range_apart(item, range, base, constraints, frame),
         };
         if ok {
             ControlFlow::Continue(())
@@ -1699,6 +1703,23 @@ fn float_range_list(
         Scan::Complete => ok,
         Scan::Stopped => false,
         Scan::Unreadable => mutated(value, frame),
+    }
+}
+
+/// [`float_range_list`]'s answer for an element of any other type: the float a
+/// subclass's instance holds, lying in the range, and the element's own check
+/// for the rest. Out of line, so the loop holds one comparison of the range.
+#[inline(never)]
+fn float_range_apart(
+    item: &Bound<'_, PyAny>,
+    range: FloatRange,
+    base: &Schema,
+    constraints: &[Constraint],
+    frame: &mut Frame<'_, '_>,
+) -> bool {
+    match item.cast::<PyFloat>() {
+        Ok(float) => range.holds(float.value()),
+        Err(_) => check_refine(base, constraints, &Value::Py(item), frame),
     }
 }
 
@@ -2158,8 +2179,8 @@ pub(super) fn named_tuple_list_matches(
 /// dispatch and a lookup of the table around an answer the table gives alone,
 /// 208 instructions an element against 30 for a `list[str]`. The table answers
 /// exactly what the union's walk answers, wherever it answers -- an exact
-/// `int` or `str` -- and needs the two levels the walk would take, the union's
-/// and its branch's ([`Ctx::room_for_a_union`]); an element it does not decide
+/// `int` or `str` -- and needs the levels the walk would take, the union's and
+/// its branch's ([`UnionPlan::levels`](crate::check::index::UnionPlan::levels)); an element it does not decide
 /// is walked, which may run Python, so a list is read in place unless a
 /// snapshot the table admits entirely settles it.
 pub(super) fn literal_list_matches(
@@ -2171,13 +2192,14 @@ pub(super) fn literal_list_matches(
     frame: &mut Frame<'_, '_>,
 ) -> Option<bool> {
     let ctx = frame.ctx;
-    if !prefix.is_empty() || !ctx.room_for_a_union() {
-        return None;
-    }
-    if !matches!(members.first(), Some(Schema::Literal(_))) {
+    if !prefix.is_empty() || !may_hold_a_table(members) {
         return None;
     }
     let plan = ctx.index.unions.get(&(members.as_ptr() as usize))?;
+    // The union's own level, held as its walk holds it, and its branch's.
+    if !ctx.room_for(1 + plan.levels) {
+        return None;
+    }
     let decided = |item: &Value<'_, '_>| plan.decide(item) == Some(true);
     if ctx.mode.explains() {
         return Some(list_explained(list, union, decided, value, frame));

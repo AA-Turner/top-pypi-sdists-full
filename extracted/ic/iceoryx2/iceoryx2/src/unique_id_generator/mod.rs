@@ -69,6 +69,25 @@ impl UniqueId {
     }
 }
 
+/// Describes failures that can occur when a [`UniqueIdGenerator`] is opened/created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UniqueIdGeneratorOpenOrCreateError {
+    /// Insufficient permissions to open the unique id generator.
+    InsufficientPermissions,
+    /// Mismatching iceoryx2 versions.
+    VersionMismatch,
+    /// An internal error has occurred.
+    InternalError,
+}
+
+impl core::fmt::Display for UniqueIdGeneratorOpenOrCreateError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "UniqueIdGeneratorOpenOrCreateError::{self:?}")
+    }
+}
+
+impl core::error::Error for UniqueIdGeneratorOpenOrCreateError {}
+
 /// Describes failures that can occur when a [`UniqueId`] is generated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UniqueIdGeneratorGenerateError {
@@ -100,12 +119,12 @@ impl core::fmt::Display for UniqueIdGeneratorDetailsError {
 impl core::error::Error for UniqueIdGeneratorDetailsError {}
 
 /// Generates [`UniqueId`]s whose [`UniqueId::unique_value()`]s are unique, at least within a single process.
-pub trait UniqueIdGenerator {
-    /// Generates a [`UniqueId`] for a specific [`service::Service`].
-    fn generate<Service: service::Service>(
-        entity: Entity,
-        config: &Config,
-    ) -> Result<UniqueId, UniqueIdGeneratorGenerateError>;
+pub trait UniqueIdGenerator: Sized + Debug + internal::UniqueIdGeneratorResources {
+    /// Opens an existing [`UniqueIdGenerator`] or creates it.
+    fn open_or_create(config: &Config) -> Result<Self, UniqueIdGeneratorOpenOrCreateError>;
+
+    /// Generates a [`UniqueId`].
+    fn generate(&self, entity: &Entity) -> Result<UniqueId, UniqueIdGeneratorGenerateError>;
 
     /// Returns the [`ProcessId`](iceoryx2_bb_posix::process::ProcessId) that was used to create the [`UniqueId`].
     fn pid(
@@ -125,6 +144,8 @@ pub trait UniqueIdGenerator {
 }
 
 /// Identifies the kind of entity for which a unique ID can be generated.
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq, Clone, ZeroCopySend)]
 pub enum Entity {
     /// Identifies a [`Node`](crate::node::Node)
     Node(NodeName),
@@ -152,4 +173,11 @@ pub enum Entity {
     Writer(PortName),
     /// Identifies a [`Reader`](crate::port::reader::Reader)
     Reader(PortName),
+}
+
+#[doc(hidden)]
+pub mod internal {
+    pub trait UniqueIdGeneratorResources {
+        fn remove_resources(config: &crate::config::Config);
+    }
 }

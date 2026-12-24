@@ -456,3 +456,60 @@ def test_awkward_IndexedArray_simplify_38():
 	assert toindex == pytest_toindex
 
 
+def test_awkward_IndexedArray_simplify_39():
+	toindex = [123, 123, 123, 123, 123, 123]
+	outerindex = [1, -9, 0]
+	innerindex = [2, -7, 1]
+	outerlength = 3
+	innerlength = 3
+	funcPy = getattr(kernels, 'awkward_IndexedArray_simplify')
+	funcPy(toindex = toindex,outerindex = outerindex,innerindex = innerindex,outerlength = outerlength,innerlength = innerlength)
+	pytest_toindex = [-7, -1, 2, 123, 123, 123]
+	assert toindex == pytest_toindex
+
+
+def test_awkward_IndexedArray_simplify_40():
+	toindex = [123, 123, 123, 123, 123, 123]
+	outerindex = [0, 2, 1]
+	innerindex = [9, 7]
+	outerlength = 3
+	innerlength = 2
+	funcPy = getattr(kernels, 'awkward_IndexedArray_simplify')
+	with pytest.raises(Exception):
+		funcPy(toindex = toindex,outerindex = outerindex,innerindex = innerindex,outerlength = outerlength,innerlength = innerlength)
+
+
+def test_awkward_IndexedArray_simplify_41():
+	toindex = [123, 123, 123, 123, 123, 123, 123]
+	outerindex = [-7, 1, 9, 0]
+	innerindex = [5, 8]
+	outerlength = 4
+	innerlength = 2
+	funcPy = getattr(kernels, 'awkward_IndexedArray_simplify')
+	with pytest.raises(Exception):
+		funcPy(toindex = toindex,outerindex = outerindex,innerindex = innerindex,outerlength = outerlength,innerlength = innerlength)
+
+
+def test_awkward_IndexedArray_simplify_42():
+	toindex = [123, 123, 123, 123, 123, 123]
+	outerindex = [2, 0, 3]
+	innerindex = [4, 5, 6]
+	outerlength = 3
+	innerlength = 2
+	funcPy = getattr(kernels, 'awkward_IndexedArray_simplify')
+	with pytest.raises(Exception):
+		funcPy(toindex = toindex,outerindex = outerindex,innerindex = innerindex,outerlength = outerlength,innerlength = innerlength)
+
+
+def test_awkward_IndexedArray_simplify_43():
+	toindex = [123, 123, 123]
+	outerindex = [99]
+	innerindex = []
+	outerlength = 0
+	innerlength = 0
+	funcPy = getattr(kernels, 'awkward_IndexedArray_simplify')
+	funcPy(toindex = toindex,outerindex = outerindex,innerindex = innerindex,outerlength = outerlength,innerlength = innerlength)
+	pytest_toindex = [123, 123, 123]
+	assert toindex == pytest_toindex
+
+

@@ -67,6 +67,12 @@ def credential_route(
             self.end_headers()
             self.wfile.write(payload)
 
+        def do_GET(self) -> None:
+            """The platform's addresses, which a helper asks for first: this one server is all three."""
+            here = route.endpoint
+            payload = json.dumps({"app": here, "api": here, "ingest": here}).encode()
+            self._answer(200, payload, "application/json")
+
         def do_POST(self) -> None:
             body = self._record("POST")
             payload = json.dumps(route.answer or {"target": body.get("target", "")}).encode()

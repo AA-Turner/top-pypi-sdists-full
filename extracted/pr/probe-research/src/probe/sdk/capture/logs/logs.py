@@ -9,61 +9,7 @@ that copies every byte to the real stream and into the log:
   so C-level output (a CUDA abort, a C++ ``terminate called``, faulthandler's
   traceback) is captured too.
 
-WHY A PROCESS, NOT A THREAD. A thread dies with the process it lives in. The
-output a hard death writes last -- faulthandler's traceback before SIGSEGV,
-libstdc++'s message before abort() -- would sit unread in the pipe, lost from
-the TERMINAL as well as the log: the one moment a person most needs to see
-stderr. For ``probe exec`` the same holds the other way round: whatever kills
-the wrapper (a scheduler's SIGUSR1, ``kill -9``) must not close the child's
-stdout, and a background process the command leaves running must keep a
-working stdout after ``probe exec`` returns. A separate reader keeps forwarding
-until every writer is gone, however anyone died.
-
-THE HELPER IGNORES EVERY SIGNAL IT CAN. It sits in the stream of a program that
-never asked for it, so it must be the last thing standing: Ctrl-C, SIGTERM and
-SIGHUP reach the whole process group, and Slurm's ``--signal=USR1@90`` /
-submitit's USR2 reach every process in a job step. A helper that died of one
-would turn the program's next ``print`` into BrokenPipeError. It is told to
-stop through a FILE (``<log>.stopped``), never a signal, and exits at EOF.
-
-WHY A PTY WHEN THE STREAM IS A TERMINAL. Swapping a terminal for a pipe changes
-the program: ``isatty()`` turns false, so progress bars lose their width,
-libraries drop colour, and libc switches C stdout to full buffering. A pty keeps
-``isatty()`` true. ``OPOST`` is cleared on it so the line discipline does not
-turn ``\\n`` into ``\\r\\n`` -- the terminal and the log get the program's exact
-bytes, ``\\r``-redrawn progress bars included.
-
-NOTHING THE PROGRAM COULD SEE MAY CHANGE. stdout and stderr that are the same
-file (``> log 2>&1``) share ONE pipe, so their interleaving is kept. A
-destination that stops accepting (``| head`` exited) closes the program's end
-too, so the program gets EPIPE exactly as it would have. Restoring the streams
-leaves alone a descriptor the program itself redirected meanwhile.
-
-ONE TEE PER PROCESS, MANY RUNS (run-logs plan T14/T15). ``import probe`` may
-start the helper before any run exists (``--held``: :mod:`.early`); the run a
-``probe.init()`` opens takes it over (``<log>.adopt``: the recovery record and
-the live stream, acked by ``<log>.adopted``), and its close asks for
-``<log>.rotate``: the helper finishes the current file as that run's log
-(``<log>.meta.json`` is the ack), empties its buffers and goes on teeing into
-the file the request names, held for whatever comes next. ``<log>.discard``
-drops a held file no run took. A held file nobody asked to keep is deleted at
-EOF. Every byte lands in exactly one file.
-
-THE SAVED FILE COLLAPSES REDRAWS (T20): a line a ``\\r`` progress bar redrew
-is kept as its last frame (:func:`keep_last_frames`, the live stream's rule
-too) BEFORE the cap counts it; the terminal still gets the exact bytes.
-
-LIVE (plan item (h)). When ``<log>.live/`` exists as the helper starts (or a
-run's adoption asks for it), it also appends every byte it reads, in order, to
-``LIVE_SEGMENT_BYTES`` segment files there (:class:`LiveSpool`), named by the
-raw offset of their first byte.
-A shipper in the process that owns the tee (:mod:`probe.sdk.capture.logs.stream`) reads
-them, sends complete lines to the server while the run is alive, and deletes
-each segment it has sent. The spool never holds more than
-``LIVE_UNSHIPPED_BYTES``: past it the OLDEST segment is deleted -- a gap in the
-offsets the server records -- and nothing ever waits on the shipper. A spool
-that fails (a full disk) stops; the forwarding and the log go on. The final
-log above is unchanged by any of this.
+Why each part is as it is: DESIGN.md.
 
 STDLIB ONLY, and runnable as a script (``python logs.py ...``): the
 helper is spawned from this FILE, not the package, so it starts in tens of
@@ -82,10 +28,15 @@ import os
 import select
 import selectors
 import signal
-import subprocess
 import sys
 import threading
 import time
+
+if __package__:
+    from .handover import ClosingRecords, Handover, Parent, spawn_late_log
+else:  # the helper: this file, run by its path under `-I -S`
+    sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # last: no file here is taken for one of the stdlib
+    from handover import ClosingRecords, Handover, Parent, spawn_late_log
 
 #: The log keeps the first HEAD_BYTES and the last TAIL_BYTES of a run's output.
 #: The tail is the larger half on purpose: a run's ending (the traceback, the
@@ -106,7 +57,7 @@ RECOVERY_WAIT_SECONDS = 60.0
 #: What ``subprocess.run`` gives a child after Ctrl-C before killing it.
 SIGINT_GRACE_SECONDS = 0.25
 _CHUNK = 64 * 1024
-#: Live streaming (see LIVE above): one spool segment, and the most the spool
+#: Live streaming (DESIGN.md): one spool segment, and the most the spool
 #: may hold that the shipper has not sent (the segment being written included).
 LIVE_SEGMENT_BYTES = 1024 * 1024
 LIVE_UNSHIPPED_BYTES = 16 * 1024 * 1024
@@ -506,10 +457,11 @@ class Pump:
     instead of running on into a stream nobody reads. A log that fails is
     dropped and the forwarding carries on. ``stop`` ends the pump early;
     ``on_tick`` runs between reads, at least every 0.2s, and may call
-    :meth:`drain` to take in what the writers have written by then.
+    :meth:`drain` to take in what the writers have written by then. ``wake_fd``:
+    ``on_tick`` runs as soon as it can be read, once.
     """
 
-    def __init__(self, pairs, log, *, stop: threading.Event | None = None, on_tick=None):
+    def __init__(self, pairs, log, *, stop: threading.Event | None = None, on_tick=None, wake_fd: int | None = None):
         self.log = log
         self._stop = stop
         self._on_tick = on_tick
@@ -518,6 +470,8 @@ class Pump:
         for src, dst in pairs:
             self._selector.register(src, selectors.EVENT_READ)
             self._live[src] = dst
+        if wake_fd is not None:
+            self._selector.register(wake_fd, selectors.EVENT_READ)
 
     def run(self) -> None:
         try:
@@ -541,8 +495,11 @@ class Pump:
         """One wait for input; True when something was read."""
         has_read = False
         for key, _ in self._selector.select(timeout=timeout):
-            has_read = True
             src = key.fd
+            if src not in self._live:
+                self._selector.unregister(src)  # `wake_fd`
+                continue
+            has_read = True
             try:
                 data = os.read(src, _CHUNK)
             except OSError as exc:
@@ -650,74 +607,6 @@ def _read_request(path: str) -> dict | None:
     return body if isinstance(body, dict) else {}
 
 
-#: Popen keywords for a child that outlives this process and its Ctrl-C: a new
-#: session on POSIX; Windows ignores that one, so a detached new process group
-#: there. Inline rather than `probe.foundation.os_backend.os_backend.DETACHED`: this module also
-#: runs as a `-I -S` script that cannot import probe.
-_DETACHED: dict = (
-    {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
-    if os.name == "nt"
-    else {"start_new_session": True}
-)
-
-
-def _spawn_recovery(entry: str) -> None:
-    """The run's process died without closing its capture: hand the record to
-    a normal interpreter (this helper runs `-I -S` and cannot import probe),
-    detached, with the run's own environment and credentials. It starts in the
-    record's own private directory, never the run's folder: `python -m` puts
-    the working directory first on sys.path, and a `probe/` folder there would
-    be imported instead of the SDK."""
-    try:
-        subprocess.Popen(
-            [sys.executable, "-m", "probe.sdk.outputs", "--recover", entry],
-            cwd=os.path.dirname(os.path.abspath(entry)),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            **_DETACHED,
-            close_fds=True,
-        )
-    except Exception:  # noqa: BLE001 -- the next capture start retries it
-        pass
-
-
-def spawn_late_log(request: str) -> None:
-    """The log a close sent unfinished is complete now: send the whole of it, from a normal
-    interpreter, detached, like `_spawn_recovery` (`recovery.send_late_log`, which claims the
-    request once)."""
-    try:
-        subprocess.Popen(
-            [sys.executable, "-m", "probe.sdk.outputs", "--late-log", request],
-            cwd=os.path.dirname(os.path.abspath(request)),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            **_DETACHED,
-            close_fds=True,
-        )
-    except Exception:  # noqa: BLE001 -- the head is still the run's log
-        pass
-
-
-def _spawn_writer_gone(entry: str) -> None:
-    """The run's own process is gone: report it NOW (2.2), from a normal
-    interpreter, detached, like `_spawn_recovery`. The reporter claims the
-    record once (``ENTRY.gone``), so a second trigger is harmless."""
-    try:
-        subprocess.Popen(
-            [sys.executable, "-m", "probe.sdk.outputs", "--writer-gone", entry],
-            cwd=os.path.dirname(os.path.abspath(entry)),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            **_DETACHED,
-            close_fds=True,
-        )
-    except Exception:  # noqa: BLE001 -- the reaper still ends the run
-        pass
-
-
 def read_stats(log_path: str) -> dict | None:
     try:
         with open(_meta_path(log_path), encoding="utf-8") as fh:
@@ -750,18 +639,24 @@ def _ignore_signals() -> None:
             pass
 
 
-def _parent_exited(parent: int, stopped: str) -> bool:
-    """EOF arrived with no stop marker. Did the parent exit? It is reparented
-    away from us the moment it exits -- before anyone reaps it, and while a
-    zombie still answers ``kill(pid, 0)``. It may also still be tearing down
+def _parent_exited(parent: Parent, stopped: str) -> bool:
+    """EOF arrived with no stop marker. Did the parent exit? It may also still be tearing down
     (CUDA teardown takes seconds), so wait a while before deciding it lives."""
     deadline = time.monotonic() + RECOVERY_WAIT_SECONDS
-    while True:
-        if os.getppid() != parent:
-            return True
+    while not parent.wait(0.1):
         if os.path.exists(stopped) or time.monotonic() >= deadline:
             return False
-        time.sleep(0.1)
+    return True
+
+
+def _close_streams(pairs: list[tuple[int, int]]) -> None:
+    """Nothing is left to forward: `train.py | tee` must see its end when the program ends, not when this helper does."""
+    _close(*{dst for _, dst in pairs})  # the pump closed the reading ends
+    with contextlib.suppress(OSError):
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        _close(null)
 
 
 def _helper_main(argv: list[str]) -> int:
@@ -781,7 +676,8 @@ def _helper_main(argv: list[str]) -> int:
         else:
             live_path = argv[1]
         argv = argv[2:]
-    parent = os.getppid()
+    parent = Parent()
+    closing = ClosingRecords(parent)
     log_path, *specs = argv
     try:
         with open(_ready_path(log_path), "w"):
@@ -812,7 +708,7 @@ def _helper_main(argv: list[str]) -> int:
         "collapse": RedrawCollapse(),
         "stop_seen": None,
         "live": None,
-        "gone_reported": False,
+        "handover": None,
     }
     try:
         state["log"] = CappedLog(log_path)
@@ -891,6 +787,7 @@ def _helper_main(argv: list[str]) -> int:
             return
         # What the writers wrote before they asked belongs to the log being finished.
         the_pump.drain()
+        closing.add(state["recover"], state["watch"])  # before the ack: the run starts sending its outputs on it
         _flush_log()  # its stats are the owner's ack
         state.update(
             path=str(request["next"]),
@@ -899,17 +796,20 @@ def _helper_main(argv: list[str]) -> int:
             watch=False,
             collapse=RedrawCollapse(),
             stop_seen=None,
-            gone_reported=False,
+            handover=None,
         )
         try:
             state["log"] = CappedLog(state["path"])
         except OSError:
             pass  # no log for what comes next; forwarding goes on
 
-    def _report_gone() -> None:
-        state["gone_reported"] = True
-        if state["recover"]:
-            _spawn_writer_gone(state["recover"])
+    def _hand_over() -> Handover:
+        state["handover"] = Handover(state["recover"], should_report=state["watch"])
+        return state["handover"]
+
+    def _note_stopped() -> None:
+        closing.add(state["recover"], state["watch"])
+        state.update(recover=None, watch=False)
 
     def _tick() -> None:
         path = state["path"]
@@ -917,15 +817,17 @@ def _helper_main(argv: list[str]) -> int:
         # 2.2: the parent (the run's writer) is gone the moment we are
         # reparented, whether or not anyone still holds the streams -- a
         # grandchild keeping stdout open delays EOF forever. Checked every
-        # tick (<= 0.2 s), and never after a stop: a clean close is no death.
+        # tick, which the exit itself starts, and never after a stop: a clean close is no death.
+        if parent.is_gone():
+            closing.look()
         if (
-            state["watch"]
-            and not state["gone_reported"]
-            and os.getppid() != parent
+            state["recover"]
+            and state["handover"] is None
+            and parent.is_gone()
             and state["stop_seen"] is None
             and not os.path.exists(stopped)
         ):
-            _report_gone()
+            _hand_over()
         if state["held"] and os.path.exists(_adopt_path(path)):
             _adopt()
         if state["log"] is None:
@@ -937,6 +839,7 @@ def _helper_main(argv: list[str]) -> int:
         if state["stop_seen"] is None:
             if os.path.exists(stopped):
                 state["stop_seen"] = time.monotonic()
+                _note_stopped()
             elif os.path.exists(_rotate_path(path)):
                 _rotate(the_pump)
         elif time.monotonic() - state["stop_seen"] >= DRAIN_GRACE_SECONDS:
@@ -958,7 +861,7 @@ def _helper_main(argv: list[str]) -> int:
             except Exception:  # noqa: BLE001
                 _flush_log()
 
-    the_pump = Pump(pairs, _Log(), on_tick=_tick)
+    the_pump = Pump(pairs, _Log(), on_tick=_tick, wake_fd=parent.exit_fd)
     try:
         the_pump.run()
     finally:
@@ -967,6 +870,10 @@ def _helper_main(argv: list[str]) -> int:
         stopped_seen = state["stop_seen"] is not None or os.path.exists(_stopped_path(path))
         if state["held"] and os.path.exists(_adopt_path(path)):
             _adopt()  # a run took it as the writers went: it is that run's
+        if stopped_seen:
+            _note_stopped()
+        elif state["recover"] and (state["handover"] is not None or parent.wait(0.1)):
+            (state["handover"] or _hand_over()).note_end()  # before the log is closed: the folder is listed now
         if os.path.exists(_discard_path(path)) or (state["held"] and not stopped_seen):
             _discard()  # no run took it, and nobody asked to keep it
         else:
@@ -975,10 +882,12 @@ def _helper_main(argv: list[str]) -> int:
     # an abort, the OOM killer, a SIGTERM). Its outputs and this log are still
     # on disk, and nothing else will ever send them.
     recovery_entry = state["recover"]
-    if recovery_entry and not stopped_seen and _parent_exited(parent, _stopped_path(path)):
-        if state["watch"] and not state["gone_reported"]:
-            _report_gone()
-        _spawn_recovery(recovery_entry)
+    if recovery_entry and _parent_exited(parent, _stopped_path(path)):
+        (state["handover"] or _hand_over()).finish()
+    elif recovery_entry:
+        _note_stopped()  # the stop came after the streams closed
+    _close_streams(pairs)
+    closing.wait()
     return 0
 
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: chiavdf
-Version: 1.2.6
+Version: 1.2.7
 Summary: Chia vdf verification (wraps C++)
 Home-page: https://github.com/Chia-Network/chiavdf
 Author: Florin Chirica
@@ -9,6 +9,16 @@ License: Apache-2.0
 Requires-Python: >=3.10, <4
 Description-Content-Type: text/markdown
 License-File: LICENSE
+License-File: licenses/README.md
+License-File: licenses/gcc/COPYING.RUNTIME
+License-File: licenses/gcc/COPYING3
+License-File: licenses/gmp/COPYING
+License-File: licenses/gmp/COPYING.LESSERv3
+License-File: licenses/gmp/COPYINGv2
+License-File: licenses/gmp/COPYINGv3
+License-File: licenses/mingw-w64/COPYING
+License-File: licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt
+License-File: licenses/mingw-w64/COPYING.MinGW-w64.txt
 Dynamic: author
 Dynamic: author-email
 Dynamic: description
@@ -153,12 +163,14 @@ chia-blockchain uses to validate proofs of time. This lets a node install a
 prebuilt wheel instead of compiling the C++ library itself.
 
 The Python bindings require Python 3.10 or newer. Building them requires
-CMake, a C++20 compiler, and GMP (MPIR on Windows). Building the timelord
+CMake, a C++20 compiler, and GMP. Building the timelord
 client and tests also requires Boost headers.
 
 Windows Python and Rust bindings use clang-cl from LLVM 22 and Ninja. Install LLVM 22, Ninja,
 and the Visual Studio C++ build tools, then build from an x64 developer shell
-with LLVM's `bin` directory on `PATH`. These builds use native signed and
+with LLVM's `bin` directory on `PATH`. Set `CHIAVDF_GMP_PREFIX` to a GMP built with
+`scripts/build-fat-gmp.sh`; see the Windows build steps in [README_ASIC.md](README_ASIC.md#windows).
+These builds use native signed and
 unsigned 128-bit integers, as do all other builds.
 
 ```bash

@@ -1,22 +1,5 @@
-"""SDK non-disruptive code + environment capture (Execution Record).
-
-``capture_git_snapshot`` READS git provenance (HEAD, branch, dirty) and writes
-nothing into the repository. It used to commit the whole working tree, untracked
-files included, into a shadow ref ``refs/probe/snapshots/<run_id>``: that needed a
-git identity (a bare pod has none, and then nothing at all was captured), grew
-one repo's ``.git`` from 20 to 306 MB, and ``git push --mirror`` published the
-refs -- an untracked `.env` among them. Nothing ever read the shadow commit: the
-captured BYTES are the record (see ``capture_manifest``). Old refs are reported
-once and removed only by ``probe snapshot-prune-refs`` (plan 2.6, decision D10).
-
-GPU capture is best-effort ambient context. Dependency capture is STRICT by
-default, in both directions that matter: it raises rather than storing an empty
-package set, AND rather than storing the WRONG one. The second guard exists
-because the first is not enough -- an out-of-process caller (the CLI is a
-uv-tool install with its own interpreter) that enumerates itself produces a
-full, plausible, entirely wrong dependency list, which is indistinguishable
-downstream from a correct capture. See ``capture_env``.
-"""
+"""What every code capture shares: paths as they are recorded, and the names, folders and `.probeignore` patterns that
+are never captured. How a run's code is recorded: `diff/`."""
 
 from __future__ import annotations
 
@@ -25,8 +8,8 @@ import hashlib
 import os
 import unicodedata
 import re
-import socket
 from typing import Any
+from probe.foundation.key_files import get_key_file_kind
 from probe.foundation.walk_skips import (  # noqa: F401 -- CACHEDIR_* served here as before
     CACHEDIR_SIGNATURE,
     CACHEDIR_TAG,
@@ -34,9 +17,7 @@ from probe.foundation.walk_skips import (  # noqa: F401 -- CACHEDIR_* served her
     is_tagged_cache_dir,
 )
 from ...recording_rules import recording_rules as _ignore
-from .. import owndirs as _owndirs
 from ...errors import RosError
-from ...artifact.hashing import local_file_uri
 
 
 class SnapshotError(RosError):
@@ -56,6 +37,18 @@ def _printable(path: str) -> str:
     logged and stored in JSON; used only where the name is REPORTED, never
     where it must open the file."""
     return path if _utf8_clean(path) else path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def make_printable(value: Any) -> Any:
+    """``value`` with every text in it as `_printable` renders it: a file system or git may give names that are not
+    UTF-8, and neither JSON nor Postgres takes them."""
+    if isinstance(value, str):
+        return _printable(value)
+    if isinstance(value, dict):
+        return {make_printable(key): make_printable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [make_printable(item) for item in value]
+    return value
 
 
 def wire_name(path: str) -> str:
@@ -104,41 +97,6 @@ def tree_digest(entries: list[dict[str, Any]]) -> str:
     for e in sorted(entries, key=lambda e: e["path"]):
         digest.update(_entry_identity(e).encode())
     return digest.hexdigest()
-
-
-def _classify_by_size(
-    entry: dict[str, Any], full: str, *, reference_over_bytes: int
-) -> dict[str, Any]:
-    """Set ``source`` from size alone: copy the bytes, or record where they live.
-
-    ``source="blob"``      small enough to store; uploaded as a capture row (or into
-                           the code-bytes archive under PROBE_CODE_STORAGE=archive).
-    ``source="reference"`` too large to copy per run; the path, host and sha256
-                           are recorded so the file is identified and verifiable,
-                           and restore reports where it lives instead of
-                           pretending it can rebuild it.
-
-    Size is the ONLY input, deliberately. Whether git could supply a file used to
-    be asked first and decided the bytes: a tracked file byte-identical to a
-    pushed commit was recorded as a git reference and never uploaded. That
-    reference resolves only while the commit does -- reachable from the machine
-    doing the rebuild, on a remote that still has it, in a repo that was not
-    force-pushed or deleted -- and a dead one is indistinguishable from a live
-    one until somebody tries to rebuild. `Client.check_run` had to grow a
-    network probe (`unresolvable_code_reference`) purely to tell them apart.
-
-    Code is small and copying it is cheap, so code is copied. What stays a
-    reference is what genuinely cannot be: the 40GB checkpoint above the
-    threshold, which is a file-path reference (path/host/sha256) and never a git
-    one.
-    """
-    if entry["size"] > reference_over_bytes:
-        entry["source"] = "reference"
-        entry["uri"] = local_file_uri(os.path.abspath(full))
-        entry["host"] = socket.gethostname()
-    else:
-        entry["source"] = "blob"
-    return entry
 
 
 #: How many ``probeignore`` records one manifest lists (the first, by path);
@@ -215,106 +173,6 @@ class _Ignored:
         return records[:PROBEIGNORE_REPORT_LIMIT]
 
 
-def _include_entries(
-    cwd: str,
-    include: list[str],
-    already: set[str],
-    *,
-    gate: _ContentGate,
-    skipped: list[dict[str, Any]],
-    own: _owndirs.Within | None = None,
-) -> list[dict[str, Any]]:
-    """Manifest entries for explicitly named paths git would not offer.
-
-    ``.gitignore`` is right about build output and wrong about a downloaded
-    dataset, a base checkpoint, or a config deliberately kept out of the repo.
-    Those are INPUTS, and the manifest had no way to name them -- so they were
-    recorded nowhere, not even as a hash.
-
-    Two outcomes, decided by size:
-
-    ``source="blob"``      small enough to store; uploaded as a capture row (or into
-                           the code-bytes archive under PROBE_CODE_STORAGE=archive).
-    ``source="reference"`` too large; the path, host and sha256 are recorded so the
-                           file is identified and verifiable, and restore reports
-                           where it lives instead of pretending it can rebuild it.
-
-    Deliberately NOT recursive by default: a glob names what it names. Passing a
-    directory captures it whole, which is the caller's explicit choice.
-
-    Naming a path does not waive the credential stops: a credential-shaped name
-    is skipped and a file whose content holds a credential goes through ``gate``,
-    both reported in ``skipped`` -- a directory include sweeps up whatever sits
-    in it, and nothing about naming a folder says "upload the key in it". The
-    same goes for the SDK's own folders (``own``, `probe.sdk.capture.owndirs`) and any
-    run's outbox queue: never the run's code, reported once per folder.
-    """
-    import glob as _glob
-
-    own_reported = {s["path"] for s in skipped if s.get("reason") == _owndirs.REASON}
-    queues = _owndirs.OutboxQueues(cwd)  # another run's outbox, by its layout (D6)
-
-    found: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    root_real = os.path.realpath(cwd)
-    for pattern in include:
-        matches = _glob.glob(os.path.join(cwd, pattern), recursive=True)
-        if not matches:
-            raise SnapshotError(f"--include {pattern!r} matched no files under {cwd}")
-        for match in sorted(matches):
-            targets = [match]
-            if os.path.isdir(match):
-                targets = sorted(
-                    os.path.join(root, name)
-                    for root, dirs, files in os.walk(match)
-                    for name in files
-                    # Credential folders are NOT pruned here: they are reported
-                    # file by file below, never dropped in silence.
-                    if not any(part in SKIP_GENERATED_DIRS for part in root.split(os.sep))
-                )
-            for full in targets:
-                rel = _posix(os.path.relpath(full, cwd))
-                if rel.startswith("..") or os.path.isabs(rel):
-                    raise SnapshotError(f"--include {pattern!r} escapes {cwd}: {rel}")
-                if rel in already or rel in seen:
-                    continue
-                top = own.top(rel) if own is not None else None
-                top = top if top is not None else queues.find_top(rel)
-                if top is not None:
-                    if top not in own_reported:
-                        own_reported.add(top)
-                        skipped.append({"path": top, "reason": _owndirs.REASON})
-                    continue
-                if os.path.islink(full):
-                    # Recorded as the link it is, never read through: `include=
-                    # ["key.txt"]` where key.txt points at ~/.wandb must not
-                    # upload the key. Restore rebuilds the link from its target.
-                    seen.add(rel)
-                    target = os.readlink(full)
-                    found.append({
-                        "path": rel, "mode": "120000",
-                        "sha256": hashlib.sha256(target.encode()).hexdigest(),
-                        "size": len(target.encode()), "source": "blob",
-                        "symlink_target": target, "included": True,
-                    })
-                    continue
-                if not os.path.isfile(full):
-                    continue
-                seen.add(rel)
-                real = os.path.realpath(full)
-                if real != root_real and not real.startswith(root_real + os.sep):
-                    # Inside by its PATH, outside by where it lives: a folder
-                    # symlinked into the project (`ext -> ~/.config`).
-                    skipped.append({"path": rel, "reason": "outside_tree"})
-                    continue
-                reason = "secret" if _in_secret_dir(rel) else _skip_reason(os.path.basename(full))
-                if reason is not None:
-                    skipped.append({"path": rel, "reason": reason})
-                    continue
-                found.append(gate.entry(full, rel, included=True))
-    return found
-
-
 #: Root-level dependency descriptors captured as FILES, not just as the
 #: enumerated interpreter packages — the lockfile is what a rebuild consumes,
 #: and a dirty/gitignored one was previously lost with no record.
@@ -340,6 +198,10 @@ SKIP_GENERATED_DIRS = GENERATED_DIRS | {".hg", ".svn", "env", "virtualenv", ".eg
 SKIP_SECRET_DIRS = frozenset({".secrets", "secrets", ".aws", ".gnupg", ".ssh", ".docker", ".kube"})
 
 
+#: Every folder a walk prunes (the output sweep and the read capture use it too).
+SKIP_DIRS = SKIP_GENERATED_DIRS | SKIP_SECRET_DIRS
+
+
 class TaggedCaches:
     """The top-most tagged cache folder above a relative path, each folder
     checked once. For listings that name files rather than walk folders (git's
@@ -360,56 +222,15 @@ class TaggedCaches:
                 return folder
         return None
 
-# Secret-shaped names. A directory walk with no `.gitignore` to honour would
-# otherwise ship credentials off the machine as a side effect of tracking an
-# experiment -- the exact hazard the git path avoids for free. Excluded by
-# default and REPORTED, so a caller who genuinely needs one knows it is absent.
-#
-# Matched on the STEM, not by equality. The list used to be exact-match, and it
-# read as complete while missing the file that actually leaked: an agent wrote
-# `/workspace/<user>/.secrets/aws_credentials` (Anthrogen, 2026-08-30), which
-# is not `credentials` and so was not skipped. `foo_credentials`,
-# `credentials.bak` and `prod-secrets.json` all had the same hole.
-SKIP_SECRETS = (
-    ".env", ".env.local", ".envrc", ".netrc", "netrc", "_netrc", ".npmrc", ".pypirc",
-    ".pgpass", "pgpass.conf", ".dockercfg", ".git-credentials",
-    "credentials", "credentials.json", "secrets.json", "service-account.json",
-)
-#: Stems that make a filename credential-shaped wherever they appear in it.
-SKIP_SECRET_STEMS = ("credentials", "secrets", "secret_key", "id_rsa", "id_ed25519", "id_ecdsa")
-SKIP_SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".ovpn", ".env")
-SKIP_SECRET_PREFIXES = ("id_rsa", "id_ed25519", "id_ecdsa", ".env.", ".env-")
-#: Opaque credentials no content rule can see (a session token, a cookie jar, a
-#: kubeconfig; T51). Untracked and walked files only, like the stems: a TRACKED
-#: one is the project's own, kept, and its content decides.
-SKIP_SECRET_UNTRACKED_NAMES = ("cookies.txt", "cookiejar", "cookie-jar.txt", "kubeconfig")
-SKIP_SECRET_UNTRACKED_SUFFIXES = (".token", ".kubeconfig")
+
 SKIP_FILE_SUFFIXES = (".pyc", ".pyo", ".so", ".o", ".DS_Store")
-#: A committed template of a credential file (`.env.example`) is documentation,
-#: not a credential; its CONTENT is still scanned like any file's.
-TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".tmpl", ".dist")
-
-
-def _secret_name(name: str, *, stems: bool) -> bool:
-    lowered = name.lower()
-    if lowered.endswith(TEMPLATE_SUFFIXES):
-        return False
-    if name in SKIP_SECRETS or lowered.startswith(SKIP_SECRET_PREFIXES):
-        return True
-    if lowered.endswith(SKIP_SECRET_SUFFIXES):
-        return True
-    if not stems:
-        return False
-    if lowered in SKIP_SECRET_UNTRACKED_NAMES or lowered.endswith(SKIP_SECRET_UNTRACKED_SUFFIXES):
-        return True
-    return any(stem in lowered for stem in SKIP_SECRET_STEMS)
 
 
 def _skip_reason(name: str) -> str | None:
     """Why a file NAME keeps an untracked or walked file out of a capture
-    (every rule: exact names, prefixes, suffixes, stems, generated), or None.
-    Also the rule `inputs` and `outputs` apply."""
-    if _secret_name(name, stems=True):
+    (any kind of key file, or generated), or None. Also the rule `inputs` and
+    `outputs` apply. Reported, so a caller who needs the file knows it is absent."""
+    if get_key_file_kind(name) is not None:
         return "secret"
     if name.lower().endswith(SKIP_FILE_SUFFIXES) or name == ".DS_Store":
         return "generated"
@@ -417,12 +238,12 @@ def _skip_reason(name: str) -> str | None:
 
 
 def _tracked_skip_reason(name: str) -> str | None:
-    """The name rule for a file git TRACKS: only the exact names, prefixes and
-    suffixes. A committed file is the project's own, and the stem rule would
+    """The name rule for a file git TRACKS: only a key file no project commits on
+    purpose. A committed file is the project's own, and the key-word rule would
     drop code (`tap_core/secrets.py`, `sync-secrets.sh`) and the generated rule
     a committed native library -- both break a restore. Its content is scanned
     like any file's, and every tracked skip is announced."""
-    return "secret" if _secret_name(name, stems=False) else None
+    return "secret" if get_key_file_kind(name, is_tracked=True) is not None else None
 
 
 def _in_secret_dir(rel: str) -> bool:
@@ -430,10 +251,3 @@ def _in_secret_dir(rel: str) -> bool:
     return any(part in SKIP_SECRET_DIRS for part in rel.split("/")[:-1])
 
 
-
-CODE_BYTES_ARTIFACT = "code-bytes"
-
-
-class SnapshotTooLarge(SnapshotError):
-    """The pending bytes exceed the cap. Never truncated to fit."""
-from probe.sdk.capture.code.content_gate import _ContentGate  # noqa: E402 -- pieces need each other; the front door loads this one first

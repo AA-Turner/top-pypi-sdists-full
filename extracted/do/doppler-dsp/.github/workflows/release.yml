@@ -88,7 +88,9 @@ jobs:
       # checks this job used to open-code with three grep/sed blocks. On a
       # mismatch: `make bump-version VERSION=<tag>`.
       - name: Verify every manifest matches the tag
-        run: make version-check VERSION="${{ steps.get.outputs.version }}"
+        env:
+          VERSION: ${{ steps.get.outputs.version }}
+        run: make version-check VERSION="$VERSION"
 
   # ------------------------------------------------------------------
   # Belt-and-suspenders test gate.
@@ -294,14 +296,14 @@ jobs:
   # job builds and tests the extensions with on every PR: clang-cl + Ninja
   # under the MSVC environment. just-buildit's repair step is
   # `delvewheel repair` on Windows, which bundles any non-system DLL and
-  # stamps win_amd64. It carries the same surface as every other wheel,
-  # wfmgen and StreamSink included (#1579, #1581); ci.yml's
+  # stamps win_amd64 or win_arm64. It carries the same surface as every other
+  # wheel, wfmgen and StreamSink included (#1579, #1581); ci.yml's
   # wheel-smoke-windows builds and smokes it on every PR (doppler#1586).
   # ------------------------------------------------------------------
   build-windows:
-    name: Build wheels (Windows x64)
+    name: Build wheels (Windows ${{ matrix.msvc }})
     needs: verify-version
-    runs-on: windows-2025-vs2026
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     defaults:
       run:
@@ -309,15 +311,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        tag: [win_amd64, win_arm64]
         python: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+        # numpy's first win_arm64 wheel is cp311, and so is setup-python's
+        # first Windows ARM64 Python. python-versions-check holds these rows
+        # to WHEEL_PLATFORMS in scripts/python_versions.py.
+        exclude:
+          - { tag: win_arm64, python: "3.9" }
+          - { tag: win_arm64, python: "3.10" }
+        include:
+          - { tag: win_amd64, runner: windows-2025, msvc: x64 }
+          - { tag: win_arm64, runner: windows-11-arm, msvc: arm64 }
     steps:
       - uses: actions/checkout@v7
         with:
           # The tag under release: pushed, or named by a dispatch.
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: MSVC developer environment (x64)
-        run: scripts/msvc-env.sh x64
+      - name: MSVC developer environment (${{ matrix.msvc }})
+        run: scripts/msvc-env.sh ${{ matrix.msvc }}
 
       - name: Install uv + Python ${{ matrix.python }}
         uses: ./.github/actions/setup-uv
@@ -330,7 +342,7 @@ jobs:
       - name: Upload wheel (Python ${{ matrix.python }})
         uses: actions/upload-artifact@v7
         with:
-          name: python-dist-windows-${{ matrix.python }}
+          name: python-dist-${{ matrix.tag }}-${{ matrix.python }}
           path: dist/*.whl
 
   # ------------------------------------------------------------------
@@ -406,7 +418,7 @@ jobs:
             -w /project \
             quay.io/pypa/manylinux_2_28_${{ matrix.arch.tag }} \
             bash -euxs <<'IN_CONTAINER'
-              # Container-context dep install (2 packages); a jbx/bootstrap.toml
+              # Container-context dep install (2 packages); a jrx/bootstrap.toml
               # bootstrap here would add a CDN dependency to the C build for no
               # gain. make itself ships in the manylinux image.
               dnf install -y make cmake pkg-config tar gzip rpm-build
@@ -490,12 +502,18 @@ jobs:
   # runtime, which is the build ci.yml's binding Windows job packages and
   # consumes on every PR, so the tag cannot meet a Windows build nothing
   # tested. No starter archive: it bundles the downstream project's Python
-  # extension, and doppler's extensions are not built on Windows yet.
+  # extension, and nothing builds that project on Windows.
   build-c-windows:
-    name: Package C library (Windows x86_64)
+    name: Package C library (${{ matrix.plat }})
     needs: verify-version
-    runs-on: windows-2025-vs2026
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { plat: windows-x86_64, runner: windows-2025, msvc: x64 }
+          - { plat: windows-arm64, runner: windows-11-arm, msvc: arm64 }
     defaults:
       run:
         shell: bash
@@ -505,8 +523,8 @@ jobs:
           # The tag under release: pushed, or named by a dispatch.
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: MSVC developer environment (x64)
-        run: scripts/msvc-env.sh x64
+      - name: MSVC developer environment (${{ matrix.msvc }})
+        run: scripts/msvc-env.sh ${{ matrix.msvc }}
 
       - name: Build + zip the C library
         run: |
@@ -516,8 +534,10 @@ jobs:
       - name: Upload C library (Windows)
         uses: actions/upload-artifact@v7
         with:
-          name: c-dist-windows
-          path: dist/doppler-*-windows-x86_64.zip
+          name: c-dist-${{ matrix.plat }}
+          path: dist/doppler-*-${{ matrix.plat }}.zip
+          # A build for the other machine has another name: no upload, red.
+          if-no-files-found: error
 
   # ------------------------------------------------------------------
   # Publish to PyPI (uses trusted publishing — configure in PyPI)
@@ -541,7 +561,11 @@ jobs:
         arch:
           - { tag: x86_64, runner: ubuntu-24.04, artifact: python-dist-cp312-x86_64 }
           - { tag: aarch64, runner: ubuntu-24.04-arm, artifact: python-dist-cp312-aarch64 }
-          - { tag: win_amd64, runner: windows-2025-vs2026, artifact: python-dist-windows-3.12 }
+          - { tag: win_amd64, runner: windows-2025, artifact: python-dist-win_amd64-3.12 }
+          - { tag: win_arm64, runner: windows-11-arm, artifact: python-dist-win_arm64-3.12, msvc: arm64 }
+    env:
+      # What make asks uv's Python for; only a Windows leg reads it.
+      MSVC_ARCH: ${{ matrix.arch.msvc || 'x64' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -585,8 +609,8 @@ jobs:
   # download-and-upload with no checkout.
   # ------------------------------------------------------------------
   wheel-tags:
-    name: Check every wheel's tags are installable
-    needs: [build-python, build-macos, build-windows]
+    name: Check every wheel is there and installable
+    needs: [verify-version, build-python, build-macos, build-windows, build-sdist]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -604,8 +628,12 @@ jobs:
           merge-multiple: true
           path: dist/
 
-      - name: Parse every wheel name against cpython_tags()
-        run: make check-wheel-tags WHEELS="$(echo dist/*.whl)"
+      # VERSION makes it the whole set too: a wheel for every Python and
+      # platform (scripts/python_versions.py's wheel_set), and no other.
+      - name: Hold the wheels to cpython_tags() and to the release's set
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: make check-wheel-tags WHEELS="$(echo dist/*.whl)" VERSION="$VERSION"
 
   # Every wheel the release builds, and the sdist, must carry the license
   # files their metadata names (scripts/check_artifact_licenses.py). A platform
@@ -633,9 +661,24 @@ jobs:
       - name: Check each artifact's License-Expression and license files
         run: make check-artifact-licenses WHEELS="$(echo dist/*.whl)" SDIST="$(echo dist/*.tar.gz)"
 
+  # The first step that cannot be taken back, so it waits for every file the
+  # GitHub Release will carry, the C archives too: a release is published
+  # whole or not at all. ci-aggregator-check holds this list to that.
   publish-python:
     name: Publish to PyPI
-    needs: [verify-version, verify-ci, smoke-wheel, wheel-tags, artifact-licenses, build-sdist, build-python, build-macos, build-windows]
+    needs:
+      - verify-version
+      - verify-ci
+      - smoke-wheel
+      - wheel-tags
+      - artifact-licenses
+      - build-sdist
+      - build-python
+      - build-macos
+      - build-windows
+      - build-c-linux
+      - build-c-macos
+      - build-c-windows
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: pypi
@@ -942,6 +985,7 @@ jobs:
       - build-sdist
       - build-python
       - build-macos
+      - build-windows
       - build-c-linux
       - build-c-macos
       - build-c-windows
@@ -1024,8 +1068,12 @@ jobs:
             plat: linux-aarch64
           - os: macos-15
             plat: macos-arm64
-          - os: windows-2025-vs2026
+          - os: windows-2025
             plat: windows-x86_64
+            msvc: x64
+          - os: windows-11-arm
+            plat: windows-arm64
+            msvc: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -1045,7 +1093,7 @@ jobs:
       # environment exactly as the build did.
       - name: MSVC developer environment (Windows)
         if: runner.os == 'Windows'
-        run: scripts/msvc-env.sh x64
+        run: scripts/msvc-env.sh ${{ matrix.msvc }}
 
       - name: Smoke-test the published archive
         env:
@@ -1146,7 +1194,7 @@ jobs:
   # the wheel did not (#1347). This is what catches a partial or yanked
   # upload, index metadata the resolver rejects, or platform tags that
   # resolve wrongly on one arch; every platform doppler publishes a wheel
-  # for is exercised: both manylinux, win_amd64 and macOS arm64.
+  # for is exercised: both manylinux, both Windows ones and macOS arm64.
   #
   # It cannot gate the publish (PyPI is immutable and already written by
   # now) — it gates the RELEASE, failing the run so a human sees that what
@@ -1161,20 +1209,29 @@ jobs:
   # without an edit here.
   # ------------------------------------------------------------------
   smoke-pypi:
-    name: Post-release PyPI smoke (${{ matrix.arch.tag }}, py${{ matrix.python }})
+    name: Post-release PyPI smoke (${{ matrix.tag }}, py${{ matrix.python }})
     needs:
       - verify-version
       - publish-python
     strategy:
       fail-fast: false
       matrix:
-        arch:
+        tag: [x86_64, aarch64, win_amd64, win_arm64, macos_arm64]
+        python: ${{ fromJSON(needs.verify-version.outputs.pythons) }}
+        # The wheels build-windows does not build, for the reason it states.
+        exclude:
+          - { tag: win_arm64, python: "3.9" }
+          - { tag: win_arm64, python: "3.10" }
+        include:
           - { tag: x86_64, runner: ubuntu-24.04 }
           - { tag: aarch64, runner: ubuntu-24.04-arm }
-          - { tag: win_amd64, runner: windows-2025-vs2026 }
+          - { tag: win_amd64, runner: windows-2025 }
+          - { tag: win_arm64, runner: windows-11-arm, msvc: arm64 }
           - { tag: macos_arm64, runner: macos-15 }
-        python: ${{ fromJSON(needs.verify-version.outputs.pythons) }}
-    runs-on: ${{ matrix.arch.runner }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      # What make asks uv's Python for; only a Windows leg reads it.
+      MSVC_ARCH: ${{ matrix.msvc || 'x64' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -1188,7 +1245,7 @@ jobs:
       # The leg's own Python, from setup-python's builds (python.org's
       # installers on Windows, actions/python-versions' builds on Linux);
       # SMOKE_PYTHON below makes the throwaway venv use it and checks it did.
-      - if: matrix.arch.tag != 'macos_arm64'
+      - if: matrix.tag != 'macos_arm64'
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
@@ -1198,14 +1255,14 @@ jobs:
       # python-version sets UV_PYTHON, and uv prefers an interpreter already
       # on the machine, so `--python 3.9` on macos-15 could resolve to
       # Xcode's 3.9.6 instead and the leg would depend on the runner image.
-      - if: matrix.arch.tag == 'macos_arm64'
+      - if: matrix.tag == 'macos_arm64'
         run: echo "UV_PYTHON_PREFERENCE=only-managed" >> "$GITHUB_ENV"
 
       # `make release-smoke-pypi` builds the throwaway venv with uv, so uv
       # must be on PATH — setup-python alone is not enough.
-      - if: matrix.arch.tag != 'macos_arm64'
+      - if: matrix.tag != 'macos_arm64'
         uses: ./.github/actions/setup-uv
-      - if: matrix.arch.tag == 'macos_arm64'
+      - if: matrix.tag == 'macos_arm64'
         uses: ./.github/actions/setup-uv
         with:
           python-version: ${{ matrix.python }}

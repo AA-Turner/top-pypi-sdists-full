@@ -120,6 +120,8 @@ def done_event(step: Dict[str, Any], meta: Dict[str, Any], agent: str, result: A
 def step_input(args: Any) -> Optional[Dict[str, Any]]:
     """The step payload of an activity's arguments, or None for any other activity."""
     first = args[0] if isinstance(args, (list, tuple)) and args else None
+    if isinstance(first, dict) and "step" not in first and isinstance(first.get("step_spec"), dict):
+        first = {**first, "step": first["step_spec"]}          # LexGuard's activities say step_spec
     if isinstance(first, dict) and isinstance(first.get("step"), dict) and first["step"].get("step_id"):
         if first.get("session_id") or (first.get("mission_request") or {}).get("mission_request_id"):
             return first

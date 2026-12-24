@@ -5,7 +5,7 @@ A ``cmd = [...]`` section replaces a package list with a command
 ``install-deps`` runs verbatim. Four things about one can go wrong without
 anything else noticing:
 
-1. **The TOML reader cuts it short.** just-bashit's reader ends a string at
+1. **The TOML reader cuts it short.** just-runit's reader ends a string at
    the first ``]`` and does not unescape a double quote (measured on v0.7.1,
    the CI image's pin, and the current release). A ``[ ... ]`` test or a
    ``[0-9]`` class in the shell line is therefore truncated before it runs.
@@ -33,7 +33,10 @@ anything else noticing:
    is a real nats-server archive but not the pinned bytes, an unpinned
    arch and a failed download must all fail and install nothing; an older
    version already there must still download; the pinned version already
-   there must succeed without a download.
+   there must succeed without a download. The Windows on Arm archive's hash
+   is a table of its own, ``[nats-arm64.winget]``, which a CI job reads; the
+   version it says it is of must be the pinned one, or a bump would pass
+   here and turn that job red.
 
 4. **``bench.apt`` installs the wrong compiler, or none.** That command
    updates the index, installs gcc-16 and g++-16, then sets gcc-16 as the
@@ -67,7 +70,7 @@ else:  # pragma: no cover - the 3.9/3.10 floor
 ROOT = Path(__file__).resolve().parent.parent
 BOOTSTRAP_TOML = ROOT / "bootstrap.toml"
 
-# Characters just-bashit's TOML reader mishandles inside a string.
+# Characters just-runit's TOML reader mishandles inside a string.
 FORBIDDEN = ("]", '"')
 
 STUBS = {
@@ -271,6 +274,12 @@ def _check_nats(doc: dict) -> list[str]:
         return errors
     m = re.search(r"\bv=([0-9][0-9.]*);", " ".join(cmd))
     version = m.group(1) if m else "0"
+    arm = doc.get("nats-arm64", {}).get("winget", {}).get("version")
+    if arm != version:
+        errors.append(
+            f"[nats-arm64.winget] is the hash of version {arm}, and [nats] "
+            f"pins {version}: take the windows-arm64 line of its SHA256SUMS"
+        )
     for name, env, installed, ok, downloads in NATS_CASES:
         rc, downloaded, impostor = _run_nats_case(cmd, version, env, installed)
         if (rc == 0) != ok:

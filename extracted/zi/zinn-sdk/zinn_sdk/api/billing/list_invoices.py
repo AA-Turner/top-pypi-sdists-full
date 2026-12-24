@@ -116,7 +116,8 @@ def sync_detailed(
     **These are the real legal documents.** Each is an immutable snapshot with a gapless, per-entity
     `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates. `document_type`
     separates an invoice from a credit note; `credits_invoice_id` says which invoice a credit note un-
-    bills.
+    bills. Every refund to Zinn® credit, including unused usage given back as credit, has its own credit
+    note against the original invoice, reversing that invoice's VAT proportionally in its currency.
 
     ⚠️ **The document is issued by a sweep, a couple of minutes after payment, not synchronously at
     checkout**. Render a pending state for a just-placed order rather than assuming the document is
@@ -184,7 +185,8 @@ def sync(
     **These are the real legal documents.** Each is an immutable snapshot with a gapless, per-entity
     `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates. `document_type`
     separates an invoice from a credit note; `credits_invoice_id` says which invoice a credit note un-
-    bills.
+    bills. Every refund to Zinn® credit, including unused usage given back as credit, has its own credit
+    note against the original invoice, reversing that invoice's VAT proportionally in its currency.
 
     ⚠️ **The document is issued by a sweep, a couple of minutes after payment, not synchronously at
     checkout**. Render a pending state for a just-placed order rather than assuming the document is
@@ -247,7 +249,8 @@ async def asyncio_detailed(
     **These are the real legal documents.** Each is an immutable snapshot with a gapless, per-entity
     `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates. `document_type`
     separates an invoice from a credit note; `credits_invoice_id` says which invoice a credit note un-
-    bills.
+    bills. Every refund to Zinn® credit, including unused usage given back as credit, has its own credit
+    note against the original invoice, reversing that invoice's VAT proportionally in its currency.
 
     ⚠️ **The document is issued by a sweep, a couple of minutes after payment, not synchronously at
     checkout**. Render a pending state for a just-placed order rather than assuming the document is
@@ -313,7 +316,8 @@ async def asyncio(
     **These are the real legal documents.** Each is an immutable snapshot with a gapless, per-entity
     `ZD-INV-YYYY-NNNNNN` number, a captured tax treatment and its own frozen FX rates. `document_type`
     separates an invoice from a credit note; `credits_invoice_id` says which invoice a credit note un-
-    bills.
+    bills. Every refund to Zinn® credit, including unused usage given back as credit, has its own credit
+    note against the original invoice, reversing that invoice's VAT proportionally in its currency.
 
     ⚠️ **The document is issued by a sweep, a couple of minutes after payment, not synchronously at
     checkout**. Render a pending state for a just-placed order rather than assuming the document is

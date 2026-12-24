@@ -15,7 +15,9 @@ from sarj_python_lint.rule_base import (
     Severity,
 )
 from sarj_python_lint.rules._annotation_semantics import AnnotationSemantics, module_rebindings
+from sarj_python_lint.rules._ast_index import walk as walk_ast
 from sarj_python_lint.rules._ast_names import root_name, terminal_name
+from sarj_python_lint.rules._immutable_default_fix import immutable_default_fixes
 from sarj_python_lint.rules._model_scope import (
     field_call,
     field_statements,
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from sarj_python_lint._file_context import PythonFileContext
+    from sarj_python_lint.rule_base import Fix
     from sarj_python_lint.rules._model_scope import ModelClass
 
 
@@ -247,8 +250,15 @@ class NoMutableFieldOnFrozenModel(Rule):
             "becomes a SQL array parameter, because database drivers such as psycopg adapt a tuple as a record."
         ),
         category=RuleCategory.CORRECTNESS,
-        autofix=AutofixPolicy.NONE,
+        autofix=AutofixPolicy.SUGGESTION,
         limitations=(
+            (
+                "A suggestion, never applied by a bulk fix, replaces only an empty `list` or `set` default of a "
+                "read-only field with `tuple` or `frozenset`. The author confirms that no caller compares the default "
+                "with a list, adds a list to it, or passes it to a database driver, and that no `exclude_defaults` "
+                "dump must drop a supplied empty list, because `() != []`. A field whose item type this rule "
+                "reads as a mutable container gets no suggestion."
+            ),
             (
                 "Checks `@dataclass(..., frozen=True)`, `@pydantic.dataclasses.dataclass(..., config=...)`, "
                 "and same-file Pydantic models (including frozen `RootModel[...]` outer type arguments) configured "
@@ -427,7 +437,7 @@ def _is_named_tuple(cls: ast.ClassDef, context: PythonFileContext) -> bool:
 def _in_place_mutated_attributes(tree: ast.Module) -> frozenset[str]:
     names: set[str] = set()
     mutating = _mutating_functions(tree)
-    for node in ast.walk(tree):
+    for node in walk_ast(tree):
         match node:
             case ast.Call(func=ast.Attribute(value=ast.Attribute(attr=name), attr=method)) if (
                 method in _IN_PLACE_METHODS
@@ -464,7 +474,7 @@ def _mutating_functions(tree: ast.Module) -> dict[str, tuple[Sequence[str], froz
 def _in_place_mutated_names(function: ast.FunctionDef | ast.AsyncFunctionDef, parameters: set[str]) -> frozenset[str]:
     mutated: set[str] = set()
     rebound: set[str] = set()
-    for node in ast.walk(function):
+    for node in walk_ast(function):
         match node:
             case ast.Call(func=ast.Attribute(value=ast.Name(id=name), attr=method)) if method in _IN_PLACE_METHODS:
                 mutated.add(name)
@@ -745,6 +755,7 @@ def _field_diagnostic(
     generic_aliases: Mapping[str, ast.expr],
     code: str,
 ) -> Diagnostic | None:
+    fixes: tuple[Fix, ...] = ()
     if (mutable_kind := _mutable_container_kind(statement.annotation, context, generic_aliases)) is not None:
         severity = Severity.ERROR
         message = _message(
@@ -780,6 +791,12 @@ def _field_diagnostic(
         )
     else:
         return None
+    if (
+        mutable_kind is None
+        and statement.value is not None
+        and _nested_mutable_container_kind(statement.annotation, context, generic_aliases) is None
+    ):
+        fixes = immutable_default_fixes(statement.value, context)
     return Diagnostic(
         path=context.path,
         line=statement.lineno,
@@ -787,6 +804,7 @@ def _field_diagnostic(
         code=code,
         severity=severity,
         message=message,
+        fixes=fixes,
     )
 
 

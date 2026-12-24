@@ -8,12 +8,12 @@ import triton
 import triton.language as tl
 from triton.language.extra import libdevice
 
-from attn_gym._backends.cute.utils import get_device_properties
+from attn_gym._backends.arch import get_device_properties
 from attn_gym._backends.triton.utils import (
     _document_ids,
+    launch_addressed,
     offset_strides,
     ptr_offset,
-    requires_int64_offsets,
 )
 
 
@@ -42,18 +42,21 @@ def can_use_shared_kv_schedule(
             rope is not None
             and rope.dtype == torch.bfloat16
             and rope.shape[-1] == query_rope.shape[-1]
-            and rope.stride(1) == 0
+            and (rope.shape[1] == 1 or rope.stride(1) == 0)
             for rope in rope_tensors
         )
     )
     return (
         query.dtype == torch.bfloat16
-        and sparse_kv.stride(1) == 0
+        and (sparse_kv.shape[1] == 1 or sparse_kv.stride(1) == 0)
         and query.stride(-1) == 1
         and sparse_kv.stride(-1) == 1
         # Without a window the kernels never read local KV, so it may be absent.
-        and (sliding_window_size == 0 or (local_kv.stride(1) == 0 and local_kv.stride(-1) == 1))
-        and 16 <= heads <= 128
+        and (
+            sliding_window_size == 0
+            or ((local_kv.shape[1] == 1 or local_kv.stride(1) == 0) and local_kv.stride(-1) == 1)
+        )
+        and (1 if query_rope is not None else 16) <= heads <= 128
         and head_dim % 16 == 0
         and (head_dim <= 128 or head_dim == 512)
         and rope_ok
@@ -61,6 +64,9 @@ def can_use_shared_kv_schedule(
         and get_device_properties(query.device).major >= 8
     )
 
+
+# Compaction and the key-major map walk each int32 selection count in these blocks.
+SELECTION_BLOCK = 256
 
 # Dense tiles fill this many tensor-core rows with (query, head) pairs of one KV head.
 DENSE_TILE_ROWS = 128
@@ -110,8 +116,7 @@ def select_tiles(
         (
             c
             for c in candidates
-            if c.shared_rows * block_d * element_size <= shared_budget
-            and c.tmem_cols <= tmem_budget
+            if c.shared_rows * block_d * element_size <= shared_budget and c.tmem_cols <= tmem_budget
         ),
         candidates[-1],
     )
@@ -128,13 +133,10 @@ def shared_forward_tiles(query: torch.Tensor, rope_dim: int) -> tuple[int, int]:
     """
     _, heads, _, head_dim = query.shape
     # A smaller head tile keeps D=512 accumulators within on-chip resources.
-    block_h = triton.next_power_of_2(heads)
+    block_h = max(16, triton.next_power_of_2(heads))
     if head_dim > 128:
         block_h = min(32, block_h)
-    candidates = [
-        TileConfig(block_h, key_rows, 4, 1, shared_rows=block_h + 2 * key_rows)
-        for key_rows in (64, 32, 16)
-    ]
+    candidates = [TileConfig(block_h, key_rows, 4, 1, shared_rows=block_h + 2 * key_rows) for key_rows in (64, 32, 16)]
     row_width = max(16, triton.next_power_of_2(head_dim)) + rope_dim
     tile = select_tiles(candidates, row_width, query.element_size(), query.device)
     return block_h, tile.block_n
@@ -152,9 +154,7 @@ def prune_wide_backward_configs(configs, args):
     return [
         config
         for config in configs
-        if config.num_warps == 4
-        and config.num_stages == 1
-        and all(size <= 16 for size in config.kwargs.values())
+        if config.num_warps == 4 and config.num_stages == 1 and all(size <= 16 for size in config.kwargs.values())
     ]
 
 
@@ -245,8 +245,27 @@ def causal_window_mask(
 
 
 @triton.jit
+def score_gradient(probabilities, grad_probabilities, delta):
+    # A +inf sink or a masked key gives zero probability. Even finite BF16 operands
+    # can overflow dO @ V.T, so a multiply by zero alone would not give zero dS.
+    return tl.where(probabilities == 0, 0.0, probabilities * (grad_probabilities - delta))
+
+
+@triton.jit
+def sink_probability(sink, lse):
+    # Empty rows and rows dominated by a +inf sink both have zero sink gradient.
+    return tl.where(tl.abs(lse) == float("inf"), 0.0, tl.exp(sink - lse))
+
+
+@triton.jit
 def online_softmax_update(
-    accumulator, running_max, running_sum, logits, values, WIDE_FP16_PV: tl.constexpr = False
+    accumulator,
+    running_max,
+    running_sum,
+    logits,
+    values,
+    WIDE_FP16_PV: tl.constexpr = False,
+    SINGLE_HEAD: tl.constexpr = False,
 ):
     """Merge one gather-attention tile into FP32 online-softmax state."""
     tile_max = tl.max(logits, axis=1)
@@ -254,7 +273,13 @@ def online_softmax_update(
     # An empty prefix with no sink has max=-inf. Keep that state for later tiles,
     # but avoid -inf - -inf while computing this tile's zero contribution.
     safe_max = tl.where(new_max == -float("inf"), 0.0, new_max)
-    alpha = tl.exp(running_max - safe_max)
+    # Once the sink is +inf its weight stays one, not exp(inf - inf).
+    # Both forms give exp(0). Selecting after exp is faster on single-head windows,
+    # before exp on grouped tiles (about 4% each at W512 and W128 respectively on GB300).
+    if SINGLE_HEAD:
+        alpha = tl.where(running_max == float("inf"), 1.0, tl.exp(running_max - safe_max))
+    else:
+        alpha = tl.exp(tl.where(running_max == float("inf"), 0.0, running_max - safe_max))
     probabilities = tl.exp(logits - safe_max[:, None])
     accumulator *= alpha[:, None]
     if WIDE_FP16_PV and values.dtype == tl.float16:
@@ -320,6 +345,8 @@ def _resolve_selected_rows(
         _, _, candidate_start, candidate_end = load_document_bounds(
             cu_seqlens_ptr, cu_seqlens_k_ptr, query_position, num_documents, S, True
         )
+    if USE_INT64_OFFSETS:
+        TOPK = tl.cast(TOPK, tl.int64)
     count = 0
     lo = MASK_WORDS * 32
     hi = -1
@@ -387,7 +414,8 @@ def resolve_selected_rows(
     """
     batch, seq_len, topk = kv_indices.shape
     device = kv_indices.device
-    # int32 rows, unless the pool is too long for them.
+    if topk > 2**31 - SELECTION_BLOCK:
+        raise ValueError("Gather's block-rounded per-query selection count must fit in int32.")
     rows = torch.empty(
         (batch, seq_len, topk),
         device=device,
@@ -403,7 +431,8 @@ def resolve_selected_rows(
         masks = torch.zeros((batch, seq_len, mask_words), device=device, dtype=torch.int32)
         spans = torch.empty((batch, seq_len, 2), device=device, dtype=torch.int32)
     has_cu_seqlens = cu_seqlens is not None
-    _resolve_selected_rows[(batch * seq_len,)](
+    launch_addressed(
+        _resolve_selected_rows[(batch * seq_len,)],
         kv_indices,
         rows,
         counts,
@@ -419,17 +448,14 @@ def resolve_selected_rows(
         SPARSE_SEQ_LEN=sparse_seq_len,
         TOPK=topk,
         HAS_CU_SEQLENS=has_cu_seqlens,
-        USE_INT64_OFFSETS=requires_int64_offsets(kv_indices),
         MASK_WORDS=mask_words,
-        BLOCK_K=256,
+        BLOCK_K=SELECTION_BLOCK,
         num_warps=4,
     )
     return rows, counts, masks, spans
 
 
-def dense_tile_shape(
-    heads: int, kv_heads: int, topk: int, sliding_window_size: int
-) -> tuple[int, int] | None:
+def dense_tile_shape(heads: int, kv_heads: int, topk: int, sliding_window_size: int) -> tuple[int, int] | None:
     """Return ``(tile_queries, mask_words)`` for dense tiles, or None.
 
     A dense tile fills ``DENSE_TILE_ROWS`` tensor-core rows with (query, head) pairs of one KV
@@ -441,7 +467,10 @@ def dense_tile_shape(
     if sliding_window_size or topk == 0 or group > DENSE_TILE_ROWS:
         return None
     # Whole 128-bit (4-word) rows keep every BLOCK_N-key read inside its query's bitmap.
-    return DENSE_TILE_ROWS // group, triton.cdiv(DENSE_SPAN_RATIO * topk, 128) * 4
+    mask_words = triton.cdiv(DENSE_SPAN_RATIO * topk, 128) * 4
+    if mask_words > tl.TRITON_MAX_TENSOR_NUMEL:
+        raise ValueError(f"Gather topk={topk} exceeds the dense selection bitmap's Triton tile limit.")
+    return DENSE_TILE_ROWS // group, mask_words
 
 
 @triton.jit
@@ -494,10 +523,11 @@ def dense_tile_rows(
     A dense tile's rows are the (query, head) pairs of its TILE_QUERIES consecutive queries
     and the GROUP query heads reading ``kv_head``, query-major.
     """
+    if USE_INT64_OFFSETS:
+        tile = tile.to(tl.int64)
+        kv_head = kv_head.to(tl.int64)
     rows = first_row + tl.arange(0, BLOCK_M)
     positions = tile * TILE_QUERIES + rows // GROUP
-    if USE_INT64_OFFSETS:
-        positions = positions.to(tl.int64)
     heads = kv_head * GROUP + rows % GROUP
     return positions, heads, (rows < TILE_QUERIES * GROUP) & (positions < S)
 
@@ -524,9 +554,7 @@ def selection_bits(
         mask=row_mask[:, None],
         other=0,
     )
-    words = tl.reshape(
-        tl.broadcast_to(words[:, :, None], (BLOCK_M, WORDS, 32)), (BLOCK_M, BLOCK_N)
-    )
+    words = tl.reshape(tl.broadcast_to(words[:, :, None], (BLOCK_M, WORDS, 32)), (BLOCK_M, BLOCK_N))
     return ((words >> (tl.arange(0, BLOCK_N) % 32)[None, :]) & 1) != 0
 
 
@@ -541,6 +569,7 @@ def _plan_dense_tiles(
     S,
     NUM_TILES,
     HAS_CU_SEQLENS: tl.constexpr,
+    USE_INT64_OFFSETS: tl.constexpr,
     TILE_QUERIES: tl.constexpr,
     BLOCK_Q: tl.constexpr,
     SPAN_RATIO: tl.constexpr,
@@ -553,7 +582,8 @@ def _plan_dense_tiles(
     documents) also collects its first and last dense tile and the largest dense span end,
     which bound the dense dK/dV kernel's work.
     """
-    tile = tl.program_id(0)
+    index_type: tl.constexpr = tl.int64 if USE_INT64_OFFSETS else tl.int32
+    tile = tl.program_id(0).to(index_type)
     batch = tl.program_id(1).to(tl.int64)
     offsets = tl.arange(0, BLOCK_Q)
     queries = tile * TILE_QUERIES + offsets
@@ -563,19 +593,18 @@ def _plan_dense_tiles(
     lo = tl.load(spans_ptr + rows * 2, mask=active, other=2**30)
     hi = tl.load(spans_ptr + rows * 2 + 1, mask=active, other=-1)
     exact = tl.min(tl.where(active, hi, 0), axis=0) >= -1
-    selected = tl.sum(counts, axis=0)
+    selected = tl.sum(counts.to(index_type), axis=0)
     span_lo = tl.min(tl.where(counts > 0, lo, 2**30), axis=0)
     span_hi = tl.max(tl.where(counts > 0, hi, -1), axis=0)
-    num_queries = tl.sum(active.to(tl.int32), axis=0)
-    dense = (
-        exact & (selected > 0) & ((span_hi - span_lo + 1) * num_queries <= SPAN_RATIO * selected)
-    )
+    num_queries = tl.sum(active.to(index_type), axis=0)
+    dense = exact & (selected > 0) & ((span_hi - span_lo + 1) * num_queries <= SPAN_RATIO * selected)
     document = batch
     if HAS_CU_SEQLENS:
         first = tile * TILE_QUERIES
         last = tl.minimum(first + TILE_QUERIES, S) - 1
-        document = _document_ids(cu_seqlens_ptr, first, num_documents, False)
-        dense &= document == _document_ids(cu_seqlens_ptr, last, num_documents, False)
+        document = _document_ids(cu_seqlens_ptr, first, num_documents, USE_INT64_OFFSETS)
+        document = document.to(index_type)
+        dense &= document == _document_ids(cu_seqlens_ptr, last, num_documents, USE_INT64_OFFSETS)
     if bounds_ptr is not None:
         tl.atomic_min(bounds_ptr + document * 3, tile, mask=dense, sem="relaxed")
         tl.atomic_max(bounds_ptr + document * 3 + 1, tile, mask=dense, sem="relaxed")
@@ -590,6 +619,7 @@ def plan_dense_tiles(
     spans: torch.Tensor,
     cu_seqlens: torch.Tensor | None,
     tile_queries: int,
+    mask_words: int,
     *,
     document_bounds: bool,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
@@ -597,7 +627,7 @@ def plan_dense_tiles(
 
     ``tile_spans`` [B, num_tiles, 2] int32 holds document-local ``[lo, hi]`` spans; ``hi`` is
     -1 for tiles left to the gather kernels. With ``document_bounds``, ``bounds``
-    [documents (B without documents), 3] int32 holds each document's first and last dense
+    [documents (B without documents), 3] holds each document's first and last dense
     tile and largest dense span end (a document without dense tiles has ``last < first`` and
     end -1) for the dense dK/dV kernel; otherwise it is None.
     """
@@ -610,7 +640,8 @@ def plan_dense_tiles(
         # Fill on the device: a host tensor would copy synchronously and stall the queue.
         bounds = torch.full((num_bounds, 3), -1, device=counts.device, dtype=torch.int32)
         bounds[:, 0] = num_tiles
-    _plan_dense_tiles[(num_tiles, batch)](
+    launch_addressed(
+        _plan_dense_tiles[(num_tiles, batch)],
         counts,
         spans,
         tile_spans,
@@ -620,6 +651,9 @@ def plan_dense_tiles(
         seq_len,
         num_tiles,
         HAS_CU_SEQLENS=cu_seqlens is not None,
+        # The planner compares span * queries with SPAN_RATIO * selections. Both are
+        # bounded by the bitmap width per query, independently of the counts tensor's extent.
+        int64_offsets=32 * mask_words * tile_queries >= 2**31,
         TILE_QUERIES=tile_queries,
         BLOCK_Q=triton.next_power_of_2(tile_queries),
         SPAN_RATIO=DENSE_SPAN_RATIO,

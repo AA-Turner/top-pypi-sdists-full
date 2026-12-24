@@ -125,7 +125,7 @@ def over_threshold(path: str) -> bool:
         return False
 
 
-def on_dead_letter(journal: Any, client_for: Callable[[Any], Any], op: dict) -> None:
+def on_dead_letter(journal: Any, client_for: Callable[..., Any], op: dict) -> None:
     """A multipart op that will never finish: abort the server's upload (parts go now,
     not at its 24 h sweep) and delete the staged copy. Best-effort; never raises. A home copy's upload is aborted only
     when the server says it lacks bytes: one verifying or verified holds the file, whatever the copy's own state says
@@ -134,7 +134,7 @@ def on_dead_letter(journal: Any, client_for: Callable[[Any], Any], op: dict) -> 
     upload = op.get("upload") or {}
     if state.get("upload_id") and state.get("state") not in ("verified", "have"):
         try:
-            client = client_for(op.get("context"))
+            client = client_for(op.get("context"), op=op)
             is_whole = isinstance(state.get(HOME_COPY_KEY), dict) and get_server_state(client, op) in HOLDS_EVERY_BYTE
             if not is_whole:
                 _abort(client, upload, state["upload_id"])
@@ -517,7 +517,7 @@ def settle_for_close(client: Any, op_ids: list[str], deadline: float, *, why: st
                 journal.append_http("POST", shaped[0], shaped[1], run_ref=op.get("run_ref"))
             except Exception:  # noqa: BLE001 -- nothing more to try
                 pass
-        on_dead_letter(journal, lambda *_a: client, op)
+        on_dead_letter(journal, lambda *_a, **_k: client, op)
         target = _private(failed_dir(journal)) / path.name
         op["blocking"] = False
         write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
@@ -540,13 +540,15 @@ def upload_now(
     anchor_id: str | None = None,
     coords: dict | None = None,
     labels: dict | None = None,
+    sha256: str | None = None,
 ) -> dict:
     """The synchronous door (``sync=True``, ``strict``, a fail-closed or queue-less
     client; `probe artifact add --sync`): hash, send every part, complete, return once
     the server is verifying. Blocks for the whole transfer. ``anchor``/``anchor_id`` as in `build_op`.
 
     Reads the file in place, not a staged copy; the identity check (inode, size, mtime
-    around every step) refuses the upload if another thread rewrites it."""
+    around every step) refuses the upload if another thread rewrites it. ``sha256``: the only bytes to send; any
+    other raise before the server hears of the upload."""
     anchor = Anchor(anchor).value
     if anchor == Anchor.RUN.value:
         anchor_id = run_id
@@ -577,12 +579,16 @@ def upload_now(
             **({"labels": labels} if labels else {}),
         },
     }
+    if sha256 is not None:
+        op["upload"]["blob"], op["upload"]["size_bytes"] = _hash_staged(op["multipart"])
+        if op["upload"]["blob"] != sha256:
+            raise errors.ValidationError(f"{src} changed since it was read: nothing was uploaded", status=422)
     kill_at = get_kill_deadline()
     if kill_at is None:
         try:
             return _upload_whole(client, op)
         except BaseException:
-            on_dead_letter(None, lambda _context: client, op)
+            on_dead_letter(None, lambda *_a, **_k: client, op)
             raise
     # The daemon kills this process at `kill_at` (`KILL_AT_ENV`): stop short of it, keeping time to settle the
     # server's upload (most of the reserve) and to say so and exit (the rest), so its time limit orphans none.
@@ -612,7 +618,7 @@ def upload_now(
                                       cause=None if is_at_stop else failed)
             except BaseException:
                 op["multipart"]["upload_id"] = None  # settled there (or interrupted): never cancelled here
-                on_dead_letter(None, lambda _context: client, op)  # releases the staged copy
+                on_dead_letter(None, lambda *_a, **_k: client, op)  # releases the staged copy
                 raise
     finally:
         parts.should_cut_mid_part.reset(cutting)
@@ -638,7 +644,7 @@ def _release_upload(client: Any, op: dict, *, by: float, can_cancel: bool) -> bo
         elif isinstance(seen, dict) and seen.get("state") in ("aborted", "failed"):
             is_left = False
     state["upload_id"] = None  # cancelled above, or never: `on_dead_letter` only releases the staged copy
-    on_dead_letter(None, lambda _context: client, op)
+    on_dead_letter(None, lambda *_a, **_k: client, op)
     return is_left
 
 

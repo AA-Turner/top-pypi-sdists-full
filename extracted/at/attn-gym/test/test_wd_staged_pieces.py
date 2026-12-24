@@ -3,13 +3,13 @@ against FP64, independence from call order and bounds, and inactive gate rows.""
 
 from __future__ import annotations
 
-import itertools
 from functools import partial
 from typing import NamedTuple
 
 import pytest
 import torch
 import torch.nn.functional as F
+from torch.nn.utils.rnn import pad_sequence
 
 pytest.importorskip("cutlass.cute", reason="the warpdrive backend requires CuTeDSL")
 
@@ -50,12 +50,8 @@ class Variant(NamedTuple):
 WARPDRIVE = {"backend": "warpdrive"}
 # chunk_kda_prepare's BF16 default, which direct summary-builder calls must repeat.
 KDA_PRECISION = {"intra_chunk_dtypes": "tf32+bf16"}
-KDA = Variant(
-    partial(chunk_kda_prepare, kernel_options=WARPDRIVE), chunk_kda_prepare_backward, True, HEADS
-)
-GDN = Variant(
-    partial(chunk_gdn_prepare, kernel_options=WARPDRIVE), chunk_gdn_prepare_backward, False, HEADS
-)
+KDA = Variant(partial(chunk_kda_prepare, kernel_options=WARPDRIVE), chunk_kda_prepare_backward, True, HEADS)
+GDN = Variant(partial(chunk_gdn_prepare, kernel_options=WARPDRIVE), chunk_gdn_prepare_backward, False, HEADS)
 VARIANTS = [
     pytest.param(KDA, id="kda"),
     pytest.param(GDN, id="gdn"),
@@ -108,31 +104,26 @@ def _staged(variant, inputs, d_output, initial_state, d_final_state, *, split, b
 
 def _fp64(variant, inputs, d_output, initial_state, d_final_state):
     """Output, final state and gradients of the token recurrence ``S <- S D_t (I - beta k k^T) +
-    beta v k^T`` (V-major state, ``o_t = scale * S_t q_t``) in FP64."""
+    beta v k^T`` (V-major state, ``o_t = scale * S_t q_t``) in FP64.
+
+    All sequences step together: a zero row (no decay, beta 0) past a sequence's end keeps its state."""
     leaves = [t.double().requires_grad_() for t in (*inputs, initial_state)]
-    q, k, v, gate, beta = (t[0] for t in leaves[:5])
-    entry = leaves[5]
+    q, k, v, gate, beta = (pad_sequence(t[0, : sum(LENGTHS)].split(LENGTHS)) for t in leaves[:5])
     groups = HEADS // variant.key_heads
-    q, k = (t.repeat_interleave(groups, dim=1) for t in (q, k))
-    do = d_output[0].double()
-    outputs, finals = torch.zeros_like(do), []
-    cu = cumulative_sequence_offsets(LENGTHS).tolist()
-    for index, (start, stop) in enumerate(itertools.pairwise(cu)):
-        state = entry[index]
-        rows = []
-        for t in range(start, stop):
-            kt, bt, decay = k[t], beta[t][:, None, None], gate[t].exp()
-            state = state * (decay[:, None, :] if variant.channel_gate else decay[:, None, None])
-            state = state + bt * (v[t][:, :, None] - state @ kt[:, :, None]) * kt[:, None, :]
-            rows.append(SCALE * (state @ q[t][:, :, None])[..., 0])
-        if rows:
-            tokens = torch.arange(start, stop, device="cuda")
-            outputs = outputs.index_put((tokens,), torch.stack(rows))
-        finals.append(state)
-    final = torch.stack(finals)
-    loss = (outputs * do).sum() + (final * d_final_state.double()).sum()
+    q, k = (t.repeat_interleave(groups, dim=2) for t in (q, k))
+    decay = gate.exp()[..., None, :] if variant.channel_gate else gate.exp()[..., None, None]
+    state = leaves[5]
+    rows = []
+    for qt, kt, vt, decay_t, bt in zip(q, k, v, decay, beta[..., None, None], strict=True):
+        state = state * decay_t
+        state = state + bt * (vt[..., None] - state @ kt[..., None]) * kt[..., None, :]
+        rows.append(SCALE * (state @ qt[..., None])[..., 0])
+    rows = torch.stack(rows, dim=1)
+    active = torch.cat([rows[index, :length] for index, length in enumerate(LENGTHS)])
+    outputs = F.pad(active, (0, 0, 0, 0, 0, INACTIVE))
+    loss = (outputs * d_output[0].double()).sum() + (state * d_final_state.double()).sum()
     grads = torch.autograd.grad(loss, leaves)
-    return (outputs[None].detach(), final.detach(), *grads)
+    return (outputs[None].detach(), state.detach(), *grads)
 
 
 def _assert_same_results(actual, expected) -> None:
@@ -277,7 +268,7 @@ def test_staged_pieces_without_states_match_zero_states(variant):
 
 def test_staged_pieces_compile_once_across_sequence_and_head_counts(triton_compiles):
     """The entry-state, adjoint and tail kernels compile once per direction across sequence
-    counts, lengths and head counts (AGENTS.md, kernel specialization); the planner's buckets are
+    counts, lengths and head counts (docs/developers/kernel-specialization.md); the planner's buckets are
     test_wd_summary_split.py's."""
     inputs, d_output, _, _ = _operands(KDA)
     cases = [([37, 0, 4000, 1500], 2), ([3000, 2000, 17], 1), ([5000], 2), ([1300] * 4, 1)]
@@ -285,9 +276,7 @@ def test_staged_pieces_compile_once_across_sequence_and_head_counts(triton_compi
         operands = [t[:, :, :heads] for t in (*inputs, d_output)]
         cu_seqlens = cumulative_sequence_offsets(lengths)
         state = torch.zeros(len(lengths), heads, 128, 128, device="cuda")
-        prepared = chunk_kda_prepare(
-            *operands[:5], cu_seqlens=cu_seqlens, kernel_options=WARPDRIVE
-        )
+        prepared = chunk_kda_prepare(*operands[:5], cu_seqlens=cu_seqlens, kernel_options=WARPDRIVE)
         assert prepared.pieces is not None
         prepared.run(state, output_final_state=True)
         grads = chunk_kda_prepare_backward(prepared.saved, operands[5], state, scale=SCALE)
@@ -350,9 +339,7 @@ def test_backward_recomputes_from_the_forward_entry_states(variant, fastmath, se
     seen = _spy_entry_states(monkeypatch)
     prepared = variant.prepare(*inputs, cu_seqlens=cu_seqlens, **options)
     prepared.run(initial_state, output_final_state=True)
-    grads = variant.prepare_backward(
-        prepared.saved, d_output, initial_state, scale=SCALE, **options
-    )
+    grads = variant.prepare_backward(prepared.saved, d_output, initial_state, scale=SCALE, **options)
     assert prepared.pieces is not None and grads.pieces is not None
     main_rows = prepared.pieces.launch.main_rows.tolist()
     pieces = main_rows[-1] // HEADS
@@ -408,12 +395,8 @@ def test_empty_sequences_pass_their_state_through(variant):
     empty = LENGTHS.index(0)
     initial_state[empty, :, 0, :4] = 1e-40
     d_final_state[empty, :, 0, :4] = -1e-40
-    _, final_state, *grads = _staged(
-        variant, inputs, d_output, initial_state, d_final_state, split=True
-    )
-    assert torch.equal(
-        final_state[empty].view(torch.int32), initial_state[empty].view(torch.int32)
-    )
+    _, final_state, *grads = _staged(variant, inputs, d_output, initial_state, d_final_state, split=True)
+    assert torch.equal(final_state[empty].view(torch.int32), initial_state[empty].view(torch.int32))
     assert torch.equal(grads[-1][empty].view(torch.int32), d_final_state[empty].view(torch.int32))
 
 
@@ -442,9 +425,7 @@ def test_backward_runs_the_forward_plan(variant):
     invariant = {**WARPDRIVE, "batch_invariant": True}
     prepared = variant.prepare(*inputs, cu_seqlens=cu_seqlens, kernel_options=invariant)
     default = variant.prepare_backward(prepared.saved, d_output, initial_state, scale=SCALE)
-    pinned = variant.prepare_backward(
-        prepared.saved, d_output, initial_state, scale=SCALE, kernel_options=invariant
-    )
+    pinned = variant.prepare_backward(prepared.saved, d_output, initial_state, scale=SCALE, kernel_options=invariant)
     assert default.pieces is None
     *got, got_state = default.run(d_final_state)
     *want, want_state = pinned.run(d_final_state)
@@ -454,9 +435,7 @@ def test_backward_runs_the_forward_plan(variant):
     torch.testing.assert_close(got_state, want_state, atol=0, rtol=0)
     split = variant.prepare(*inputs, cu_seqlens=cu_seqlens)
     with pytest.raises(ValueError, match="batch_invariant"):
-        variant.prepare_backward(
-            split.saved, d_output, initial_state, scale=SCALE, kernel_options=invariant
-        )
+        variant.prepare_backward(split.saved, d_output, initial_state, scale=SCALE, kernel_options=invariant)
 
 
 @pytest.mark.parametrize("invariant", [False, True], ids=["split", "unsplit"])
@@ -466,9 +445,7 @@ def test_backward_rejects_bad_cotangents_and_scales(variant, invariant):
     positive before launching anything."""
     inputs, d_output, initial_state, _ = _operands(variant, seed=9)
     options = {**WARPDRIVE, "batch_invariant": invariant}
-    prepared = variant.prepare(
-        *inputs, cu_seqlens=cumulative_sequence_offsets(LENGTHS), kernel_options=options
-    )
+    prepared = variant.prepare(*inputs, cu_seqlens=cumulative_sequence_offsets(LENGTHS), kernel_options=options)
     assert (prepared.pieces is None) == invariant
     backward = partial(variant.prepare_backward, prepared.saved, kernel_options=options)
     for bad in (torch.cat((d_output, d_output)), torch.cat((d_output, d_output), dim=2)):

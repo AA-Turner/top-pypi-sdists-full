@@ -287,10 +287,17 @@ def prune_credential_queues(
             newest = max(p.stat().st_mtime for p in (path, *path.iterdir()))
         except (OSError, ValueError):
             continue
-        if time.time() - newest < idle_seconds or not _queue_is_empty(path):
+        if time.time() - newest < idle_seconds or not _queue_is_empty(path) or _is_watched(path):
             continue
         removed += _remove_queue(path, path.parent / f".pruned-{path.name}-{os.getpid()}-{time.time_ns()}")
     return removed
+
+
+def _is_watched(path: Path) -> bool:
+    """Whether the box watcher still needs the kept key in ``path``: a quiet run's, whose process is there."""
+    from probe.sdk.delivery.outbox.kept_key import WatchClaims
+
+    return WatchClaims(path).has_any()
 
 
 #: A rank queue whose every writer closed is removed this long after its last write (`prune_rank_queues`)...
@@ -309,10 +316,11 @@ _SPENT_QUEUE_ENTRIES = frozenset({
     ".append.lock", ".drain.lock", ".drain.want", ".promote.lock", ".worker.lock", ".worker-caps.json",
     ".worker-stop", ".seq", ".wake", ".run-locks", ".rescue-at", ".rescue-claim.lock", ".restore-at",
     ".restore-done", ".auto-retry-at", ".registrations.json", ".ignored_points.json.lock",
-    ".kept_coordinates.json.lock", ".home-copy",  # its copy in the home (`outbox.home_copy.RECORD_DIRNAME`)
+    ".kept_coordinates.json.lock", ".hidden_secrets.json.lock", ".home-copy",  # its copy in the home (`outbox.home_copy.RECORD_DIRNAME`)
     "taken.json",  # a taken home copy's list of what it held (`outbox.home_copy.TAKEN_LIST_FILE`): goes with it
     ".tmp",  # a home copy's staged files (`outbox.home_copy.TEMP_DIRNAME`) a take killed before removing them left
     "status.json", "producers", "progress.json", "dead_letters.json", "ignored_points.json", "kept_coordinates.json",
+    "hidden_secrets.json",
     "team_slowed_at", "sender_id", "drainer.log", "correlations", "correlation-stripes",
     "ops", "failed", "discarded", "waiting", "blobs", "held", "multipart", "spill",
 })

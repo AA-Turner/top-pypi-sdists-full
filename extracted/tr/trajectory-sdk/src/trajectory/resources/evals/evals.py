@@ -40,19 +40,34 @@ class Evals(APIResource):
     idempotency_key: str | Omit = omit,
     preset: Literal["single_turn", "long_horizon_agentic"] | None | Omit = omit,
     bench_id: str | None | Omit = omit,
+    spec_id: str | None | Omit = omit,
     agent_name: str | None | Omit = omit,
+    project_name: str | None | Omit = omit,
     benchmark_name: str | None | Omit = omit,
+    spec_name: str | None | Omit = omit,
     bypass_ownership: bool | Omit = omit,
     agent_id: str | None | Omit = omit,
+    project_id: str | None | Omit = omit,
     base_model_slug: Literal[
+      "meta-models/Muse-Glimmer-30B",
+      "meta-models/Muse-Spark-1.2-816B-A42B-NVFP4-open",
       "typesafe/jev-1.14",
+      "google/gemini-decision-1",
+      "google/gemini-decision-2",
+      "baseten/joey-1",
+      "baseten/elephant-1",
+      "baseten/mammoth-1",
+      "baseten/groundhog-1",
+      "baseten/bison-1",
       "thinkingmachines/Inkling-2-Small",
       "thinkingmachines/Inkling-2-Mini",
       "deepseek-ai/DeepSeek-V4.1-Flash",
       "thinkingmachines/Inkling-Small",
       "Qwen/Qwen3.5-4B",
+      "Qwen/Qwen3.5-9B",
       "Qwen/Qwen3.5-397B-A17B",
       "Qwen/Qwen3.6-35B-A3B",
+      "Qwen/Qwen4-35B-A3B",
       "Qwen/Qwen3.8-27B",
       "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
       "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
@@ -99,14 +114,22 @@ class Evals(APIResource):
 
       bench_id: Benchmark ID; use instead of agent_name and benchmark_name.
 
+      spec_id: Spec ID; use instead of project_name and spec_name.
+
       agent_name: Use with benchmark_name to select its latest benchmark version.
 
+      project_name: Use with spec_name to select its latest spec version.
+
       benchmark_name: Use with agent_name to select the latest benchmark version.
+
+      spec_name: Use with project_name to select the latest spec version.
 
       bypass_ownership: Allow a supplied agent to differ from the benchmark owner within the same
         organization; run attribution uses the benchmark owner.
 
       agent_id: Optional agent for ownership checks; not a benchmark selector.
+
+      project_id: Optional project for ownership checks; not a spec selector.
 
       base_model_slug: Registered base model; mutually exclusive with deployment_id.
 
@@ -135,10 +158,14 @@ class Evals(APIResource):
         {
           "preset": preset,
           "bench_id": bench_id,
+          "spec_id": spec_id,
           "agent_name": agent_name,
+          "project_name": project_name,
           "benchmark_name": benchmark_name,
+          "spec_name": spec_name,
           "bypass_ownership": bypass_ownership,
           "agent_id": agent_id,
+          "project_id": project_id,
           "base_model_slug": base_model_slug,
           "options": options,
           "parent_checkpoint_id": parent_checkpoint_id,
@@ -169,14 +196,25 @@ class Evals(APIResource):
     *,
     bench_id: str | None | Omit = omit,
     base_model_slug: Literal[
+      "meta-models/Muse-Glimmer-30B",
+      "meta-models/Muse-Spark-1.2-816B-A42B-NVFP4-open",
       "typesafe/jev-1.14",
+      "google/gemini-decision-1",
+      "google/gemini-decision-2",
+      "baseten/joey-1",
+      "baseten/elephant-1",
+      "baseten/mammoth-1",
+      "baseten/groundhog-1",
+      "baseten/bison-1",
       "thinkingmachines/Inkling-2-Small",
       "thinkingmachines/Inkling-2-Mini",
       "deepseek-ai/DeepSeek-V4.1-Flash",
       "thinkingmachines/Inkling-Small",
       "Qwen/Qwen3.5-4B",
+      "Qwen/Qwen3.5-9B",
       "Qwen/Qwen3.5-397B-A17B",
       "Qwen/Qwen3.6-35B-A3B",
+      "Qwen/Qwen4-35B-A3B",
       "Qwen/Qwen3.8-27B",
       "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
       "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",

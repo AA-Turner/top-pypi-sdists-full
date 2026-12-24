@@ -6,11 +6,12 @@ use proptest::prelude::*;
 use super::{
     BUDGET, Bounds, Constants, DEPTH, Operand, Room, WORK, an_empty_reading_stands, descend,
     floats_meet, lower, lower_widened, lower_within, narrowed_cover, nests_past_the_depth,
-    read_widened, reads_as_words,
+    read_widened, reads_as_words, unanswered,
 };
 use crate::descr::budget;
 use crate::descr::classes::Class;
-use crate::descr::{Descr, Value};
+use crate::descr::wide::WideInt;
+use crate::descr::{Descr, Value, part};
 use crate::ir::{
     ClassIx, ConstIx, Constraint, Field, MapClause, Openness, OperandIx, PredIx, Schema, SeqKind,
     SeqShape,
@@ -1689,12 +1690,12 @@ fn a_literal_key_of_every_constant_kind_names_its_key() {
     }
 }
 
-/// An operand the pool cannot read as a number refuses the constraint that
-/// names it, and so does `nan`, which orders nothing.
+/// An operand the pool cannot read refuses the constraint that names it, and so
+/// does `nan`, which orders nothing.
 #[test]
 fn an_operand_the_pool_cannot_read_refuses() {
-    for operand in [Operand::NoneType, Operand::Float(f64::NAN)] {
-        let pool = Pool(vec![operand.clone()]);
+    for operands in [vec![], vec![Operand::Float(f64::NAN)]] {
+        let pool = Pool(operands.clone());
         assert!(
             lower(
                 &Schema::Refine {
@@ -1704,7 +1705,7 @@ fn an_operand_the_pool_cannot_read_refuses() {
                 &pool,
             )
             .is_none(),
-            "{operand:?} bounds no integer"
+            "{operands:?} bounds no integer"
         );
     }
 }
@@ -1904,8 +1905,8 @@ proptest! {
     /// value a bound cannot be compared with is refused: the lowered set admits
     /// a value exactly where the value is of a branch and Python's comparison
     /// of it with the operand holds, an error read as a non-match, as the walk
-    /// reads one. Over branches the components hold whole numbers, floats,
-    /// truth values and `None`, two at a time; a branch of strings declines.
+    /// reads one. The branches are whole numbers, floats, truth values, `None`
+    /// and strings, two at a time.
     #[test]
     fn a_bound_over_a_union_is_asked_of_each_branch(
         first in 0usize..5,
@@ -1949,14 +1950,7 @@ proptest! {
             base: Arc::new(Schema::Union(vec![bases[first].clone(), bases[second].clone()].into())),
             constraints: vec![constraint.clone()].into(),
         };
-        // A string may be of a class that answers the comparison, so a branch of
-        // strings is not read as refused; the union declines with it.
-        let strings = first == 4 || second == 4;
-        let set = lower(&refined, &Pool(vec![operand]));
-        prop_assert_eq!(set.is_some(), !strings, "{:?} lowers where no branch is strings", refined);
-        let Some(set) = set else {
-            return Ok(());
-        };
+        let set = lower(&refined, &Pool(vec![operand])).expect("a bound over scalars lowers");
         for value in [
             Value::boolean(false),
             Value::boolean(true),
@@ -2017,6 +2011,106 @@ fn none_under_a_constraint_is_empty() {
         ),
         None
     );
+}
+
+// THEORY: a-refinement-narrows-its-base
+/// Of a kind an operand's own type neither orders nor divides, a bound and a
+/// step hold no value: a number is asked of the numbers, a word of its own kind,
+/// and `None` of nothing. A kind the operand is asked of is left as it stands,
+/// and so is a value of no kind. The same holds of a kind met with a bound over
+/// every value. An operand the pool does not read leaves every kind unread, and
+/// a length leaves out `None` and the `bool`s alone, since a class deriving from
+/// `int` or `float` may write a `__len__`, and none derives from those two.
+#[test]
+fn a_bound_empties_the_kinds_its_operand_is_not_asked_of() {
+    let at = OperandIx::new(0);
+    let numbers = [Kind::Bool, Kind::Int, Kind::Float];
+    let half = Operand::Rational {
+        floor: WideInt::Small(0),
+        ceil: WideInt::Small(1),
+        below: 0.5,
+        above: 0.5,
+    };
+    for (operand, asked) in [
+        (Operand::Boolean(true), &numbers[..]),
+        (Operand::Integer(2), &numbers[..]),
+        (Operand::Float(2.0), &numbers[..]),
+        (half, &numbers[..]),
+        (Operand::Word(b"a".to_vec(), Kind::Str), &[Kind::Str][..]),
+        (
+            Operand::Word(b"a".to_vec(), Kind::Bytes),
+            &[Kind::Bytes][..],
+        ),
+        (Operand::NoneType, &[][..]),
+    ] {
+        let pool = Pool(vec![operand.clone()]);
+        for constraint in [
+            Constraint::Ge(at),
+            Constraint::Gt(at),
+            Constraint::Le(at),
+            Constraint::Lt(at),
+            Constraint::MultipleOf(at),
+        ] {
+            let leaves = |mut set: Descr| {
+                set.leave_out(unanswered(&constraint, &pool));
+                set
+            };
+            for kind in Kind::ALL {
+                let left = leaves(Descr::of_kind(kind));
+                let held = asked.contains(&kind);
+                assert_eq!(left.holds_no_line(), !held);
+                let expected = if held {
+                    Descr::of_kind(kind)
+                } else {
+                    Descr::nothing()
+                };
+                assert_eq!(left, expected, "{kind:?} under {constraint:?} {operand:?}");
+            }
+            assert_eq!(
+                leaves(Descr::anything()).other,
+                Descr::anything().other,
+                "a value of no kind answers for itself"
+            );
+        }
+    }
+    let every = [Constraint::Ge(at), Constraint::MultipleOf(at)];
+    assert!(every.iter().all(|c| unanswered(c, &empty_pool()) == 0));
+    for constraint in [Constraint::MinLen(0), Constraint::MaxLen(0)] {
+        let unsized_kinds = part(Kind::NoneType) | part(Kind::Bool);
+        assert_eq!(unanswered(&constraint, &empty_pool()), unsized_kinds);
+    }
+    // Over every value beside the kind, as a meet reads it.
+    let bound = |base: Schema| Schema::Refine {
+        base: Arc::new(base),
+        constraints: vec![Constraint::Ge(at)].into(),
+    };
+    let pool = Pool(vec![Operand::Integer(2)]);
+    let met = Schema::Intersection(vec![bound(Schema::ANYTHING), Schema::Str].into());
+    assert_eq!(lower(&met, &pool), Some(Descr::nothing()));
+    assert_eq!(lower(&bound(Schema::ANYTHING), &pool), None);
+}
+
+/// A predicate over an empty base is asked of nothing, so the refinement is the
+/// empty set, whatever the predicate and wherever it stands among the others,
+/// and a second bound leaving out the kinds the first does takes none of them
+/// back.
+#[test]
+fn a_predicate_over_no_value_is_empty() {
+    let pool = Pool(vec![Operand::Integer(2)]);
+    let predicate = || Constraint::Predicate(PredIx::new(0));
+    let bound = || Constraint::Ge(OperandIx::new(0));
+    for constraints in [
+        vec![predicate(), bound()],
+        vec![bound(), predicate()],
+        vec![bound(), Constraint::Le(OperandIx::new(0)), predicate()],
+    ] {
+        let refined = |base: Schema| Schema::Refine {
+            base: Arc::new(base),
+            constraints: constraints.clone().into(),
+        };
+        assert_eq!(lower(&refined(Schema::Str), &pool), Some(Descr::nothing()));
+        assert_eq!(lower(&refined(Schema::Int), &pool), None);
+    }
 }
 
 /// A length bound lands in the kinds the base has and in no other: the bound
@@ -3240,10 +3334,10 @@ fn a_key_holding_part_of_a_kind_refuses() {
 /// The paper's map containment reads every key type as infinite
 /// [Cas23, Lem. 4.7], so a constraint the default
 /// cannot meet is met by a key no label names. `None`'s part holds one key
-/// and `bool`'s two, and the complement `open` writes beside either leaves
-/// them so: `{None: int | str}` opened is below the union of `{None: int}`
-/// and `{None: str}` opened, since its one key holds one of the two, and the
-/// same over `bool` is not, on `{True: 1, False: "x"}`.
+/// and `bool`'s two, and a clause freeing the complement of either beside it
+/// leaves them so: `{None: int | str}` is below the union of `{None: int}` and
+/// `{None: str}`, each open to every other key, since its one key holds one of
+/// the two, and the same over `bool` is not, on `{True: 1, False: "x"}`.
 #[test]
 fn a_complement_beside_a_finite_part_leaves_its_keys_finite() {
     let pool = empty_pool();
@@ -3602,7 +3696,8 @@ fn each_reading_is_decided_under_an_allowance_of_its_own() {
 
 // THEORY: a-refinement-narrows-its-base
 /// An order bound over `str` or `bytes` lowers to the words on its side of
-/// the bound, read against a word of the base's own kind and no other.
+/// the bound, read against a word of the base's own kind; a word of the other
+/// kind orders none of them, so the bound leaves nothing.
 #[test]
 fn an_order_bound_over_words_lowers_to_the_words_it_admits() {
     let pool = Pool(vec![
@@ -3628,12 +3723,12 @@ fn an_order_bound_over_words_lowers_to_the_words_it_admits() {
     );
     let below_nothing = bounded(Schema::Str, Constraint::Lt(OperandIx::new(0)));
     assert!(lower(&below_nothing, &pool).is_some());
-    assert!(
+    assert_eq!(
         lower(
             &bounded(Schema::Str, Constraint::Ge(OperandIx::new(2))),
             &pool
-        )
-        .is_none(),
+        ),
+        Some(Descr::nothing()),
         "a bytes bound orders no str"
     );
 }
@@ -4194,4 +4289,115 @@ fn a_bound_of_wide_bits_lowers_and_one_past_declines() {
     assert_eq!(held.emptiness(), Verdict::Inhabited);
     assert!(!held.admits(Value::integer(i64::MAX)));
     assert!(refined(Pool(vec![at(past)])).is_none());
+}
+
+/// A pattern over `a` and `b`, or a length, that a group of strings is drawn from.
+fn text_constraint() -> impl Strategy<Value = Constraint> {
+    let patterns = [
+        "a*", "b", "a|b", "[ab]+", "(?:ab)*", "a[ab]*", "[ab]*b", "[ab]{2}",
+    ];
+    prop_oneof![
+        4 => prop::sample::select(patterns.to_vec())
+            .prop_map(|pattern| Constraint::Regex(pattern.to_owned())),
+        1 => (0usize..4).prop_map(Constraint::MinLen),
+        1 => (0usize..4).prop_map(Constraint::MaxLen),
+    ]
+}
+
+/// Whether `constraint` admits `text`, a pattern by its own table.
+fn admits_text(constraint: &Constraint, text: &str) -> bool {
+    match constraint {
+        Constraint::Regex(pattern) => crate::descr::regular::RegularSet::pattern(
+            pattern,
+            crate::descr::regular::Alphabet::Text,
+        )
+        .expect("a small pattern")
+        .holds(text.as_bytes()),
+        Constraint::MinLen(least) => text.chars().count() >= *least,
+        Constraint::MaxLen(most) => text.chars().count() <= *most,
+        other => unreachable!("{other:?} is no text constraint"),
+    }
+}
+
+proptest! {
+    // THEORY: semantic-subtyping
+    /// The text read of a group is a shortest one every kept constraint admits, some
+    /// constraint of each refinement missed refuses, and no excluded text is; and where
+    /// none is read, no short text is one [ABC+22, §3.4.2].
+    ///
+    /// Every pattern drawn reads any two letters past `a` and `b` alike, so one other
+    /// letter stands for them all.
+    #[test]
+    fn a_text_read_apart_is_a_shortest_of_its_group(
+        kept in prop::collection::vec(text_constraint(), 0..3),
+        missed in prop::collection::vec(prop::collection::vec(text_constraint(), 1..3), 0..4),
+        excluded in prop::sample::subsequence(vec!["", "a", "b", "ab", "aa"], 0..4),
+    ) {
+        let is_one = |text: &str| {
+            kept.iter().all(|one| admits_text(one, text))
+                && missed.iter().all(|each| each.iter().any(|one| !admits_text(one, text)))
+                && !excluded.contains(&text)
+        };
+        let mut layer = vec![String::new()];
+        let mut shortest = None;
+        for _ in 0..=5 {
+            shortest = shortest.or_else(|| layer.iter().find(|text| is_one(text)).cloned());
+            layer = layer
+                .iter()
+                .flat_map(|text| ["a", "b", "c"].map(|letter| format!("{text}{letter}")))
+                .collect();
+        }
+        let kept: Vec<&Constraint> = kept.iter().collect();
+        let missed: Vec<&[Constraint]> = missed.iter().map(Vec::as_slice).collect();
+        let (read, _) = crate::a_text_apart(&kept, &missed, &excluded, 64);
+        if let Some(text) = &read {
+            prop_assert!(is_one(text), "{text:?} is not of the group");
+        }
+        let length = |text: &Option<String>| text.as_ref().map(String::len);
+        if shortest.is_some() || length(&read).is_none_or(|length| length < 6) {
+            prop_assert_eq!(length(&read), length(&shortest));
+        }
+    }
+}
+
+/// What a table does not say of a group is left out of the reading: a constraint that is no
+/// text's, on either side, and a missed pattern past the build's limit. Left out of a
+/// refinement missed, it leaves the rest wider, and a text outside that is outside it; a
+/// refinement none of which is read is passed over. A kept pattern past the limit ends the
+/// reading, and so do units spent, which says what is left of them.
+#[test]
+fn a_text_apart_is_read_of_what_a_table_says() {
+    let regex = |pattern: &str| Constraint::Regex(pattern.to_owned());
+    let read = |kept: &[&Constraint], missed: &[&[Constraint]], excluded: &[&str]| {
+        crate::a_text_apart(kept, missed, excluded, 1 << 10).0
+    };
+    let past_the_limit = regex(r"(?:\w{3,4})+");
+    let hidden = Constraint::Predicate(crate::ir::PredIx::new(0));
+    let letters = regex("[ab]+");
+    let some = |text: &str| Some(text.to_owned());
+    assert_eq!(read(&[&letters, &hidden], &[], &["a"]), some("b"));
+    assert_eq!(read(&[&letters, &past_the_limit], &[], &["a"]), None);
+    assert_eq!(read(&[&past_the_limit], &[], &[]), None);
+    assert_eq!(
+        read(&[&letters], &[&[hidden.clone(), regex("a")]], &[]),
+        some("b")
+    );
+    assert_eq!(
+        read(
+            &[&letters],
+            &[&[hidden, past_the_limit], &[regex("a")]],
+            &[]
+        ),
+        some("b")
+    );
+    assert_eq!(read(&[&letters, &regex("c")], &[], &[]), None);
+    // Each of the two holds what the other misses, so only a text of both letters is left.
+    let either = [&[regex("a+")][..], &[regex("b+")]];
+    assert_eq!(read(&[&letters], &either, &[]), some("ab"));
+    let long = Constraint::MinLen(200);
+    let (none, left) = crate::a_text_apart(&[&long], &[&[regex("a")]], &[], 1);
+    assert_eq!((none, left), (None, 0));
+    let (text, left) = crate::a_text_apart(&[&long], &[&[regex("a")]], &[], 1 << 10);
+    assert_eq!(text.map(|text| text.len()), Some(200));
+    assert!((1..1 << 10).contains(&left), "{left} units are left");
 }

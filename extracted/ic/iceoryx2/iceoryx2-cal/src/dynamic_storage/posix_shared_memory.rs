@@ -248,9 +248,17 @@ impl<T: Send + Sync + Debug + ZeroCopySend> Builder<'_, T> {
                         msg, self.timeout);
                     }
                 }
+                // A mapping size of zero means that even the 8 byte header is not written, which contains
+                // the version number to ensure that incompatible versions are not accessed.
                 Err(SharedMemoryCreationError::MemoryMappingCreationError(
                     MemoryMappingCreationError::MappingSizeIsZero,
-                )) => (),
+                )) => {
+                    if elapsed_time >= self.timeout {
+                        fail!(from self, with DynamicStorageOpenError::InitializationNotYetFinalized,
+                                  "{} since it size is still zero after {:?}.",
+                                  msg, self.timeout);
+                    }
+                }
                 Err(e) => {
                     fail!(from self, with DynamicStorageOpenError::InternalError, "{} since the underlying shared memory could not be opened. Error: {:?}", msg, e);
                 }
@@ -296,7 +304,7 @@ impl<T: Send + Sync + Debug + ZeroCopySend> Builder<'_, T> {
         }
 
         Ok(Storage {
-            shm,
+            shm: shm.into_mapped(),
             name: self.storage_name,
             _phantom_data: PhantomData,
         })
@@ -355,10 +363,8 @@ impl<T: Send + Sync + Debug + ZeroCopySend> Builder<'_, T> {
         );
 
         let origin = format!("{self:?}");
-        if !self
-            .initializer
-            .call(unsafe { &mut (*value).data }, &mut allocator)
-        {
+        let initializer = core::mem::replace(&mut self.initializer, Initializer::new(|_, _| false));
+        if !initializer.call(unsafe { &mut (*value).data }, &mut allocator) {
             unsafe { core::ptr::drop_in_place(value) };
             shm.acquire_ownership();
             fail!(from origin, with DynamicStorageCreateError::InitializationFailed,
@@ -389,7 +395,7 @@ impl<T: Send + Sync + Debug + ZeroCopySend> Builder<'_, T> {
         }
 
         Ok(Storage {
-            shm,
+            shm: shm.into_mapped(),
             name: self.storage_name,
             _phantom_data: PhantomData,
         })
@@ -409,7 +415,7 @@ impl<'builder, T: Send + Sync + Debug + ZeroCopySend> DynamicStorageBuilder<'bui
         self
     }
 
-    fn initializer<F: FnMut(&mut MaybeUninit<T>, &mut BumpAllocator) -> bool + 'builder>(
+    fn initializer<F: FnOnce(&mut MaybeUninit<T>, &mut BumpAllocator) -> bool + 'builder>(
         mut self,
         value: F,
     ) -> Self {
@@ -457,7 +463,7 @@ impl<'builder, T: Send + Sync + Debug + ZeroCopySend> DynamicStorageBuilder<'bui
 /// [`Builder`].
 #[derive(Debug)]
 pub struct Storage<T: Debug + Send + Sync + ZeroCopySend> {
-    shm: SharedMemory,
+    shm: MappedSharedMemory,
     name: FileName,
     _phantom_data: PhantomData<T>,
 }
@@ -468,7 +474,7 @@ unsafe impl<T: Debug + Send + Sync + ZeroCopySend> Sync for Storage<T> {}
 impl<T: Debug + Send + Sync + ZeroCopySend> Abandonable for Storage<T> {
     unsafe fn abandon_in_place(mut this: NonNull<Self>) {
         let this = unsafe { this.as_mut() };
-        unsafe { SharedMemory::abandon_in_place(NonNull::from_mut(&mut this.shm)) };
+        unsafe { MappedSharedMemory::abandon_in_place(NonNull::from_mut(&mut this.shm)) };
     }
 }
 
@@ -566,6 +572,14 @@ impl<T: Send + Sync + Debug + ZeroCopySend> DynamicStorage<T> for Storage<T> {
         }
     }
 
+    unsafe fn get_mut(&self) -> &mut T {
+        unsafe {
+            (*(self.shm.base_address().as_ptr() as *mut Data<T>))
+                .data
+                .assume_init_mut()
+        }
+    }
+
     fn has_ownership(&self) -> bool {
         self.shm.has_ownership()
     }
@@ -580,4 +594,12 @@ impl<T: Send + Sync + Debug + ZeroCopySend> DynamicStorage<T> for Storage<T> {
     ) {
         config.type_name = type_name.to_string()
     }
+}
+
+/// Implements [`DynamicStorageFamily`] for POSIX shared memory.
+#[derive(Debug)]
+pub struct PosixShmDynamicStorageFamily {}
+
+impl DynamicStorageFamily for PosixShmDynamicStorageFamily {
+    type Storage<T: Send + Sync + ZeroCopySend + Debug + 'static> = Storage<T>;
 }

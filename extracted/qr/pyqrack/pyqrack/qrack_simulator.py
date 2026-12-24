@@ -1096,6 +1096,50 @@ class QrackSimulator:
         self._throw_if_error()
         return result
 
+    def force_m_state(self, q, other, oq, cq=[], c=[], conj=False):
+        """Post-select a register on the state of a register in another simulator
+
+        Project the qubits "q" of this simulator onto the (pure) state that
+        the qubits "oq" of "other" have, given that the qubits "cq" of
+        "other" have the values "c", (and that any remaining qubits of
+        "other" are |0>). Afterward, "q" are |0>, separable from the rest of
+        this simulator, and "other" is unchanged.
+
+        With conj=True, the complex conjugate of the state is used, which
+        contracts the two registers: that is, it post-selects "q" and "oq"
+        jointly on agreement, summed coherently over their common value.
+
+        Args:
+            q: list of qubit ids in this simulator
+            other: the other QrackSimulator
+            oq: list of qubit ids in "other", corresponding to "q"
+            cq: list of qubit ids in "other", with fixed values
+            c: list of the bool values of "cq"
+            conj: use the complex conjugate of the state?
+
+        Raises:
+            RuntimeError: QrackSimulator raised an exception.
+
+        Returns:
+            Probability of the outcome. (If this is 0, then the outcome is
+            impossible, and the state of this simulator is not meaningful.)
+        """
+        if (len(q) != len(oq)) or (len(cq) != len(c)):
+            raise RuntimeError("force_m_state argument lengths do not match.")
+        result = Qrack.qrack_lib.ForceMState(
+            self.sid,
+            len(q),
+            QrackSimulator._ulonglong_byref(q),
+            other.sid,
+            QrackSimulator._ulonglong_byref(oq),
+            len(cq),
+            QrackSimulator._ulonglong_byref(cq),
+            QrackSimulator._bool_byref(c),
+            conj,
+        )
+        self._throw_if_error()
+        return result
+
     def force_m(self, q, r):
         """Force-Measurement gate
 
@@ -1191,8 +1235,8 @@ class QrackSimulator:
             for i in range(s):
                 t = 0
                 for j in range(w):
-                    t <<= 64
-                    t |= m[i * w + j]
+                    # Words are from low to high.
+                    t |= m[i * w + j] << (64 * j)
                 o.append(t)
         else:
             o = [m[i] for i in range(s)]
@@ -2366,8 +2410,8 @@ class QrackSimulator:
         self._throw_if_error()
         r = 0
         for w in range(num_words):
-            r <<= 64
-            r |= _r[w]
+            # Words are from low to high.
+            r |= _r[w] << (64 * w)
         return r
 
     def highest_n_prob_perm(self, n):
@@ -2390,8 +2434,7 @@ class QrackSimulator:
         for i in range(n):
             r[i] = 0
             for w in range(num_words):
-                r[i] <<= 64
-                r[i] |= _r[(i * num_words) + w]
+                r[i] |= _r[(i * num_words) + w] << (64 * w)
         return r
 
     def prob_all(self, q):

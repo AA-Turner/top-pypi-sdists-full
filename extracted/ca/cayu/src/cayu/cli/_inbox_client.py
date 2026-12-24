@@ -28,7 +28,7 @@ import asyncio
 import contextlib
 import secrets
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, cast
 from urllib.parse import quote
@@ -52,8 +52,14 @@ _KINDS = ("approval", "question", "recovery", "knowledge", "notice")
 DECISION_OUTCOMES = ("pending", "settled", "replayed", "refused", "failed")
 #: Why decision records can't be chosen from a Cloud that doesn't echo the filters it applied.
 DECISION_FILTERS_UNSUPPORTED = (
-    "This Cayu Cloud can't choose decision records by time, outcome, item or session yet. List "
-    "them without --since, --until, --outcome, --item or --session."
+    "This Cayu Cloud can't choose decision records yet. List "
+    "them without --since, --until, --outcome, --item, --session, --actor-type or "
+    "--acting-agent."
+)
+#: The same for a Cloud that doesn't record who made a decision for the person.
+ACTOR_FILTERS_UNSUPPORTED = (
+    "This Cayu Cloud doesn't record who made a decision for a person yet. List the decisions "
+    "without --actor-type or --acting-agent."
 )
 #: The most decision records one request to Cloud reads.
 _DECISIONS_PAGE_LIMIT = 100
@@ -149,6 +155,14 @@ CLOUD_CANT_RECOVER = (
     "This Cayu Cloud can't recover a tool call yet. Recover it in the Agent's Developer "
     "dashboard, or dismiss it."
 )
+
+
+def ignores_actor_filters(asked: Mapping[str, object], applied: object) -> bool:
+    """Whether Cloud was asked for the decisions of a kind of actor, or of one agent, and its
+    answer's ``filters`` don't say it chose by that."""
+
+    said = applied if isinstance(applied, dict) else {}
+    return any(name in asked and name not in said for name in ("actor_type", "acting_agent"))
 
 
 def cloud_predates_recover(exc: CloudApiError) -> bool:
@@ -272,6 +286,14 @@ class InboxClient(Protocol):
         self, item_id: str, session_id: str, *, reference: dict[str, Any], key: str
     ) -> dict[str, Any]:
         """One long review field, whole."""
+        ...
+
+    async def conversation(self, item_id: str) -> dict[str, Any]:
+        """What the caller asked the agent about the item, and its answers."""
+        ...
+
+    async def ask(self, item_id: str, question: str) -> dict[str, Any]:
+        """Ask the agent about the item; the conversation, with ``answering`` until it answers."""
         ...
 
     async def settle(self, item_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -487,6 +509,8 @@ class LocalInbox:
             params: dict[str, Any] = {**filters, "limit": limit or _PAGE_LIMIT}
             if cursor is not None:
                 params["cursor"] = cursor
+            if self.purpose is not None:
+                params["review_purpose"] = self.purpose
             page = await self._json("GET", "/inbox", params=params)
             items.extend(row for row in page.get("items", []) if isinstance(row, dict))
             notes.extend(_issue_note(issue) for issue in page.get("issues", []))
@@ -525,6 +549,14 @@ class LocalInbox:
             "POST",
             f"/sessions/{quote(session_id, safe='')}/human-review/long-field",
             payload={"review_reference": reference, "key": key},
+        )
+
+    async def conversation(self, item_id: str) -> dict[str, Any]:
+        return await self._json("GET", f"/inbox/{quote(item_id, safe='')}/ask")
+
+    async def ask(self, item_id: str, question: str) -> dict[str, Any]:
+        return await self._json(
+            "POST", f"/inbox/{quote(item_id, safe='')}/ask", payload={"question": question}
         )
 
     async def settle(self, item_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -585,7 +617,11 @@ class LocalInbox:
             "tool_round_id": action["round_id"],
             "tool_call_id": action["tool_call_id"],
             "grant": grant,
-            **{key: body[key] for key in ("reason", "review_reference") if key in body},
+            **{
+                key: body[key]
+                for key in ("reason", "review_reference", "knowledge_seen")
+                if key in body
+            },
         }
         if self._wait_seconds is not None and self._wait_deadline is None:
             self._wait_deadline = self._monotonic() + self._wait_seconds
@@ -667,6 +703,7 @@ class CloudInbox:
         *,
         where: str = "",
         idempotency_key: Callable[[], str] = lambda: secrets.token_urlsafe(24),
+        actor: Mapping[str, str] | None = None,
     ) -> None:
         self._client = client
         self._application_id = application_id
@@ -675,6 +712,8 @@ class CloudInbox:
         self._base = f"/v1/applications/{quote(application_id, safe='')}/inbox"
         self._grants = f"/v1/applications/{quote(application_id, safe='')}{_GRANTS}"
         self._idempotency_key = idempotency_key
+        # The header saying who decides under the login (`_cloud_actor`), when anyone is named.
+        self._actor: dict[str, Any] = {"headers": dict(actor)} if actor else {}
 
     def _request(self, method: str, path: str, **options: Any) -> dict[str, Any]:
         return self._cloud(method, self._base + path, **options)
@@ -696,7 +735,8 @@ class CloudInbox:
 
         ``filters`` (``since``, ``until``, ``outcome``, ``item_id``, ``session_id``) go with
         every page. A Cloud that answers without ``filters`` doesn't apply them, so asking it
-        for any is refused rather than listing records they would have left out.
+        for any is refused rather than listing records they would have left out; so is asking
+        by who decided (``actor_type``, ``acting_agent``) when its ``filters`` name neither.
         """
 
         items: list[dict[str, Any]] = []
@@ -714,6 +754,8 @@ class CloudInbox:
             said = answer.get("filters")
             if filters and not isinstance(said, dict):
                 raise InboxClientError("decision_filters_unsupported", DECISION_FILTERS_UNSUPPORTED)
+            if ignores_actor_filters(filters, said):
+                raise InboxClientError("decision_filters_unsupported", ACTOR_FILTERS_UNSUPPORTED)
             applied = said if isinstance(said, dict) else applied
             items.extend(row for row in answer.get("items", []) if isinstance(row, dict))
             cursor = answer.get("next_cursor")
@@ -911,6 +953,27 @@ class CloudInbox:
                 raise _review_unsupported() from None
             raise
 
+    async def conversation(self, item_id: str) -> dict[str, Any]:
+        return await self._asked("GET", item_id)
+
+    async def ask(self, item_id: str, question: str) -> dict[str, Any]:
+        return await self._asked("POST", item_id, payload={"question": question})
+
+    async def _asked(self, method: str, item_id: str, **options: Any) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(
+                self._request, method, f"/{quote(item_id, safe='')}/ask", **options
+            )
+        except InboxClientError as exc:
+            # Cloud names a missing item (item_not_found), so a plain 404 is a missing route.
+            if exc.code == "http_404":
+                raise InboxClientError(
+                    "ask_unsupported",
+                    "This Cayu Cloud can't ask an Agent about an item yet. Decide it from "
+                    "what `cayu inbox show` says.",
+                ) from None
+            raise
+
     async def settle(self, item_id: str, body: dict[str, Any]) -> dict[str, Any]:
         try:
             answer = await asyncio.to_thread(
@@ -919,6 +982,7 @@ class CloudInbox:
                 f"/{quote(item_id, safe='')}/settle",
                 payload=body,
                 idempotency_key=self._idempotency_key(),
+                **self._actor,
             )
         except InboxClientError as exc:
             if exc.code == "review_reference_unsupported":
@@ -1010,6 +1074,7 @@ class CloudInbox:
                 f"/{quote(item_id, safe='')}/settle",
                 payload={**body, "grant": grant},
                 idempotency_key=self._idempotency_key(),
+                **self._actor,
             )
         except InboxClientError as exc:
             if exc.code == "review_reference_unsupported":
@@ -1079,6 +1144,16 @@ def _cloud_refusal(exc: CloudApiError, sent: dict[str, Any] | None = None) -> In
         path == "body.profile_adoption" for path, _ in exc.rejected_fields
     ):
         code = "profile_adoption_unsupported"
+    elif exc.status_code == 422 and any(
+        path == "body.knowledge_seen" for path, _ in exc.rejected_fields
+    ):
+        return InboxClientError(
+            "knowledge_seen_unsupported",
+            "This Cayu Cloud can't check an approval against the knowledge you were shown. "
+            "Nothing was approved. Approve in the Agent's Developer dashboard, or without "
+            "--knowledge-seen.",
+            status_code=422,
+        )
     elif exc.status_code == 422 and any(path == "body.grant" for path, _ in exc.rejected_fields):
         return _grants_unsupported()
     elif (sent or {}).get("decision") == "recover" and cloud_predates_recover(exc):

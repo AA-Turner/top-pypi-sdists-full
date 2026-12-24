@@ -14,7 +14,6 @@ from tqdm import tqdm
 from torch import nn
 from packaging import version
 from safetensors import safe_open
-from transformers import AutoTokenizer
 from huggingface_hub import (
     PyTorchModelHubMixin,
     hf_hub_download,
@@ -25,11 +24,6 @@ from torch.utils.data import DataLoader
 from safetensors.torch import save_file
 from torch.nn.utils.rnn import pad_sequence
 from huggingface_hub.errors import EntryNotFoundError
-
-try:
-    from onnxruntime.quantization import QuantType, quantize_dynamic
-except Exception:
-    quantize_dynamic, QuantType = None, None
 
 from .utils import is_module_available
 from .config import (
@@ -55,8 +49,7 @@ from .decoding import (
     TokenGenerativeDecoder,
 )
 from .streaming import StreamingBatch, AsyncStreamingEngine, _PersistentBatchState
-from .evaluation import BaseNEREvaluator, BaseRelexEvaluator
-from .decoding.trie import LabelsTrie
+from .evaluation import BaseNEREvaluator, BaseRelexEvaluator, resolve_label_candidates
 from .infer_packing import InferencePackingConfig
 from .modeling.base import (
     BaseModel,
@@ -78,7 +71,7 @@ from .modeling.cache import (
     split_past_key_values,
     stack_past_key_values,
 )
-from .modeling.utils import extract_prompt_features
+from .modeling.utils import extract_prompts_mask, extract_prompt_features
 from .data_processing import (
     BaseProcessor,
     BiEncoderSpanProcessor,
@@ -91,6 +84,7 @@ from .data_processing import (
     UniEncoderTokenDecoderProcessor,
     RelationExtractionTokenProcessor,
 )
+from .modeling.span_rep import SpanRepLayer, is_standard_span_grid
 from .modeling.calibrator import GLiNERCalibrator, calibrator_mode, apply_calibrator, build_calibrator
 from .data_processing.utils import prepare_streaming_span_idx
 from .data_processing.collator import (
@@ -105,6 +99,24 @@ from .data_processing.collator import (
     RelationExtractionTokenDataCollator,
 )
 from .data_processing.tokenizer import WordsSplitter
+
+
+def _get_auto_tokenizer():
+    """Return ``transformers.AutoTokenizer``, resolving it lazily on first use."""
+    tok = globals().get("AutoTokenizer")
+    if tok is None:
+        from transformers import AutoTokenizer as _AutoTokenizer  # noqa: PLC0415
+
+        globals()["AutoTokenizer"] = _AutoTokenizer
+        tok = _AutoTokenizer
+    return tok
+
+
+def __getattr__(name: str) -> Any:
+    if name == "AutoTokenizer":
+        return _get_auto_tokenizer()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 EntityLabels = str | List[str] | Mapping[str, str] | List[List[str]] | List[Mapping[str, str]]
 
@@ -186,6 +198,13 @@ def _remap_id_to_classes(batch, entity_types, label_names):
         remapped.append({class_id: prompt_to_name.get(prompt, prompt) for class_id, prompt in mapping.items()})
 
     batch["id_to_classes"] = remapped if isinstance(id_to_classes, list) else remapped[0]
+
+
+def _labels_for_batch(labels, indices):
+    """Select the labels of a batch from one shared label list or one list per example."""
+    if labels and isinstance(labels[0], list):
+        return [labels[index] for index in indices]
+    return labels
 
 
 def _model_output_tensor(model_output, name: str) -> torch.Tensor | None:
@@ -681,8 +700,19 @@ class BaseGLiNER(ABC, nn.Module, PyTorchModelHubMixin):
     def _forward_inputs(self, batch: Dict[str, Any]) -> Dict[str, Any]:
         """The entries of a collated batch that the model forward takes."""
         if self.is_runtime_model:
-            return dict(batch)
+            return self._runtime_inputs(batch, self.model.input_names)
         return {key: value for key, value in batch.items() if key not in self._DECODE_ONLY_KEYS}
+
+    def _runtime_inputs(self, batch: Dict[str, Any], input_names: List[str]) -> Dict[str, Any]:
+        """The batch entries an exported graph takes, adding ``prompts_mask`` when the graph declares it."""
+        inputs = dict(batch)
+        if "prompts_mask" in input_names and "prompts_mask" not in inputs:
+            inputs["prompts_mask"] = extract_prompts_mask(
+                batch["input_ids"], batch["attention_mask"], self.config.class_token_index
+            )
+        return inputs
+
+    _supports_static_shapes = False
 
     _PRECISION_ALIASES = {"fp16", "float16", "half", "bf16", "bfloat16"}
 
@@ -1403,9 +1433,11 @@ class BaseGLiNER(ABC, nn.Module, PyTorchModelHubMixin):
         tokenizer_config_path = model_dir / "tokenizer_config.json"
 
         if tokenizer_config_path.is_file():
-            tokenizer = AutoTokenizer.from_pretrained(model_dir, cache_dir=cache_dir, local_files_only=local_files_only)
+            tokenizer = _get_auto_tokenizer().from_pretrained(
+                model_dir, cache_dir=cache_dir, local_files_only=local_files_only
+            )
         else:
-            tokenizer = AutoTokenizer.from_pretrained(
+            tokenizer = _get_auto_tokenizer().from_pretrained(
                 cls._get_tokenizer_source(config),
                 cache_dir=cache_dir,
                 local_files_only=local_files_only,
@@ -1746,7 +1778,7 @@ class BaseGLiNER(ABC, nn.Module, PyTorchModelHubMixin):
         # Load tokenizer if requested
         tokenizer = None
         if load_tokenizer:
-            tokenizer = AutoTokenizer.from_pretrained(
+            tokenizer = _get_auto_tokenizer().from_pretrained(
                 cls._get_tokenizer_source(config_instance),
                 cache_dir=cache_dir,
                 local_files_only=model_kwargs.get("local_files_only", False),
@@ -1970,7 +2002,7 @@ class BaseGLiNER(ABC, nn.Module, PyTorchModelHubMixin):
         for name in ("labels_tokenizer", "decoder_tokenizer"):
             tokenizer_dir = model_dir / name
             if name not in model_kwargs and (tokenizer_dir / "tokenizer_config.json").is_file():
-                model_kwargs[name] = AutoTokenizer.from_pretrained(
+                model_kwargs[name] = _get_auto_tokenizer().from_pretrained(
                     tokenizer_dir, cache_dir=cache_dir, local_files_only=local_files_only
                 )
 
@@ -2057,6 +2089,12 @@ class BaseGLiNER(ABC, nn.Module, PyTorchModelHubMixin):
                     # meta path succeeded.
                     del incompat
                     meta_instance.model.to(map_location)
+                    # load_state_dict(..., assign=True) replaces RNN weight tensors
+                    # individually, leaving cuDNN parameters non-contiguous until
+                    # flatten_parameters() compacts them once at load time.
+                    for module in meta_instance.model.modules():
+                        if isinstance(module, torch.nn.RNNBase):
+                            module.flatten_parameters()
                     instance = meta_instance
 
             if instance is None:
@@ -2264,7 +2302,9 @@ class BaseGLiNER(ABC, nn.Module, PyTorchModelHubMixin):
         if not quantize:
             return None
 
-        if quantize_dynamic is None:
+        try:
+            from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: PLC0415
+        except Exception:
             warnings.warn("onnxruntime.quantization is not available; skipping quantization.", stacklevel=2)
             return None
 
@@ -2341,14 +2381,20 @@ class BaseGLiNER(ABC, nn.Module, PyTorchModelHubMixin):
             Tuple of (input_tuple, updated_spec) where input_tuple contains the actual
             inputs to pass to the wrapper and updated_spec may have modified input_names/dynamic_axes
         """
-        spec = self._get_onnx_input_spec()
+        spec = export_kwargs.get("spec") or self._get_onnx_input_spec()
+        batch = self._runtime_inputs(batch, spec["input_names"])
         all_inputs = tuple(batch[name] for name in spec["input_names"])
         return all_inputs, spec
 
     def _prepare_export_graph(self, **export_kwargs) -> tuple[nn.Module, tuple, dict[str, Any]]:
         """Build the wrapped PyTorch graph and example inputs shared by model exporters."""
+        static_shapes = export_kwargs.pop("static_shapes", False)
+        if static_shapes and not self._supports_static_shapes:
+            raise ValueError(f"{self.__class__.__name__} does not support static_shapes export.")
         batch_kwargs = {**self._get_onnx_export_kwargs(), **export_kwargs}
         batch = self._build_dummy_batch(**batch_kwargs)
+        if static_shapes:
+            export_kwargs["static_shapes"] = True
         core = self.model.to("cpu").eval()
         all_inputs, spec = self._prepare_onnx_batch(batch, **export_kwargs)
         wrapper = self._create_onnx_wrapper(core).eval()
@@ -2715,7 +2761,7 @@ class BaseEncoderGLiNER(BaseGLiNER):
         self, config, cache_dir, tokenizer=None, words_splitter=None, local_files_only=False, **kwargs
     ):
         if tokenizer is None:
-            tokenizer = AutoTokenizer.from_pretrained(
+            tokenizer = _get_auto_tokenizer().from_pretrained(
                 config.model_name, cache_dir=cache_dir, local_files_only=local_files_only
             )
             self._set_tokenizer_spec_tokens(tokenizer)
@@ -2754,6 +2800,11 @@ class BaseEncoderGLiNER(BaseGLiNER):
                 - all_start_token_idx_to_text_idx: Start position mappings
                 - all_end_token_idx_to_text_idx: End position mappings
         """
+        splitter = self.data_processor.words_splitter
+        split_batch = getattr(splitter, "split_batch", None)
+        if split_batch is not None:
+            return split_batch(texts)
+
         all_tokens = []
         all_start_token_idx_to_text_idx = []
         all_end_token_idx_to_text_idx = []
@@ -2762,7 +2813,7 @@ class BaseEncoderGLiNER(BaseGLiNER):
             tokens = []
             start_token_idx_to_text_idx = []
             end_token_idx_to_text_idx = []
-            for token, start, end in self.data_processor.words_splitter(text):
+            for token, start, end in splitter(text):
                 tokens.append(token)
                 start_token_idx_to_text_idx.append(start)
                 end_token_idx_to_text_idx.append(end)
@@ -3059,6 +3110,39 @@ class BaseEncoderGLiNER(BaseGLiNER):
         _remap_id_to_classes(batch, entity_types, label_names)
         return batch
 
+    def _detect_standard_span_grid(
+        self,
+        batch: Dict[str, Any],
+        external_inputs: Dict[str, Any] | None = None,
+    ) -> bool | None:
+        """Verify on CPU whether ``span_idx`` matches the standard sliding-window grid.
+
+        Called before moving tensors to GPU so layout verification never triggers a
+        device-to-host sync or a ``torch.compile`` graph break.
+        """
+        if self.is_runtime_model:
+            return None
+        core_model = self._core_model()
+        span_rep_layer = getattr(core_model, "span_rep_layer", None)
+        if (
+            core_model.training
+            or hasattr(core_model, "decoder")
+            or not isinstance(span_rep_layer, SpanRepLayer)
+            or not span_rep_layer.supports_direct_scoring()
+        ):
+            return None
+        external_inputs = external_inputs or {}
+        if "is_standard_span_grid" in external_inputs or "is_standard_span_grid" in batch:
+            return None
+        span_idx = external_inputs.get("span_idx", batch.get("span_idx"))
+        if span_idx is None:
+            return None
+        span_mask = external_inputs.get("span_mask", batch.get("span_mask"))
+        max_width = getattr(self.config, "max_width", None)
+        if not max_width:
+            return None
+        return is_standard_span_grid(span_idx, span_mask, max_width)
+
     @torch.inference_mode()
     def run_batch(
         self,
@@ -3093,10 +3177,15 @@ class BaseEncoderGLiNER(BaseGLiNER):
                 "use inference() or collate singleton batches"
             )
 
+        standard_span_grid = None if return_vectors else self._detect_standard_span_grid(batch, external_inputs)
+
         if move_to_device and not self.is_runtime_model:
-            batch = {k: v.to(self.device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()}
+            device = self.device
+            batch = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()}
 
         model_inputs = {**self._forward_inputs(batch), **external_inputs}
+        if standard_span_grid is not None:
+            model_inputs["is_standard_span_grid"] = standard_span_grid
         if packing_config is not None:
             model_inputs["packing_config"] = packing_config
 
@@ -3291,11 +3380,10 @@ class BaseEncoderGLiNER(BaseGLiNER):
             # cannot consume the per-row gather metadata used by the PyTorch model.
             loader_batch_size = 1
 
-        data_loader = torch.utils.data.DataLoader(
-            list(range(len(prepared["input_x"]))),
-            batch_size=loader_batch_size,
-            shuffle=False,
-            collate_fn=collate_fn,
+        num_examples = len(prepared["input_x"])
+        data_loader = (
+            collate_fn(range(start, min(start + loader_batch_size, num_examples)))
+            for start in range(0, num_examples, loader_batch_size)
         )
 
         active_packing = packing_config if packing_config is not None else self._inference_packing_config
@@ -3414,6 +3502,36 @@ class BaseEncoderGLiNER(BaseGLiNER):
             **kwargs,
         )
 
+    def _evaluation_labels(
+        self,
+        test_data: List[Dict[str, Any]],
+        annotation_key: str = "ner",
+        label_prefix: str = "ner",
+    ) -> List[str] | List[List[str]]:
+        """Return the labels to evaluate ``test_data`` against when none are given."""
+        is_ner = annotation_key == "ner"
+        if getattr(self.config, "precomputed_prompts_mode", False):
+            stored = getattr(self.config, "id_to_classes" if is_ner else "rel_id_to_classes", None)
+            if stored:
+                return list(stored.values())
+
+        labels = resolve_label_candidates(test_data, annotation_key, label_prefix)
+        per_example = bool(labels) and isinstance(labels[0], list)
+
+        largest = max(map(len, labels)) if per_example else len(labels)
+        if largest > self.config.max_types:
+            warnings.warn(
+                f"Evaluating with {largest} {annotation_key} candidate types per example, more than the "
+                f"{self.config.max_types} (max_types) the model is trained with. Pass the label types "
+                "explicitly to evaluate a smaller set.",
+                stacklevel=4,  # evaluate() is wrapped by torch.no_grad
+            )
+
+        if is_ner:
+            # Same fallback as in training when there are no candidate entity types.
+            return [example_labels or [""] for example_labels in labels] if per_example else labels or [""]
+        return labels
+
     @torch.no_grad()
     def evaluate(
         self,
@@ -3432,20 +3550,27 @@ class BaseEncoderGLiNER(BaseGLiNER):
             multi_label: Whether to use multi-label classification. Defaults to False.
             threshold: The threshold for predictions. Defaults to 0.5.
             batch_size: The batch size for evaluation. Defaults to 12.
-            entity_types: Optional list of entity types to evaluate. If None, extracts from test data. Defaults to None.
+            entity_types: Optional list of entity types to evaluate. If None, every example is evaluated
+                against all types annotated in the test data, or against its own `ner_labels` if it has
+                them. Defaults to None.
 
         Returns:
             Tuple containing the evaluation output and the F1 score.
         """
         self.eval()
-        # Create the dataset and data loader
-        dataset = test_data
+        if entity_types is None:
+            entity_types = self._evaluation_labels(test_data)
+
+        # Create the data loader
         collator = self.create_collator()
 
-        def collate_fn(batch):
-            return self.collate_batch(batch, entity_types, collator)
+        def collate_fn(indices):
+            batch = [test_data[index] for index in indices]
+            return self.collate_batch(batch, _labels_for_batch(entity_types, indices), collator)
 
-        data_loader = torch.utils.data.DataLoader(dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
+        data_loader = torch.utils.data.DataLoader(
+            range(len(test_data)), batch_size=batch_size, shuffle=False, collate_fn=collate_fn
+        )
 
         all_preds = self._process_batches(data_loader, threshold, flat_ner, multi_label)
         all_trues = []
@@ -3548,31 +3673,31 @@ class BaseEncoderGLiNER(BaseGLiNER):
             )
             self.eval()
 
-    @staticmethod
-    def _predictions_to_word_level(text: str, preds: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Convert char-offset predictions to whitespace-word-level NER format."""
-        words = text.split()
-        char_starts, char_ends = [], []
-        cursor = 0
-        remaining = text
-        for w in words:
-            idx = remaining.find(w)
-            abs_start = cursor + idx
-            char_starts.append(abs_start)
-            char_ends.append(abs_start + len(w))
-            cursor = abs_start + len(w)
-            remaining = text[cursor:]
-        start_to_widx = {s: i for i, s in enumerate(char_starts)}
-        end_to_widx = {e: i for i, e in enumerate(char_ends)}
+    def _predictions_to_word_level(self, text: str, preds: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Convert char-offset predictions to the model's word-level NER format.
+
+        Word boundaries come from the same splitter used at inference. Splitting
+        on whitespace keeps punctuation attached to the previous word, so a
+        predicted span such as ``Honolulu`` in ``Honolulu,`` matches neither
+        word and is dropped from the distillation set.
+        """
+        pieces = list(self.data_processor.words_splitter(text))
+        words = [token for token, _, _ in pieces]
+        start_to_widx = {}
+        end_to_widx = {}
+        for index, (_, start, end) in enumerate(pieces):
+            start_to_widx.setdefault(start, index)
+            end_to_widx.setdefault(end, index)
         ner = []
-        for p in preds:
-            s, e, cls = p["start"], p["end"], p["label"].lower()
-            span_text = text[s:e]
-            ls = len(span_text) - len(span_text.lstrip())
-            le = len(span_text) - len(span_text.rstrip())
-            s2, e2 = s + ls, e - le
-            if s2 in start_to_widx and e2 in end_to_widx:
-                ner.append((start_to_widx[s2], end_to_widx[e2], cls))
+        for pred in preds:
+            start, end, label = pred["start"], pred["end"], pred["label"].lower()
+            span_text = text[start:end]
+            start += len(span_text) - len(span_text.lstrip())
+            end -= len(span_text) - len(span_text.rstrip())
+            word_start = start_to_widx.get(start)
+            word_end = end_to_widx.get(end)
+            if word_start is not None and word_end is not None and word_end >= word_start:
+                ner.append((word_start, word_end, label))
         return {"tokenized_text": words, "ner": ner}
 
     @torch.no_grad()
@@ -3675,11 +3800,11 @@ class BaseBiEncoderGLiNER(BaseEncoderGLiNER):
     ):
         labels_tokenizer = kwargs.get("labels_tokenizer")
         if labels_tokenizer is None:
-            labels_tokenizer = AutoTokenizer.from_pretrained(
+            labels_tokenizer = _get_auto_tokenizer().from_pretrained(
                 config.labels_encoder, cache_dir=cache_dir, local_files_only=local_files_only
             )
         if tokenizer is None:
-            tokenizer = AutoTokenizer.from_pretrained(
+            tokenizer = _get_auto_tokenizer().from_pretrained(
                 config.model_name, cache_dir=cache_dir, local_files_only=local_files_only
             )
             self._set_tokenizer_spec_tokens(tokenizer)
@@ -3969,6 +4094,18 @@ class UniEncoderSpanGLiNER(BaseEncoderGLiNER):
     data_processor_class = UniEncoderSpanProcessor
     data_collator_class = UniEncoderSpanDataCollator
     decoder_class = SpanDecoder
+    _supports_static_shapes = True
+
+    def _prepare_onnx_batch(self, batch, static_shapes: bool = False, **export_kwargs):
+        """Add the ``prompts_mask`` input when ``static_shapes`` asks for a graph sized from input shapes."""
+        spec = self._get_onnx_input_spec()
+        if static_shapes and "prompts_mask" not in spec["input_names"]:
+            spec = {
+                **spec,
+                "input_names": [*spec["input_names"], "prompts_mask"],
+                "dynamic_axes": {**spec["dynamic_axes"], "prompts_mask": {0: "batch_size", 1: "num_classes"}},
+            }
+        return super()._prepare_onnx_batch(batch, spec=spec, **export_kwargs)
 
     def _get_onnx_input_spec(self) -> dict[str, Any]:
         """Define ONNX input specification for UniEncoderSpan model."""
@@ -4014,6 +4151,7 @@ class UniEncoderSpanGLiNER(BaseEncoderGLiNER):
                 text_lengths,
                 span_idx,
                 span_mask,
+                prompts_mask=None,
             ):
                 out = self.core(
                     input_ids=input_ids,
@@ -4022,6 +4160,7 @@ class UniEncoderSpanGLiNER(BaseEncoderGLiNER):
                     text_lengths=text_lengths,
                     span_idx=span_idx,
                     span_mask=span_mask,
+                    prompts_mask=prompts_mask,
                 )
                 return out.logits if hasattr(out, "logits") else out[0]
 
@@ -4056,7 +4195,7 @@ class StreamingSpanGLiNER(BaseEncoderGLiNER):
         self, config, cache_dir, tokenizer=None, words_splitter=None, local_files_only=False, **kwargs
     ):
         if tokenizer is None:
-            tokenizer = AutoTokenizer.from_pretrained(
+            tokenizer = _get_auto_tokenizer().from_pretrained(
                 config.model_name, cache_dir=cache_dir, local_files_only=local_files_only
             )
         if tokenizer.pad_token is None:
@@ -5464,7 +5603,7 @@ class UniEncoderSpanDecoderGLiNER(BaseEncoderGLiNER):
     ):
         """Create data processor with decoder tokenizer."""
         if tokenizer is None:
-            tokenizer = AutoTokenizer.from_pretrained(
+            tokenizer = _get_auto_tokenizer().from_pretrained(
                 config.model_name, cache_dir=cache_dir, local_files_only=local_files_only
             )
             self._set_tokenizer_spec_tokens(tokenizer)
@@ -5475,7 +5614,7 @@ class UniEncoderSpanDecoderGLiNER(BaseEncoderGLiNER):
         # Load decoder tokenizer
         decoder_tokenizer = kwargs.get("decoder_tokenizer")
         if decoder_tokenizer is None and config.labels_decoder is not None:
-            decoder_tokenizer = AutoTokenizer.from_pretrained(
+            decoder_tokenizer = _get_auto_tokenizer().from_pretrained(
                 config.labels_decoder, cache_dir=cache_dir, add_prefix_space=True, local_files_only=local_files_only
             )
             if decoder_tokenizer.pad_token is None:
@@ -5508,6 +5647,8 @@ class UniEncoderSpanDecoderGLiNER(BaseEncoderGLiNER):
                 tokens = tokens[1:]
             tokens.append(self.data_processor.decoder_tokenizer.eos_token_id)
             tokenized_labels.append(tokens)
+
+        from .decoding.trie import LabelsTrie  # noqa: PLC0415
 
         trie = LabelsTrie(tokenized_labels)
         return trie
@@ -5570,10 +5711,15 @@ class UniEncoderSpanDecoderGLiNER(BaseEncoderGLiNER):
         Returns:
             Model output with generated labels attached.
         """
+        standard_span_grid = None if return_vectors else self._detect_standard_span_grid(batch)
+
         if move_to_device and not self.is_runtime_model:
-            batch = {k: v.to(self.device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()}
+            device = self.device
+            batch = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()}
 
         model_inputs = self._forward_inputs(batch)
+        if standard_span_grid is not None:
+            model_inputs["is_standard_span_grid"] = standard_span_grid
         if packing_config is not None:
             model_inputs["packing_config"] = packing_config
         if return_vectors:
@@ -5829,11 +5975,10 @@ class UniEncoderSpanDecoderGLiNER(BaseEncoderGLiNER):
             _remap_id_to_classes(batch, entity_types, label_names)
             return batch
 
-        data_loader = torch.utils.data.DataLoader(
-            list(range(len(prepared["input_x"]))),
-            batch_size=batch_size,
-            shuffle=False,
-            collate_fn=collate_fn,
+        num_examples = len(prepared["input_x"])
+        data_loader = (
+            collate_fn(range(start, min(start + batch_size, num_examples)))
+            for start in range(0, num_examples, batch_size)
         )
 
         active_packing = packing_config if packing_config is not None else self._inference_packing_config
@@ -5968,7 +6113,7 @@ class UniEncoderSpanRelexGLiNER(BaseEncoderGLiNER):
     ):
         """Create relation extraction data processor."""
         if tokenizer is None:
-            tokenizer = AutoTokenizer.from_pretrained(
+            tokenizer = _get_auto_tokenizer().from_pretrained(
                 config.model_name, cache_dir=cache_dir, local_files_only=local_files_only
             )
             self._set_tokenizer_spec_tokens(tokenizer)
@@ -6111,7 +6256,8 @@ class UniEncoderSpanRelexGLiNER(BaseEncoderGLiNER):
             adjacency_threshold = threshold
 
         if move_to_device and not self.is_runtime_model:
-            batch = {k: v.to(self.device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()}
+            device = self.device
+            batch = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()}
 
         model_inputs = {**self._forward_inputs(batch), **external_inputs}
         if packing_config is not None:
@@ -6443,11 +6589,10 @@ class UniEncoderSpanRelexGLiNER(BaseEncoderGLiNER):
             _remap_id_to_classes(batch, entity_types, label_names)
             return batch
 
-        data_loader = torch.utils.data.DataLoader(
-            list(range(len(prepared["input_x"]))),
-            batch_size=batch_size,
-            shuffle=False,
-            collate_fn=collate_fn,
+        num_examples = len(prepared["input_x"])
+        data_loader = (
+            collate_fn(range(start, min(start + batch_size, num_examples)))
+            for start in range(0, num_examples, batch_size)
         )
 
         active_packing = packing_config if packing_config is not None else self._inference_packing_config
@@ -6706,9 +6851,12 @@ class UniEncoderSpanRelexGLiNER(BaseEncoderGLiNER):
             adjacency_threshold: Threshold for adjacency matrix reconstruction. Defaults to threshold.
             relation_threshold: The threshold for relation predictions. Defaults to threshold.
             batch_size: The batch size for evaluation. Defaults to 12.
-            entity_types: Optional list of entity types to evaluate. If None, extracts from test data. Defaults to None.
-            relation_types: Optional list of relation types to evaluate. If None, extracts from test
-                data. Defaults to None.
+            entity_types: Optional list of entity types to evaluate. If None, every example is evaluated
+                against all types annotated in the test data, or against its own `ner_labels` if it has
+                them. Defaults to None.
+            relation_types: Optional list of relation types to evaluate. If None, every example is
+                evaluated against all relation types annotated in the test data, or against its own
+                `rel_labels` if it has them. Defaults to None.
 
         Returns:
             Tuple of ((ner_output, ner_f1), (rel_output, rel_f1)) containing:
@@ -6725,8 +6873,12 @@ class UniEncoderSpanRelexGLiNER(BaseEncoderGLiNER):
         if adjacency_threshold is None:
             adjacency_threshold = threshold
 
-        # Create the dataset and data loader
-        dataset = test_data
+        if entity_types is None:
+            entity_types = self._evaluation_labels(test_data)
+        if relation_types is None:
+            relation_types = self._evaluation_labels(test_data, "relations", "rel")
+
+        # Create the data loader
         collator = self.data_collator_class(
             self.config,
             data_processor=self.data_processor,
@@ -6738,10 +6890,16 @@ class UniEncoderSpanRelexGLiNER(BaseEncoderGLiNER):
             prepare_labels=False,
         )
 
-        def collate_fn(batch):
-            return collator(batch, entity_types=entity_types, relation_types=relation_types)
+        def collate_fn(indices):
+            return collator(
+                [test_data[index] for index in indices],
+                entity_types=_labels_for_batch(entity_types, indices),
+                relation_types=_labels_for_batch(relation_types, indices),
+            )
 
-        data_loader = torch.utils.data.DataLoader(dataset, batch_size=batch_size, shuffle=False, collate_fn=collate_fn)
+        data_loader = torch.utils.data.DataLoader(
+            range(len(test_data)), batch_size=batch_size, shuffle=False, collate_fn=collate_fn
+        )
 
         all_entity_preds = []
         all_relation_preds = []

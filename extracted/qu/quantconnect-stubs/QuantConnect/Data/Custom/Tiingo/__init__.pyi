@@ -247,7 +247,7 @@ class TiingoSymbolMapper(System.Object):
 
     @staticmethod
     def get_tiingo_ticker(symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security]) -> str:
-        """Maps a given Symbol instance to it's Tiingo equivalent"""
+        """Maps a given Symbol instance to its Tiingo equivalent"""
         ...
 
 

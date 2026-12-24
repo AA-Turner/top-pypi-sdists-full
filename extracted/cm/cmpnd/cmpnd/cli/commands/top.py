@@ -1842,8 +1842,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         "--dspy",
         metavar="MINOR",
         default=None,
-        help="The DSPy minor the version runs, such as 3.5. Without it the platform keeps the "
-        "program's current minor, else uses the bundle's DSPy, else its default. "
+        help="The DSPy minor the version runs, such as 3.5. Omit --dspy to use the platform default. "
         "`cmpnd kernel-lines list` shows the minors offered",
     )
     dp.add_argument(

@@ -1,18 +1,20 @@
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import os
 import subprocess
 import sys
 import threading
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
 class FixtureAPI(BaseHTTPRequestHandler):
   key = "fixture-cli-secret"
-  requests: list[tuple[str, str, str | None, str | None]] = []
+  requests: list[tuple[str, HTTPMessage]] = []
   revoked = False
 
   def log_message(self, format: str, *args: object) -> None:
@@ -26,9 +28,7 @@ class FixtureAPI(BaseHTTPRequestHandler):
 
   def handle_api(self) -> None:
     cls = type(self)
-    cls.requests.append(
-      (self.command, self.path, self.headers.get("X-API-Key"), self.headers.get("Idempotency-Key"))
-    )
+    cls.requests.append((self.path, self.headers))
     size = int(self.headers.get("Content-Length", "0"))
     body = json.loads(self.rfile.read(size)) if size else {}
     if self.path == "/api/v1/device/auth/sessions":
@@ -100,6 +100,7 @@ def test_login_sdk_eval_reconnect_and_logout_across_processes(tmp_path: Path) ->
     environment.pop(name, None)
   environment["TRAJECTORY_CONFIG_HOME"] = str(tmp_path / "credentials")
   environment["NO_PROXY"] = "127.0.0.1,localhost"
+  environment.update(AI_AGENT="codex", CI="0", DO_NOT_TRACK="0", TRAJECTORY_DISABLE_TELEMETRY="0")
   origin = f"http://127.0.0.1:{server.server_port}"
 
   def command(*args: str) -> dict[str, object]:
@@ -120,6 +121,14 @@ def test_login_sdk_eval_reconnect_and_logout_across_processes(tmp_path: Path) ->
     command("login", "--base-url", origin, "--no-browser", "--timeout", "5")
     identity = command("whoami")
     assert "example" in json.dumps(identity)
+    cli_hints = {
+      "Trajectory-Client": "cli",
+      "Trajectory-Agent": "codex",
+      "Trajectory-Agent-Source": "declared",
+      "Trajectory-CI": "0",
+    }
+    for _, headers in Handler.requests:
+      assert {name: headers.get(name) for name in cli_hints} == cli_hints
     sdk = subprocess.run(
       [
         sys.executable,
@@ -135,6 +144,11 @@ def test_login_sdk_eval_reconnect_and_logout_across_processes(tmp_path: Path) ->
     )
     assert sdk.returncode == 0, sdk.stderr
     assert sdk.stdout.strip() == "example"
+    _, sdk_headers = Handler.requests[-1]
+    assert {name: sdk_headers.get(name) for name in cli_hints} == {
+      **cli_hints,
+      "Trajectory-Client": "python_sdk",
+    }
     config = tmp_path / "eval.json"
     config.write_text(
       json.dumps(
@@ -150,15 +164,20 @@ def test_login_sdk_eval_reconnect_and_logout_across_processes(tmp_path: Path) ->
       "evals", "create", "--config", str(config), "--request-id", "eval-request-test"
     )
     assert first == replay
-    calls = [r for r in Handler.requests if r[1] == "/api/v1/eval"]
-    assert len(calls) == 1
-    assert calls[0][3] == "eval-request-test"
+    [eval_headers] = [headers for path, headers in Handler.requests if path == "/api/v1/eval"]
+    assert eval_headers["Idempotency-Key"] == "eval-request-test"
+    assert {name: eval_headers.get(name) for name in cli_hints} == cli_hints
+    environment["TRAJECTORY_DISABLE_TELEMETRY"] = "1"
     command("logout")
     assert Handler.revoked
+    _, logout_headers = Handler.requests[-1]
+    assert all(name not in logout_headers for name in cli_hints)
+    user_agent = f"trajectory-sdk/{importlib.metadata.version('trajectory-sdk')}"
+    assert all(headers["User-Agent"] == user_agent for _, headers in Handler.requests)
     assert all(
-      r[2] is None
-      for r in Handler.requests
-      if r[1] in {"/api/v1/device/auth/sessions", "/api/v1/device/auth/token"}
+      "X-API-Key" not in headers
+      for path, headers in Handler.requests
+      if path in {"/api/v1/device/auth/sessions", "/api/v1/device/auth/token"}
     )
   finally:
     server.shutdown()

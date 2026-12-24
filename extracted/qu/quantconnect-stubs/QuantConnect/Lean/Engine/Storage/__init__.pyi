@@ -135,7 +135,7 @@ class LocalObjectStore(System.Object, QuantConnect.Interfaces.IObjectStore, typi
 
     @property
     def keys(self) -> System.Collections.Generic.ICollection[str]:
-        """Returns the file paths present in the object store. This is specially useful not to load the object store into memory"""
+        """Returns the file paths present in the object store. This is especially useful not to load the object store into memory"""
         ...
 
     def __iter__(self) -> typing.Iterator[System.Collections.Generic.KeyValuePair[str, typing.List[int]]]:
@@ -171,7 +171,7 @@ class LocalObjectStore(System.Object, QuantConnect.Interfaces.IObjectStore, typi
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 

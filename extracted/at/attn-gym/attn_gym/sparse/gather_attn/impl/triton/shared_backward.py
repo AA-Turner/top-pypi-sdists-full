@@ -16,6 +16,8 @@ from .primitives import (
     in_dense_tile,
     load_document_bounds,
     prune_wide_backward_configs,
+    score_gradient,
+    sink_probability,
 )
 
 
@@ -53,10 +55,7 @@ def _resolved_dq_tile(
         selected_mask = dimension_mask[None, :]
         probability_mask = head_mask[:, None]
     sparse_values = tl.load(
-        sparse_kv_ptr
-        + ptr_offset(
-            (batch, kv_head, selected_idx[:, None], offsets_d[None, :]), SPARSE_KV_STRIDES
-        ),
+        sparse_kv_ptr + ptr_offset((batch, kv_head, selected_idx[:, None], offsets_d[None, :]), SPARSE_KV_STRIDES),
         mask=selected_mask,
         other=0.0,
     )
@@ -64,10 +63,7 @@ def _resolved_dq_tile(
         sparse_v = sparse_values
     else:
         sparse_v = tl.load(
-            sparse_v_ptr
-            + ptr_offset(
-                (batch, kv_head, selected_idx[:, None], offsets_d[None, :]), SPARSE_V_STRIDES
-            ),
+            sparse_v_ptr + ptr_offset((batch, kv_head, selected_idx[:, None], offsets_d[None, :]), SPARSE_V_STRIDES),
             mask=selected_mask,
             other=0.0,
         )
@@ -75,11 +71,7 @@ def _resolved_dq_tile(
     probabilities = tl.where(probability_mask, tl.exp(scores - lse[:, None]), 0.0)
     grad_probabilities = tl.dot(grad_output, tl.trans(sparse_v), input_precision="tf32x3")
     grad_scores = probabilities * (grad_probabilities - delta[:, None])
-    return (
-        grad_query
-        + tl.dot(grad_scores.to(sparse_values.dtype), sparse_values, input_precision="tf32x3")
-        * SCALE
-    )
+    return grad_query + tl.dot(grad_scores.to(sparse_values.dtype), sparse_values, input_precision="tf32x3") * SCALE
 
 
 # Counts drop only the multiple-of-16 hint; == 1 folds the single-document search.
@@ -158,7 +150,8 @@ def _gather_attn_bwd_dq_shared(
     SPARSE_KV_STRIDES = offset_strides(SPARSE_KV_STRIDES, USE_INT64_OFFSETS)
     KV_INDICES_STRIDES = offset_strides(KV_INDICES_STRIDES, USE_INT64_OFFSETS)
     LSE_STRIDES = offset_strides(LSE_STRIDES, USE_INT64_OFFSETS)
-    GRAD_SINK_PARTIALS_STRIDES = offset_strides(GRAD_SINK_PARTIALS_STRIDES, USE_INT64_OFFSETS)
+    if attention_sink_ptr is not None:
+        GRAD_SINK_PARTIALS_STRIDES = offset_strides(GRAD_SINK_PARTIALS_STRIDES, USE_INT64_OFFSETS)
     if not V_IS_K:
         SPARSE_V_STRIDES = offset_strides(SPARSE_V_STRIDES, USE_INT64_OFFSETS)
     if WINDOW:
@@ -171,9 +164,9 @@ def _gather_attn_bwd_dq_shared(
         if WINDOW:
             LOCAL_ROPE_STRIDES = offset_strides(LOCAL_ROPE_STRIDES, USE_INT64_OFFSETS)
 
-    sequence = tl.program_id(0)
+    sequence = tl.program_id(0).to(S.dtype)
     batch = tl.program_id(1)
-    head_block = tl.program_id(2)
+    head_block = tl.program_id(2).to(S.dtype)
     if in_dense_tile(tile_spans_ptr, batch, sequence, S, DENSE_TILE_QUERIES):
         return
 
@@ -183,17 +176,12 @@ def _gather_attn_bwd_dq_shared(
     matrix_mask = head_mask[:, None] & dimension_mask[None, :]
 
     # Output and grad_output share the contiguous query layout.
-    tensor_offsets = ptr_offset(
-        (batch, offsets_h[:, None], sequence, offsets_d[None, :]), QUERY_STRIDES
-    )
+    tensor_offsets = ptr_offset((batch, offsets_h[:, None], sequence, offsets_d[None, :]), QUERY_STRIDES)
     query = tl.load(query_ptr + tensor_offsets, mask=matrix_mask, other=0.0)
     output = tl.load(output_ptr + tensor_offsets, mask=matrix_mask, other=0.0)
-    grad_output = tl.load(grad_output_ptr + tensor_offsets, mask=matrix_mask, other=0.0)
     if ROPE_DIM:
         offsets_rope = tl.arange(0, ROPE_DIM)
-        rope_offsets = ptr_offset(
-            (batch, offsets_h[:, None], sequence, offsets_rope[None, :]), QUERY_ROPE_STRIDES
-        )
+        rope_offsets = ptr_offset((batch, offsets_h[:, None], sequence, offsets_rope[None, :]), QUERY_ROPE_STRIDES)
         query_rope = tl.load(query_rope_ptr + rope_offsets, mask=head_mask[:, None], other=0.0)
         grad_query_rope = tl.zeros((BLOCK_H, ROPE_DIM), tl.float32)
     lse = tl.load(
@@ -201,6 +189,12 @@ def _gather_attn_bwd_dq_shared(
         mask=head_mask,
         other=0.0,
     )
+    # Mask once per query, before dO @ V.T can overflow, rather than in every key tile.
+    if attention_sink_ptr is not None:
+        grad_mask = matrix_mask & (lse[:, None] != float("inf"))
+    else:
+        grad_mask = matrix_mask
+    grad_output = tl.load(grad_output_ptr + tensor_offsets, mask=grad_mask, other=0.0)
     delta = tl.sum(grad_output.to(tl.float32) * output.to(tl.float32), axis=1)
     if STORE_DELTA:
         tl.store(
@@ -220,7 +214,7 @@ def _gather_attn_bwd_dq_shared(
     if TOPK and RESOLVED_INDICES:
         offsets_k = tl.arange(0, BLOCK_K)
         selected_rows_ptr = kv_indices_ptr + ptr_offset((batch, sequence, 0), KV_INDICES_STRIDES)
-        selected_count = tl.load(selected_counts_ptr + batch * S + sequence)
+        selected_count = tl.load(selected_counts_ptr + batch * S + sequence).to(S.dtype)
         full_end = selected_count // BLOCK_K * BLOCK_K
         for selected_start in tl.range(0, full_end, BLOCK_K, num_stages=SPARSE_STAGES):
             grad_query = _resolved_dq_tile(
@@ -270,18 +264,15 @@ def _gather_attn_bwd_dq_shared(
             )
     elif TOPK:
         offsets_k = tl.arange(0, BLOCK_K)
-        for selected_start in tl.range(0, TOPK, BLOCK_K, num_stages=SPARSE_STAGES):
+        for selected_start in tl.range(0, tl.cast(TOPK, S.dtype), BLOCK_K, num_stages=SPARSE_STAGES):
             selected_offsets = selected_start + offsets_k
             selected_idx = tl.load(
-                kv_indices_ptr
-                + ptr_offset((batch, sequence, selected_offsets), KV_INDICES_STRIDES),
+                kv_indices_ptr + ptr_offset((batch, sequence, selected_offsets), KV_INDICES_STRIDES),
                 mask=selected_offsets < TOPK,
                 other=-1,
             )
             selected_valid = (
-                (selected_offsets < TOPK)
-                & (selected_idx >= 0)
-                & (selected_idx < candidate_end - candidate_start)
+                (selected_offsets < TOPK) & (selected_idx >= 0) & (selected_idx < candidate_end - candidate_start)
             )
             selected_idx = tl.where(selected_valid, selected_idx, 0) + candidate_start
             # Only the shared-KV schedule reads raw indices: one KV head that is also V.
@@ -305,18 +296,14 @@ def _gather_attn_bwd_dq_shared(
                     mask=selected_valid[:, None],
                     other=0.0,
                 )
-                scores = tl.dot(
-                    query_rope, tl.trans(sparse_rope), acc=scores, input_precision="tf32x3"
-                )
+                scores = tl.dot(query_rope, tl.trans(sparse_rope), acc=scores, input_precision="tf32x3")
             scores *= SCALE
             probabilities = tl.where(
                 head_mask[:, None] & selected_valid[None, :],
                 tl.exp(scores - lse[:, None]),
                 0.0,
             )
-            grad_probabilities = tl.dot(
-                grad_output, tl.trans(sparse_values), input_precision="tf32x3"
-            )
+            grad_probabilities = tl.dot(grad_output, tl.trans(sparse_values), input_precision="tf32x3")
             grad_scores = probabilities * (grad_probabilities - delta[:, None])
             grad_query += (
                 tl.dot(
@@ -377,9 +364,7 @@ def _gather_attn_bwd_dq_shared(
                     mask=local_valid[:, None],
                     other=0.0,
                 )
-                scores = tl.dot(
-                    query_rope, tl.trans(local_rope), acc=scores, input_precision="tf32x3"
-                )
+                scores = tl.dot(query_rope, tl.trans(local_rope), acc=scores, input_precision="tf32x3")
             scores *= SCALE
             probabilities = tl.where(
                 head_mask[:, None] & local_valid[None, :],
@@ -410,15 +395,14 @@ def _gather_attn_bwd_dq_shared(
     if ROPE_DIM:
         tl.store(grad_query_rope_ptr + rope_offsets, grad_query_rope, mask=head_mask[:, None])
 
-    sink = tl.load(attention_sink_ptr + offsets_h, mask=head_mask, other=0.0)
-    sink_probability = tl.where(lse == -float("inf"), 0.0, tl.exp(sink - lse))
-    sink_gradient = -sink_probability * delta
-    tl.store(
-        grad_sink_partials_ptr
-        + ptr_offset((batch, offsets_h, sequence), GRAD_SINK_PARTIALS_STRIDES),
-        sink_gradient,
-        mask=head_mask,
-    )
+    if attention_sink_ptr is not None:
+        sink = tl.load(attention_sink_ptr + offsets_h, mask=head_mask, other=0.0)
+        sink_gradient = -sink_probability(sink, lse) * delta
+        tl.store(
+            grad_sink_partials_ptr + ptr_offset((batch, offsets_h, sequence), GRAD_SINK_PARTIALS_STRIDES),
+            sink_gradient,
+            mask=head_mask,
+        )
 
 
 @triton.jit(
@@ -494,9 +478,7 @@ def _gather_attn_bwd_dsparse_kv_shared_atomic(
         (KV_INDICES_BATCH_STRIDE, KV_INDICES_STRIDES[0], KV_INDICES_STRIDES[1]),
         USE_INT64_OFFSETS,
     )
-    LSE_STRIDES = offset_strides(
-        (LSE_BATCH_STRIDE, LSE_HEAD_STRIDE, LSE_STRIDES[0]), USE_INT64_OFFSETS
-    )
+    LSE_STRIDES = offset_strides((LSE_BATCH_STRIDE, LSE_HEAD_STRIDE, LSE_STRIDES[0]), USE_INT64_OFFSETS)
     GRAD_SPARSE_KV_STRIDES = offset_strides(GRAD_SPARSE_KV_STRIDES, USE_INT64_OFFSETS)
     if not V_IS_K:
         SPARSE_V_STRIDES = offset_strides(SPARSE_V_STRIDES, USE_INT64_OFFSETS)
@@ -508,11 +490,11 @@ def _gather_attn_bwd_dsparse_kv_shared_atomic(
 
     num_selected_tiles: tl.constexpr = tl.cdiv(TOPK, BLOCK_K)
     num_head_blocks: tl.constexpr = KV_HEADS * tl.cdiv(H // KV_HEADS, BLOCK_H)
-    selected_block = tl.program_id(0) % num_selected_tiles
+    selected_block = (tl.program_id(0) % num_selected_tiles).to(S.dtype)
     query_slab = tl.program_id(0) // num_selected_tiles
     query_position = query_slab.to(S.dtype) * tl.num_programs(1) + tl.program_id(1)
     batch = tl.program_id(2) // num_head_blocks
-    head_block = tl.program_id(2) % num_head_blocks
+    head_block = (tl.program_id(2) % num_head_blocks).to(S.dtype)
     if query_position >= S:
         return
     if in_dense_tile(tile_spans_ptr, batch, query_position, S, DENSE_TILE_QUERIES):
@@ -535,11 +517,7 @@ def _gather_attn_bwd_dsparse_kv_shared_atomic(
         _, _, candidate_start, candidate_end = load_document_bounds(
             cu_seqlens_ptr, cu_seqlens_k_ptr, query_position, num_documents, S, USE_INT64_OFFSETS
         )
-    selected_valid = (
-        selected_mask
-        & (selected_indices >= 0)
-        & (selected_indices < candidate_end - candidate_start)
-    )
+    selected_valid = selected_mask & (selected_indices >= 0) & (selected_indices < candidate_end - candidate_start)
     selected_indices = tl.where(selected_valid, selected_indices, 0) + candidate_start
 
     head_dimension_mask = head_mask[:, None] & dimension_mask[None, :]
@@ -617,7 +595,7 @@ def _gather_attn_bwd_dsparse_kv_shared_atomic(
         input_precision="tf32x3",
     )
     delta = tl.sum(grad_output.to(tl.float32) * output.to(tl.float32), axis=1)
-    grad_scores = probabilities * (grad_probabilities - delta[:, None])
+    grad_scores = score_gradient(probabilities, grad_probabilities, delta[:, None])
     if V_IS_K:
         grad_values = tl.dot(
             tl.trans(probabilities.to(grad_output.dtype)),
@@ -720,9 +698,9 @@ def _gather_attn_bwd_dsparse_kv_shared(
     LSE_STRIDES = offset_strides(LSE_STRIDES, USE_INT64_OFFSETS)
     GRAD_SPARSE_KV_STRIDES = offset_strides(GRAD_SPARSE_KV_STRIDES, USE_INT64_OFFSETS)
 
-    sparse_index = tl.program_id(0)
+    sparse_index = tl.program_id(0).to(S.dtype)
     batch = tl.program_id(1)
-    head_block = tl.program_id(2)
+    head_block = tl.program_id(2).to(S.dtype)
 
     offsets_h = head_block * BLOCK_H + tl.arange(0, BLOCK_H)
     offsets_m_base = tl.arange(0, BLOCK_M)
@@ -737,12 +715,8 @@ def _gather_attn_bwd_dsparse_kv_shared(
     )
     dot_value = tl.where(dot_rows[None, :] == 0, sparse_value[:, None], 0.0)
     grad_value = tl.zeros((16, BLOCK_D), tl.float32)
-    entry_start = tl.load(
-        block_offsets_ptr + ptr_offset((batch, sparse_index), BLOCK_OFFSETS_STRIDES)
-    )
-    entry_end = tl.load(
-        block_offsets_ptr + ptr_offset((batch, sparse_index + 1), BLOCK_OFFSETS_STRIDES)
-    )
+    entry_start = tl.load(block_offsets_ptr + ptr_offset((batch, sparse_index), BLOCK_OFFSETS_STRIDES)).to(S.dtype)
+    entry_end = tl.load(block_offsets_ptr + ptr_offset((batch, sparse_index + 1), BLOCK_OFFSETS_STRIDES)).to(S.dtype)
 
     for entry_tile in tl.range(entry_start, entry_end, BLOCK_M):
         entry_offsets = entry_tile + offsets_m_base
@@ -795,7 +769,7 @@ def _gather_attn_bwd_dsparse_kv_shared(
         grad_probabilities = tl.sum(grad_probability_tile * (dot_rows[None, :] == 0), axis=1)
         delta = tl.sum(grad_output.to(tl.float32) * output.to(tl.float32), axis=1)
         probabilities = tl.where(flat_row_mask, tl.exp(scores - lse), 0.0)
-        grad_scores = probabilities * (grad_probabilities - delta)
+        grad_scores = score_gradient(probabilities, grad_probabilities, delta)
         combined_weights = tl.cat(probabilities, grad_scores * SCALE, dim=0)
         combined_values = tl.cat(grad_output, query, dim=0)
         combined_weight_tile = tl.where(
@@ -811,8 +785,7 @@ def _gather_attn_bwd_dsparse_kv_shared(
         )
 
     tl.store(
-        grad_sparse_kv_ptr
-        + ptr_offset((batch, head_block, sparse_index, offsets_d), GRAD_SPARSE_KV_STRIDES),
+        grad_sparse_kv_ptr + ptr_offset((batch, head_block, sparse_index, offsets_d), GRAD_SPARSE_KV_STRIDES),
         tl.sum(grad_value * (dot_rows[:, None] == 0), axis=0),
         mask=dimension_mask,
     )
@@ -884,9 +857,7 @@ def prune_grouped_dq_configs(configs, args):
     max_block_k = max(32, triton.next_power_of_2(args["TOPK"]))
     block_ns = (64,) if args["D"] > 128 or args["WINDOW"] == 0 else (64, 128)
     return [
-        config
-        for config in configs
-        if config.kwargs["BLOCK_K"] <= max_block_k and config.kwargs["BLOCK_N"] in block_ns
+        config for config in configs if config.kwargs["BLOCK_K"] <= max_block_k and config.kwargs["BLOCK_N"] in block_ns
     ]
 
 

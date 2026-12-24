@@ -13,12 +13,14 @@ A; ``"m"`` does the same along M for B. ``Cluster.multicast(mode)`` gives one mo
 coordinate and copy mask.
 
 Roles run in every CTA of the cluster unless pinned: ``cta="leader"`` runs in each pair's leader
-(every CTA when the cluster has no pairs). The broadcast scheduler of a cluster larger than a pair
-runs in cluster rank 0 only (placement ``"rank0"``, which roles cannot declare). From that
-placement the layer derives each channel's *scope*:
+(every CTA when the cluster has no pairs). Broadcast schedules also use internal placements that
+user roles cannot declare: ``"rank0"`` for the scheduler in a cluster larger than a pair, and
+``"peers"`` / ``"peer_leaders"`` for the peer-CTA work-ring relay. From those placements the layer
+derives each channel's *scope*:
 
-* **local**: every participant runs in the same CTAs and no copy lands in another CTA. Each CTA
-  has its own independent copy of the channel.
+* **local**: every participant runs in the same CTAs and no copy lands in another CTA, or the
+  channel is explicitly ``local_only=True`` (such as the clustered ``work_ring``, whose producers
+  run on disjoint CTAs). Each CTA has its own independent copy of the channel.
 * **cross-CTA** (*pair-scoped* in a CTA pair): participants run in different CTAs, or copies land
   in other CTAs. A barrier lives in every CTA where a role waits on it. Each signal reaches the
   barrier of every target CTA: a remote ``mbarrier.arrive``, a ``tcgen05.commit`` multicast, a
@@ -42,7 +44,9 @@ from attn_gym.warpdrive.protocol import ProtocolError
 ALL = "all"
 LEADER = "leader"
 RANK0 = "rank0"  # the broadcast scheduler's placement in a cluster larger than a pair
-PLACEMENTS = (ALL, LEADER, RANK0)
+PEERS = "peers"  # ranks 1..size-1: the peer-CTA work-ring relay
+PEER_LEADERS = "peer_leaders"  # non-zero pair leaders: relay when every stream user is leader-only
+PLACEMENTS = (ALL, LEADER, RANK0, PEERS, PEER_LEADERS)
 ROLE_PLACEMENTS = (ALL, LEADER)  # what @role(cta=...) declares
 MULTICAST_MODES = ("m", "n")
 MAX_CLUSTER_CTAS = 8  # portable cluster size limit
@@ -96,9 +100,7 @@ class Cluster:
         if self.pair and self.m % 2:
             raise ValueError(f"a cluster of MMA pairs needs an even m, got m={self.m}")
         if self.m * self.n > MAX_CLUSTER_CTAS:
-            raise ValueError(
-                f"clusters have at most {MAX_CLUSTER_CTAS} CTAs, got {self.m} x {self.n}"
-            )
+            raise ValueError(f"clusters have at most {MAX_CLUSTER_CTAS} CTAs, got {self.m} x {self.n}")
 
     @property
     def size(self) -> int:
@@ -139,6 +141,10 @@ class Cluster:
                 return tuple(range(0, self.size, self.pair_size))
             case "rank0":
                 return (0,)
+            case "peers":
+                return tuple(range(1, self.size))
+            case "peer_leaders":
+                return tuple(range(self.pair_size, self.size, self.pair_size))
         raise ValueError(f"placement must be one of {PLACEMENTS}, got {placement!r}")
 
     def group(self, rank: int) -> tuple[int, ...]:
@@ -224,9 +230,7 @@ class Cluster:
         axis = 1 if mode == "m" else 2
         vmnk = self.layout_vmnk()
         ctas = len(self.line(0, mode))
-        layout = cute.make_layout(
-            cute.slice_(vmnk, (0, None, 0, 0) if axis == 1 else (0, 0, None, 0)).shape
-        )
+        layout = cute.make_layout(cute.slice_(vmnk, (0, None, 0, 0) if axis == 1 else (0, 0, None, 0)).shape)
         mask = cpasync.create_tma_multicast_mask(vmnk, coord, mcast_mode=axis)
         record_multicast_mask(mask, mode)
         return TmaMulticast(coord[axis], layout, mask, ctas)
@@ -359,11 +363,77 @@ def derive_scope(chan, cluster) -> Scope:
     # A copy lands in another CTA when it is multicast.
     crosses = tma is not None and any(len(cluster.reach(r, tma.multicast)) > 1 for r in ranks)
     same = len(set(placed.values())) == 1
-    if same and not crosses:
-        full = chan.slot_counts("producer")
-        empty = chan.slot_counts("consumer")
-        tx = tma.tx_bytes if tma is not None else None
+
+    def participants(side):
+        ends = chan.bound(side)
+        ctas = {c for ri, _ in ends for c in placed[ri.name]}
+        # A cross-CTA channel has one target mask per side, not one per slot.
+        if chan.fixed and not same and not chan.local_only:
+            for slot in range(chan.n):
+                active = {c for ri, j in ends if j in (None, slot) for c in placed[ri.name]}
+                if active != ctas:
+                    raise ProtocolError(
+                        f"channel {chan.name} slot {slot}: {side} CTAs {sorted(active)} differ from "
+                        f"the channel's {sorted(ctas)}; use the same CTA placement for every slot"
+                    )
+        return tuple(sorted(ctas))
+
+    full_ctas, empty_ctas = participants("consumer"), participants("producer")
+    # A barrier can reach a peer without the data reaching it. Even a leader-local
+    # barrier can guard an MMA reading both CTAs. The scheduler uses explicit st.async.
+    if cluster.size > 1 and chan.buffers and not internal and chan.external != "producer":
+        reads = set(full_ctas)
+        if Umma in chan.mechanisms("consumer"):
+            reads.update(c for rank in full_ctas for c in cluster.group(rank))
+        writes = set(empty_ctas)
+        if tma is not None:
+            writes = {c for rank in empty_ctas for c in cluster.reach(rank, tma.multicast)}
+        if missing := reads - writes:
+            raise ProtocolError(
+                f"channel {chan.name}: consumers would read unwritten CTA-local SMEM in CTAs {sorted(missing)}; "
+                "run a producer there or use a storage-free channel and address peer memory explicitly"
+            )
+
+    def counts(mech, signalers, targets):
+        out = {}
+        for c in ranks:
+            per_slot = []
+            for j in range(chan.n):
+                insts = [ri for ri, slot in signalers if slot in (None, j)]
+                senders = [(ri, s) for ri in insts for s in placed[ri.name] if c in targets.get(s, ())]
+                if mech is Threads or mech is Warps:
+                    per_slot.append(sum(arrivals(mech, ri.num_threads) for ri, _ in senders))
+                else:  # Umma commit multicast or one TMA arm: one arrival per signalling CTA
+                    per_slot.append(len({s for _, s in senders}))
+            # No signal reaches this CTA, so nothing waits here; 1 is a placeholder count.
+            out[c] = per_slot if any(per_slot) else [1] * chan.n
+        return out
+
+    if chan.local_only or (same and not crosses):
         self_targets = {c: (c,) for c in ranks}
+        tx = tma.tx_bytes if tma is not None else None
+        if chan.local_only:
+            for c in ranks:
+                for j in range(chan.n):
+                    has_prod = any(c in placed[ri.name] for ri, s in chan.producers if s in (None, j))
+                    has_cons = any(c in placed[ri.name] for ri, s in chan.consumers if s in (None, j))
+                    if has_cons and not has_prod and chan.external != "producer":
+                        raise ProtocolError(
+                            f"channel {chan.name} slot {j}: local_only consumer runs in CTA rank {c} "
+                            "with no producer in that CTA"
+                        )
+                    if has_prod and not has_cons and chan.external != "consumer":
+                        raise ProtocolError(
+                            f"channel {chan.name} slot {j}: local_only producer runs in CTA rank {c} "
+                            "with no consumer in that CTA"
+                        )
+            full_map = counts(chan.producer, chan.producers, self_targets)
+            empty_map = counts(chan.consumer, chan.consumers, self_targets)
+        else:
+            full = chan.slot_counts("producer")
+            empty = chan.slot_counts("consumer")
+            full_map = {c: full for c in ranks}
+            empty_map = {c: empty for c in ranks}
 
         def local_mask(side, signalers):
             commits = [ri for ri, _ in signalers if chan.mechanism(side, ri.role) is Umma]
@@ -375,9 +445,14 @@ def derive_scope(chan, cluster) -> Scope:
             False,
             (),
             (),
-            {c: full for c in ranks},
-            {c: empty for c in ranks},
+            full_map,
+            empty_map,
             tx,
+            # No producer tail: on Blackwell and Rubin a CTA does not finish exiting while its
+            # own tcgen05.commit arrivals are pending. NVIDIA's CuTeDSL team describes this as
+            # hardware behavior the PTX spec does not state; exit does not wait for arrivals
+            # another CTA's commits send it, so cross-CTA UMMA releases below do tail.
+            # https://gist.github.com/drisspg/432df41753f97f7c419223a541d6d074
             tail=False,
             full_mask=local_mask("producer", chan.producers),
             empty_mask=local_mask("consumer", chan.consumers),
@@ -390,14 +465,7 @@ def derive_scope(chan, cluster) -> Scope:
             f"channel {chan.name}: per-role consumer mechanisms are CTA-local only, but its "
             "roles run in different CTAs; give both sides the same placement"
         )
-    if chan.payload is not None and not internal:
-        raise ProtocolError(
-            f"channel {chan.name}: its layer-owned payload is per-CTA SMEM, but the channel is "
-            "pair-scoped (its roles run in different CTAs), so a consumer could read the other "
-            "CTA's unwritten copy; keep payload channels CTA-local (same placement on both sides)"
-        )
-    full_ctas = tuple(sorted({c for ri, _ in chan.consumers for c in placed[ri.name]}))
-    empty_ctas = tuple(sorted({c for ri, _ in chan.producers for c in placed[ri.name]}))
+
     # What one signal can reach: its own CTA when every participant has the same placement,
     # its MMA pair when every participant runs in each pair, else the whole cluster.
     if same:
@@ -408,33 +476,14 @@ def derive_scope(chan, cluster) -> Scope:
         unit = {r: tuple(ranks) for r in ranks}
     tx, tx_ctas = None, 1
     if tma is not None and not internal:
-        full_targets, empty_targets, tx_ctas = _tma_targets(
-            chan, cluster, full_ctas, empty_ctas, unit
-        )
+        full_targets, empty_targets, tx_ctas = _tma_targets(chan, cluster, full_ctas, empty_ctas, unit)
         tx = tma.tx_bytes * tx_ctas
     else:
         full_targets = {p: tuple(c for c in full_ctas if c in unit[p]) for p in empty_ctas}
         # A consumer releases every producing CTA whose signals reach the CTAs it reads.
         empty_targets = {c: tuple(p for p in empty_ctas if p in unit[c]) for c in full_ctas}
-        if tma is not None:  # the internal work ring: unscaled payload bytes
+        if tma is not None:  # the internal work ring: unscaled work-item bytes
             tx = tma.tx_bytes
-
-    def counts(mech, signalers, targets):
-        out = {}
-        for c in ranks:
-            per_slot = []
-            for j in range(chan.n):
-                insts = [ri for ri, slot in signalers if slot in (None, j)]
-                senders = [
-                    (ri, s) for ri in insts for s in placed[ri.name] if c in targets.get(s, ())
-                ]
-                if mech is Threads or mech is Warps:
-                    per_slot.append(sum(arrivals(mech, ri.num_threads) for ri, _ in senders))
-                else:  # Umma commit multicast or one TMA arm: one arrival per signalling CTA
-                    per_slot.append(len({s for _, s in senders}))
-            # No signal reaches this CTA, so nothing waits here; 1 is a placeholder count.
-            out[c] = per_slot if any(per_slot) else [1] * chan.n
-        return out
 
     if isinstance(chan.consumer, Tma):
         raise ProtocolError(f"channel {chan.name}: TMA is a producer mechanism")
@@ -510,6 +559,8 @@ def apply_overrides(chan, scope: Scope, cluster) -> Scope:
             changes[key] = _per_rank_counts(chan, key, value, cluster)
         elif type(value) is not int or value < 0:
             raise ProtocolError(f"channel {chan.name}: override {key} must be an int >= 0")
+        elif key in ("full_mask", "empty_mask") and value >> cluster.size:
+            raise ProtocolError(f"channel {chan.name}: override {key}={value:#b} targets a CTA outside the cluster")
         else:
             changes[key] = value
     if "tx" in changes and scope.tx is None:
@@ -537,9 +588,7 @@ def _per_rank_counts(chan, key: str, value, cluster) -> dict:
                     f"channel {chan.name}: override {key} needs {chan.n} positive counts, got {counts!r}"
                 ) from exc
         if len(counts) != chan.n or any(type(c) is not int or c <= 0 for c in counts):
-            raise ProtocolError(
-                f"channel {chan.name}: override {key} needs {chan.n} positive counts, got {counts}"
-            )
+            raise ProtocolError(f"channel {chan.name}: override {key} needs {chan.n} positive counts, got {counts}")
         out[rank] = counts
     return out
 

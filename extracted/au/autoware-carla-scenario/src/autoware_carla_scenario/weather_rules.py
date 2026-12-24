@@ -84,6 +84,7 @@ __all__ = [
     "custom_rules_in_use",
     "default_rules",
     "merged_visibility",
+    "relit_visibility",
     "resolve_environment",
     "road_water",
     "rule_values",
@@ -91,6 +92,7 @@ __all__ = [
     "vehicle_at",
     "vehicle_range",
     "vehicle_rules_in_use",
+    "warn_below_rules",
     "weather_at",
     "weather_range",
     "weather_rule_files",
@@ -395,6 +397,11 @@ def resolve_environment(
     rules that give no range there leave it uncompared.  An ODD-sampled
     case's fields are drawn from the rules, so within it.
 
+    A cause named below the lowest point a part of the rules reads it at
+    (a ``fog_visibility_range_m`` under the default rules' 15 m) is kept, and
+    the rules hold that point's values there; a warning says so
+    (:func:`warn_below_rules`, #4115).
+
     Raises:
         RulesError: When the rules cannot give a quantity at the values given
             (a cause they do not know, a label they are not written at).
@@ -404,6 +411,7 @@ def resolve_environment(
         return dict(settings)
     out, causes = _work_out(settings, quantiles)
     _warn_contradictions(rules, settings)
+    warn_below_rules(settings, "environment")
     if (
         not causes
         and any(settings.get(f) is not None for f in CARLA_QUANTITIES)
@@ -416,6 +424,54 @@ def resolve_environment(
             ", ".join(CAUSE_SETTINGS),
         )
     return out
+
+
+def _floors(rules: Rules, cause: str) -> list[tuple[str, str, float]]:
+    """``(quantity, part, lowest point)`` of every part of *rules* that reads
+    the input *cause* at points: below its lowest point, the part holds the
+    values it gives there."""
+    floors: list[tuple[str, str, float]] = []
+    for quantity in rules.order:
+        for part in rules.parts(quantity):
+            for name, points in rules.part_axes(quantity, part):
+                if name == cause and len(points) > 0:
+                    floors.append((quantity, part, float(min(points))))
+    return floors
+
+
+def warn_below_rules(conditions: Mapping[str, Any], who: str) -> None:
+    """Warn of every cause in *conditions* (by its ``environment`` key,
+    :data:`CAUSE_SETTINGS`) given as a number below the lowest point a part
+    of the rules the run follows reads it at: interpolation holds the end
+    value, so what follows from it is what follows from that point.  Under
+    the default rules, a ``fog_visibility_range_m`` under 15 m gives the
+    drivers 12-18 m of sight and CARLA a 15 m fog (#4115).  The value is
+    kept: nothing it gives changes.  *who* begins the warning
+    (``environment``, an ``EnvironmentAction``'s name)."""
+    rules = _backend().active_rules
+    if rules is None:
+        return
+    for key, cause in CAUSE_SETTINGS.items():
+        value = conditions.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if not math.isfinite(value):
+            continue
+        held = [
+            f"{quantity}'s {part} part ({floor:g})"
+            for quantity, part, floor in _floors(rules, cause)
+            if value < floor
+        ]
+        if held:
+            logger.warning(
+                "%s: %s %g is below the lowest point the weather rules read "
+                "%s at, so they read it as that point: %s",
+                who,
+                key,
+                value,
+                cause,
+                ", ".join(held),
+            )
 
 
 #: The causes a config can name with a CARLA field that renders them, and
@@ -846,6 +902,19 @@ def merged_visibility(
                 merged[key] = value
     if merged == own:
         return visibility_m
+    return _carried_visibility(rules, visibility_m, own, merged)
+
+
+def _carried_visibility(
+    rules: Rules,
+    visibility_m: float,
+    own: Mapping[str, Any],
+    merged: Mapping[str, Any],
+) -> float:
+    """The visibility *merged* leaves at the quantile *visibility_m* is of
+    what *own* leaves (both settings by their ``environment`` key), under
+    *rules*; *visibility_m* where *own* leads to no visibility or it is
+    outside the range *own* leaves (a visibility given outright)."""
     _, _, inputs = _work_out_seen(own)
     if inputs is None:
         return visibility_m
@@ -857,6 +926,48 @@ def merged_visibility(
     if out.get("visibility_m") is None:
         return visibility_m
     return float(out["visibility_m"])
+
+
+def relit_visibility(
+    visibility_m: float,
+    run_conditions: Mapping[str, float],
+    run_labels: Mapping[str, str],
+    light: str,
+    new_light: str,
+) -> float:
+    """How far drivers see once an action that moves the sun, and names no
+    visibility, has run: the run's visibility *visibility_m*, seen in the
+    time of day *light* the sun rendered before the action, carried to the
+    time of day *new_light* it renders after it (#4114).
+
+    The run's causes are *run_conditions* (``rainfall_rate_mm_h``, ...) and
+    *run_labels* (``cloud_cover``), by their ``environment`` key
+    (:data:`CAUSE_SETTINGS`): the conditions an earlier action recorded.
+    *visibility_m* is read as the quantile it is of what they leave in
+    *light*, and the drivers get that quantile of what they leave in
+    *new_light* -- as :func:`merged_visibility` carries a mid-run
+    ``time_of_day`` (#3195), and as :func:`resolve_environment` reads the
+    sun as the light where no time of day is named (#2458).  So a day's fog
+    seen at night is the fog's night sight.
+
+    *visibility_m* is kept as it is where the light is the same (a sun moved
+    within the day), where the run recorded no cause, where the rules give
+    the causes no visibility, or where it is outside the range they give
+    (a visibility given outright).
+    """
+    rules = _backend().active_rules
+    if rules is None or light == new_light:
+        return visibility_m
+    causes: dict[str, Any] = {}
+    for run in (run_conditions, run_labels):
+        for key, value in run.items():
+            if key in CAUSE_SETTINGS and key != "time_of_day":
+                causes[key] = value
+    if not causes:
+        return visibility_m
+    own = {**causes, "time_of_day": light}
+    merged = {**causes, "time_of_day": new_light}
+    return _carried_visibility(rules, visibility_m, own, merged)
 
 
 #: CARLA's fields for the road's water, which the grip reads:

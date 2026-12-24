@@ -19,12 +19,17 @@
 # AttributeError rather than import anything.
 __all__ = [
     "get_peft_regex",
+    "exclude_token_selectors",
     "SKIP_QUANTIZATION_MODULES",
     "MOE_ROUTER_MODULES",
     "get_lora_layer_modules",
     "requires_grad_for_gradient_checkpointing",
+    "adapter_layout_kwargs",
+    "report_unplaced_adapter_tensors",
 ]
 
+import contextlib
+import copy
 import inspect
 import torch
 import os
@@ -44,9 +49,7 @@ SHARED_EXPERT_GATE_MODULES = frozenset((
 ))
 
 
-# Qwen4Exp (Qwen3.8-Flash-Next): the QSA indexer picks key blocks with an integer top-k, so the LM loss sends its
-# index_qk_proj no gradient (ms-swift also leaves it out of all-linear). Its PLE key_proj / value_proj and the
-# model-level hyper_connection_mixer carry no attention / mlp tag on a text-only load, so they get named branches.
+# Qwen4Exp's PLE key_proj / value_proj and hyper_connection_mixer carry no attention / mlp tag on a text-only load: named branches.
 # Qwen4-35B-A3B (qwen4_moe) is the same architecture under its own model_type.
 QWEN4_EXP_MODEL_TYPES = frozenset(("qwen4_exp", "qwen4_exp_text", "qwen4_moe", "qwen4_moe_text"))
 
@@ -117,6 +120,114 @@ def _mamba_scope(model):
             if hasattr(value, "model_type") and not isinstance(value, (str, int, float, bool)):
                 stack.append(value)
     return None
+
+
+TOKEN_SELECTOR_NAME = "indexer"
+
+
+def token_selector_linears(model):
+    """Linears inside a sparse attention indexer, which gets no gradient; DeepSeek V4's outer compressor is not one (it learns)."""
+    prefixes, linears = [], []
+    for name, module in model.named_modules():
+        if not name:
+            continue
+        if name.rpartition(".")[2] == TOKEN_SELECTOR_NAME or type(module).__name__.endswith("Indexer"):
+            prefixes.append(name + ".")
+        elif isinstance(module, torch.nn.Linear):
+            linears.append(name)
+    return [name for name in linears if name.startswith(tuple(prefixes))] if prefixes else []
+
+
+def _target_selects(target, name, is_regex):
+    if is_regex:
+        return re.fullmatch(target, name) is not None
+    return name == target or name.endswith("." + target)
+
+
+def _split_token_selectors(model, target_modules):
+    selectors = token_selector_linears(model)
+    if not selectors or target_modules is None:
+        return selectors, []
+    is_regex = isinstance(target_modules, str)
+    if is_regex and target_modules.lower() == "all-linear":
+        return selectors, []
+    targets = [target_modules] if is_regex else [str(x) for x in target_modules]
+    inside = set(selectors)
+    learning_leaves = {
+        name.rpartition(".")[2] for name, module in model.named_modules()
+        if isinstance(module, torch.nn.Linear) and name not in inside
+    }
+    left_out, asked_for = [], []
+    for name in selectors:
+        leaf = name.rpartition(".")[2]
+        asked = any(
+            (TOKEN_SELECTOR_NAME in target or (leaf in target and leaf not in learning_leaves))
+            and _target_selects(target, name, is_regex)
+            for target in targets
+        )
+        (asked_for if asked else left_out).append(name)
+    return left_out, asked_for
+
+
+def _report_token_selectors(left_out, asked_for):
+    if left_out:
+        print(
+            f"Unsloth: leaving {len(left_out)} sparse attention indexer projection(s) out of the LoRA targets "
+            f"(e.g. {left_out[0]}): the indexer only picks tokens and gets no gradient, so LoRA there would not train."
+        )
+    if asked_for:
+        logger.warning(
+            f"Unsloth: target_modules selects {len(asked_for)} sparse attention indexer projection(s) such as "
+            f"{asked_for[0]}; the indexer only picks tokens and gets no gradient, so these adapters will not train."
+        )
+
+
+def exclude_token_selectors(model, requested, target_modules, exclude_modules = None):
+    """exclude_modules that also drop indexer Linears, for callers not using get_peft_regex. requested = the caller's targets."""
+    left_out, asked_for = _split_token_selectors(model, requested)
+    if not left_out and not asked_for:
+        return exclude_modules
+    if target_modules is not None and str(target_modules).lower() != "all-linear":
+        is_regex = isinstance(target_modules, str)
+        targets = [target_modules] if is_regex else list(target_modules)
+        left_out, asked_for = (
+            [name for name in names if any(_target_selects(target, name, is_regex) for target in targets)]
+            for names in (left_out, asked_for)
+        )
+    _report_token_selectors(left_out, asked_for)
+    if not left_out:
+        return exclude_modules
+    return merge_excluded_modules(model, left_out, asked_for, exclude_modules)
+
+
+def _scoped_regex(pattern):
+    """pattern as a group, keeping its meaning: global flags must lead, and a verbose '#' comment must not swallow the ')'."""
+    def lead_flags(lead_regex):
+        lead = re.match(lead_regex, pattern).group()
+        return lead, "".join(dict.fromkeys("".join(re.findall(r"\(\?([aiLmsux]+)\)", lead))))
+    lead, flags = lead_flags(r"(?:\(\?[aiLmsux]+\)|\s+|#[^\n]*\n?)*")
+    if "x" not in flags:
+        lead, flags = lead_flags(r"(?:\(\?[aiLmsux]+\))*")
+    body = pattern[len(lead):] + ("\n" if "x" in flags else "")
+    return f"(?{flags}:{body})" if flags else f"(?:{body})"
+
+
+def merge_excluded_modules(model, dropped, kept, exclude_modules = None):
+    # Layer indices generalised so layers added by layer_replication are excluded too.
+    regex = "|".join(sorted({re.sub(r"\\\.\d+(?=\\\.|$)", r"\\.\\d+", re.escape(n)) for n in dropped}))
+    if any(re.fullmatch(regex, n) for n in kept):
+        regex = "|".join(re.escape(n) for n in dropped)
+    if exclude_modules and not isinstance(exclude_modules, str):
+        exclude_modules = "|".join(rf"(?:.*\.)?{re.escape(m)}" for m in exclude_modules)
+    if exclude_modules:
+        try:
+            merged = f"(?:{regex}|{_scoped_regex(exclude_modules)})"
+            re.compile(merged)
+            return merged
+        except re.error:
+            regex += "".join("|" + re.escape(n) for n, _ in model.named_modules()
+                             if n and re.fullmatch(exclude_modules, n))
+    return f"(?:{regex})"
 
 
 def _mamba_only_leaves(model):
@@ -358,8 +469,9 @@ def get_peft_regex(
     if finetune_vision_layers and finetune_mlp_modules and _is_gemma_mm:
         # Gemma vision embedders are flat projection and dense Linears, so gate them under the mlp flag like the audio projector; attention-only stays clean.
         vision_cores = []
-        if _scoped(["embedding_projection"]): vision_cores.append(r"\bembed_vision\.embedding_projection")
-        if _scoped(["patch_dense"]):          vision_cores.append(r"\bvision_embedder\.patch_dense")
+        # Gemma 4 12B: checkpoints say vision_embedder.patch_dense, transformers loads both Linears under embed_vision.
+        if _scoped(["embedding_projection"]): vision_cores.append(r"\bembed_vision\.(?:multimodal_embedder\.)?embedding_projection")
+        if _scoped(["patch_dense"]):          vision_cores.append(r"\b(?:vision_embedder|embed_vision)\.patch_dense")
         if _scoped(["input_proj"]):           vision_cores.append(r"\bvision_tower\.patch_embedder\.input_proj")
         candidate_branches += _linear_aware_branches(vision_cores)
     _is_qwen4_exp = bool(_config_model_types(model) & QWEN4_EXP_MODEL_TYPES)
@@ -431,39 +543,16 @@ def get_peft_regex(
             f"Unsloth: leaving {len(router_gates)} MoE router gate(s) out of the LoRA targets, "
             f"e.g. {router_gates[0]}. Add \"gate\" to target_modules to train them."
         )
-    # Qwen4Exp QSA indexer: integer top-k, no gradient from the LM loss. An explicit target_modules still opts in.
-    indexers = []
-    if _is_qwen4_exp:
-        indexers = [
-            name for name in linear_modules
-            if ".indexer." in name and re.fullmatch(regex_matcher, name, flags = re.DOTALL)
-        ]
-        if indexers and target_modules is None:
-            print(
-                f"Unsloth: leaving {len(indexers)} QSA indexer projection(s) out of the LoRA targets "
-                f"(e.g. {indexers[0]}): its integer top-k gets no gradient, so an adapter there would not train."
-            )
-        elif indexers:
-            logger.warning(
-                f"Unsloth: target_modules selects {len(indexers)} QSA indexer projection(s) such as "
-                f"{indexers[0]}; the integer top-k sends them no gradient, so these adapters will not train."
-            )
-            indexers = []
-    # DeepSeek-V4.1 indexer: integer top-k, no LM-loss gradient; only explicit target_modules.
-    indexer_prefixes = tuple(
-        name + "." for name, module in model.named_modules()
-        if type(module).__name__ == "DeepseekV41Indexer"
-    ) if target_modules is None else ()
-    indexer_linears = [
-        name for name in linear_modules
-        if indexer_prefixes and name.startswith(indexer_prefixes)
-        and re.fullmatch(regex_matcher, name, flags = re.DOTALL)
-    ]
-    if indexer_linears:
-        logger.info(
-            f"Unsloth: leaving {len(indexer_linears)} DeepSeek-V4.1 sparse indexer projection(s) out of the LoRA "
-            f"targets, e.g. {indexer_linears[0]}: its top-k selection gets no gradient from the LM loss."
-        )
+    left_out, asked_for = _split_token_selectors(model, target_modules)
+    # The branches above read a target as a leaf name, so a full path to an indexer layer matches none of them.
+    by_path = [name for name in asked_for if re.fullmatch(regex_matcher, name, flags = re.DOTALL) is None]
+    if by_path and finetune_language_layers and finetune_attention_modules:
+        regex_matcher = r"(?:" + regex_matcher + r")|" + "|".join(re.escape(name) for name in by_path)
+    selectors, asked_for = (
+        [name for name in names if re.fullmatch(regex_matcher, name, flags = re.DOTALL)]
+        for names in (left_out, asked_for)
+    )
+    _report_token_selectors(selectors, asked_for)
     # Linear(H, 1) gate: a rank-r adapter would dwarf it, so only explicit target_modules trains it.
     shared_expert_gates = [] if target_modules is not None else [
         name for name in linear_modules
@@ -475,7 +564,7 @@ def get_peft_regex(
             f"Unsloth: leaving {len(shared_expert_gates)} MoE shared expert gate(s) out of the LoRA targets, "
             f"e.g. {shared_expert_gates[0]}. Add \"shared_expert_gate\" to target_modules to train them."
         )
-    excluded = placeholders + router_gates + shared_expert_gates + indexers + indexer_linears
+    excluded = placeholders + router_gates + shared_expert_gates + selectors
     if excluded:
         regex_matcher = (
             r"(?!(?:" + "|".join(re.escape(x) for x in excluded) + r")$)(?:" + regex_matcher + r")"
@@ -868,6 +957,12 @@ def requires_grad_for_gradient_checkpointing(model):
                     if cached is None:
                         try: source = inspect.getsource(module.forward)
                         except: source = None
+                        # Compiled classes keep the layer loop in `<Class>_forward`; accelerate wraps forward again.
+                        try:
+                            function = inspect.unwrap(module.forward)
+                            compiled = function.__globals__[function.__qualname__.replace(".", "_")]
+                            source = (source or "") + inspect.getsource(compiled)
+                        except: pass
                         cached = forward_sources[id(forward_function)] = (forward_function, source)
                     forward = cached[1]
                     if forward is None: continue
@@ -999,6 +1094,145 @@ def requires_grad_for_gradient_checkpointing(model):
                 )
                 embedding.register_forward_hook(requires_grad_post_hook_eager)
         pass
+
+_TEXT_DECODER_NAMES = (
+    (("model.language_model.", "model."),),
+    (("model.text_model.", "model."),),
+    (("language_model.model.", "model."), ("language_model.lm_head", "lm_head")),
+    # The full model itself, as transformers before 4.52 named it.
+    (("language_model.model.", "model.language_model."), ("language_model.lm_head", "lm_head"),
+     ("vision_tower.", "model.vision_tower."), ("multi_modal_projector.", "model.multi_modal_projector.")),
+    (("visual.", "model.visual."), ("model.", "model.language_model.")),  # the same for Qwen2-VL and Qwen2.5-VL
+)
+
+
+def _saved_adapter_keys(adapter_name, subfolder = None, **hub_kwargs):
+    folder = os.path.join(adapter_name, subfolder or "")
+    for filename in ("adapter_model.safetensors", "adapter_model.bin"):
+        if os.path.isdir(folder):
+            path = os.path.join(folder, filename)
+            if not os.path.isfile(path):
+                continue
+        else:
+            from huggingface_hub import hf_hub_download
+            from huggingface_hub.errors import EntryNotFoundError
+            try:
+                path = hf_hub_download(adapter_name, filename, subfolder = subfolder, **hub_kwargs)
+            except EntryNotFoundError:
+                continue
+        if filename.endswith(".bin"):
+            keys = list(torch.load(path, map_location = "cpu", mmap = True, weights_only = True))
+        else:
+            from safetensors import safe_open
+            with safe_open(path, framework = "pt") as f:
+                keys = list(f.keys())
+        return [key.removeprefix("base_model.model.") for key in keys]
+    return []
+
+
+def _pattern_per_layer(patterns, renamed, rename):
+    """rank_pattern / alpha_pattern (PEFT: the first key matching the end of a name wins) for renamed layers."""
+    out = {}
+    for old, new in renamed.items():
+        key = next((key for key in patterns if re.match(rf"(.*\.)?({key})$", old)), None)
+        if key is not None:
+            out[re.escape(new)] = patterns[key]
+    for key, value in patterns.items():
+        out.setdefault(rename(key), value)
+    return out
+
+
+def adapter_layout_kwargs(model, adapter_name, config = None, **hub_kwargs):
+    """PeftModel.from_pretrained kwargs when the saved LoRA names differ (vision vs text decoder); {} otherwise."""
+    try:
+        keys = _saved_adapter_keys(adapter_name, **hub_kwargs)
+    except Exception:
+        return {}
+    paths = {key.split(".lora_", 1)[0].split(".base_layer", 1)[0] for key in keys if ".lora_" in key}
+    modules = dict(model.named_modules())
+    own_mapping = getattr(model, "_checkpoint_conversion_mapping", None) or {}
+
+    def converted(path):
+        for pattern, new in own_mapping.items():
+            name, count = re.subn(pattern, new, path)
+            if count:
+                return name
+        return path
+
+    lost = [path for path in paths if path not in modules and converted(path) not in modules]
+    names = [pairs for full in _TEXT_DECODER_NAMES for pairs in (full, tuple((b, a) for a, b in full))]
+
+    def rename(name, pairs = None):
+        for old, new in renames if pairs is None else pairs:
+            for a, b in ((old, new), (re.escape(old), re.escape(new))):
+                if name.startswith(a):
+                    return b + name[len(a):]
+        return name
+
+    placed = [sum(rename(path, pairs) in modules for path in lost) for pairs in names]
+    if not max(placed):
+        return {}
+    renames = names[placed.index(max(placed))]
+
+    try:
+        if config is None:
+            from peft import PeftConfig
+            config = PeftConfig.from_pretrained(adapter_name, **hub_kwargs)
+        renamed = {path: next((n for n in (path, rename(path), converted(path)) if n in modules), None) for path in paths}
+        renamed = {path: name for path, name in renamed.items() if name}
+        config = copy.deepcopy(config)
+        config.target_parameters = [rename(t) for t in getattr(config, "target_parameters", None) or ()] or None
+        stacks = tuple(config.target_parameters or ())
+        # Exact names: a saved regex names the other layout, and a bare q_proj is in the vision tower too.
+        config.target_modules = {
+            name for name in renamed.values() if not any(f"{name}.{t.rsplit('.', 1)[-1]}".endswith(t) for t in stacks)
+        }
+        for field in ("rank_pattern", "alpha_pattern"):
+            if getattr(config, field, None):
+                setattr(config, field, _pattern_per_layer(getattr(config, field), renamed, rename))
+        if getattr(config, "modules_to_save", None):
+            config.modules_to_save = [rename(name) for name in config.modules_to_save]
+        if isinstance(getattr(config, "trainable_token_indices", None), dict):
+            config.trainable_token_indices = {rename(k): v for k, v in config.trainable_token_indices.items()}
+        # Already applied in the exact names.
+        for field in ("layers_to_transform", "layers_pattern", "exclude_modules"):
+            setattr(config, field, None)
+    except Exception as error:
+        logger.warning(f"Unsloth: Could not map the LoRA in {adapter_name} to {type(model).__name__}: {error}")
+        return {}
+    print(f"Unsloth: This LoRA was saved with other layer names. Mapped {len(renamed)} layers to "
+          f"{type(model).__name__}.")
+    mapping = {"^" + re.escape(old): new for old, new in renames}
+    mapping.update(own_mapping)
+    return {"config": config, "key_mapping": mapping}
+
+
+@contextlib.contextmanager
+def report_unplaced_adapter_tensors():
+    """Around PeftModel.from_pretrained: say so when saved tensors have no place in the model (PEFT < 0.22 is silent)."""
+    from peft import PeftModel
+    original = PeftModel.load_adapter
+
+    def load_adapter(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        lost = list(getattr(result, "unexpected_keys", None) or ())
+        towers = [key for key in lost if re.search("vis(ion|ual)|audio|image|multi_modal", key)]
+        kind = type(self.get_base_model()).__name__
+        if towers and not any(re.search("vis(ion|ual)|audio", name) for name, _ in self.named_modules()):
+            print(f"Unsloth: Only the text part of the model is loaded ({kind}), so {len(towers)} saved adapter "
+                  "tensors of its vision or audio part are NOT used.")
+            lost = [key for key in lost if key not in towers]
+        if lost:
+            print(f"Unsloth: Warning: {len(lost)} saved adapter tensors have no place in {kind} and are NOT used, "
+                  f"for example {lost[0].removeprefix('base_model.model.')}.")
+        return result
+
+    PeftModel.load_adapter = load_adapter
+    try:
+        yield
+    finally:
+        PeftModel.load_adapter = original
+
 
 # Unsloth Zoo - Utilities for Unsloth
 # Copyright 2023-present Daniel Han-Chen, Michael Han-Chen & the Unsloth team. All rights reserved.

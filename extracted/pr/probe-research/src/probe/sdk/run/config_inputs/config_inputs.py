@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...catalog.vocab import Role
+from ...keep_secrets import get_keep_reason
 from ..launch.fields import get_launch_fields
 from .paths import MatchedValue, get_value_at, match_path
 from .reasons import UnresolvedReason
@@ -69,29 +70,33 @@ class _Planned:
     role: str
 
 
-def to_unresolved(path: str, value: str | None, reason: UnresolvedReason) -> dict[str, Any]:
-    """One `inputs_unresolved` entry; the value scrubbed and cut, never a credential."""
-    shown = None
-    if value is not None:
-        from ...catalog.catalog import credential_in_uri
+def to_unresolved(
+    path: str, value: str | None, reason: UnresolvedReason, *, is_kept: bool = False
+) -> dict[str, Any]:
+    """One `inputs_unresolved` entry; the value cut, and scrubbed (never a credential) unless the run keeps its text."""
+    shown = value[:MAX_VALUE_CHARS] if value is not None and is_kept else None
+    if value is not None and not is_kept:
+        from ...catalog.uri_credentials import find_uri_credential
         from ...redaction import scrub_string
 
         try:
             shown = scrub_string(value)
         except Exception:  # noqa: BLE001 -- an unscrubbable value is not shown
             shown = "<redacted>"
-        if credential_in_uri(shown) is not None:
+        if find_uri_credential(shown) is not None:
             shown = "<redacted>"
         shown = shown[:MAX_VALUE_CHARS]
     return {"path": path, "value": shown, "reason": reason.value}
 
 
-def plan_links(inputs: ConfigInputs, config: Any) -> tuple[list[_Planned], list[dict[str, Any]]]:
+def plan_links(
+    inputs: ConfigInputs, config: Any, *, is_kept: bool = False
+) -> tuple[list[_Planned], list[dict[str, Any]]]:
     """What to send, in order, and what is unresolved before anything is sent (no match, not a string,
-    a value the redaction hides, over a limit)."""
+    a value the redaction hides, over a limit). ``is_kept``: the run keeps its text, so nothing is hidden."""
     planned: list[_Planned] = []
     unresolved = [to_unresolved(path, None, UnresolvedReason.OVER_LIMIT) for path in inputs.over_limit]
-    clean = _scrub(config)
+    clean = config if is_kept else _scrub(config)
     for path, role in inputs.entries.items():
         found = match_path(config, path)
         if not found:
@@ -100,14 +105,14 @@ def plan_links(inputs: ConfigInputs, config: Any) -> tuple[list[_Planned], list[
             hidden = get_value_at(clean, matched.path)
             if not matched.is_text:
                 shown = matched.value if isinstance(matched.value, str) else None
-                unresolved.append(to_unresolved(matched.path, shown, UnresolvedReason.BAD_VALUE))
+                unresolved.append(to_unresolved(matched.path, shown, UnresolvedReason.BAD_VALUE, is_kept=is_kept))
             elif hidden != matched.value:
                 # The value scrub hides it (a credential key, a token inside the string): `runs.config`
                 # never holds it, so it is never sent; shown as the scrub left it.
                 shown = hidden if isinstance(hidden, str) else None
                 unresolved.append(to_unresolved(matched.path, shown, UnresolvedReason.CREDENTIAL))
             elif len(planned) >= MAX_VALUES:
-                unresolved.append(to_unresolved(matched.path, matched.value, UnresolvedReason.OVER_LIMIT))
+                unresolved.append(to_unresolved(matched.path, matched.value, UnresolvedReason.OVER_LIMIT, is_kept=is_kept))
             else:
                 planned.append(_Planned(MatchedValue(matched.path, matched.value.strip()), role))
     return planned, unresolved
@@ -175,23 +180,24 @@ class ConfigInputsSender:
         from ...catalog.catalog import DECLARED, record_use
         from ....foundation.safe_warn import safe_warn
 
+        is_kept = get_keep_reason(self._run.id) is not None
         try:
-            planned, unresolved = plan_links(self._inputs, self._config)
+            planned, unresolved = plan_links(self._inputs, self._config, is_kept=is_kept)
             for item in planned:
                 path, value = item.matched.path, item.matched.value
                 if self._stop.is_set():
-                    unresolved.append(to_unresolved(path, value, UnresolvedReason.REFUSED))
+                    unresolved.append(to_unresolved(path, value, UnresolvedReason.REFUSED, is_kept=is_kept))
                     continue
-                target = to_use_target(value)
+                target = to_use_target(value, is_kept=is_kept)
                 if target.reason is not None:
-                    unresolved.append(to_unresolved(path, value, target.reason))
+                    unresolved.append(to_unresolved(path, value, target.reason, is_kept=is_kept))
                     continue
                 result = record_use(
                     self._run, target.target, role=item.role, provenance=DECLARED, declared_path=path
                 )
                 reason = get_reason(result)
                 if reason is not None:
-                    unresolved.append(to_unresolved(path, value, reason))
+                    unresolved.append(to_unresolved(path, value, reason, is_kept=is_kept))
             self.unresolved = unresolved
             get_launch_fields(self._run).add(
                 self._run,

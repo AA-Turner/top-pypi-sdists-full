@@ -1,12 +1,11 @@
-use url::Url;
-
 use crate::{
 	Input,
 	context::Context,
 	error::{Fail, PResult},
+	href::Href,
 	lossless::TokenKind,
 	node::inline::link::{link_chars, parse_and_validate_url, schemaless_domain, scheme},
-	span::{Span, Syntax, Trace},
+	span::{InputExt, Span, Syntax, Trace},
 };
 
 use super::{LINK_TERMINAL, Scope, auto};
@@ -118,7 +117,7 @@ fn closes(input: &Input, context: &Context) -> PResult<bool> {
 pub fn segment<S: Span>(
 	input: &mut Input,
 	context: &Context,
-) -> PResult<(Url, bool, Option<String>, S::Syntax)> {
+) -> PResult<(Href, bool, Option<String>, S::Syntax)> {
 	let link_grammar = context.clone().with_scope(Scope::MaskedLinkLink);
 
 	let open = input.token::<S, _>(TokenKind::DestinationOpen, |input| input.char('('))?;

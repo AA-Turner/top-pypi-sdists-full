@@ -34,9 +34,9 @@ def io_tag(dtype) -> str:
 
 
 @cute.jit
-def swizzle_xor_128b(row, col_elem):
-    """Element column of 16-bit ``(row, col_elem)`` in a 128-byte swizzled row-major tile."""
-    return col_elem ^ ((row & 7) * 8)
+def swizzle_xor_128b(row, col_elem, elem_bytes: cutlass.Constexpr[int] = 2):
+    """Element column of ``(row, col_elem)`` in a 128-byte swizzled row-major tile."""
+    return col_elem ^ ((row & 7) * (16 // elem_bytes))
 
 
 @cute.jit
@@ -88,6 +88,15 @@ def opaque_i32_zero():
 
 
 @cute.jit
+def scale_pairs(vals, scale) -> list:
+    """Every value of ``vals`` (an even count) times ``scale``, two per FMUL2."""
+    out = []
+    for i in cutlass.range_constexpr(0, len(vals), 2):
+        out += fmul2(vals[i], vals[i + 1], scale, scale)
+    return out
+
+
+@cute.jit
 def fmul2(a_lo, a_hi, b_lo, b_hi):
     """Packed fp32 multiply ``(a_lo * b_lo, a_hi * b_hi)`` (SM100 FMUL2)."""
     return inline_ptx(
@@ -134,13 +143,11 @@ def stmatrix(addr, words, trans: cutlass.Constexpr[bool] = False):
 
 
 # 32-bit registers per thread of one x1 tcgen05.ld/st of each shape.
-_TMEM_REGS = {"32x32b": 1, "16x64b": 1, "16x128b": 2, "16x256b": 4}
+TMEM_REGS = {"32x32b": 1, "16x64b": 1, "16x128b": 2, "16x256b": 4}
 
 
 @cute.jit
-def tmem_ld(
-    shape: cutlass.Constexpr[str], num: cutlass.Constexpr[int], taddr, dtype=cutlass.Float32
-):
+def tmem_ld(shape: cutlass.Constexpr[str], num: cutlass.Constexpr[int], taddr, dtype=cutlass.Float32):
     """``tcgen05.ld.sync.aligned.{shape}.x{num}.b32`` at TMEM address ``taddr`` (lane << 16 |
     column); returns the thread's registers as ``dtype`` values. Using them needs no wait (the
     register dependency is respected), but it orders no memory: before a signal lets another
@@ -151,7 +158,7 @@ def tmem_ld(
 
     For ``16x256b``, value ``k`` of each x1 block is row ``lane // 4 + 8 * ((k // 2) % 2)``,
     column ``2 * (lane % 4) + k % 2 + 8 * block`` (the mma.sync accumulator fragment)."""
-    n = _TMEM_REGS[shape] * num
+    n = TMEM_REGS[shape] * num
     regs = ", ".join(f"${i}" for i in range(n))
     out = inline_ptx(
         f"tcgen05.ld.sync.aligned.{shape}.x{num}.b32 {{{regs}}}, [${n}];",
@@ -166,18 +173,12 @@ def tmem_st(shape: cutlass.Constexpr[str], taddr, values):
     """``tcgen05.st.sync.aligned.{shape}.x{num}.b32`` of 32-bit ``values`` (num from their count).
     Complete with ``cute.arch.fence_view_async_tmem_store()`` before a reader is signalled."""
     n = len(values)
-    num = n // _TMEM_REGS[shape]
+    num = n // TMEM_REGS[shape]
     regs = ", ".join(f"${i + 1}" for i in range(n))
     inline_ptx(
         f"tcgen05.st.sync.aligned.{shape}.x{num}.b32 [$0], {{{regs}}};",
         read_only_args=[Int32(taddr), *values],
     )
-
-
-@cute.jit
-def tmem_load_16x256b_x8(taddr):
-    """32 fp32 values of 16 TMEM lanes x 64 columns at ``taddr`` (see ``tmem_ld``)."""
-    return tmem_ld("16x256b", 8, taddr)
 
 
 @cute.jit
@@ -255,8 +256,7 @@ def tf32_lo(x):
     """``x - tf32(x)`` (exact in fp32) for 3xTF32 products: the tf32 mma reads only the top 19
     bits of an fp32 operand, so ``x`` itself is the high part and this the low part."""
     return inline_ptx(
-        "{ .reg .b32 xb; .reg .f32 h; mov.b32 xb, $1; and.b32 xb, xb, 0xffffe000; "
-        "mov.b32 h, xb; sub.f32 $0, $1, h; }",
+        "{ .reg .b32 xb; .reg .f32 h; mov.b32 xb, $1; and.b32 xb, xb, 0xffffe000; mov.b32 h, xb; sub.f32 $0, $1, h; }",
         write_only_types=[cutlass.Float32],
         read_only_args=[x],
     )
@@ -360,16 +360,6 @@ def st_global_v4_f32(addr, a, b, c, d):
 
 
 @cute.jit
-def cp_async_4b_zfill(smem_addr, gmem_addr, src_bytes):
-    """``cp.async.ca`` of 4 bytes from global address ``gmem_addr`` (Int64) to 32-bit shared
-    address ``smem_addr``; ``src_bytes`` (0 or 4) below 4 zero-fills without reading."""
-    inline_ptx(
-        "{ .reg .u64 g; cvta.to.global.u64 g, $1; cp.async.ca.shared.global [$0], [g], 4, $2; }",
-        read_only_args=[Int32(smem_addr), cutlass.Int64(gmem_addr), Int32(src_bytes)],
-    )
-
-
-@cute.jit
 def ffma2(a_lo, a_hi, b_lo, b_hi, c_lo, c_hi):
     """Packed fp32 fma ``(a_lo * b_lo + c_lo, a_hi * b_hi + c_hi)`` (SM100 FFMA2)."""
     return inline_ptx(
@@ -388,16 +378,6 @@ def shfl_down(value, offset: cutlass.Constexpr[int], clamp: cutlass.Constexpr[in
 @cute.jit
 def shfl_bfly(value, offset: cutlass.Constexpr[int], clamp: cutlass.Constexpr[int] = 31):
     return cute.arch.shuffle_sync(value, offset, FULL_MASK, clamp, kind=SHFL_BFLY)
-
-
-@cute.jit
-def cp_async_ca_4(dst, src, src_bytes):
-    """4-byte ``cp.async.ca.shared.global`` from 64-bit global ``src`` to 32-bit shared ``dst``;
-    ``src_bytes`` (0 or 4) below 4 zero-fills the rest."""
-    inline_ptx(
-        "cp.async.ca.shared.global [$0], [$1], 4, $2;",
-        read_only_args=[Int32(dst), cutlass.Int64(src), Int32(src_bytes)],
-    )
 
 
 def _vector_operands(first: int, n: int) -> str:
@@ -435,13 +415,13 @@ def st_global_v(addr, values, dtype: cutlass.Constexpr):
 
 @cute.jit
 def ld_shared_f32(ptr, n: cutlass.Constexpr[int]):
-    """``ld.shared.v{n}.f32`` at SMEM pointer ``ptr`` (its LLVM pointer is the operand, as the
-    upstream helpers pass it); returns a list."""
+    """Load an fp32 vector from a CuTe shared pointer or a 32-bit SMEM byte address."""
+    addr = ptr.llvm_ptr if cutlass.const_expr(isinstance(ptr, cute.Pointer)) else cutlass.Int32(ptr)
     return list(
         inline_ptx(
             f"ld.shared.v{n}.f32 {_vector_operands(0, n)}, [${n}];",
             write_only_types=[cutlass.Float32] * n,
-            read_only_args=[ptr.llvm_ptr],
+            read_only_args=[addr],
         )
     )
 

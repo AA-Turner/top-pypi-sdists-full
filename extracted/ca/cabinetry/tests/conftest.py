@@ -1,6 +1,8 @@
 import logging.config
 
 import boost_histogram as bh
+import matplotlib as mpl
+from matplotlib.testing.compare import compare_images
 import numpy as np
 import pytest
 import uproot
@@ -21,7 +23,9 @@ class Utils:
     @staticmethod
     def create_ntuple(fname, treename, varname, var_array, weightname, weight_array):
         with uproot.recreate(fname) as f:
-            f[treename] = {varname: var_array, weightname: weight_array}
+            arr = {varname: var_array, weightname: weight_array}
+            f.mktree(treename, {k: v.dtype for k, v in arr.items()})
+            f[treename].extend(arr)
 
     @staticmethod
     def create_histogram(fname, histname, bins, yields, stdev):
@@ -29,6 +33,12 @@ class Utils:
         hist[...] = np.stack([yields, stdev**2], axis=-1)
         with uproot.recreate(fname) as f:
             f[histname] = hist
+
+    @staticmethod
+    def assert_images_match(expected, actual, tol=0):
+        # reference images need matplotlib>=3.11, which is unavailable on Python 3.10
+        if mpl.__version_info__ >= (3, 11):
+            assert compare_images(expected, str(actual), tol) is None
 
 
 @pytest.fixture
@@ -235,6 +245,76 @@ def example_spec_with_background():
 
 
 @pytest.fixture
+def example_spec_multiple_backgrounds():
+    spec = {
+        "channels": [
+            {
+                "name": "Signal Region",
+                "samples": [
+                    {
+                        "data": [50],
+                        "modifiers": [
+                            {
+                                "data": [5],
+                                "name": "staterror_Signal-Region",
+                                "type": "staterror",
+                            },
+                            {
+                                "data": None,
+                                "name": "Signal strength",
+                                "type": "normfactor",
+                            },
+                        ],
+                        "name": "Signal",
+                    },
+                    {
+                        "data": [150],
+                        "modifiers": [
+                            {
+                                "data": [7],
+                                "name": "staterror_Signal-Region",
+                                "type": "staterror",
+                            }
+                        ],
+                        "name": "Background",
+                    },
+                    {
+                        "data": [20],
+                        "modifiers": [
+                            {
+                                "data": [1],
+                                "name": "staterror_Signal-Region",
+                                "type": "staterror",
+                            },
+                            {
+                                "data": None,
+                                "name": "Background 2 norm",
+                                "type": "normfactor",
+                            },
+                        ],
+                        "name": "Background 2",
+                    },
+                ],
+            }
+        ],
+        "measurements": [
+            {
+                "config": {
+                    "parameters": [
+                        {"name": "Signal strength", "bounds": [[0, 10]], "inits": [1.0]}
+                    ],
+                    "poi": "Signal strength",
+                },
+                "name": "signal plus background",
+            }
+        ],
+        "observations": [{"data": [160], "name": "Signal Region"}],
+        "version": "1.0.0",
+    }
+    return spec
+
+
+@pytest.fixture
 def example_spec_no_aux():
     spec = {
         "channels": [
@@ -402,15 +482,50 @@ def example_spec_zero_staterror():
             }
         ],
         "measurements": [
-            {
-                "config": {
-                    "parameters": [],
-                    "poi": "mu",
-                },
-                "name": "zero staterror",
-            }
+            {"config": {"parameters": [], "poi": "mu"}, "name": "zero staterror"}
         ],
         "observations": [{"data": [5, 0], "name": "SR"}],
+        "version": "1.0.0",
+    }
+    return spec
+
+
+@pytest.fixture
+def example_spec_histosys_cancellation():
+    spec = {
+        "channels": [
+            {
+                "name": "SR",
+                "samples": [
+                    {
+                        "data": [5.0],
+                        "modifiers": [
+                            {
+                                "data": {"hi_data": [6.0], "lo_data": [4.0]},
+                                "name": "histosys",
+                                "type": "histosys",
+                            }
+                        ],
+                        "name": "Signal",
+                    },
+                    {
+                        "data": [5.0],
+                        "modifiers": [
+                            {
+                                "data": {"hi_data": [4.0], "lo_data": [6.0]},
+                                "name": "histosys",
+                                "type": "histosys",
+                            }
+                        ],
+                        "name": "Background",
+                    },
+                ],
+            }
+        ],
+        "measurements": [
+            {"config": {"parameters": [], "poi": ""}, "name": "cancellation"}
+        ],
+        "observations": [{"data": [5], "name": "SR"}],
         "version": "1.0.0",
     }
     return spec

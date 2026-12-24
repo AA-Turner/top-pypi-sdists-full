@@ -14,7 +14,9 @@ from typing import Any
 
 import pytest
 
-from shipmill import items_show, model
+from shipmill import items_show, model, question_family
+from shipmill.agent_marker import marked
+from shipmill.decision_label import WITHDRAWN
 from shipmill.errors import ReleaseError
 from shipmill.item_cache import ANSWER_AGE, Cache, Mode, StoredReads
 from shipmill.model import GateRecord, Holder, ItemFacts, ItemRef, Kind
@@ -248,6 +250,12 @@ class Case:
 
 DECIDED = questions.decided("triage-verdict", dt.datetime(2026, 12, 1, tzinfo=dt.UTC))
 QUESTION = questions.question()
+RELAYED_VETO = marked(question_family.relay_pair(REPO, by="amy", own=True, veto=True))
+UNREAD = {**said("Yes, go", minute=1), "databaseId": 77}
+
+SECOND = questions.question("a second question, dropped later")
+TAKEN_BACK = marked(f"{WITHDRAWN}\nAnother item decided it")
+RELAY = marked(question_family.relay_pair(REPO, by="amy", option=1))
 # `shipmill wait`'s holds on the pull request (S-160-23)
 WAITS_12 = threads.waits_on("acme/widget#12", "it lands first", repo="acme/widget")
 WAITS_13 = threads.waits_on("acme/widget#13", "it lands first", repo="acme/widget")
@@ -268,9 +276,70 @@ CASES = {
     "asked, no question": Case(("needs-decision",)),
     "asked by the bot": Case(("needs-decision",), comments=(said(QUESTION, BOT, "NONE"),)),
     "asked and answered": Case(("needs-decision",), comments=read(said(QUESTION, BOT, "NONE"), said("yes", minute=1))),
+    # #3386, D-182: a withdrawn question is gone, the question before it is the open one
+    "answered, a second question withdrawn": Case(
+        ("needs-decision",),
+        comments=read(
+            said(QUESTION, BOT, "NONE"),
+            said("1", minute=1),
+            said(SECOND, BOT, "NONE", 2),
+            said(TAKEN_BACK, BOT, "NONE", 3),
+        ),
+    ),
+    "answered by a relay, a second question withdrawn": Case(
+        ("needs-decision",),
+        comments=(
+            said(QUESTION, BOT, "NONE"),
+            said(RELAY, BOT, "NONE", 1),
+            said(SECOND, BOT, "NONE", 2),
+            said(TAKEN_BACK, BOT, "NONE", 3),
+        ),
+    ),
+    "asked, a second question answered and withdrawn": Case(
+        ("needs-decision",),
+        comments=read(
+            said(QUESTION, BOT, "NONE"),
+            said(SECOND, BOT, "NONE", 1),
+            said("1", minute=2),
+            said(TAKEN_BACK, BOT, "NONE", 3),
+        ),
+    ),
+    "answered, an outsider's withdrawal": Case(
+        ("needs-decision",),
+        comments=read(
+            said(QUESTION, BOT, "NONE"),
+            said("1", minute=1),
+            said(SECOND, BOT, "NONE", 2),
+            said(TAKEN_BACK, "eve", "NONE", 3),
+        ),
+    ),
+    "an unread answer, a second question withdrawn": Case(
+        ("needs-decision",),
+        comments=(
+            said(QUESTION, BOT, "NONE"),
+            UNREAD,
+            said(SECOND, BOT, "NONE", 2),
+            said(TAKEN_BACK, BOT, "NONE", 3),
+        ),
+    ),
     "a fork, trusted only": Case(fork=True, flags=("--bot-login", BOT, "--trusted-only")),
     "a fork": Case(fork=True),
     "vetoed": Case(("decided",), comments=read(said(DECIDED, BOT, "NONE"), said("veto: no", minute=1))),
+    # #3382, D-103: a relayed veto is the maintainer's own, so nobody is asked to merge it
+    "vetoed by a relay, ready under propose": Case(
+        ("decided", "shipmill-ready"),
+        comments=(said(DECIDED, BOT, "NONE"), said(RELAYED_VETO, BOT, "NONE", 1)),
+        land="propose",
+    ),
+    # #3384, S-160-13: an answer no reading covers is read before the maintainer is waited on
+    "asked, the answer unread": Case(("needs-decision",), comments=(said(QUESTION, BOT, "NONE"), UNREAD)),
+    "asked, the answer unread, ready under propose": Case(
+        ("needs-decision", "shipmill-ready"), comments=(said(QUESTION, BOT, "NONE"), UNREAD), land="propose"
+    ),
+    "asked, an outsider's reply": Case(
+        ("needs-decision",),
+        comments=(said(QUESTION, BOT, "NONE"), {**said("yes", "eve", "NONE", 1), "databaseId": 77}),
+    ),
     "the bot's draft": Case(draft=True, by=BOT),
     "the bot's draft, held": Case(
         draft=True, by=BOT, comments=(said(WAITS_12, BOT, "NONE"),), states={"acme/widget#12": "OPEN"}
@@ -356,6 +425,7 @@ def status_row(number: int, case: Case) -> model.PullRow:
         trusted_only="--trusted-only" in case.flags,
         land=case.land,
         hold_states=hold_states,
+        maintainers=frozenset({"amy"}) if "maintainer=amy" in case.flags else frozenset(),
     )
     place = {kind: i for tier in watch.TIERS.values() for i, kind in enumerate(tier)}
     tiers = {kind: t for t, kinds in watch.TIERS.items() for kind in kinds}
@@ -405,6 +475,25 @@ def test_a_pull_requests_waiting_row_is_the_one_status_item_reads(name: str, tmp
     assert row == status_row(PULL, case)
     item = model.Item(facts, Holder.NOBODY, None, None, "", "", None, ())
     assert model.waiting_holder(item, pull=row) is model.waiting_holder(item, pull=status_row(PULL, case))
+
+
+def test_3384_an_unread_answer_leaves_the_maintainers_row_for_a_session() -> None:
+    assert status_row(PULL, CASES["asked, the answer unread"]).row is None
+    assert status_row(PULL, CASES["asked, an outsider's reply"]).row == "NEEDS_DECISION"
+    assert status_row(PULL, CASES["vetoed by a relay, ready under propose"]).row is None
+
+
+@pytest.mark.parametrize(
+    ("name", "row"),
+    [
+        ("answered, a second question withdrawn", None),
+        ("answered by a relay, a second question withdrawn", None),
+        ("asked, a second question answered and withdrawn", "NEEDS_DECISION"),
+        ("answered, an outsider's withdrawal", "NEEDS_DECISION"),
+    ],
+)
+def test_3386_a_withdrawn_question_is_gone_for_the_watch(name: str, row: str | None) -> None:
+    assert status_row(PULL, CASES[name]).row == row
 
 
 def test_the_rows_cases_cover_every_waiting_row() -> None:

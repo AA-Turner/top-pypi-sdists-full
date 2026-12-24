@@ -15,6 +15,7 @@ import cutlass
 from cuda.bindings import driver as cuda
 from cutlass import cute
 from cutlass._mlir._mlir_libs._cutlass_ir import _aot_support
+from kernel_ptx import compile_ptx
 
 from attn_gym.warpdrive import (
     Consumer,
@@ -26,6 +27,7 @@ from attn_gym.warpdrive import (
     Ring,
     RoleConfig,
     Slots,
+    SmemPlan,
     Threads,
     WarpSpecialized,
     role,
@@ -51,7 +53,9 @@ class ConfiguredCopy(WarpSpecialized):
 
     def __init__(self, roles: dict | None = None):
         self.roles = roles
-        self.data = Ring(2, Threads, Threads, payload=(cutlass.Int32, (32,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.data = Ring(2, Threads, Threads, buffer=words_buf)
 
     def get_name(self) -> str:
         # Deliberately independent of roles: the shared compile cache must distinguish them.
@@ -79,15 +83,13 @@ class ConfiguredCopy(WarpSpecialized):
 
     @cute.kernel
     def kernel(self, out: cute.Tensor, iterations: cutlass.Int32):
-        self.begin_roles()
+        self.begin_roles(layouts={"words": cute.make_layout((32, self.data.n))})
         self.run_roles(CopyCtx(out, iterations))
 
     @cute.jit
     def __call__(self, out: cute.Tensor, iterations: cutlass.Int32, stream: cuda.CUstream):
         self.kernel.set_name_prefix(self.get_name())
-        self.kernel(out, iterations).launch(
-            grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream
-        )
+        self.kernel(out, iterations).launch(grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream)
 
 
 @jit_cache
@@ -123,14 +125,10 @@ def test_config_matches_shorthand_and_normalizes_warps():
     with pytest.raises(FrozenInstanceError):
         config.regs = 184
     assert ConfiguredCopy().role_config_key() == SelectedCopy().role_config_key()
-    assert (
-        ConfiguredCopy().describe().replace("ConfiguredCopy", "SelectedCopy")
-        == SelectedCopy().describe()
-    )
+    assert ConfiguredCopy().describe().replace("ConfiguredCopy", "SelectedCopy") == SelectedCopy().describe()
     tuned = {"consume": replace(CONSUME, regs=152)}
     assert (
-        ConfiguredCopy(tuned).role_config_key()
-        == SelectedCopy(CopyRoles(consume=tuned["consume"])).role_config_key()
+        ConfiguredCopy(tuned).role_config_key() == SelectedCopy(CopyRoles(consume=tuned["consume"])).role_config_key()
     )
     assert "4-7    consume     152" in ConfiguredCopy(tuned).describe()
 
@@ -200,7 +198,7 @@ def test_resolved_placement_drives_pair_scope():
         def __init__(self, roles):
             super().__init__(roles)
             self.cluster = CtaPair()
-            # Pair payloads aren't yet supported: use the same graph as a pure handoff.
+            # Only the leader writes, so use a pure handoff rather than reading peer-local SMEM.
             self.data = Ring(2, Threads, Threads)
 
     op = PairHandoff({"load": replace(LOAD, cta="leader")})
@@ -350,9 +348,7 @@ class LocalProbe(WarpSpecialized):
     @cute.jit
     def __call__(self, out: cute.Tensor, reps: cutlass.Int32, stream: cuda.CUstream):
         self.kernel.set_name_prefix(self.get_name())
-        self.kernel(out, reps).launch(
-            grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream
-        )
+        self.kernel(out, reps).launch(grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream)
 
 
 @jit_cache
@@ -390,9 +386,7 @@ def test_local_counts_from_each_instance(requires_blackwell, roles):
         for warps in ranges:
             for t in range(32 * warps.start, 32 * warps.stop):
                 local = t - 32 * warps.start
-                expected[t, :5] = torch.tensor(
-                    [local, local // 32, t % 32, len(warps), 32 * len(warps)]
-                )
+                expected[t, :5] = torch.tensor([local, local // 32, t % 32, len(warps), 32 * len(warps)])
     rows = range(32 * placement["rows"][0].start, 32 * placement["rows"][0].stop)
     expected[rows, 5] = out[rows, 5]  # checked below by what TMEM rows must satisfy
     torch.testing.assert_close(out, expected, rtol=0, atol=0)
@@ -443,27 +437,13 @@ class LocalRangeProbe(WarpSpecialized):
     @cute.jit
     def __call__(self, out: cute.Tensor, reps: cutlass.Int32, stream: cuda.CUstream):
         self.kernel.set_name_prefix(self.get_name())
-        self.kernel(out, reps).launch(
-            grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream
-        )
+        self.kernel(out, reps).launch(grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream)
 
 
-def test_local_indices_carry_their_range(requires_blackwell, tmp_path, monkeypatch):
+def test_local_indices_carry_their_range(requires_blackwell, tmp_path):
     """The compiler knows ``0 <= me.tid < me.threads`` and ``me.warp < me.warps``, so stores
     guarded on leaving those ranges fold away."""
-    from cutlass.base_dsl.compiler import Compiler
-
-    compile_fn = Compiler.compile
-
-    def dump_ptx(self, module, pipeline, *args, **kwargs):
-        option = f"dump-ptx-path='{tmp_path / 'probe'}' "
-        pipeline = pipeline.replace("cute-to-nvvm{", "cute-to-nvvm{" + option, 1)
-        return compile_fn(self, module, pipeline, *args, **kwargs)
-
-    monkeypatch.setattr(Compiler, "compile", dump_ptx)
-    compile_probe.__wrapped__(LocalRangeProbe())  # bypass the cache: the PTX needs a compile
-    (ptx,) = tmp_path.glob("probe*.ptx")
-    text = ptx.read_text(errors="ignore")
+    text = compile_ptx(tmp_path, compile_probe, LocalRangeProbe())
     assert "st.global" not in text
     for sentinel in OUT_OF_RANGE:
         assert str(sentinel) not in text
@@ -485,9 +465,7 @@ GEMM_PLACEMENTS = {
 }
 
 
-@pytest.mark.parametrize(
-    "example, placement", [("gemm", "next_warpgroup"), ("persistent_gemm", "unaligned")]
-)
+@pytest.mark.parametrize("example, placement", [("gemm", "next_warpgroup"), ("persistent_gemm", "unaligned")])
 def test_moved_gemm_roles_match_defaults(requires_blackwell, example, placement):
     from attn_gym.warpdrive.examples.gemm import Gemm, compile_gemm
     from attn_gym.warpdrive.examples.persistent_gemm import persistent_gemm
@@ -587,11 +565,7 @@ def test_budgets_survive_to_sass(requires_blackwell, tmp_path):
     op = BudgetProbe()
     fake = make_fake_compact_tensor(cutlass.Float32, (1 << 20,), assumed_align=4)
     compiled = cute.compile(op, fake, cuda.CUstream(0))
-    obj = bytes(
-        _aot_support.export_module_to_bytes(
-            compiled.ir_module, format="o", opt_level=3, enable_pic=True
-        )
-    )
+    obj = bytes(_aot_support.export_module_to_bytes(compiled.ir_module, format="o", opt_level=3, enable_pic=True))
     cubin = tmp_path / "probe.cubin"
     cubin.write_bytes(obj[[m.start() for m in re.finditer(b"\x7fELF", obj)][1] :])
     sass = subprocess.check_output([disassembler, str(cubin)], text=True)

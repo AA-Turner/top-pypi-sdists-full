@@ -31,7 +31,7 @@ use crate::descr::lower::{
     nodes_for_complements, parts_a_cut_reaches, read_widened,
 };
 use crate::descr::{Descr, budget};
-use crate::ir::{Constraint, DefIx, Members, Polarity, Schema, SeqShape};
+use crate::ir::{Atom, Constraint, DefIx, Members, Polarity, Schema, SeqShape};
 use crate::kind::{Region, Regions};
 use crate::unordered_pairs;
 use crate::verdict::{Relation, Verdict};
@@ -244,7 +244,8 @@ thread_local! {
 /// ([`a_meet_distributed_below`]), under a budget of its own, where every asking
 /// before it ended undecided and its subject is a meet holding a union
 /// ([`a_meet_holding_a_union`]), or its supertype the complement of one, or the
-/// set `is_empty` asks of is one. The emptiness chain reads a meet in it by its
+/// set `is_empty` asks of is one, a pair's difference among them
+/// ([`Schema::below_by_its_difference`]). The emptiness chain reads a meet in it by its
 /// clauses past [`MAX_DISTRIBUTED_TERMS`](emptiness::MAX_DISTRIBUTED_TERMS), a
 /// union's branch that is a meet holding a union among them, lazily, a clause's
 /// unions in its own turn [BBC+26, §6], as the relation reads a meet subject, so
@@ -283,27 +284,6 @@ impl Drop for Distributing {
     }
 }
 
-/// Whether a supertype every asking of a pair left undecided is the universe as
-/// `is_empty` reads it: its complement read empty. `a ⊆ b` is `a ∧ ¬b = ∅`
-/// [FCB08, §4.1], and a meet holding a set with no value has none, so the pair
-/// holds there whatever its subject. `is_empty` reads a set in ways the relation
-/// does not read a pair -- a complement's members read against each other and
-/// pushed to their atoms, a meet a branch of its union at a time -- and asked
-/// here, the two procedures do not answer one question two ways: `x ⊆ u` is not
-/// left open where `¬u = ∅` is proved. Asked last, so a pair another reading
-/// decides pays nothing for it, and only of a supertype that may hold an object
-/// of no kind ([`may_hold_an_object_of_no_kind`]), so a pair left open below one
-/// that cannot be the universe pays nothing either.
-fn below_a_universe(other: &Schema, oracle: &dyn LeafRelations, defs: &[Schema]) -> Relation {
-    if may_hold_an_object_of_no_kind(other)
-        && Schema::Complement(Arc::new(other.clone())).is_empty_with(oracle, defs)
-    {
-        Relation::Holds
-    } else {
-        Relation::Unknown
-    }
-}
-
 /// Whether `schema` may hold an object of none of the eleven kinds, one no schema
 /// names, as a fresh `object()` is: the universe holds every such object, so a set
 /// that holds none is not the universe. Only a set written to reach past the
@@ -336,8 +316,20 @@ fn may_hold_an_object_of_no_kind(schema: &Schema) -> bool {
     }
 }
 
+/// Whether `schema` is a meet, or a union with one among its members. A union of atoms is
+/// its own normal form [FCB08, Lem. 6.2], so the difference of two sets holding no meet is
+/// a clause for each member of the subject, of it and the complements of the supertype's
+/// members, which the rules read as the pair. A meet in either is distributed.
+fn holds_a_meet(schema: &Schema) -> bool {
+    match schema {
+        Schema::Intersection(_) => true,
+        Schema::Union(members) => members.iter().any(holds_a_meet),
+        _ => false,
+    }
+}
+
 /// Whether `subject` is a meet one of whose members is a union, the shape a
-/// further asking distributes: other subjects ask no further asking.
+/// further asking distributes.
 fn a_meet_holding_a_union(subject: &Schema) -> bool {
     matches!(subject, Schema::Intersection(members)
         if members.iter().any(|member| matches!(member, Schema::Union(_))))
@@ -1401,12 +1393,14 @@ impl Schema {
         oracle: &dyn LeafRelations,
         defs: &[Schema],
     ) -> Relation {
-        self.subtype_relation_beside(other, oracle, defs, || Relation::Unknown)
+        self.subtype_relation_beside(other, oracle, defs, || None)
     }
 
     /// [`subtype_relation_under`](Self::subtype_relation_under) with `beside`, a reading
     /// of the pair that is no decider's, asked where the rules decline and before the
-    /// readings past them.
+    /// readings past them. An answer of it ends the asking, `Unknown` among them, which
+    /// it gives of a pair no reading past the rules decides, and `None` leaves the pair to
+    /// those.
     ///
     /// Every reading is sound, so two that decide a pair agree, and asking `beside`
     /// first changes which reading answers and never the answer. It changes the cost,
@@ -1428,15 +1422,21 @@ impl Schema {
         other: &Schema,
         oracle: &dyn LeafRelations,
         defs: &[Schema],
-        beside: impl FnOnce() -> Relation,
+        beside: impl FnOnce() -> Option<Relation>,
     ) -> Relation {
-        let met = bounds_met();
+        let mut met = bounds_met();
         let budget = Budget::new(DECISION_BUDGET);
         let mut cx = Cx::new(oracle, defs, &budget);
-        let first = self
-            .is_subtype_rec(other, &mut cx)
-            .or_else(beside)
-            .or_else(|| self.read_past_the_rules(other, &mut cx));
+        let mut first = self.is_subtype_rec(other, &mut cx);
+        if first == Relation::Unknown {
+            let by_the_rules = bounds_met();
+            if let Some(answer) = beside() {
+                return answer;
+            }
+            // A bound a question of `beside` met is none of this one's.
+            met += bounds_met() - by_the_rules;
+            first = self.read_past_the_rules(other, &mut cx);
+        }
         // A context that opened nothing owns nothing, and its drop is a call that frees
         // nothing: asked of every question, 3% of the decision workload.
         if cx.open.is_none() {
@@ -1597,9 +1597,10 @@ impl Schema {
 
     /// A root question every asking left undecided, asked further
     /// ([`asked_distributed`]), as the rules alone read it: where its subject is a meet
-    /// holding a union or its supertype the complement of one, and then with its complements
-    /// pushed to their atoms. It has steps of its own, as the asking by leaves has, so
-    /// neither takes an answer the other gives.
+    /// holding a union or its supertype the complement of one, then with its complements
+    /// pushed to their atoms, and then as the emptiness of its difference, which below
+    /// `nothing` is the subject's own. Each has steps of its own, as the asking by leaves
+    /// has, so none takes an answer another gives.
     ///
     /// Below `nothing` the question is the subject's emptiness, so it is asked
     /// further as [`Schema::is_empty_with`] asks it, and the two procedures
@@ -1618,13 +1619,22 @@ impl Schema {
     ) -> Relation {
         self.asked_by_its_clauses(other, oracle, defs)
             .or_else(|| self.asked_with_its_complements_pushed(other, oracle, defs))
-            .or_else(|| below_a_universe(other, oracle, defs))
+            .or_else(|| {
+                Relation::proven(
+                    !matches!(other, Schema::Nothing)
+                        && self.below_by_its_difference(other, oracle, defs),
+                )
+            })
     }
 
     /// The pair asked a clause at a time: below `nothing`, the subject's emptiness
     /// asked further, and a subject that is a meet holding a union, or a supertype
     /// that is the complement of one, distributed over the union [FCB08, Lem. 6.2].
     /// `Unknown` for any other pair.
+    ///
+    /// Asked beside the difference and not in its place: a clause refutes a pair as the
+    /// rules read it, where the complement of a predicate's refinement or of a constant
+    /// that is no whole set leaves the difference's emptiness open.
     fn asked_by_its_clauses(
         &self,
         other: &Schema,
@@ -1632,11 +1642,7 @@ impl Schema {
         defs: &[Schema],
     ) -> Relation {
         if matches!(other, Schema::Nothing) {
-            return if self.empty_asked_further(oracle, defs) {
-                Relation::Holds
-            } else {
-                Relation::Unknown
-            };
+            return Relation::proven(self.empty_asked_further(oracle, defs));
         }
         let holds_a_union = a_meet_holding_a_union(self)
             || matches!(other, Schema::Complement(inner) if a_meet_holding_a_union(inner));
@@ -1645,6 +1651,56 @@ impl Schema {
         }
         asked_distributed(|budget| {
             self.is_subtype_rec(other, &mut Cx::asked_further(oracle, defs, budget))
+        })
+    }
+
+    /// Whether the difference of a pair is read empty: `a ⊆ b` is `a ∧ ¬b = ∅`
+    /// [FCB08, §4.1]. `is_empty` reads a set in ways the relation does not read a pair --
+    /// a complement's members against each other and pushed to their atoms, a meet a clause
+    /// of its unions at a time, by the sets as by the rules -- so asked here the two
+    /// procedures do not answer one question two ways.
+    ///
+    /// The subject is asked a member of its union at a time and the supertype a conjunct of
+    /// its meet at a time, `(a ∨ b) ∧ ¬(c ∧ d)` being the union of `a ∧ ¬c`, `a ∧ ¬d`,
+    /// `b ∧ ¬c` and `b ∧ ¬d` [FCB08, Lem. 6.2] and a union empty where each member is, so
+    /// that the unions the emptiness reads a branch at a time are left to the parts.
+    ///
+    /// Asked last, so a pair another reading decides pays nothing for it, and only where the
+    /// difference reads what the pair does not: where a side holds a meet
+    /// ([`holds_a_meet`]), of a supertype that may be the universe
+    /// ([`may_hold_an_object_of_no_kind`]), whose complement may be empty alone, and of one
+    /// a callback stands in that holds a value whatever the callback answers, whose
+    /// complement is read at the least it holds ([`Cx::at_the_least`]).
+    fn below_by_its_difference(
+        &self,
+        other: &Schema,
+        oracle: &dyn LeafRelations,
+        defs: &[Schema],
+    ) -> bool {
+        let at_the_least = || {
+            let budget = Budget::new(DECISION_BUDGET);
+            Cx::new(oracle, defs, &budget).at_the_least(other)
+        };
+        let reads_more = holds_a_meet(self)
+            || holds_a_meet(other)
+            || may_hold_an_object_of_no_kind(other)
+            || at_the_least().is_some();
+        if !reads_more {
+            return false;
+        }
+        let clauses = match self {
+            Schema::Union(members) => &members[..],
+            _ => std::slice::from_ref(self),
+        };
+        let conjuncts = match other {
+            Schema::Intersection(conjuncts) => &conjuncts[..],
+            _ => std::slice::from_ref(other),
+        };
+        clauses.iter().all(|clause| {
+            conjuncts.iter().all(|conjunct| {
+                Schema::meet_within([clause.clone(), conjunct.clone().complement()], defs)
+                    .is_empty_with(oracle, defs)
+            })
         })
     }
 
@@ -2445,6 +2501,25 @@ impl Schema {
         }
     }
 
+    /// Whether the schema shows a value at a glance: by its own shape, as a kind or
+    /// an empty container is one, or as a record each of whose required fields shows
+    /// one so, since a record is empty only where a required label is
+    /// [Cas23, (11)].
+    ///
+    /// `true` is a value the set holds, so the schema is below no empty one.
+    /// `false` says nothing. The question a caller asks before a decision that
+    /// builds its budget and its goals to say the same: one level of the schema is
+    /// read and no more, so its cost is the width of that level.
+    #[must_use]
+    pub fn shows_a_value(&self) -> bool {
+        match self {
+            Schema::KeyedMap { fields, .. } => fields
+                .iter()
+                .all(|field| !field.required || field.schema.holds_a_value_shallowly()),
+            schema => schema.holds_a_value_shallowly(),
+        }
+    }
+
     /// One rule's answer about this subject, with a refutation believed only
     /// where the subject has a value to stand on.
     ///
@@ -2736,6 +2811,13 @@ impl Schema {
     /// declined, and only where the walk passed a member over, so a query
     /// that decides never builds the meet. Building it for every declined
     /// union cost the relation matrix a fifth of its instructions.
+    ///
+    /// **A union that holds no value of some kind is not everything**, its
+    /// complement holding every value of that kind [FCB08, Def. 4.1], and every
+    /// kind has one ([`misses_a_kind`](Self::misses_a_kind)). That walk spends
+    /// no step and lowers nothing, and most unions end at it: the numbers from
+    /// 0 to 900, `Annotated[int, Ge(0), Le(900)] | Annotated[float, Ge(0),
+    /// Le(900)]`, hold no `None`.
     fn union_complement_is_empty(&self, cx: &mut Cx<'_>) -> bool {
         let Schema::Union(members) = self else {
             return false;
@@ -2743,6 +2825,9 @@ impl Schema {
         // A walk that skipped no member read every one exactly, so its `false`
         // is the answer and the meet would only say it again.
         if members.iter().all(|m| m.region_set() != Regions::Unknown) {
+            return false;
+        }
+        if self.misses_a_kind(cx) {
             return false;
         }
         let complements = flat_members(members).map(|member| member.clone().complement());
@@ -4298,6 +4383,20 @@ impl<'a> Cx<'a> {
         } else {
             denotes_a_set_within(schema, self.oracle, self.defs)
         }
+    }
+
+    /// The least `schema` holds whatever its callbacks answer: its minimal
+    /// materialization [CD24, §2.2], each class whose `isinstance` is code, each
+    /// predicate and each reference reaching one read as the bottom where it widens
+    /// the set and as the top under a complement. `None` where that is nothing, which
+    /// bounds no set below it.
+    fn at_the_least(&self, schema: &Schema) -> Option<Schema> {
+        schema
+            .materialized(Polarity::Narrow, &|atom| match atom {
+                Atom::Node(node) => self.denotes_a_set(node),
+                Atom::Constraint(constraint) => !matches!(constraint, Constraint::Predicate(_)),
+            })
+            .filter(|least| *least != Schema::Nothing)
     }
 
     /// Whether the set representation proves `schema` holds no value, read once

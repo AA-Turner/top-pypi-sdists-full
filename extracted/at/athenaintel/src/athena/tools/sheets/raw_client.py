@@ -9,6 +9,13 @@ from ...core.http_response import AsyncHttpResponse, HttpResponse
 from ...core.pydantic_utilities import parse_obj_as
 from ...core.request_options import RequestOptions
 from ...core.serialization import convert_and_respect_annotation_metadata
+from ...errors.bad_request_error import BadRequestError
+from ...errors.conflict_error import ConflictError
+from ...errors.content_too_large_error import ContentTooLargeError
+from ...errors.forbidden_error import ForbiddenError
+from ...errors.not_found_error import NotFoundError
+from ...errors.service_unavailable_error import ServiceUnavailableError
+from ...errors.too_many_requests_error import TooManyRequestsError
 from ...errors.unprocessable_entity_error import UnprocessableEntityError
 from ...types.cell_format import CellFormat
 from ...types.create_new_sheet_tab_response import CreateNewSheetTabResponse
@@ -612,6 +619,7 @@ class RawSheetsClient:
         start_column: int,
         start_row: int,
         values: typing.Sequence[typing.Sequence[typing.Optional[UpdateSheetRangeRequestValuesItemItem]]],
+        citations: typing.Optional[typing.Sequence[typing.Sequence[typing.Optional[str]]]] = OMIT,
         formatting: typing.Optional[typing.Sequence[typing.Sequence[typing.Optional[CellFormat]]]] = OMIT,
         sheet_id: typing.Optional[int] = OMIT,
         treat_as_text: typing.Optional[bool] = OMIT,
@@ -619,6 +627,9 @@ class RawSheetsClient:
     ) -> HttpResponse[SheetOperationResponse]:
         """
         Update a range of cells in an Athena spreadsheet.
+
+        With `citations`, each cited cell's source citation is stored with its
+        value, as the spreadsheet agent's update_sheet_range stores it.
 
         Parameters
         ----------
@@ -633,6 +644,15 @@ class RawSheetsClient:
 
         values : typing.Sequence[typing.Sequence[typing.Optional[UpdateSheetRangeRequestValuesItemItem]]]
             2D list of cells for each row
+
+        citations : typing.Optional[typing.Sequence[typing.Sequence[typing.Optional[str]]]]
+            Optional source citation of each written cell: a 2D list with exactly the shape of `values`, one entry per cell. An entry is the citation URL of that cell's value, or null (or an empty string) for a cell without a citation. A citation URL is an Athena source link, such as `https://<app host>/dashboard/spaces/?asset_ids=<source asset id>&type=pdf&page=<page>&excerpt=<URL-encoded quote>` (a relative `/dashboard/spaces/?...` link is resolved against this deployment), or an external https URL. An Athena source link names its source once, as one asset id, and gives each parameter once. This is the citation the spreadsheet agent's update_sheet_range writes, stored by the same writer.
+
+            When `citations` is sent, the citations already in the written rectangle are replaced by these: a null entry leaves its cell with no citation, and a citation that covers a range reaching into the rectangle is removed whole, as the agent's writer removes it. When it is omitted, the request writes values exactly as before and leaves existing citations as they are. With `citations`, `values` must be a rectangle (every row the same length).
+
+            Who can read a citation: everyone who can open the spreadsheet sees its link (source, page, cell); its quoted text and highlight region are stored sealed to the source and shown only to people who can open the source. A deployment that cannot seal stores the link alone, and the answer counts those citations in `citations_stored_as_link_only`. The server may read a source (to place a quote on its page) only when the caller may view it: a PDF is searched for a quote that has its page and no region (`bbox_left`, `bbox_top`, `bbox_width`, `bbox_height`), and a Word document is searched for its quote whatever the link says of it, unless the link names its paragraph (`anchor=pm_node`). An image is never searched for its quote here: an image citation keeps the region its URL gives (`anchor=pixel_range` with `x`, `y`, `width` and `height` in the image's pixels), or none. A citation is written to the spreadsheet itself, never to a suggestion: a spreadsheet that takes suggestions only refuses the request with 409 and writes nothing. On a spreadsheet in the newest storage format, the values and their citations are written together or not at all.
+
+            Limits per request: 1000 cited cells, 10000 cells, 8192 characters per URL and 524288 characters for all the URLs together (413 past any of these, before anything is read), and 25 distinct Athena sources (422). So split a batch by its size as well as by its count: 1000 citations fit in one request only while their URLs average 524 characters or fewer. The server reads at most 20 sources a request to place quotes, within 15 seconds: a citation past either is stored without its region, and `warnings` says how many. A caller runs at most 2 writes at once whose citations name an Athena source with a quote; another answers 429 with `Retry-After`.
 
         formatting : typing.Optional[typing.Sequence[typing.Sequence[typing.Optional[CellFormat]]]]
             Optional 2D list of cell formats matching the structure of values. Each row is a list of CellFormat objects for each cell in that row. Use None for cells without formatting. numberFormat is not required unless user explicity asked to change
@@ -656,6 +676,7 @@ class RawSheetsClient:
             method="POST",
             json={
                 "asset_id": asset_id,
+                "citations": citations,
                 "formatting": convert_and_respect_annotation_metadata(
                     object_=formatting,
                     annotation=typing.Optional[typing.Sequence[typing.Sequence[typing.Optional[CellFormat]]]],
@@ -687,8 +708,85 @@ class RawSheetsClient:
                     ),
                 )
                 return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 413:
+                raise ContentTooLargeError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],
@@ -1990,6 +2088,7 @@ class AsyncRawSheetsClient:
         start_column: int,
         start_row: int,
         values: typing.Sequence[typing.Sequence[typing.Optional[UpdateSheetRangeRequestValuesItemItem]]],
+        citations: typing.Optional[typing.Sequence[typing.Sequence[typing.Optional[str]]]] = OMIT,
         formatting: typing.Optional[typing.Sequence[typing.Sequence[typing.Optional[CellFormat]]]] = OMIT,
         sheet_id: typing.Optional[int] = OMIT,
         treat_as_text: typing.Optional[bool] = OMIT,
@@ -1997,6 +2096,9 @@ class AsyncRawSheetsClient:
     ) -> AsyncHttpResponse[SheetOperationResponse]:
         """
         Update a range of cells in an Athena spreadsheet.
+
+        With `citations`, each cited cell's source citation is stored with its
+        value, as the spreadsheet agent's update_sheet_range stores it.
 
         Parameters
         ----------
@@ -2011,6 +2113,15 @@ class AsyncRawSheetsClient:
 
         values : typing.Sequence[typing.Sequence[typing.Optional[UpdateSheetRangeRequestValuesItemItem]]]
             2D list of cells for each row
+
+        citations : typing.Optional[typing.Sequence[typing.Sequence[typing.Optional[str]]]]
+            Optional source citation of each written cell: a 2D list with exactly the shape of `values`, one entry per cell. An entry is the citation URL of that cell's value, or null (or an empty string) for a cell without a citation. A citation URL is an Athena source link, such as `https://<app host>/dashboard/spaces/?asset_ids=<source asset id>&type=pdf&page=<page>&excerpt=<URL-encoded quote>` (a relative `/dashboard/spaces/?...` link is resolved against this deployment), or an external https URL. An Athena source link names its source once, as one asset id, and gives each parameter once. This is the citation the spreadsheet agent's update_sheet_range writes, stored by the same writer.
+
+            When `citations` is sent, the citations already in the written rectangle are replaced by these: a null entry leaves its cell with no citation, and a citation that covers a range reaching into the rectangle is removed whole, as the agent's writer removes it. When it is omitted, the request writes values exactly as before and leaves existing citations as they are. With `citations`, `values` must be a rectangle (every row the same length).
+
+            Who can read a citation: everyone who can open the spreadsheet sees its link (source, page, cell); its quoted text and highlight region are stored sealed to the source and shown only to people who can open the source. A deployment that cannot seal stores the link alone, and the answer counts those citations in `citations_stored_as_link_only`. The server may read a source (to place a quote on its page) only when the caller may view it: a PDF is searched for a quote that has its page and no region (`bbox_left`, `bbox_top`, `bbox_width`, `bbox_height`), and a Word document is searched for its quote whatever the link says of it, unless the link names its paragraph (`anchor=pm_node`). An image is never searched for its quote here: an image citation keeps the region its URL gives (`anchor=pixel_range` with `x`, `y`, `width` and `height` in the image's pixels), or none. A citation is written to the spreadsheet itself, never to a suggestion: a spreadsheet that takes suggestions only refuses the request with 409 and writes nothing. On a spreadsheet in the newest storage format, the values and their citations are written together or not at all.
+
+            Limits per request: 1000 cited cells, 10000 cells, 8192 characters per URL and 524288 characters for all the URLs together (413 past any of these, before anything is read), and 25 distinct Athena sources (422). So split a batch by its size as well as by its count: 1000 citations fit in one request only while their URLs average 524 characters or fewer. The server reads at most 20 sources a request to place quotes, within 15 seconds: a citation past either is stored without its region, and `warnings` says how many. A caller runs at most 2 writes at once whose citations name an Athena source with a quote; another answers 429 with `Retry-After`.
 
         formatting : typing.Optional[typing.Sequence[typing.Sequence[typing.Optional[CellFormat]]]]
             Optional 2D list of cell formats matching the structure of values. Each row is a list of CellFormat objects for each cell in that row. Use None for cells without formatting. numberFormat is not required unless user explicity asked to change
@@ -2034,6 +2145,7 @@ class AsyncRawSheetsClient:
             method="POST",
             json={
                 "asset_id": asset_id,
+                "citations": citations,
                 "formatting": convert_and_respect_annotation_metadata(
                     object_=formatting,
                     annotation=typing.Optional[typing.Sequence[typing.Sequence[typing.Optional[CellFormat]]]],
@@ -2065,8 +2177,85 @@ class AsyncRawSheetsClient:
                     ),
                 )
                 return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 413:
+                raise ContentTooLargeError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 429:
+                raise TooManyRequestsError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],

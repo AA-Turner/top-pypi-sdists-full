@@ -13,13 +13,21 @@ from torch._subclasses.fake_tensor import FakeTensorMode
 from attn_gym.linear import (
     StateCheckpoints,
     chunk_gdn,
-    chunk_kda,
     paged_chunk_gdn,
-    paged_chunk_kda,
 )
 from attn_gym.linear._delta_rule.chunk_ops import _plain_gate_scan_op
 from attn_gym.linear._delta_rule.chunk_schedule import prepare_ragged_chunk_metadata
-from attn_gym.testing import CHECKPOINT_SENTINEL, sentinel_state_checkpoints, strided_state_pool
+from attn_gym.testing import (
+    CHECKPOINT_SENTINEL,
+    assert_bitwise,
+    int32_tensor,
+    make_paged_test_inputs,
+    paged_operations,
+    sentinel_state_checkpoints,
+    strided_state_pool,
+    uncut_sequence_count,
+    unstorable_outputs,
+)
 from attn_gym.testing.gdn import make_gdn_test_inputs
 from attn_gym.testing.kda import cumulative_sequence_offsets, make_kda_test_inputs
 
@@ -31,16 +39,6 @@ pytestmark = pytest.mark.usefixtures("fused_chunk_default")
 @pytest.fixture(params=["gdn", "kda"])
 def rule(request: pytest.FixtureRequest) -> Rule:
     return request.param
-
-
-@pytest.fixture
-def cuda() -> None:
-    if not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] < 8:
-        pytest.skip("paged chunk kernels require CUDA capability 8.0 or newer")
-
-
-def operations(rule: Rule) -> tuple[Callable, Callable]:
-    return (paged_chunk_gdn, chunk_gdn) if rule == "gdn" else (paged_chunk_kda, chunk_kda)
 
 
 def options(rule: Rule, backend: str = "fused") -> dict[str, object]:
@@ -55,27 +53,13 @@ def options(rule: Rule, backend: str = "fused") -> dict[str, object]:
     }
 
 
-def inputs(
-    rule: Rule, tokens: int, *, batch: int = 1, dtype: torch.dtype = torch.bfloat16
-) -> tuple[torch.Tensor, ...]:
-    if rule == "kda":
-        return make_kda_test_inputs(tokens, batch=batch, heads=2, gate_scale=0.1, dtype=dtype)
-    return make_gdn_test_inputs(
-        tokens, batch=batch, key_heads=2, value_heads=2, gate_pattern="near_zero", dtype=dtype
-    )[:5]
-
-
-def ints(values: list[int]) -> torch.Tensor:
-    return torch.tensor(values, dtype=torch.int32, device="cuda")
-
-
 def checkpoints(
     positions: list[int],
     slots: list[int],
     pool_size: int,
 ) -> StateCheckpoints:
     pool = torch.full((pool_size, 2, 128, 128), CHECKPOINT_SENTINEL, device="cuda")
-    return StateCheckpoints(pool, ints(positions), ints(slots))
+    return StateCheckpoints(pool, int32_tensor(positions), int32_tensor(slots))
 
 
 @pytest.mark.parametrize("state_dtype", [torch.float32, torch.bfloat16])
@@ -84,7 +68,7 @@ def test_checkpoints_match_truncated_chunks_and_preserve_paged_results(
     rule: Rule, cuda: None, state_dtype: torch.dtype, checkpoint_backend: str
 ) -> None:
     opts = options(rule, checkpoint_backend)
-    paged, chunk = operations(rule)
+    paged, chunk = paged_operations(rule)
     # Only sequences 2 and 3 qualify. The others cover empty and short sequences, null
     # routes, unaligned and nonpositive positions, and nonpositive checkpoint slots.
     lengths = [0, 120, 128, 135, 128, 128, 128, 128, 128, 128, 128]
@@ -96,9 +80,9 @@ def test_checkpoints_match_truncated_chunks_and_preserve_paged_results(
         [1, 2, 7, 6, 5, 4, 3, 8, 9, 0, -1],
         pool_size=11,
     )
-    tensors = inputs(rule, sum(lengths))
+    tensors = make_paged_test_inputs(rule, sum(lengths))
     cu_seqlens = cumulative_sequence_offsets(lengths)
-    slots = ints(routes)
+    slots = int32_tensor(routes)
     has_initial = torch.tensor(initial_flags, device="cuda")
     initial_cache = torch.randn(10, 2, 128, 128, device="cuda", dtype=state_dtype) * 0.01
     # A fresh route must not read even nonfinite stale contents.
@@ -142,12 +126,12 @@ def test_checkpoints_publish_prefix_states_into_the_cache(
     rule: Rule, cuda: None, state_dtype: torch.dtype, checkpoint_backend: str
 ) -> None:
     opts = options(rule, checkpoint_backend)
-    paged, chunk = operations(rule)
+    paged, chunk = paged_operations(rule)
     lengths = [200, 130]
-    tensors = inputs(rule, sum(lengths))
+    tensors = make_paged_test_inputs(rule, sum(lengths))
     cu_seqlens = cumulative_sequence_offsets(lengths)
     initial_cache = torch.randn(10, 2, 128, 128, device="cuda", dtype=state_dtype) * 0.01
-    slots = torch.tensor([1, 2], device="cuda", dtype=torch.int32)
+    slots = int32_tensor([1, 2])
 
     def publish(cache, positions, destinations):
         return paged(
@@ -160,9 +144,7 @@ def test_checkpoints_publish_prefix_states_into_the_cache(
         )
 
     expected_cache = initial_cache.clone()
-    expected_output = paged(
-        *tensors, expected_cache, slots, cu_seqlens=cu_seqlens, kernel_options=opts
-    )
+    expected_output = paged(*tensors, expected_cache, slots, cu_seqlens=cu_seqlens, kernel_options=opts)
     # Pass the slot-strided cache only once: the compiled call must preserve both writes.
     for run, positions, destinations in (
         (publish, [128, 64], [7, 9]),
@@ -171,7 +153,7 @@ def test_checkpoints_publish_prefix_states_into_the_cache(
         storage, cache = strided_state_pool(10, 2, 128, 128, dtype=state_dtype)
         storage.fill_(CHECKPOINT_SENTINEL)
         cache.copy_(initial_cache)
-        output = run(cache, ints(positions), ints(destinations))
+        output = run(cache, int32_tensor(positions), int32_tensor(destinations))
         torch.testing.assert_close(output, expected_output, rtol=0, atol=0)
         torch.testing.assert_close(cache[slots], expected_cache[slots], rtol=0, atol=0)
         for seq, (position, slot) in enumerate(zip(positions, destinations, strict=True)):
@@ -193,15 +175,13 @@ def test_checkpoints_publish_prefix_states_into_the_cache(
 
 
 @torch.no_grad()
-def test_dense_batch_checkpoints_include_aligned_final_state(
-    rule: Rule, cuda: None, checkpoint_backend: str
-) -> None:
+def test_dense_batch_checkpoints_include_aligned_final_state(rule: Rule, cuda: None, checkpoint_backend: str) -> None:
     opts = options(rule, checkpoint_backend)
-    paged, chunk = operations(rule)
+    paged, chunk = paged_operations(rule)
     # Fused paged KDA casts Q/K/V to BF16; warpdrive preserves FP16 in both calls.
     dtype = torch.float16 if checkpoint_backend == "warpdrive" else torch.bfloat16
-    tensors = inputs(rule, 128, batch=2, dtype=dtype)
-    slots = torch.tensor([3, 1], device="cuda", dtype=torch.int32)
+    tensors = make_paged_test_inputs(rule, 128, batch=2, dtype=dtype)
+    slots = int32_tensor([3, 1])
     initial_cache = torch.randn(5, 2, 128, 128, device="cuda") * 0.01
     state_cache = initial_cache.clone()
     saved = checkpoints([128, 128], [2, 1], pool_size=4)
@@ -223,11 +203,26 @@ def test_dense_batch_checkpoints_include_aligned_final_state(
 def test_checkpoint_graph_replay_reads_changed_positions_slots_and_routes(
     rule: Rule, cuda: None, execution: str, checkpoint_backend: str
 ) -> None:
-    opts = options(rule, checkpoint_backend)
-    paged, _ = operations(rule)
-    tensors = inputs(rule, 256)
+    _check_checkpoint_replay(rule, options(rule, checkpoint_backend), execution)
+
+
+@torch.no_grad()
+def test_compiled_chain_checkpoint_replay(rule: Rule, requires_blackwell, monkeypatch) -> None:
+    pytest.importorskip("cutlass.cute")
+    from attn_gym.linear._delta_rule.warpdrive.drivers import gdn, kda
+    from attn_gym.linear._delta_rule.warpdrive.drivers.plan import PieceTable
+
+    driver = gdn if rule == "gdn" else kda
+    sms = torch.cuda.get_device_properties().multi_processor_count
+    monkeypatch.setattr(driver.ForwardPlan, "build", lambda *_, **__: driver.ForwardPlan(PieceTable(8), 1, sms))
+    _check_checkpoint_replay(rule, {"backend": "warpdrive"}, "compiled_cuda_graph")
+
+
+def _check_checkpoint_replay(rule, opts, execution):
+    paged, _ = paged_operations(rule)
+    tensors = make_paged_test_inputs(rule, 256)
     cu_seqlens = cumulative_sequence_offsets([128, 128])
-    slots = torch.tensor([3, 1], dtype=torch.int32, device="cuda")
+    slots = int32_tensor([3, 1])
     has_initial = torch.tensor([True, False], device="cuda")
     initial_cache = torch.randn(5, 2, 128, 128, device="cuda") * 0.01
     state_cache = initial_cache.clone()
@@ -250,10 +245,13 @@ def test_checkpoint_graph_replay_reads_changed_positions_slots_and_routes(
         replay = torch.compile(run, fullgraph=True)
         replay(*args)
     else:
+        capture = torch.compile(run, fullgraph=True) if execution == "compiled_cuda_graph" else run
+        if capture is not run:
+            capture(*args)
         torch.cuda.synchronize()
         graph = torch.cuda.CUDAGraph()
         with torch.cuda.graph(graph):
-            output = run(*args)
+            output = capture(*args)
 
     # Reuse the captured tensor addresses, moving the checkpoint to a different boundary
     # and destination and then making one route null.
@@ -262,10 +260,10 @@ def test_checkpoint_graph_replay_reads_changed_positions_slots_and_routes(
         ([0, 256], [0, 1], [True, False], [64, 192], [1, 2]),
     ):
         cu_seqlens.copy_(cumulative_sequence_offsets(lengths))
-        slots.copy_(torch.tensor(routes, device="cuda", dtype=torch.int32))
+        slots.copy_(int32_tensor(routes))
         has_initial.copy_(torch.tensor(flags, device="cuda"))
-        saved.checkpoint_positions.copy_(ints(positions))
-        saved.checkpoint_slots.copy_(ints(destinations))
+        saved.checkpoint_positions.copy_(int32_tensor(positions))
+        saved.checkpoint_slots.copy_(int32_tensor(destinations))
         state_cache.copy_(initial_cache)
         saved.state_pool.fill_(CHECKPOINT_SENTINEL)
         expected_cache = initial_cache.clone()
@@ -289,19 +287,19 @@ def test_checkpoint_graph_replay_reads_changed_positions_slots_and_routes(
         torch.testing.assert_close(saved.state_pool, expected_states, rtol=0, atol=0)
 
 
-def checkpoint_operator_inputs(
-    rule: Rule, backend: str = "fused"
-) -> tuple[torch._ops.OpOverload, tuple]:
-    q, k, v, gate, beta = inputs(rule, 128)
+def checkpoint_operator_inputs(rule: Rule, backend: str = "fused") -> tuple[torch._ops.OpOverload, tuple]:
+    q, k, v, gate, beta = make_paged_test_inputs(rule, 128)
     # A noncontiguous value tensor checks that the fake output matches the real layout.
     v = v.movedim(1, -1).contiguous().movedim(-1, 1)
     cu_seqlens = cumulative_sequence_offsets([64, 64])
     state_cache = torch.randn(5, 2, 128, 128, device="cuda") * 0.01
-    slots = torch.tensor([3, 1], dtype=torch.int32, device="cuda")
+    slots = int32_tensor([3, 1])
     has_initial = torch.tensor([True, False], device="cuda")
     saved = checkpoints([64, 64], [2, 4], pool_size=5)
     if backend == "warpdrive":
-        args = (q, k, v, gate, beta, state_cache, slots, has_initial, cu_seqlens, 128**-0.5)
+        # The output: a slice of a larger buffer, as a serving engine passes it.
+        out = torch.empty(1, 136, 2, 128, dtype=torch.bfloat16, device="cuda")[:, 8:]
+        args = (q, k, v, gate, beta, state_cache, slots, has_initial, cu_seqlens, 128**-0.5, out)
         if rule == "gdn":
             from attn_gym.linear.gdn.impl.warpdrive_ops import (
                 chunk_gdn_warpdrive_packed_fwd_paged_op as op,
@@ -348,19 +346,31 @@ def checkpoint_operator_inputs(
     return op, (*args, *saved)
 
 
-@pytest.mark.parametrize("into_state_cache", [False, True])
-def test_checkpoint_paged_operator_registration(
-    rule: Rule, cuda: None, into_state_cache: bool, checkpoint_backend: str
-) -> None:
+@pytest.mark.parametrize("checkpoint_args", ["none", "separate", "into_state_cache"])
+def test_paged_operator_registration(rule: Rule, cuda: None, checkpoint_args: str, checkpoint_backend: str) -> None:
     op, args = checkpoint_operator_inputs(rule, checkpoint_backend)
-    if into_state_cache:
+    if checkpoint_args == "none":
+        # A BF16 state cache, with the checkpoint arguments left at their defaults.
+        args = (*args[:5], args[5].bfloat16(), *args[6:-3])
+    elif checkpoint_args == "into_state_cache":
         # Destinations 2 and 4 are not routed by this call.
         args = (*args[:-3], args[5], *args[-2:])
     torch.library.opcheck(op, args)
 
 
+# Every raw operator reads missing checkpoint arguments through the shared
+# ``state_checkpoints_from_op_args``, so each missing argument runs once. The dtype check is not in
+# that helper: each operator reaches ``validate_state_checkpoints`` through its own launch path, so
+# dtype runs on both.
 @pytest.mark.parametrize(
-    "invalid", ["dtype", "checkpoint_states", "checkpoint_positions", "checkpoint_slots"]
+    ("rule", "invalid"),
+    [
+        ("gdn", "dtype"),
+        ("kda", "dtype"),
+        ("gdn", "checkpoint_positions"),
+        ("kda", "checkpoint_states"),
+        ("gdn", "checkpoint_slots"),
+    ],
 )
 def test_raw_checkpoint_operator_validates_before_launch(
     rule: Rule, cuda: None, invalid: str, checkpoint_backend: str
@@ -380,6 +390,29 @@ def test_raw_checkpoint_operator_validates_before_launch(
         op(*args[:-3], **kwargs)
 
 
+# Both operators check ``out`` through ``validate_paged_operator_call``; each runs two cases.
+@pytest.mark.parametrize(
+    ("rule", "bad"),
+    [("gdn", "shape"), ("gdn", "overlapping_token_rows"), ("kda", "misaligned_base"), ("kda", "zero_token_stride")],
+)
+def test_raw_warpdrive_operator_rejects_unstorable_out(rule: Rule, requires_blackwell, bad: str) -> None:
+    """The opaque operator checks that it can store into its output rows, before slicing them or
+    moving any state. Their aliasing is its caller's to check (``test_out_rejects_aliasing_an_operand``)."""
+    pytest.importorskip("cutlass")
+    op, args = checkpoint_operator_inputs(rule, "warpdrive")
+    pool, saved = args[5], args[-3]
+    shape = (1, 128, 2, 128)
+    out = {
+        **unstorable_outputs(shape),
+        "shape": torch.empty(2, 128, 2, 128, dtype=torch.bfloat16, device="cuda"),
+    }[bad]
+    before = pool.clone(), saved.clone()
+    args = (*args[:10], out, *args[11:])  # out follows scale
+    with torch.no_grad(), pytest.raises((ValueError, TypeError), match="out"):
+        op(*args)
+    assert_bitwise((pool, saved), before, "state")
+
+
 def fake_paged_call(
     rule: Rule,
     checkpoints: Callable[[StateCheckpoints], StateCheckpoints] | None = None,
@@ -388,11 +421,9 @@ def fake_paged_call(
     **kwargs,
 ):
     """Run a public paged call on fake tensors, so only host-side validation executes."""
-    paged, _ = operations(rule)
+    paged, _ = paged_operations(rule)
     with FakeTensorMode():
-        q, k, v = (
-            torch.empty(1, 128, 2, 128, device="cuda", dtype=torch.bfloat16) for _ in range(3)
-        )
+        q, k, v = (torch.empty(1, 128, 2, 128, device="cuda", dtype=torch.bfloat16) for _ in range(3))
         q.requires_grad_(query_requires_grad)
         gate = torch.empty(q.shape if rule == "kda" else q.shape[:-1], device="cuda")
         beta = torch.empty(q.shape[:-1], device="cuda")
@@ -427,11 +458,18 @@ INVALID_METADATA = {
 }
 
 
-@pytest.mark.parametrize("field", ["checkpoint_positions", "checkpoint_slots"])
-@pytest.mark.parametrize("invalid", ["dtype", "short", "rank", "stride", "device"])
-def test_checkpoint_vectors_must_be_contiguous_int32_per_sequence(
-    field: str, invalid: str
-) -> None:
+# Both vectors go through ``validate_sequence_vector``, so the invalid kinds alternate between them.
+@pytest.mark.parametrize(
+    ("field", "invalid"),
+    [
+        ("checkpoint_positions", "dtype"),
+        ("checkpoint_slots", "short"),
+        ("checkpoint_positions", "rank"),
+        ("checkpoint_slots", "stride"),
+        ("checkpoint_positions", "device"),
+    ],
+)
+def test_checkpoint_vectors_must_be_contiguous_int32_per_sequence(field: str, invalid: str) -> None:
     def bad_vector(c: StateCheckpoints) -> StateCheckpoints:
         vector = getattr(c, field)
         match invalid:
@@ -473,27 +511,23 @@ def test_warpdrive_checkpoint_restores_selected_prefix(
     rule: Rule, requires_blackwell: None, plan: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pytest.importorskip("cutlass")
-    paged, _ = operations(rule)
+    paged, _ = paged_operations(rule)
     opts = {"backend": "warpdrive", "batch_invariant": plan == "pinned_plan"}
     if rule == "kda" and plan == "full_width":
         from attn_gym.linear._delta_rule.warpdrive.bundles import kda_warmup_forward
 
         monkeypatch.setattr(kda_warmup_forward, "requires_int64_abi", lambda *args: True)
     length, stop = 197, 128
-    tensors = inputs(rule, length)
+    tensors = make_paged_test_inputs(rule, length)
     # With two heads, this many empty sequences fills the grid without extra token work.
     # Keeping the same pack for the truncated oracle retains the full 128-wide value tile.
-    empty = (
-        [0] * (torch.cuda.get_device_properties().multi_processor_count // 2)
-        if plan == "full_width"
-        else []
-    )
+    empty = [0] * (uncut_sequence_count() - 1) if plan == "full_width" else []
 
     def run(pool, slot, start, end, saved=None):
         return paged(
             *(x[:, start:end] for x in tensors),
             pool,
-            ints([slot, *empty]),
+            int32_tensor([slot, *empty]),
             cu_seqlens=cumulative_sequence_offsets([end - start, *empty]),
             state_checkpoints=saved,
             kernel_options=opts,
@@ -503,7 +537,7 @@ def test_warpdrive_checkpoint_restores_selected_prefix(
     cache = torch.randn(3, 2, 128, 128, device="cuda", dtype=torch.bfloat16) * 0.01
     storage, pool = strided_state_pool(4, 2, 128, 128)
     storage.fill_(CHECKPOINT_SENTINEL)
-    saved = StateCheckpoints(pool, ints([stop, *empty]), ints([2, *empty]))
+    saved = StateCheckpoints(pool, int32_tensor([stop, *empty]), int32_tensor([2, *empty]))
     baseline = cache.clone()
     uninterrupted = run(baseline, 1, 0, length)
     actual = cache.clone()
@@ -529,14 +563,14 @@ def test_checkpoint_positions_and_shapes_reuse_recurrence(
     checkpoint_backend: str,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    paged, _ = operations(rule)
+    paged, _ = paged_operations(rule)
     opts = options(rule, checkpoint_backend)
     if checkpoint_backend == "warpdrive":
         from attn_gym.linear._delta_rule.warpdrive.drivers.plan import ForwardPlan
 
         # Even the batch-invariant plan can split V on an underfilled grid. Count binaries
         # for one tile width, independently of the SM count of the device under test.
-        monkeypatch.setattr(ForwardPlan, "uncut", lambda _n, _h, _v, sms: ForwardPlan(0, 1, sms))
+        monkeypatch.setattr(ForwardPlan, "uncut", lambda _n, _h, _v, sms: ForwardPlan(None, 1, sms))
         compile_fn = importlib.import_module(
             f"attn_gym.linear._delta_rule.warpdrive.bundles.{rule}_warmup_forward"
         )._compile_warmup_forward
@@ -546,7 +580,7 @@ def test_checkpoint_positions_and_shapes_reuse_recurrence(
         (16, 1025, 1024, 16),
         (3, 193, 192, 3),
     ):
-        tensors = inputs(rule, sequences * length)
+        tensors = make_paged_test_inputs(rule, sequences * length)
         lengths = [length] * sequences
         cache = torch.zeros(sequences + 1, 2, 128, 128, device="cuda")
         slots = torch.arange(1, sequences + 1, device="cuda", dtype=torch.int32)
@@ -574,9 +608,7 @@ def test_checkpoint_positions_and_shapes_reuse_recurrence(
 
 @pytest.mark.parametrize("wide_offsets", [False, True])
 @torch.no_grad()
-def test_gdn_d64_grouped_checkpoints(
-    cuda: None, monkeypatch, wide_offsets: bool, checkpoint_backend: str
-) -> None:
+def test_gdn_d64_grouped_checkpoints(cuda: None, monkeypatch, wide_offsets: bool, checkpoint_backend: str) -> None:
     opts = options("gdn", checkpoint_backend)
     if wide_offsets:
         if checkpoint_backend == "warpdrive":
@@ -584,15 +616,14 @@ def test_gdn_d64_grouped_checkpoints(
 
             monkeypatch.setattr(gdn_warmup_forward, "requires_int64_abi", lambda *args: True)
         else:
-            recurrence = importlib.import_module("attn_gym.linear.kda.fwd.triton.chunk_delta_h")
-            monkeypatch.setattr(recurrence, "requires_int64_offsets", lambda *args: True)
+            monkeypatch.setattr("attn_gym._backends.triton.utils.force_int64_offsets", True)
     tensors = make_gdn_test_inputs(128, key_dim=64, key_heads=1, value_heads=2)[:5]
     cache = torch.zeros(2, 2, 64, 64, device="cuda")
     saved = sentinel_state_checkpoints([64], (2, 64, 64), spare=0)
     paged_chunk_gdn(
         *tensors,
         cache,
-        torch.tensor([1], device="cuda", dtype=torch.int32),
+        int32_tensor([1]),
         state_checkpoints=saved,
         kernel_options=opts,
     )
@@ -606,12 +637,10 @@ def test_gdn_d64_grouped_checkpoints(
 
 
 @torch.no_grad()
-def test_persistent_recurrence_writes_only_selected_checkpoints(
-    rule: Rule, cuda: None, triton_compiles
-):
+def test_persistent_recurrence_writes_only_selected_checkpoints(rule: Rule, cuda: None, triton_compiles):
     if torch.cuda.get_device_capability()[0] < 9:
         pytest.skip("persistent recurrence requires Hopper or newer")
-    paged, _ = operations(rule)
+    paged, _ = paged_operations(rule)
     sequences, heads, length = 128, 8, 64
     tensors = (
         make_kda_test_inputs(sequences * length, heads=heads)

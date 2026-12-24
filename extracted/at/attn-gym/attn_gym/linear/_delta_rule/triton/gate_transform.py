@@ -29,8 +29,9 @@ import triton
 import triton.language as tl
 from triton.language.extra import libdevice
 
-from attn_gym._backends.triton.utils import LN_2, LOG2_E, ptr_offset
+from attn_gym._backends.triton.utils import LN_2, LOG2_E, ptr_offset, reflect_ftz_option
 from attn_gym.linear.types import GateTransform
+from attn_gym.utils import cdiv, next_power_of_2
 
 # Matches ``torch.nn.functional.softplus``: above this input the identity is exact in FP32.
 SOFTPLUS_THRESHOLD = tl.constexpr(20.0)
@@ -52,15 +53,21 @@ MAX_BLOCK_CHANNELS = 256
 # of -1, not 0), so below ``SMALL_TAIL`` the tail uses its series ``e - e^2/2`` (relative error
 # ``e^2/3 < 1e-5``). With that branch the absolute error matches FP32 eager (~6e-7 on N(0, 4)
 # inputs). ``tl.log2`` is not a shortcut here: Triton lowers it to a polynomial, not
-# ``lg2.approx``.
+# ``lg2.approx``. HIP's libdevice has no ``fast_log2f``; there ``tl.log2`` lowers to the hardware
+# ``v_log_f32``.
 SMALL_TAIL = tl.constexpr(2.0**-8)
+IS_HIP = tl.constexpr(torch.version.hip is not None)
 
 
 @triton.jit
 def _softplus(s, FASTMATH: tl.constexpr):
     if FASTMATH:  # See NOTE [Fastmath Softplus]
         e = tl.exp2(-tl.abs(s) * LOG2_E)
-        tail = tl.where(e < SMALL_TAIL, e - 0.5 * e * e, libdevice.fast_log2f(1.0 + e) * LN_2)
+        if IS_HIP:
+            log2_one_plus_e = tl.log2(1.0 + e)
+        else:
+            log2_one_plus_e = libdevice.fast_log2f(1.0 + e)
+        tail = tl.where(e < SMALL_TAIL, e - 0.5 * e * e, log2_one_plus_e * LN_2)
         return tl.maximum(s, 0.0) + tail
     return tl.where(s > SOFTPLUS_THRESHOLD, s, libdevice.log1p(libdevice.exp(s)))
 
@@ -109,9 +116,7 @@ def _load_gate_operands(
             ((o_row // T)[:, None], (o_row % T)[:, None], o_h[None, :], o_d[None, :]),
             RAW_STRIDES,
         )
-    raw = tl.load(raw_gate + raw_offsets, mask=m_row[:, None] & m_c[None, :], other=0.0).to(
-        tl.float32
-    )
+    raw = tl.load(raw_gate + raw_offsets, mask=m_row[:, None] & m_c[None, :], other=0.0).to(tl.float32)
     bias = tl.load(dt_bias + ptr_offset((o_h, o_d), DT_STRIDES), mask=m_c, other=0.0)
     log_amplitude = tl.load(A_log + o_h * A_LOG_STRIDE, mask=m_c, other=0.0)
     amplitude = tl.exp(log_amplitude) if FASTMATH else libdevice.exp(log_amplitude)
@@ -281,7 +286,7 @@ def _element_stride(tensor: torch.Tensor) -> int:
 
 def _launch_config(channels: int, elements_per_program: int) -> tuple[int, int]:
     """Pick ``(BLOCK_ROWS, BLOCK_C)`` so one program covers ``elements_per_program`` elements."""
-    block_channels = min(triton.next_power_of_2(channels), MAX_BLOCK_CHANNELS)
+    block_channels = min(next_power_of_2(channels), MAX_BLOCK_CHANNELS)
     return max(1, elements_per_program // block_channels), block_channels
 
 
@@ -296,16 +301,14 @@ def _gate_transform_fwd_cuda(
     """Launch the forward over any input layout and return a compact FP32 gate."""
     shape = raw_gate.shape
     raw_element_stride = _element_stride(raw_gate)
-    if raw_gate.ndim == 3:  # Per-head gate: view as per-channel with D=1.
-        raw_gate, dt_bias = raw_gate.unsqueeze(-1), dt_bias.unsqueeze(-1)
-    batch, tokens, heads, head_dim = raw_gate.shape
+    # Per-head gates use D=1. Append its unit stride without making tensor views.
+    extra_stride = (1,) if raw_gate.ndim == 3 else ()
+    batch, tokens, heads, head_dim = shape + extra_stride
     rows, channels = batch * tokens, heads * head_dim
-    gate = torch.empty(raw_gate.shape, device=raw_gate.device, dtype=torch.float32)
+    gate = torch.empty(shape, device=raw_gate.device, dtype=torch.float32)
     elements_per_program, num_warps = FWD_PROGRAM
     block_rows, block_channels = _launch_config(channels, elements_per_program)
-    gate_transform_fwd_kernel[
-        (triton.cdiv(rows, block_rows), triton.cdiv(channels, block_channels))
-    ](
+    gate_transform_fwd_kernel[(cdiv(rows, block_rows), cdiv(channels, block_channels))](
         raw_gate,
         A_log,
         dt_bias,
@@ -313,20 +316,20 @@ def _gate_transform_fwd_cuda(
         lower_bound,
         rows,
         tokens,
-        RAW_STRIDES=(0, 0, 0, 0) if raw_element_stride else raw_gate.stride(),
+        RAW_STRIDES=(0, 0, 0, 0) if raw_element_stride else raw_gate.stride() + extra_stride,
         RAW_ELEMENT_STRIDE=raw_element_stride,
         A_LOG_STRIDE=A_log.stride(0),
-        DT_STRIDES=dt_bias.stride(),
+        DT_STRIDES=dt_bias.stride() + extra_stride,
         C=channels,
         D=head_dim,
         BLOCK_ROWS=block_rows,
         BLOCK_C=block_channels,
         FASTMATH=fastmath,
         BOUNDED=transform is GateTransform.BOUNDED,
-        enable_reflect_ftz=fastmath,
+        **reflect_ftz_option(fastmath),
         num_warps=num_warps,
     )
-    return gate.view(shape)
+    return gate
 
 
 def _gate_transform_bwd_cuda(
@@ -341,22 +344,22 @@ def _gate_transform_bwd_cuda(
     """Launch the backward; returns ``(d_raw_gate, d_A_log, d_dt_bias)`` with reduced params."""
     shape = raw_gate.shape
     raw_element_stride = _element_stride(raw_gate)
-    if raw_gate.ndim == 3:  # Per-head gate: view as per-channel with D=1.
-        raw_gate, dt_bias, d_gate = (t.unsqueeze(-1) for t in (raw_gate, dt_bias, d_gate))
-    batch, tokens, heads, head_dim = raw_gate.shape
+    # Per-head gates use D=1. Append its unit stride without making tensor views.
+    extra_stride = (1,) if raw_gate.ndim == 3 else ()
+    batch, tokens, heads, head_dim = shape + extra_stride
     rows, channels = batch * tokens, heads * head_dim
     d_raw_gate = torch.empty_like(raw_gate, memory_format=torch.contiguous_format)
     elements_per_program, num_warps = BWD_PROGRAM
     block_rows, block_channels = _launch_config(channels, elements_per_program)
-    row_blocks = triton.cdiv(rows, block_rows)
+    row_blocks = cdiv(rows, block_rows)
     d_gate_element_stride = _element_stride(d_gate)
     # Both parameter partials share one buffer so a single row reduction finishes them; the
     # separate `view(rb, H, D).sum((0, 2))` pattern was a slow strided reduce (2x the time).
     # d_dt_bias occupies row 0 so the returned view has the compact, zero-offset metadata the
     # fake implementation describes.
     partials = torch.empty(2, row_blocks, channels, device=raw_gate.device, dtype=torch.float32)
-    d_dt_bias_partial, d_A_log_partial = partials[0], partials[1]
-    gate_transform_bwd_kernel[(row_blocks, triton.cdiv(channels, block_channels))](
+    d_dt_bias_partial, d_A_log_partial = partials.unbind(0)
+    gate_transform_bwd_kernel[(row_blocks, cdiv(channels, block_channels))](
         raw_gate,
         A_log,
         dt_bias,
@@ -367,11 +370,11 @@ def _gate_transform_bwd_cuda(
         lower_bound,
         rows,
         tokens,
-        RAW_STRIDES=(0, 0, 0, 0) if raw_element_stride else raw_gate.stride(),
+        RAW_STRIDES=(0, 0, 0, 0) if raw_element_stride else raw_gate.stride() + extra_stride,
         RAW_ELEMENT_STRIDE=raw_element_stride,
         A_LOG_STRIDE=A_log.stride(0),
-        DT_STRIDES=dt_bias.stride(),
-        D_GATE_STRIDES=(0, 0, 0, 0) if d_gate_element_stride else d_gate.stride(),
+        DT_STRIDES=dt_bias.stride() + extra_stride,
+        D_GATE_STRIDES=(0, 0, 0, 0) if d_gate_element_stride else d_gate.stride() + extra_stride,
         D_GATE_ELEMENT_STRIDE=d_gate_element_stride,
         C=channels,
         D=head_dim,
@@ -379,9 +382,9 @@ def _gate_transform_bwd_cuda(
         BLOCK_C=block_channels,
         FASTMATH=fastmath,
         BOUNDED=transform is GateTransform.BOUNDED,
-        enable_reflect_ftz=fastmath,
+        **reflect_ftz_option(fastmath),
         num_warps=num_warps,
     )
     d_dt_bias, d_A_log_channels = partials.sum(1)
     d_A_log = d_A_log_channels.view(heads, head_dim).sum(1)
-    return d_raw_gate.view(shape), d_A_log, d_dt_bias.view(shape[2:])
+    return d_raw_gate, d_A_log, d_dt_bias.view(shape[2:])

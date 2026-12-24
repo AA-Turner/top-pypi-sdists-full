@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import json
+import os
 import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 
+from memsearch.cli import cli
+from memsearch.config import MemSearchConfig
 from memsearch.core import MemSearch
 
 
@@ -91,6 +97,44 @@ def write_note(path: Path, text: str) -> Path:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["embed", "upsert"])
+async def test_failed_reindex_keeps_previous_chunks_until_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    note = write_note(tmp_path / "note.md", "original")
+    ms, store = make_memsearch([note])
+    source = str(note.resolve())
+    assert await ms.index_file(note) == 1
+    original = store.hashes_by_source(source)
+    write_note(note, "updated")
+
+    def fail(*args):
+        raise TimeoutError("index update timed out")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ms._embedder if failure == "embed" else store, failure, fail)
+        with pytest.raises(TimeoutError, match="index update timed out"):
+            await ms.index_file(note)
+    assert store.hashes_by_source(source) == original
+
+    assert await ms.index_file(note) == 1
+    updated = store.hashes_by_source(source)
+    assert len(updated) == 1
+    assert updated.isdisjoint(original)
+    assert await ms.index_file(note) == 0
+
+
+@pytest.mark.asyncio
+async def test_empty_file_still_removes_previous_chunks(tmp_path: Path) -> None:
+    note = write_note(tmp_path / "note.md", "original")
+    ms, store = make_memsearch([note])
+    assert await ms.index_file(note) == 1
+    write_note(note, "")
+    assert await ms.index_file(note) == 0
+    assert not store.hashes_by_source(str(note.resolve()))
+
+
+@pytest.mark.asyncio
 async def test_file_index_does_not_prune_other_indexed_sources(tmp_path: Path) -> None:
     a = write_note(tmp_path / "a.md", "# A\n\nalpha\n")
     b = write_note(tmp_path / "b.md", "# B\n\nbravo\n")
@@ -121,6 +165,80 @@ async def test_directory_index_prunes_deleted_sources_inside_that_directory(tmp_
     assert str(keep) in store.indexed_sources()
     assert str(stale) not in store.indexed_sources()
     assert store.deleted_sources == [str(stale)]
+
+
+def fail_directory_scan(monkeypatch: pytest.MonkeyPatch, directory: Path, code: int = errno.EACCES) -> None:
+    scandir = os.scandir
+
+    def deny_nested(path):
+        if path == directory or path == str(directory):
+            raise OSError(code, "cannot list directory", str(directory))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", deny_nested)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [errno.EACCES, errno.EIO])
+async def test_incomplete_scan_indexes_readable_files_and_defers_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog, code: int
+) -> None:
+    docs = tmp_path / "docs"
+    other = tmp_path / "other"
+    note = write_note(docs / "nested" / "keep.md", "# Keep\n\nalpha\n")
+    visible = write_note(docs / "visible.md", "old content")
+    deleted = write_note(other / "deleted.md", "remove me")
+    ms, store = make_memsearch([docs, other])
+    await ms.index()
+    old = store.hashes_by_source(str(visible))
+    write_note(visible, "new content")
+    added = write_note(other / "new.md", "another note")
+    deleted.unlink()
+
+    with monkeypatch.context() as patch:
+        fail_directory_scan(patch, note.parent, code)
+        report = await ms.index_with_report()
+
+    assert report.status == "degraded"
+    assert report.indexed_files == report.total_files == 2
+    assert report.indexed_chunks == 2
+    assert [failure.path for failure in report.failed_files] == [str(note.parent)]
+    assert "cannot list directory" in caplog.text
+    assert store.indexed_sources() == {str(p) for p in (note, visible, deleted, added)}
+    assert store.hashes_by_source(str(visible)).isdisjoint(old)
+    assert store.deleted_sources == []
+    note.unlink()
+    assert (await ms.index_with_report()).status == "ok"
+    assert store.indexed_sources() == {str(visible), str(added)}
+
+
+def test_watch_starts_after_incomplete_initial_scan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    docs = tmp_path / ".memsearch" / "memory"
+    note = write_note(docs / "nested" / "keep.md", "keep this note")
+    visible = write_note(docs / "visible.md", "readable note")
+    ms, store = make_memsearch([docs])
+    fail_directory_scan(monkeypatch, note.parent)
+    monkeypatch.setenv("MEMSEARCH_DIR", str(docs.parent))
+    monkeypatch.setattr("memsearch.cli.resolve_config", lambda *args, **kwargs: MemSearchConfig())
+    monkeypatch.setattr("memsearch.core.MemSearch", lambda *args, **kwargs: ms)
+    monkeypatch.setattr(ms, "close", lambda: None)
+    started = []
+
+    def start_watch(**kwargs):
+        started.append(True)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ms, "watch", start_watch)
+    result = CliRunner().invoke(cli, ["watch", str(docs)])
+
+    assert result.exit_code == 0, result.output
+    assert started
+    assert store.indexed_sources() == {str(visible)}
+    state = json.loads((docs.parent / ".index-state.json").read_text(encoding="utf-8"))
+    assert state["status"] == "degraded"
+    assert state["operation"] == "watch"
+    assert state["indexed_files"] == 1
+    assert state["failed_files"][0]["path"] == str(note.parent)
 
 
 @pytest.mark.asyncio

@@ -21,10 +21,11 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from cayu._command_summary import EffectClass
 from cayu._validation import (
     canonical_bounded_durable_json_bytes,
     copy_durable_json_object,
@@ -68,6 +69,18 @@ InboxItemStatus = Literal["pending", "settled", "superseded", "unavailable"]
 # ``evidence_rejected`` and ``outcome_still_unknown``: a recovery's reconciler found
 # the evidence doesn't match the call, or couldn't tell what happened; the item
 # stays pending.
+#: A ``digest`` of ``InboxKnowledgeReliance``, as an approval sends it back.
+KNOWLEDGE_SEEN_PATTERN = "^[0-9a-f]{64}$"
+KnowledgeSeen = Annotated[
+    str | None,
+    Field(
+        pattern=KNOWLEDGE_SEEN_PATTERN,
+        description=(
+            "The digest of the knowledge_relied_on the approver was shown. The approval is "
+            "refused (409) when the call no longer rests on that."
+        ),
+    ),
+]
 InboxConflictCode = Literal[
     "already_settled",
     "superseded",
@@ -76,6 +89,7 @@ InboxConflictCode = Literal[
     "not_settleable",
     "conflict",
     "profile_changed",
+    "knowledge_changed",
     "evidence_rejected",
     "outcome_still_unknown",
 ]
@@ -219,6 +233,48 @@ class InboxRecovery(_InboxModel):
     )
 
 
+class InboxItemReview(_InboxModel):
+    """What the person's human review of an approval says it is about, in one line."""
+
+    status: Literal["permitted", "redacted", "unavailable"]
+    label: str | None = Field(
+        default=None, description="What the line is, such as the argument it came from."
+    )
+    text: str | None = Field(
+        default=None,
+        description="The line the policy chose; null when it chose none or withholds the review.",
+    )
+    calls: int = Field(
+        ge=0,
+        description=(
+            "How many calls approving covers. The line can be about one of several: the review "
+            "names them all."
+        ),
+    )
+
+
+class InboxCommandSummary(_InboxModel):
+    """What a recovery item's call ran, recorded before each runner command started.
+
+    No argument text: program names and one effect class from a fixed table in
+    Cayu. A program the table doesn't list is named only when its round's secrets
+    were all known up front; otherwise it is withheld.
+    """
+
+    programs: list[str] = Field(description="The programs the call ran, in order, at most eight.")
+    effect_class: EffectClass = Field(
+        description=(
+            "push if any command publishes (git push, npm publish), else unknown if any "
+            "program or command isn't in the table, else the widest of read_only, "
+            "local_write and network."
+        )
+    )
+    programs_withheld: bool = Field(
+        description="Some program names are not shown: unlisted ones whose secrets weren't "
+        "all known up front, or more than eight."
+    )
+
+
 class InboxItem(_InboxModel):
     """One thing waiting on a person.
 
@@ -266,6 +322,13 @@ class InboxItem(_InboxModel):
         default=None,
         description="An approval's tool effect and why it was asked; null for other kinds.",
     )
+    review: InboxItemReview | None = Field(
+        default=None,
+        description=(
+            "What the approval is about, from the caller's own human review. Only a list read "
+            "with review_purpose has it, for a caller the review policy admits."
+        ),
+    )
     question: str | None = None
     options: list[str] = Field(default_factory=list)
     knowledge: InboxKnowledgeEntry | None = None
@@ -278,6 +341,14 @@ class InboxItem(_InboxModel):
         description=(
             "What recovering this recovery item takes; null for other kinds and for a "
             "recovery item that can only be dismissed."
+        ),
+    )
+    command_summary: InboxCommandSummary | None = Field(
+        default=None,
+        description=(
+            "A recovery item's runner commands, without their arguments. Present on a "
+            "single-item read (GET /api/inbox/{item_id}); null in the list, for other kinds "
+            "and when the call recorded none."
         ),
     )
     execution_deadline: ExecutionDeadlineReport | None = Field(
@@ -378,6 +449,12 @@ class InboxKnowledgeReliance(_InboxModel):
             "caller may not see. The answer is then not complete and says nothing else "
             "about them."
         ),
+    )
+    digest: str = Field(
+        description=(
+            "Names all of the above. Send it as knowledge_seen when approving, and the "
+            "approval is refused if this is no longer what the call rests on."
+        )
     )
 
 
@@ -490,6 +567,9 @@ class InboxSettleRequest(_InboxModel):
     settle a knowledge proposal, and ``acknowledge`` a notice. An approval can
     carry ``profile_adoption`` to settle after an upgrade changed the
     application's execution profile.
+    An approval can carry ``knowledge_seen``, the ``digest`` of the
+    ``knowledge_relied_on`` its approver was shown, and is refused with
+    ``knowledge_changed`` when the call no longer rests on that.
     ``review_reference`` is
     required when the application configures a human-review policy; read it from
     ``GET /api/sessions/{id}/human-review``.
@@ -511,6 +591,7 @@ class InboxSettleRequest(_InboxModel):
     task_handoff_id: str | None = None
     task_continuation: Literal["claim"] | None = None
     profile_adoption: InboxProfileAdoption | None = None
+    knowledge_seen: str | None = Field(default=None, pattern=KNOWLEDGE_SEEN_PATTERN)
 
     @field_validator("task_worker_id", "task_handoff_id")
     @classmethod
@@ -560,6 +641,8 @@ class InboxSettleRequest(_InboxModel):
             raise ValueError("arguments and approval_revision require decision=approve.")
         if self.profile_adoption is not None and self.decision not in {"approve", "deny"}:
             raise ValueError("profile_adoption applies to approvals.")
+        if self.knowledge_seen is not None and self.decision != "approve":
+            raise ValueError("knowledge_seen requires decision=approve.")
         if self.decision == "answer" and self.answer is None:
             raise ValueError("answer is required for decision=answer.")
         if self.answer is not None and self.decision not in {"answer", "recover"}:
@@ -599,6 +682,42 @@ class InboxSettleResponse(_InboxModel):
 
     replayed: bool
     item: InboxItemState
+
+
+class InboxAskRequest(_InboxModel):
+    """A person's question about an approval or question an agent is waiting on."""
+
+    question: str = Field(description="What to ask the agent.")
+
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("`question` must not be blank.")
+        return value
+
+
+class InboxAskMessage(_InboxModel):
+    """One message of the conversation; ``text`` is untrusted and redacted for known secrets."""
+
+    sender: Literal["person", "agent"]
+    text: str
+
+
+class InboxAskConversation(_InboxModel):
+    """What one person asked about an item, and what the agent answered.
+
+    ``answering`` is true while an answer is on its way: read the conversation again for it.
+    ``failed`` is true when the last question ended without one; asking again continues.
+    ``session_id`` is the session that holds the conversation, ``None`` before the first
+    question.
+    """
+
+    item_id: str
+    session_id: str | None = None
+    messages: list[InboxAskMessage] = Field(default_factory=list)
+    answering: bool = False
+    failed: bool = False
 
 
 class InboxConflict(_InboxModel):
@@ -659,6 +778,9 @@ def resource_access_rule(app: Any) -> InboxAccess:
 __all__ = [
     "INBOX_DECISIONS",
     "InboxAccess",
+    "InboxAskConversation",
+    "InboxAskMessage",
+    "InboxAskRequest",
     "InboxConflict",
     "InboxConflictCode",
     "InboxConflictResponse",

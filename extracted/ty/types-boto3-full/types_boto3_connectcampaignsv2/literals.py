@@ -48,6 +48,7 @@ __all__ = (
     "LocalTimeZoneDetectionTypeType",
     "PaginatorName",
     "ProfileOutboundRequestFailureCodeType",
+    "ReferenceTypeType",
     "RegionName",
     "ResourceServiceName",
     "ServiceName",
@@ -70,6 +71,7 @@ EventTypeType = Literal[
     "Campaign-Email",
     "Campaign-Orchestration",
     "Campaign-SMS",
+    "Campaign-Task",
     "Campaign-Telephony",
     "Campaign-WebNotification",
     "Campaign-WhatsApp",
@@ -95,6 +97,7 @@ LocalTimeZoneDetectionTypeType = Literal["AREA_CODE", "ZIP_CODE"]
 ProfileOutboundRequestFailureCodeType = Literal[
     "Conflict", "InvalidInput", "RequestThrottled", "ResourceNotFound", "UnknownError"
 ]
+ReferenceTypeType = Literal["DATE", "EMAIL", "NUMBER", "STRING", "URL"]
 ConnectCampaignServiceV2ServiceName = Literal["connectcampaignsv2"]
 ServiceName = Literal[
     "abuse-signal",

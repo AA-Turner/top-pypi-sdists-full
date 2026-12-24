@@ -100,9 +100,10 @@ class StaffAutomationCommands:
             return self.client
 
         merged: dict = {}
+        door = review_handlers.PERSON_SESSION if getattr(self.client, "person_session", False) else True
         for module in (agent_poke_in_handlers, handlers, list_handlers, list_settings_handlers, edit_handlers, review_handlers, handoff_handlers, rating_handlers):
             # The person's session client may not write Delivery records (PPY-e7a232): the announcements modules send those writes through the write door, as the plain command line does.
-            merged.update(module.signed_in_handlers(factory, **({"door": True} if module in (handlers, edit_handlers, review_handlers) else {})))
+            merged.update(module.signed_in_handlers(factory, **({"door": door} if module in (handlers, edit_handlers, review_handlers) else {})))
         return merged
 
     # --- newsletter issues (PPY-e490d0) --------------------------------------------------------------------------------------------------------
@@ -158,7 +159,7 @@ class StaffAutomationCommands:
         except IssueRefused as refused:
             raise (tools.NotFound if refused.kind == "not_found" else tools.InvalidArgument)(str(refused)) from None
 
-    def newsletter_test_send(self, principal, *, delivery: str, dryRun: bool = False) -> dict:
+    def newsletter_test_send(self, principal, *, delivery: str, dryRun: bool = False, to: str | None = None) -> dict:
         """One test copy of the issue to the address of the account signed in here. The recipient is never an argument: the site's mailer reads it from the caller's verified token claims.
         It asks ``notificationsTestSend`` (the notifications plugin) and, where the schema has only the older newsletter plugin, ``newsletterTestSend``. With ``dryRun`` the site checks
         everything and renders the copy and mails nothing."""
@@ -171,6 +172,8 @@ class StaffAutomationCommands:
         request = self._issue_read(lambda: roundup_issues.trial_input(self.client, delivery))
         if dryRun:
             request["dryRun"] = True
+        if to:
+            request["to"] = to
         try:
             answer = self._newsletter(principal, TEST_SEND_MUTATION, "notificationsTestSend", request, "Test send")
         except tools.Unavailable as unavailable:
@@ -179,10 +182,54 @@ class StaffAutomationCommands:
             if dryRun:
                 raise tools.Unavailable("This site sends through the older newsletter plugin, which has no dry run: run the test send itself.") from None
             answer = self._newsletter(principal, NEWSLETTER_TEST_SEND_MUTATION, "newsletterTestSend", {"issueId": delivery}, "Test send")
-        done = {"delivery": delivery, "sent": None if dryRun else "test", "to": "the account you are signed in as", "approved": False, "scheduled": False, "readersReached": 0}
+        recipient_address = answer.get("to") if isinstance(answer, dict) and isinstance(answer.get("to"), str) else "the account you are signed in as"
+        done = {"delivery": delivery, "sent": None if dryRun else "test", "to": recipient_address, "approved": False, "scheduled": False, "readersReached": 0}
         if isinstance(answer, dict) and answer.get("subject"):
             done["subject"] = answer["subject"]
+        for kept in ("messageId", "htmlBytes"):
+            if isinstance(answer, dict) and answer.get(kept):
+                done[kept] = answer[kept]
         return {**done, "dryRun": True, "note": "Dry run: the copy was checked and rendered, and nothing was sent."} if dryRun else done
+
+    def newsletter_email_show(self, principal, *, delivery: str) -> dict:
+        """The exact HTML and text of the issue's email as the site would send it, with its subject and size. Nothing is mailed, recorded or approved: the site renders it as a test send does and answers with it. The request always carries ``dryRun`` too, so a site too old to know ``showEmail`` only checks the issue and the answer, having no HTML, is refused."""
+        from .announcements import roundup_issues
+        from .newsletter.signed_in import TEST_SEND_MUTATION
+
+        tools = _tools()
+        if _on_iam_lane(principal):
+            raise tools.Unavailable("Showing the email runs on your papyrus login session: run this without --auth iam.")
+        request = self._issue_read(lambda: roundup_issues.trial_input(self.client, delivery))
+        request["showEmail"] = True
+        request["dryRun"] = True
+        answer = self._newsletter(principal, TEST_SEND_MUTATION, "notificationsTestSend", request, "Email render")
+        if not isinstance(answer, dict) or not isinstance(answer.get("html"), str) or not answer["html"]:
+            raise tools.Unavailable("This site's version cannot show an issue's email yet (it checked the issue and mailed nothing): update the site to a release that has deliveries render.")
+        shown = {"delivery": delivery, "sent": None, "approved": False, "scheduled": False, "readersReached": 0}
+        for kept in ("subject", "htmlBytes", "entries", "html", "text"):
+            if isinstance(answer, dict) and answer.get(kept) is not None:
+                shown[kept] = answer[kept]
+        return shown
+
+    def _test_operation(self, principal, request: dict, noun: str) -> dict:
+        """One of the site's test-copy operations (what a test copy did, who may be sent one), asked as the signed-in person through the same operation as the test send."""
+        from .newsletter.signed_in import TEST_SEND_MUTATION
+
+        return self._newsletter(principal, TEST_SEND_MUTATION, "notificationsTestSend", request, noun)
+
+    def newsletter_test_status(self, principal, *, message: str) -> dict:
+        """What the mail provider reported for one test copy, by the message id its test send answered with: delivered, delayed, bounced, complained, rejected, or not confirmed."""
+        answer = self._test_operation(principal, {"op": "status", "messageId": message}, "Test status")
+        return {key: answer[key] for key in ("messageId", "state", "sentAt", "secondsSinceSent", "events") if key in answer}
+
+    def newsletter_testers_list(self, principal) -> dict:
+        return {"testers": self._test_operation(principal, {"op": "testers", "action": "list"}, "Testers").get("testers", [])}
+
+    def newsletter_testers_add(self, principal, *, address: str) -> dict:
+        return {"testers": self._test_operation(principal, {"op": "testers", "action": "add", "address": address}, "Testers").get("testers", [])}
+
+    def newsletter_testers_remove(self, principal, *, address: str) -> dict:
+        return {"testers": self._test_operation(principal, {"op": "testers", "action": "remove", "address": address}, "Testers").get("testers", [])}
 
     # --- procedures ----------------------------------------------------------------------------------------------------------------------------
 

@@ -541,7 +541,7 @@ class SecurityCache(System.Object):
         Rules:
             Don't cache fill forward data.
             Always return the last observation.
-            If two consecutive data has the same time stamp and one is Quotebars and the other Tradebar, prioritize the Quotebar.
+            If two consecutive data have the same time stamp and one is Quotebar and the other Tradebar, prioritize the Quotebar.
         """
         ...
 
@@ -555,7 +555,7 @@ class SecurityCache(System.Object):
 
     def process_data_point(self, data: QuantConnect.Data.BaseData, cache_by_type: bool) -> None:
         """
-        Will consume the given data point updating the cache state and it's properties
+        Will consume the given data point updating the cache state and its properties
         
         
         This Class is protected.
@@ -606,7 +606,7 @@ class SecurityCache(System.Object):
     def update_open_interest(self, data: QuantConnect.Data.BaseData) -> None:
         """
         Helper method to update the open interest cache property from a chain universe data point,
-        which carries the contracts daily open interest
+        which carries the contract's daily open interest
         
         
         This Class is protected.
@@ -826,7 +826,7 @@ class LocalMarketHours(System.Object):
         :param time: The reference time, the close returned will be the first close after the specified time if there are multiple market open segments
         :param extended_market_hours: True to include extended market hours, false for regular market hours
         :param next_day_segment_start: Next day first segment start. This is used when the potential next market close is
-        the last segment of the day so we need to check that segment is not continued on next day first segment.
+        the last segment of the day so we need to check that segment is not continued on the next day's first segment.
         If null, it means there are no segments on the next day
         :returns: The market's closing time of day.
         """
@@ -841,7 +841,7 @@ class LocalMarketHours(System.Object):
         :param extended_market_hours: True to include extended market hours, false for regular market hours
         :param last_close: True if the last available close of the date should be returned, else the first will be used
         :param next_day_segment_start: Next day first segment start. This is used when the potential next market close is
-        the last segment of the day so we need to check that segment is not continued on next day first segment.
+        the last segment of the day so we need to check that segment is not continued on the next day's first segment.
         If null, it means there are no segments on the next day
         :returns: The market's closing time of day.
         """
@@ -853,8 +853,8 @@ class LocalMarketHours(System.Object):
         
         :param time: The reference time, the open returned will be the first open after the specified time if there are multiple market open segments
         :param extended_market_hours: True to include extended market hours, false for regular market hours
-        :param previous_day_last_segment: The previous days last segment. This is used when the potential next market open is the first segment of the day
-        so we need to check that segment is not part of previous day last segment. If null, it means there were no segments on the last day
+        :param previous_day_last_segment: The previous day's last segment. This is used when the potential next market open is the first segment of the day
+        so we need to check that segment is not part of the previous day's last segment. If null, it means there were no segments on the last day
         :returns: The market's opening time of day.
         """
         ...
@@ -866,7 +866,7 @@ class LocalMarketHours(System.Object):
         
         :param previous_segment_end: Previous segment end time before the current segment
         :param next_segment_start: The next segment start time
-        :param prev_segment_is_from_prev_day: Indicated whether the previous segment is from the previous day or not
+        :param prev_segment_is_from_prev_day: Indicates whether the previous segment is from the previous day or not
         (then it is from the same day as the next segment). Defaults to true
         :returns: True if indeed the given segment is part of the last segment. False otherwise.
         """
@@ -1078,7 +1078,7 @@ class SecurityExchangeHours(System.Object):
         """
         Gets the previous trading day
         
-        :param local_date: The date to start searching at in this exchange's time zones
+        :param local_date: The date to start searching at in this exchange's time zone
         :returns: The previous trading day.
         """
         ...
@@ -1204,7 +1204,7 @@ class SecurityExchange(System.Object):
         Sets the regular market hours for the specified days If no days are specified then
         all days will be updated.
         
-        :param market_hours_segments: Specifies each segment of the market hours, such as premarket/market/postmark
+        :param market_hours_segments: Specifies each segment of the market hours, such as premarket/market/postmarket
         :param days: The days of the week to set these times for
         """
         ...
@@ -1306,7 +1306,7 @@ class IVolatilityModel(metaclass=abc.ABCMeta):
 
     def get_history_requirements(self, security: QuantConnect.Securities.Security, utc_time: typing.Union[datetime.datetime, datetime.date]) -> typing.Sequence[QuantConnect.Data.HistoryRequest]:
         """
-        Returns history requirements for the volatility model expressed in the form of history request
+        Returns history requirements for the volatility model expressed in the form of history requests
         
         :param security: The security of the request
         :param utc_time: The date/time of the request
@@ -1331,11 +1331,11 @@ class IVolatilityModel(metaclass=abc.ABCMeta):
         
         :param history_provider: The history provider to use to get historical data
         :param subscription_manager: The subscription manager to use
-        :param security: The security which volatility model is being warmed up
+        :param security: The security whose volatility model is being warmed up
         :param utc_time: The current UTC time
         :param time_zone: The algorithm time zone
         :param live_mode: Whether the algorithm is in live mode
-        :param data_normalization_mode: The security subscribed data normalization mode
+        :param data_normalization_mode: The security's subscribed data normalization mode
         """
         ...
 
@@ -1399,7 +1399,7 @@ class IRegisteredSecurityDataTypesProvider(metaclass=abc.ABCMeta):
 
 class DynamicSecurityData:
     """
-    Provides access to a security's data via it's type. This implementation supports dynamic access
+    Provides access to a security's data via its type. This implementation supports dynamic access
     by type name.
     """
 
@@ -1556,7 +1556,7 @@ class Security(DynamicObject, QuantConnect.Interfaces.ISecurityPrice):
 
     @property
     def shortable_provider(self) -> QuantConnect.Interfaces.IShortableProvider:
-        """This securities IShortableProvider"""
+        """This security's IShortableProvider"""
         ...
 
     NULL_LEVERAGE: float = 0
@@ -1711,7 +1711,7 @@ class Security(DynamicObject, QuantConnect.Interfaces.ISecurityPrice):
 
     @property
     def slippage_model(self) -> QuantConnect.Orders.Slippage.ISlippageModel:
-        """Slippage model use to compute slippage of market orders"""
+        """Slippage model used to compute slippage of market orders"""
         ...
 
     @slippage_model.setter
@@ -1788,7 +1788,7 @@ class Security(DynamicObject, QuantConnect.Interfaces.ISecurityPrice):
     def price_variation_model(self) -> QuantConnect.Securities.IPriceVariationModel:
         """
         Customizable price variation model used to define the minimum price variation of this security.
-        By default minimum price variation is a constant find in the symbol-properties-database.
+        By default minimum price variation is a constant found in the symbol-properties-database.
         """
         ...
 
@@ -2123,7 +2123,7 @@ class Security(DynamicObject, QuantConnect.Interfaces.ISecurityPrice):
     @overload
     def set_margin_interest_rate_model(self, py_object: typing.Any) -> None:
         """
-        Sets the margin interests rate model
+        Sets the margin interest rate model
         
         :param py_object: Model that represents a security's model of margin interest rate
         """
@@ -2132,7 +2132,7 @@ class Security(DynamicObject, QuantConnect.Interfaces.ISecurityPrice):
     @overload
     def set_margin_interest_rate_model(self, margin_interest_rate_model: QuantConnect.Securities.IMarginInterestRateModel) -> None:
         """
-        Sets the margin interests rate model
+        Sets the margin interest rate model
         
         :param margin_interest_rate_model: Model that represents a security's model of margin interest rate
         """
@@ -2692,7 +2692,7 @@ class CashBook(QuantConnect.ExtendedDictionary[str, QuantConnect.Securities.Cash
     def updated(self) -> _EventContainer[typing.Callable[[System.Object, QuantConnect.Securities.CashBookUpdatedEventArgs], typing.Any], typing.Any]:
         """
         Event fired when a Cash instance is added or removed, and when
-        the Cash.updated is triggered for the currently hold instances
+        the Cash.updated is triggered for the currently held instances
         """
         ...
 
@@ -2908,7 +2908,7 @@ class CashBook(QuantConnect.ExtendedDictionary[str, QuantConnect.Securities.Cash
         """
         Remove the Cash item corresponding to the specified symbol
         
-        :param symbol: The symbolto be removed
+        :param symbol: The symbol to be removed
         """
         ...
 
@@ -2988,7 +2988,7 @@ class SecurityDatabaseKey(System.Object, System.IEquatable[QuantConnect_Securiti
         ...
 
     def create_common_key(self) -> QuantConnect.Securities.SecurityDatabaseKey:
-        """Based on this entry will initializes the generic market and security type instance of the SecurityDatabaseKey class"""
+        """Based on this entry will initialize the generic market and security type instance of the SecurityDatabaseKey class"""
         ...
 
     @overload
@@ -3039,7 +3039,7 @@ class SecurityDatabaseKey(System.Object, System.IEquatable[QuantConnect_Securiti
 
 
 class MarketHoursDatabase(QuantConnect.Securities.BaseSecurityDatabase[QuantConnect_Securities_MarketHoursDatabase, QuantConnect_Securities_MarketHoursDatabase_Entry]):
-    """Provides access to exchange hours and raw data times zones in various markets"""
+    """Provides access to exchange hours and raw data time zones in various markets"""
 
     class Entry(System.Object):
         """Represents a single entry in the MarketHoursDatabase"""
@@ -3153,7 +3153,7 @@ class MarketHoursDatabase(QuantConnect.Securities.BaseSecurityDatabase[QuantConn
         Convenience method for retrieving exchange hours from market hours database using a subscription config
         
         :param configuration: The subscription data config to get exchange hours for
-        :returns: The configure exchange hours for the specified configuration.
+        :returns: The configured exchange hours for the specified configuration.
         """
         ...
 
@@ -3259,7 +3259,7 @@ class SymbolPropertiesDatabase(QuantConnect.Securities.BaseSecurityDatabase[Quan
         :param market: The market the exchange resides in, i.e, 'usa', 'fxcm', etc...
         :param symbol: The particular symbol being traded (Symbol class)
         :param security_type: The security type of the symbol
-        :param default_quote_currency: Specifies the quote currency to be used when returning a default instance of an entry is not found in the database
+        :param default_quote_currency: Specifies the quote currency to be used when returning a default instance if an entry is not found in the database
         :returns: The symbol properties matching the specified market/symbol/security-type or null if not found.
         """
         ...
@@ -3322,7 +3322,7 @@ class SecurityCacheProvider(System.Object):
 
     def get_security_cache(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security]) -> QuantConnect.Securities.SecurityCache:
         """
-        Will return the SecurityCache instance to use for a give Symbol.
+        Will return the SecurityCache instance to use for a given Symbol.
         If the provided Symbol is a custom type which has an underlying we will try to use the
         underlying SecurityCache type cache, if the underlying is not present we will keep track
         of the custom Symbol in case it is added later.
@@ -3739,7 +3739,7 @@ class ProjectedHoldings(System.Object):
 
     @property
     def open_orders_quantity(self) -> float:
-        """The currently open orders quantity for the security"""
+        """The currently open orders' quantity for the security"""
         ...
 
     @open_orders_quantity.setter
@@ -3750,7 +3750,7 @@ class ProjectedHoldings(System.Object):
     def projected_quantity(self) -> float:
         """
         Gets the projected holdings for the specified security, which is the sum of the current holdings
-        plus the sum of the open orders quantity.
+        plus the sum of the open orders' quantity.
         """
         ...
 
@@ -3759,13 +3759,13 @@ class ProjectedHoldings(System.Object):
         Initializes a new instance of the ProjectedHoldings class.
         
         :param holdings_quantity: The current holdings quantity
-        :param open_orders_quantity: The currently open orders quantity for the security
+        :param open_orders_quantity: The currently open orders' quantity for the security
         """
         ...
 
 
 class IOrderProvider(metaclass=abc.ABCMeta):
-    """Represents a type capable of fetching Order instances by its QC order id or by a brokerage id"""
+    """Represents a type capable of fetching Order instances by their QC order id or by a brokerage id"""
 
     @property
     @abc.abstractmethod
@@ -3785,7 +3785,7 @@ class IOrderProvider(metaclass=abc.ABCMeta):
 
     def get_open_order_tickets(self, filter: typing.Callable[[QuantConnect.Orders.OrderTicket], bool] = None) -> typing.Sequence[QuantConnect.Orders.OrderTicket]:
         """
-        Gets and enumerable of opened OrderTicket matching the specified filter
+        Gets an enumerable of opened OrderTicket matching the specified filter
         
         :param filter: The filter predicate used to find the required order tickets. If null is specified then all tickets are returned
         :returns: An enumerable of opened OrderTicket matching the specified filter.
@@ -3813,7 +3813,7 @@ class IOrderProvider(metaclass=abc.ABCMeta):
 
     def get_orders_by_brokerage_id(self, brokerage_id: str) -> typing.List[QuantConnect.Orders.Order]:
         """
-        Gets the Lean orders by its brokerage id
+        Gets the Lean orders by their brokerage id
         
         :param brokerage_id: The brokerage id to fetch
         :returns: The orders matching the brokerage id, or null if no match is found.
@@ -3831,7 +3831,7 @@ class IOrderProvider(metaclass=abc.ABCMeta):
 
     def get_order_tickets(self, filter: typing.Callable[[QuantConnect.Orders.OrderTicket], bool] = None) -> typing.Sequence[QuantConnect.Orders.OrderTicket]:
         """
-        Gets and enumerable of OrderTicket matching the specified filter
+        Gets an enumerable of OrderTicket matching the specified filter
         
         :param filter: The filter predicate used to find the required order tickets. If null is specified then all tickets are returned
         :returns: An enumerable of OrderTicket matching the specified filter.
@@ -3844,7 +3844,7 @@ class IOrderProvider(metaclass=abc.ABCMeta):
         
         :param security: The security
         :returns: The projected holdings for the specified security, which is the sum of the current holdings
-        plus the sum of the open orders quantity.
+        plus the sum of the open orders' quantity.
         """
         ...
 
@@ -3872,12 +3872,12 @@ class SecurityTransactionManager(System.Object, QuantConnect.Securities.IOrderPr
 
     @property
     def transaction_record(self) -> System.Collections.Generic.Dictionary[datetime.datetime, float]:
-        """Trade record of profits and losses for each trade statistics calculations"""
+        """Trade record of profits and losses for trade statistics calculations"""
         ...
 
     @property
     def win_count(self) -> int:
-        """Gets the number or winning transactions"""
+        """Gets the number of winning transactions"""
         ...
 
     @property
@@ -3887,12 +3887,12 @@ class SecurityTransactionManager(System.Object, QuantConnect.Securities.IOrderPr
 
     @property
     def winning_transactions(self) -> System.Collections.Generic.Dictionary[datetime.datetime, float]:
-        """Trade record of profits and losses for each trade statistics calculations that are considered winning trades"""
+        """Trade record of profits and losses for trade statistics calculations that are considered winning trades"""
         ...
 
     @property
     def losing_transactions(self) -> System.Collections.Generic.Dictionary[datetime.datetime, float]:
-        """Trade record of profits and losses for each trade statistics calculations that are considered losing trades"""
+        """Trade record of profits and losses for trade statistics calculations that are considered losing trades"""
         ...
 
     @property
@@ -4185,7 +4185,7 @@ class SecurityTransactionManager(System.Object, QuantConnect.Securities.IOrderPr
         
         :param security: The security
         :returns: The projected holdings for the specified security, which is the sum of the current holdings
-        plus the sum of the open orders quantity.
+        plus the sum of the open orders' quantity.
         """
         ...
 
@@ -4723,7 +4723,7 @@ class SecurityHolding(System.Object):
 class SecurityPortfolioManager(QuantConnect.ExtendedDictionary[QuantConnect.Symbol, QuantConnect.Securities.SecurityHolding], System.Collections.Generic.IDictionary[QuantConnect.Symbol, QuantConnect.Securities.SecurityHolding], QuantConnect.Securities.ISecurityProvider, typing.Iterable[System.Collections.Generic.KeyValuePair[QuantConnect.Symbol, QuantConnect.Securities.SecurityHolding]]):
     """
     Portfolio manager class groups popular properties and makes them accessible through one interface.
-    It also provide indexing by the vehicle symbol to get the Security.Holding objects.
+    It also provides indexing by the vehicle symbol to get the Security.Holding objects.
     """
 
     @property
@@ -4810,7 +4810,7 @@ class SecurityPortfolioManager(QuantConnect.ExtendedDictionary[QuantConnect.Symb
 
     @property
     def total_holdings_value(self) -> float:
-        """Absolute sum the individual items in portfolio."""
+        """Absolute sum of the individual items in portfolio."""
         ...
 
     @property
@@ -4880,7 +4880,7 @@ class SecurityPortfolioManager(QuantConnect.ExtendedDictionary[QuantConnect.Symb
     def margin_call_model(self) -> QuantConnect.Securities.IMarginCallModel:
         """
         Gets or sets the margin_call_model for the portfolio. This
-        is used to executed margin call orders.
+        is used to execute margin call orders.
         """
         ...
 
@@ -5109,7 +5109,7 @@ class SecurityPortfolioManager(QuantConnect.ExtendedDictionary[QuantConnect.Symb
 
     def has_sufficient_buying_power_for_order(self, orders: typing.List[QuantConnect.Orders.Order]) -> QuantConnect.Securities.HasSufficientBuyingPowerForOrderResult:
         """
-        Will determine if the algorithms portfolio has enough buying power to fill the given orders
+        Will determine if the algorithm's portfolio has enough buying power to fill the given orders
         
         :param orders: The orders to check
         :returns: True if the algorithm has enough buying power available.
@@ -5240,7 +5240,7 @@ class SecurityPortfolioManager(QuantConnect.ExtendedDictionary[QuantConnect.Symb
         """
         Sets the margin call model
         
-        :param py_object: Model that represents a portfolio's model to executed margin call orders.
+        :param py_object: Model that represents a portfolio's model to execute margin call orders.
         """
         ...
 
@@ -5249,7 +5249,7 @@ class SecurityPortfolioManager(QuantConnect.ExtendedDictionary[QuantConnect.Symb
         """
         Sets the margin call model
         
-        :param margin_call_model: Model that represents a portfolio's model to executed margin call orders.
+        :param margin_call_model: Model that represents a portfolio's model to execute margin call orders.
         """
         ...
 
@@ -5268,7 +5268,7 @@ class SecurityPortfolioManager(QuantConnect.ExtendedDictionary[QuantConnect.Symb
         
         :param symbol: String search symbol
         :param holding: Holdings object of this security
-        :returns: Boolean true if successful locating and setting the holdings object.
+        :returns: Boolean true if successful in locating and setting the holdings object.
         """
         ...
 
@@ -5410,7 +5410,7 @@ class GetMaximumOrderQuantityForTargetBuyingPowerParameters(System.Object):
 
     @property
     def minimum_order_margin_portfolio_percentage(self) -> float:
-        """Configurable minimum order margin portfolio percentage to ignore bad orders, orders with unrealistic small sizes"""
+        """Configurable minimum order margin portfolio percentage to ignore bad orders, orders with unrealistically small sizes"""
         ...
 
     def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, security: QuantConnect.Securities.Security, target_buying_power: float, minimum_order_margin_portfolio_percentage: float, silence_non_error_reasons: bool = False) -> None:
@@ -5420,9 +5420,9 @@ class GetMaximumOrderQuantityForTargetBuyingPowerParameters(System.Object):
         :param portfolio: The algorithm's portfolio
         :param security: The security
         :param target_buying_power: The target percentage buying power
-        :param minimum_order_margin_portfolio_percentage: Configurable minimum order margin portfolio percentage to ignore orders with unrealistic small sizes
+        :param minimum_order_margin_portfolio_percentage: Configurable minimum order margin portfolio percentage to ignore orders with unrealistically small sizes
         :param silence_non_error_reasons: True will not return GetMaximumOrderQuantityResult.reason
-        set for non error situation, this is for performance
+        set for non error situations, this is for performance
         """
         ...
 
@@ -5455,7 +5455,7 @@ class GetMaximumOrderQuantityForDeltaBuyingPowerParameters(System.Object):
 
     @property
     def minimum_order_margin_portfolio_percentage(self) -> float:
-        """Configurable minimum order margin portfolio percentage to ignore bad orders, orders with unrealistic small sizes"""
+        """Configurable minimum order margin portfolio percentage to ignore bad orders, orders with unrealistically small sizes"""
         ...
 
     def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, security: QuantConnect.Securities.Security, delta_buying_power: float, minimum_order_margin_portfolio_percentage: float, silence_non_error_reasons: bool = False) -> None:
@@ -5466,9 +5466,9 @@ class GetMaximumOrderQuantityForDeltaBuyingPowerParameters(System.Object):
         :param security: The security
         :param delta_buying_power: The delta buying power to apply.
         Sign defines the position side to apply the delta
-        :param minimum_order_margin_portfolio_percentage: Configurable minimum order margin portfolio percentage to ignore orders with unrealistic small sizes
+        :param minimum_order_margin_portfolio_percentage: Configurable minimum order margin portfolio percentage to ignore orders with unrealistically small sizes
         :param silence_non_error_reasons: True will not return GetMaximumOrderQuantityResult.reason
-        set for non error situation, this is for performance
+        set for non error situations, this is for performance
         """
         ...
 
@@ -5591,7 +5591,7 @@ class IBuyingPowerModel(metaclass=abc.ABCMeta):
         :param security: The security
         :param quantity: The quantity of shares
         :param portfolio_manager: The algorithm's portfolio
-        :param minimum_order_margin_portfolio_percentage: Minimum order margin portfolio percentage to ignore bad orders, orders with unrealistic small sizes
+        :param minimum_order_margin_portfolio_percentage: Minimum order margin portfolio percentage to ignore bad orders, orders with unrealistically small sizes
         :returns: True if this order quantity is above the minimum requested.
         """
         ...
@@ -5644,7 +5644,7 @@ class IBuyingPowerModel(metaclass=abc.ABCMeta):
     def get_maximum_order_quantity_for_delta_buying_power(self, parameters: QuantConnect.Securities.GetMaximumOrderQuantityForDeltaBuyingPowerParameters) -> QuantConnect.Securities.GetMaximumOrderQuantityResult:
         """
         Get the maximum market order quantity to obtain a delta in the buying power used by a security.
-        The deltas sign defines the position side to apply it to, positive long, negative short.
+        The delta's sign defines the position side to apply it to, positive long, negative short.
         
         :param parameters: An object containing the portfolio, the security and the delta buying power
         :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
@@ -5702,7 +5702,7 @@ class BuyingPowerModelExtensions(System.Object):
         :param security: The security
         :param quantity: The quantity of shares
         :param portfolio_manager: The algorithm's portfolio
-        :param minimum_order_margin_portfolio_percentage: Minimum order margin portfolio percentage to ignore bad orders, orders with unrealistic small sizes
+        :param minimum_order_margin_portfolio_percentage: Minimum order margin portfolio percentage to ignore bad orders, orders with unrealistically small sizes
         :returns: True if this order quantity is above the minimum requested.
         """
         ...
@@ -5714,7 +5714,7 @@ class BuyingPowerModelExtensions(System.Object):
         Helper method to determine if the requested quantity is above the algorithm minimum order margin portfolio percentage
         
         :param portfolio_manager: The algorithm's portfolio
-        :param minimum_order_margin_portfolio_percentage: Minimum order margin portfolio percentage to ignore bad orders, orders with unrealistic small sizes
+        :param minimum_order_margin_portfolio_percentage: Minimum order margin portfolio percentage to ignore bad orders, orders with unrealistically small sizes
         :param abs_final_order_margin: The calculated order margin value
         :returns: True if this order quantity is above the minimum requested.
         """
@@ -5765,7 +5765,7 @@ class BuyingPowerModelExtensions(System.Object):
         :param portfolio: The algorithm's portfolio
         :param security: The security to be traded
         :param target: The target percent holdings
-        :param minimum_order_margin_portfolio_percentage: Configurable minimum order margin portfolio percentage to ignore orders with unrealistic small sizes
+        :param minimum_order_margin_portfolio_percentage: Configurable minimum order margin portfolio percentage to ignore orders with unrealistically small sizes
         :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
         """
         ...
@@ -5979,7 +5979,7 @@ class BuyingPowerModel(System.Object, QuantConnect.Securities.IBuyingPowerModel)
     def get_maximum_order_quantity_for_delta_buying_power(self, parameters: QuantConnect.Securities.GetMaximumOrderQuantityForDeltaBuyingPowerParameters) -> QuantConnect.Securities.GetMaximumOrderQuantityResult:
         """
         Get the maximum market order quantity to obtain a delta in the buying power used by a security.
-        The deltas sign defines the position side to apply it to, positive long, negative short.
+        The delta's sign defines the position side to apply it to, positive long, negative short.
         
         :param parameters: An object containing the portfolio, the security and the delta buying power
         :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
@@ -6060,7 +6060,7 @@ class CashBuyingPowerModel(QuantConnect.Securities.BuyingPowerModel):
     def get_maximum_order_quantity_for_delta_buying_power(self, parameters: QuantConnect.Securities.GetMaximumOrderQuantityForDeltaBuyingPowerParameters) -> QuantConnect.Securities.GetMaximumOrderQuantityResult:
         """
         Get the maximum market order quantity to obtain a delta in the buying power used by a security.
-        The deltas sign defines the position side to apply it to, positive long, negative short.
+        The delta's sign defines the position side to apply it to, positive long, negative short.
         
         :param parameters: An object containing the portfolio, the security and the delta buying power
         :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
@@ -6286,7 +6286,7 @@ class SecurityDataFilterPythonWrapper(QuantConnect.Python.BasePythonWrapper[Quan
         """
         Performs Filter method from Python instance returning true to accept, or false to fail/reject the data point.
         
-        :param data: BasData data object we're filtering
+        :param data: BaseData data object we're filtering
         :param vehicle: Security vehicle for filter
         """
         ...
@@ -6328,7 +6328,7 @@ class SecurityMarginModel(QuantConnect.Securities.BuyingPowerModel):
 
 class PatternDayTradingMarginModel(QuantConnect.Securities.SecurityMarginModel):
     """
-    Represents a simple margining model where margin/leverage depends on market state (open or close).
+    Represents a simple margining model where margin/leverage depends on market state (open or closed).
     During regular market hours, leverage is 4x, otherwise 2x
     """
 
@@ -6507,7 +6507,7 @@ class ISecuritySeeder(metaclass=abc.ABCMeta):
 class BrokerageModelSecurityInitializer(System.Object, QuantConnect.Securities.ISecurityInitializer):
     """
     Provides an implementation of ISecurityInitializer that initializes a security
-    by settings the Security.fill_model, Security.fee_model,
+    by setting the Security.fill_model, Security.fee_model,
     Security.slippage_model, and the Security.settlement_model properties
     """
 
@@ -6570,7 +6570,7 @@ class FuncSecurityInitializer(System.Object, QuantConnect.Securities.ISecurityIn
 
 
 class EmptyContractFilter(typing.Generic[QuantConnect_Securities_EmptyContractFilter_T], System.Object, QuantConnect.Securities.IDerivativeSecurityFilter[QuantConnect_Securities_EmptyContractFilter_T]):
-    """Derivate security universe selection filter which will always return empty"""
+    """Derivative security universe selection filter which will always return empty"""
 
     @property
     def asynchronous(self) -> bool:
@@ -7050,7 +7050,7 @@ class ContractSecurityFilterUniverse(typing.Generic[QuantConnect_Securities_Cont
     @overload
     def contracts(self, contract_selector: typing.Callable[[typing.List[QuantConnect_Securities_ContractSecurityFilterUniverse_TData]], typing.List[QuantConnect.Symbol]]) -> QuantConnect_Securities_ContractSecurityFilterUniverse_T:
         """
-        Sets a function used to filter the set of available contract filters. The input to the 'contract_selector'
+        Sets a function used to filter the set of available contracts. The input to the 'contract_selector'
         function will be the already filtered list if any other filters have already been applied.
         
         :param contract_selector: The option contract symbol objects to select
@@ -7061,7 +7061,7 @@ class ContractSecurityFilterUniverse(typing.Generic[QuantConnect_Securities_Cont
     @overload
     def contracts(self, contract_selector: typing.Callable[[typing.List[QuantConnect_Securities_ContractSecurityFilterUniverse_TData]], typing.List[QuantConnect_Securities_ContractSecurityFilterUniverse_TData]]) -> QuantConnect_Securities_ContractSecurityFilterUniverse_T:
         """
-        Sets a function used to filter the set of available contract filters. The input to the 'contract_selector'
+        Sets a function used to filter the set of available contracts. The input to the 'contract_selector'
         function will be the already filtered list if any other filters have already been applied.
         
         :param contract_selector: The option contract symbol objects to select
@@ -7226,7 +7226,7 @@ class ContractSecurityFilterUniverse(typing.Generic[QuantConnect_Securities_Cont
 
     def oi(self, min: int, max: int) -> QuantConnect_Securities_ContractSecurityFilterUniverse_T:
         """
-        Applies filter selecting the contracts with open interest between the given range. Alias for open_interest
+        Applies filter selecting the contracts with open interest within the given range. Alias for open_interest
         
         :param min: The minimum open interest value
         :param max: The maximum open interest value
@@ -7247,7 +7247,7 @@ class ContractSecurityFilterUniverse(typing.Generic[QuantConnect_Securities_Cont
 
     def open_interest(self, min: int, max: int) -> QuantConnect_Securities_ContractSecurityFilterUniverse_T:
         """
-        Applies filter selecting the contracts with open interest between the given range
+        Applies filter selecting the contracts with open interest within the given range
         
         :param min: The minimum open interest value
         :param max: The maximum open interest value
@@ -7369,7 +7369,7 @@ class BaseSecurityDatabase(typing.Generic[QuantConnect_Securities_BaseSecurityDa
         This Class is protected.
         
         :param entries: The full listing of exchange hours by key
-        :param from_data_folder: Method to load the database form the data folder
+        :param from_data_folder: Method to load the database from the data folder
         :param update_entry: Method to update a database entry
         """
         ...
@@ -7415,7 +7415,7 @@ class BaseSecurityDatabase(typing.Generic[QuantConnect_Securities_BaseSecurityDa
         Gets the correct string symbol to use as a database key
         
         :param symbol: The symbol
-        :returns: The symbol string used in the database ke.
+        :returns: The symbol string used in the database key.
         """
         ...
 
@@ -7540,7 +7540,7 @@ class ConstantBuyingPowerModel(QuantConnect.Securities.BuyingPowerModel):
 
 
 class NullBuyingPowerModel(QuantConnect.Securities.BuyingPowerModel):
-    """Provides a buying power model considers that there is sufficient buying power for all orders"""
+    """Provides a buying power model that considers that there is sufficient buying power for all orders"""
 
     def get_maintenance_margin(self, parameters: QuantConnect.Securities.MaintenanceMarginParameters) -> QuantConnect.Securities.MaintenanceMargin:
         """
@@ -7711,7 +7711,7 @@ class IContractFilters(typing.Generic[QuantConnect_Securities_IContractFilters_T
         ...
 
     def standards_only(self) -> QuantConnect_Securities_IContractFilters_TSelf:
-        """Selects the standard contracts, excluding weeklys"""
+        """Selects the standard contracts, excluding weeklies"""
         ...
 
     def volume(self, min: int, max: int) -> QuantConnect_Securities_IContractFilters_TSelf:
@@ -7738,7 +7738,7 @@ class SecurityDataFilter(System.Object, QuantConnect.Securities.Interfaces.ISecu
         """
         Filter the data packet passing through this method by returning true to accept, or false to fail/reject the data point.
         
-        :param data: BasData data object we're filtering
+        :param data: BaseData data object we're filtering
         :param vehicle: Security vehicle for filter
         """
         ...
@@ -7787,7 +7787,7 @@ class AdjustedPriceVariationModel(System.Object, QuantConnect.Securities.IPriceV
 
 
 class IContinuousSecurity(metaclass=abc.ABCMeta):
-    """A continuous security that gets mapped during his life"""
+    """A continuous security that gets mapped during its life"""
 
     @property
     @abc.abstractmethod
@@ -8069,7 +8069,7 @@ class UniverseManager(QuantConnect.Util.BaseExtendedDictionary[QuantConnect.Symb
         ...
 
     def update(self, key: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], value: QuantConnect.Data.UniverseSelection.Universe, action: System.Collections.Specialized.NotifyCollectionChangedAction) -> None:
-        """Updates an element with the provided key and value to the dictionary"""
+        """Updates an element with the provided key and value in the dictionary"""
         ...
 
 
@@ -8109,7 +8109,7 @@ class RelativeStandardDeviationVolatilityModel(QuantConnect.Securities.Volatilit
 
     def get_history_requirements(self, security: QuantConnect.Securities.Security, utc_time: typing.Union[datetime.datetime, datetime.date]) -> typing.Sequence[QuantConnect.Data.HistoryRequest]:
         """
-        Returns history requirements for the volatility model expressed in the form of history request
+        Returns history requirements for the volatility model expressed in the form of history requests
         
         :param security: The security of the request
         :param utc_time: The date/time of the request
@@ -8166,7 +8166,7 @@ class StandardDeviationOfReturnsVolatilityModel(QuantConnect.Securities.Volatili
 
     def get_history_requirements(self, security: QuantConnect.Securities.Security, utc_time: typing.Union[datetime.datetime, datetime.date]) -> typing.Sequence[QuantConnect.Data.HistoryRequest]:
         """
-        Returns history requirements for the volatility model expressed in the form of history request
+        Returns history requirements for the volatility model expressed in the form of history requests
         
         :param security: The security of the request
         :param utc_time: The date of the request
@@ -8211,7 +8211,7 @@ class IndicatorVolatilityModel(QuantConnect.Securities.Volatility.BaseVolatility
         """
         Initializes a new instance of the IVolatilityModel using
         the specified indicator. The indicator
-        is assumed to but updated externally from this model, such as being registered
+        is assumed to be updated externally from this model, such as being registered
         into the consolidator system.
         
         :param indicator: The auto-updating indicator
@@ -8224,7 +8224,7 @@ class IndicatorVolatilityModel(QuantConnect.Securities.Volatility.BaseVolatility
         """
         Initializes a new instance of the IVolatilityModel using
         the specified indicator. The indicator
-        is assumed to but updated externally from this model, such as being registered
+        is assumed to be updated externally from this model, such as being registered
         into the consolidator system.
         
         :param indicator: The auto-updating indicator
@@ -8249,13 +8249,13 @@ class IndicatorVolatilityModel(QuantConnect.Securities.Volatility.BaseVolatility
         
         :param history_provider: The history provider to use to get historical data
         :param subscription_manager: The subscription manager to use
-        :param security: The security which volatility model is being warmed up
+        :param security: The security whose volatility model is being warmed up
         :param utc_time: The current UTC time
         :param time_zone: The algorithm time zone
         :param resolution: The data resolution required for the indicator
         :param bar_count: The bar count required to fully warm the indicator up
         :param live_mode: Whether the algorithm is in live mode
-        :param data_normalization_mode: The security subscribed data normalization mode
+        :param data_normalization_mode: The security's subscribed data normalization mode
         """
         ...
 
@@ -8266,10 +8266,10 @@ class IndicatorVolatilityModel(QuantConnect.Securities.Volatility.BaseVolatility
         This can happen either on initialization or after a split or dividend is processed.
         
         :param algorithm: The algorithm running
-        :param security: The security which volatility model is being warmed up
+        :param security: The security whose volatility model is being warmed up
         :param resolution: The data resolution required for the indicator
         :param bar_count: The bar count required to fully warm the indicator up
-        :param data_normalization_mode: The security subscribed data normalization mode
+        :param data_normalization_mode: The security's subscribed data normalization mode
         """
         ...
 
@@ -8598,7 +8598,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         This Class is protected.
         
         :param all_data: All data for the option contracts
-        :param underlying: The current underlying last data point
+        :param underlying: The current underlying's last data point
         :param local_time: The current local time
         :param underlying_scale_factor: The option strike multiplier, see SymbolProperties.strike_multiplier
         """
@@ -8607,7 +8607,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
     def adjust_expiration_reference_date(self, reference_date: typing.Union[datetime.datetime, datetime.date]) -> datetime.datetime:
         """
         Adjusts the date to the next trading day if the current date is not a trading day, so that expiration filter is properly applied.
-        e.g. Selection for Mondays happen on Friday midnight (Saturday start), so if the minimum time to expiration is, say 0,
+        e.g. Selection for Mondays happens on Friday midnight (Saturday start), so if the minimum time to expiration is, say 0,
         contracts expiring on Monday would be filtered out if the date is not properly adjusted to the next trading day (Monday).
         
         
@@ -8649,7 +8649,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         The OTM call has the same strike as the ITM put, while the same holds for the ITM call and the OTM put
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param strike_spread: The desire strike price distance of the OTM call and the OTM put from the current underlying price
+        :param strike_spread: The desired strike price distance of the OTM call and the OTM put from the current underlying price
         :returns: Universe with filter applied.
         """
         ...
@@ -8659,7 +8659,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of an ITM call, an ATM call, and an OTM call with the same expiry and equal strike price distance, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param strike_spread: The desire strike price distance of the ITM call and the OTM call from the current underlying price
+        :param strike_spread: The desired strike price distance of the ITM call and the OTM call from the current underlying price
         :returns: Universe with filter applied.
         """
         ...
@@ -8668,7 +8668,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         """
         Sets universe of 2 call contracts with the same strike price and different expiration dates, with closest match to the criteria given
         
-        :param strike_from_atm: The desire strike price distance from the current underlying price
+        :param strike_from_atm: The desired strike price distance from the current underlying price
         :param min_near_days_till_expiry: The minimum days till expiry of the closer contract from the current time, closest expiry will be selected
         :param min_far_days_till_expiry: The minimum days till expiry of the further contract from the current time, closest expiry will be selected
         :returns: Universe with filter applied.
@@ -8680,9 +8680,9 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of 3 call contracts with the same expiry and different strike prices, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param higher_strike_from_atm: The desire strike price distance from the current underlying price of the higher strike price
-        :param middle_strike_from_atm: The desire strike price distance from the current underlying price of the middle strike price
-        :param lower_strike_from_atm: The desire strike price distance from the current underlying price of the lower strike price
+        :param higher_strike_from_atm: The desired strike price distance from the current underlying price of the higher strike price
+        :param middle_strike_from_atm: The desired strike price distance from the current underlying price of the middle strike price
+        :param lower_strike_from_atm: The desired strike price distance from the current underlying price of the lower strike price
         :returns: Universe with filter applied.
         """
         ...
@@ -8700,8 +8700,8 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of 2 call contracts with the same expiry and different strike prices, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param higher_strike_from_atm: The desire strike price distance from the current underlying price of the higher strike price
-        :param lower_strike_from_atm: The desire strike price distance from the current underlying price of the lower strike price
+        :param higher_strike_from_atm: The desired strike price distance from the current underlying price of the higher strike price
+        :param lower_strike_from_atm: The desired strike price distance from the current underlying price of the lower strike price
         :returns: Universe with filter applied.
         """
         ...
@@ -8711,14 +8711,14 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of a call contract and a put contract with the same expiry and strike price, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param strike_from_atm: The desire strike price distance from the current underlying price
+        :param strike_from_atm: The desired strike price distance from the current underlying price
         :returns: Universe with filter applied.
         """
         ...
 
     def d(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with Delta between the given range.
+        Applies the filter to the universe selecting the contracts with Delta within the given range.
         Alias for delta(decimal, decimal)
         
         :param min: The minimum Delta value
@@ -8729,7 +8729,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
 
     def delta(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with Delta between the given range
+        Applies the filter to the universe selecting the contracts with Delta within the given range
         
         :param min: The minimum Delta value
         :param max: The maximum Delta value
@@ -8739,7 +8739,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
 
     def g(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with Gamma between the given range.
+        Applies the filter to the universe selecting the contracts with Gamma within the given range.
         Alias for gamma(decimal, decimal)
         
         :param min: The minimum Gamma value
@@ -8750,7 +8750,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
 
     def gamma(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with Gamma between the given range
+        Applies the filter to the universe selecting the contracts with Gamma within the given range
         
         :param min: The minimum Gamma value
         :param max: The maximum Gamma value
@@ -8806,7 +8806,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
 
     def implied_volatility(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with implied volatility between the given range
+        Applies the filter to the universe selecting the contracts with implied volatility within the given range
         
         :param min: The minimum implied volatility value
         :param max: The maximum implied volatility value
@@ -8828,7 +8828,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of an OTM call, an ATM call, an ATM put, and an OTM put with the same expiry and equal strike price distance, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param strike_spread: The desire strike price distance of the OTM call and the OTM put from the current underlying price
+        :param strike_spread: The desired strike price distance of the OTM call and the OTM put from the current underlying price
         :returns: Universe with filter applied.
         """
         ...
@@ -8839,8 +8839,8 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         and equal strike price distance between both calls and both puts, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param near_strike_spread: The desire strike price distance of the near-to-expiry call and the near-to-expiry put from the current underlying price
-        :param far_strike_spread: The desire strike price distance of the further-to-expiry call and the further-to-expiry put from the current underlying price
+        :param near_strike_spread: The desired strike price distance of the near-to-expiry call and the near-to-expiry put from the current underlying price
+        :param far_strike_spread: The desired strike price distance of the further-to-expiry call and the further-to-expiry put from the current underlying price
         :returns: Universe with filter applied.
         """
         ...
@@ -8866,7 +8866,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
 
     def iv(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with implied volatility between the given range.
+        Applies the filter to the universe selecting the contracts with implied volatility within the given range.
         Alias for implied_volatility(decimal, decimal)
         
         :param min: The minimum implied volatility value
@@ -8879,7 +8879,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         """
         Sets universe of 2 call and 2 put contracts with the same strike price and 2 expiration dates, with closest match to the criteria given
         
-        :param strike_from_atm: The desire strike price distance from the current underlying price
+        :param strike_from_atm: The desired strike price distance from the current underlying price
         :param min_near_days_till_expiry: The minimum days till expiry of the closer contract from the current time, closest expiry will be selected
         :param min_far_days_till_expiry: The minimum days till expiry of the further contract from the current time, closest expiry will be selected
         :returns: Universe with filter applied.
@@ -8891,7 +8891,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of a single call contract with the closest match to criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param strike_from_atm: The desire strike price distance from the current underlying price
+        :param strike_from_atm: The desired strike price distance from the current underlying price
         :returns: Universe with filter applied.
         """
         ...
@@ -8901,14 +8901,14 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of a single put contract with the closest match to criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param strike_from_atm: The desire strike price distance from the current underlying price
+        :param strike_from_atm: The desired strike price distance from the current underlying price
         :returns: Universe with filter applied.
         """
         ...
 
     def open_interest(self, min: int, max: int) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with open interest between the given range.
+        Applies the filter to the universe selecting the contracts with open interest within the given range.
         Not supported for future options
         
         :param min: The minimum open interest value
@@ -8939,8 +8939,8 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of a call contract and a put contract with the same expiry but lower strike price, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param call_strike_from_atm: The desire strike price distance from the current underlying price of the call.
-        :param put_strike_from_atm: The desire strike price distance from the current underlying price of the put.
+        :param call_strike_from_atm: The desired strike price distance from the current underlying price of the call.
+        :param put_strike_from_atm: The desired strike price distance from the current underlying price of the put.
         :returns: Universe with filter applied.
         """
         ...
@@ -8950,7 +8950,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of an ITM put, an ATM put, and an OTM put with the same expiry and equal strike price distance, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param strike_spread: The desire strike price distance of the ITM put and the OTM put from the current underlying price
+        :param strike_spread: The desired strike price distance of the ITM put and the OTM put from the current underlying price
         :returns: Universe with filter applied.
         """
         ...
@@ -8959,7 +8959,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         """
         Sets universe of 2 put contracts with the same strike price and different expiration dates, with closest match to the criteria given
         
-        :param strike_from_atm: The desire strike price distance from the current underlying price
+        :param strike_from_atm: The desired strike price distance from the current underlying price
         :param min_near_days_till_expiry: The minimum days till expiry of the closer contract from the current time, closest expiry will be selected
         :param min_far_days_till_expiry: The minimum days till expiry of the further contract from the current time, closest expiry will be selected
         :returns: Universe with filter applied.
@@ -8971,9 +8971,9 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of 3 put contracts with the same expiry and different strike prices, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param higher_strike_from_atm: The desire strike price distance from the current underlying price of the higher strike price
-        :param middle_strike_from_atm: The desire strike price distance from the current underlying price of the middle strike price
-        :param lower_strike_from_atm: The desire strike price distance from the current underlying price of the lower strike price
+        :param higher_strike_from_atm: The desired strike price distance from the current underlying price of the higher strike price
+        :param middle_strike_from_atm: The desired strike price distance from the current underlying price of the middle strike price
+        :param lower_strike_from_atm: The desired strike price distance from the current underlying price of the lower strike price
         :returns: Universe with filter applied.
         """
         ...
@@ -8991,15 +8991,15 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of 2 put contracts with the same expiry and different strike prices, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param higher_strike_from_atm: The desire strike price distance from the current underlying price of the higher strike price
-        :param lower_strike_from_atm: The desire strike price distance from the current underlying price of the lower strike price
+        :param higher_strike_from_atm: The desired strike price distance from the current underlying price of the higher strike price
+        :param lower_strike_from_atm: The desired strike price distance from the current underlying price of the lower strike price
         :returns: Universe with filter applied.
         """
         ...
 
     def r(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with Rho between the given range.
+        Applies the filter to the universe selecting the contracts with Rho within the given range.
         Alias for rho(decimal, decimal)
         
         :param min: The minimum Rho value
@@ -9013,14 +9013,14 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Refreshes this option filter universe and allows specifying if the exchange date changed from last call
         
         :param all_contracts_data: All data for the option contracts
-        :param underlying: The current underlying last data point
+        :param underlying: The current underlying's last data point
         :param local_time: The current local time
         """
         ...
 
     def rho(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with Rho between the given range
+        Applies the filter to the universe selecting the contracts with Rho within the given range
         
         :param min: The minimum Rho value
         :param max: The maximum Rho value
@@ -9042,8 +9042,8 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
         Sets universe of an OTM call contract and an OTM put contract with the same expiry, with closest match to the criteria given
         
         :param min_days_till_expiry: The minimum days till expiry from the current time, closest expiry will be selected
-        :param call_strike_from_atm: The desire strike price distance from the current underlying price of the OTM call. It must be positive.
-        :param put_strike_from_atm: The desire strike price distance from the current underlying price of the OTM put. It must be negative.
+        :param call_strike_from_atm: The desired strike price distance from the current underlying price of the OTM call. It must be positive.
+        :param put_strike_from_atm: The desired strike price distance from the current underlying price of the OTM put. It must be negative.
         :returns: Universe with filter applied.
         """
         ...
@@ -9089,7 +9089,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
 
     def t(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with Theta between the given range.
+        Applies the filter to the universe selecting the contracts with Theta within the given range.
         Alias for theta(decimal, decimal)
         
         :param min: The minimum Theta value
@@ -9100,7 +9100,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
 
     def theta(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with Theta between the given range
+        Applies the filter to the universe selecting the contracts with Theta within the given range
         
         :param min: The minimum Theta value
         :param max: The maximum Theta value
@@ -9110,7 +9110,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
 
     def v(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with Vega between the given range.
+        Applies the filter to the universe selecting the contracts with Vega within the given range.
         Alias for vega(decimal, decimal)
         
         :param min: The minimum Vega value
@@ -9121,7 +9121,7 @@ class BaseOptionFilterUniverse(typing.Generic[QuantConnect_Securities_BaseOption
 
     def vega(self, min: float, max: float) -> QuantConnect_Securities_BaseOptionFilterUniverse_TUniverse:
         """
-        Applies the filter to the universe selecting the contracts with Vega between the given range
+        Applies the filter to the universe selecting the contracts with Vega within the given range
         
         :param min: The minimum Vega value
         :param max: The maximum Vega value
@@ -9266,7 +9266,7 @@ class OptionFilterUniverse(QuantConnect.Securities.BaseOptionFilterUniverse[Quan
         """
         Filters universe
         
-        :param predicate: Bool function to determine which Symbol are filtered
+        :param predicate: Bool function to determine which Symbols are filtered
         :returns: Universe with filter applied.
         """
         ...
@@ -9276,7 +9276,7 @@ class OptionFilterUniverse(QuantConnect.Securities.BaseOptionFilterUniverse[Quan
         """
         Filters universe
         
-        :param predicate: Bool function to determine which Symbol are filtered
+        :param predicate: Bool function to determine which Symbols are filtered
         :returns: Universe with filter applied.
         """
         ...
@@ -9311,7 +9311,7 @@ class OptionFilterUniverseEx(System.Object):
         """
         Maps universe
         
-        :param universe: Universe to apply the filter too
+        :param universe: Universe to apply the filter to
         :param map_func: Symbol function to determine which Symbols are filtered
         :returns: Universe with filter applied.
         """
@@ -9323,7 +9323,7 @@ class OptionFilterUniverseEx(System.Object):
         """
         Maps universe
         
-        :param universe: Universe to apply the filter too
+        :param universe: Universe to apply the filter to
         :param map_func: Symbol function to determine which Symbols are filtered
         :returns: Universe with filter applied.
         """
@@ -9335,7 +9335,7 @@ class OptionFilterUniverseEx(System.Object):
         """
         Binds universe
         
-        :param universe: Universe to apply the filter too
+        :param universe: Universe to apply the filter to
         :param map_func: Symbol function to determine which Symbols are filtered
         :returns: Universe with filter applied.
         """
@@ -9347,7 +9347,7 @@ class OptionFilterUniverseEx(System.Object):
         """
         Binds universe
         
-        :param universe: Universe to apply the filter too
+        :param universe: Universe to apply the filter to
         :param map_func: Symbol function to determine which Symbols are filtered
         :returns: Universe with filter applied.
         """
@@ -9359,8 +9359,8 @@ class OptionFilterUniverseEx(System.Object):
         """
         Filters universe
         
-        :param universe: Universe to apply the filter too
-        :param predicate: Bool function to determine which Symbol are filtered
+        :param universe: Universe to apply the filter to
+        :param predicate: Bool function to determine which Symbols are filtered
         :returns: Universe with filter applied.
         """
         ...
@@ -9371,8 +9371,8 @@ class OptionFilterUniverseEx(System.Object):
         """
         Filters universe
         
-        :param universe: Universe to apply the filter too
-        :param predicate: Bool function to determine which Symbol are filtered
+        :param universe: Universe to apply the filter to
+        :param predicate: Bool function to determine which Symbols are filtered
         :returns: Universe with filter applied.
         """
         ...
@@ -9383,7 +9383,7 @@ class OptionFilterUniverseEx(System.Object):
         """
         Updates universe to only contain the symbols in the list
         
-        :param universe: Universe to apply the filter too
+        :param universe: Universe to apply the filter to
         :param filter_list: List of Symbols to keep in the Universe
         :returns: Universe with filter applied.
         """
@@ -9395,7 +9395,7 @@ class OptionFilterUniverseEx(System.Object):
         """
         Updates universe to only contain the symbols in the list
         
-        :param universe: Universe to apply the filter too
+        :param universe: Universe to apply the filter to
         :param filter_list: List of Symbols to keep in the Universe
         :returns: Universe with filter applied.
         """
@@ -9510,7 +9510,7 @@ class FutureFilterUniverse(QuantConnect.Securities.BaseFutureFilterUniverse[Quan
         """
         Filters universe
         
-        :param predicate: Bool function to determine which Symbol are filtered
+        :param predicate: Bool function to determine which Symbols are filtered
         :returns: FutureFilterUniverse with filter applied.
         """
         ...
@@ -9524,7 +9524,7 @@ class FutureFilterUniverseEx(System.Object):
         """
         Maps universe
         
-        :param universe: Universe to apply the filter too
+        :param universe: Universe to apply the filter to
         :param map_func: Symbol function to determine which Symbols are filtered
         :returns: FutureFilterUniverse with filter applied.
         """
@@ -9535,7 +9535,7 @@ class FutureFilterUniverseEx(System.Object):
         """
         Binds universe
         
-        :param universe: Universe to apply the filter too
+        :param universe: Universe to apply the filter to
         :param map_func: Symbols function to determine which Symbols are filtered
         :returns: FutureFilterUniverse with filter applied.
         """
@@ -9546,8 +9546,8 @@ class FutureFilterUniverseEx(System.Object):
         """
         Filters universe
         
-        :param universe: Universe to apply the filter too
-        :param predicate: Bool function to determine which Symbol are filtered
+        :param universe: Universe to apply the filter to
+        :param predicate: Bool function to determine which Symbols are filtered
         :returns: FutureFilterUniverse with filter applied.
         """
         ...
@@ -9791,7 +9791,7 @@ class Futures(System.Object):
         """Group Three ULSD (Platts) vs. NY Harbor ULSD Futures"""
 
         GROUP_THREE_SUBOCTANE_GASOLINE_PLATTS_VS_RBOB: str = "AA8"
-        """Group Three Sub-octane Gasoliine (Platts) vs. RBOB Futures"""
+        """Group Three Sub-octane Gasoline (Platts) vs. RBOB Futures"""
 
         SINGAPORE_FUEL_OIL_180_CST_PLATTS_BALMO: str = "ABS"
         """Singapore Fuel Oil 180 cst (Platts) BALMO Futures"""
@@ -9875,7 +9875,7 @@ class Futures(System.Object):
         """WTI Financial Futures"""
 
         CHICAGO_ETHANOL_PLATTS: str = "CU"
-        """Chicago Ethaanol (Platts) Futures"""
+        """Chicago Ethanol (Platts) Futures"""
 
         SINGAPORE_MOGAS_92_UNLEADED_PLATTS_BRENT_CRACK_SPREAD: str = "D1N"
         """Singapore Mogas 92 Unleaded (Platts) Brent Crack Spread Futures"""
@@ -10028,7 +10028,7 @@ class Futures(System.Object):
         """Group Three ULSD (Platts) vs. NY Harbor ULSD Futures"""
 
         GROUP_THREE_SUBOCTANE_GASOLINE_PLATTS_VS_RBOB: str = "AA8"
-        """Group Three Sub-octane Gasoliine (Platts) vs. RBOB Futures"""
+        """Group Three Sub-octane Gasoline (Platts) vs. RBOB Futures"""
 
         SINGAPORE_FUEL_OIL_180_CST_PLATTS_BALMO: str = "ABS"
         """Singapore Fuel Oil 180 cst (Platts) BALMO Futures"""
@@ -10112,7 +10112,7 @@ class Futures(System.Object):
         """WTI Financial Futures"""
 
         CHICAGO_ETHANOL_PLATTS: str = "CU"
-        """Chicago Ethaanol (Platts) Futures"""
+        """Chicago Ethanol (Platts) Futures"""
 
         SINGAPORE_MOGAS_92_UNLEADED_PLATTS_BRENT_CRACK_SPREAD: str = "D1N"
         """Singapore Mogas 92 Unleaded (Platts) Brent Crack Spread Futures"""
@@ -10389,7 +10389,7 @@ class Futures(System.Object):
         """DAX50 Futures"""
 
         DIV_DAX: str = "FDIV"
-        """Div DAX futureFutures"""
+        """Div DAX Futures"""
 
         DAX_MICRO: str = "FDXS"
         """Micro DAX Futures"""

@@ -95,6 +95,9 @@ ACTIONS = {
     # (where agent should suggest break out to new task)"): the agent names what goes, the owner's press runs the task page's own split
     # (reshape.split_task) - nothing moves before it
     'break_out': ('break part of this task out into a task of its own', ('title',), None),
+    # MEMORIES THE OWNER WANTS OUT (the owner, 2026-12-23: "do the memory cleanup now"): the agent names them by their words, the card shows each
+    # as the store holds it, and his press is the Memory page's own Forget on exactly those (memory.forget_shown)
+    'forget_memory': ('forget what your memory holds', ('memories',), None),
     # A SCRIPT WRITTEN ON THE JOB, KEPT AS A ROUTINE (the owner, 2026-11-10: "agent should be able to after building one should say should
     # we save this"): the card shows the script whole, and the owner's press is the save (workflows.save_script_routine) - nothing is
     # saved or run before it, and it is the one door by which an agent's script ever reaches a schedule
@@ -243,7 +246,7 @@ def via_browser(store, rid: int, text: str, actor: str = 'owner', fields: dict =
     # card's one road is its connection - the press its card shows
     from .outbound import review_connect
     poll = p.get('type') == 'linkedin_post' and 'poll_question' in p
-    if rv.get('Status') == 'pending' and not poll and not review_connect(store, rv):
+    if rv.get('Status') == 'pending' and not review_connect(store, rv):
         return {'ok': False, 'why': f"{POSTS[p['type']]} is connected - {(cat.action_for(p['type']) or {}).get('press') or 'its press'} posts it."}
     try: p = _edited(p, text, fields)
     except ValueError as e: return {'ok': False, 'why': str(e)}
@@ -900,7 +903,12 @@ def queue(store, task_id: int, p: dict, actor='agent', refused: list | None = No
             except ValueError as e: several = str(e)
     # ...a run's ask to change its own routine is the card a run's own repair is (workflows.change_of): one card, one save
     routine = ''
-    if p.get('action') == 'change_routine':
+    if actor == 'agent' and p.get('browser') is True and p.get('action') in ('save_routine', 'change_routine'):
+        from . import webtools, workflows
+        src = None if p['action'] == 'save_routine' else (workflows.named_setup(store, p['routine']) if p.get('routine')
+                                                         else workflows.source_of(store, store.get_task(int(task_id)) or {}))
+        if not (src and workflows.cfg_of(src).get('browser')): routine = webtools.untried(task_id)
+    if not routine and p.get('action') == 'change_routine':
         from . import workflows
         p, routine = workflows.change_of(store, task_id, p) if actor != 'workflow' else ({}, 'change_routine is an agent\'s ask')
         p = p or {'action': 'change_routine'}
@@ -975,6 +983,15 @@ def queue(store, task_id: int, p: dict, actor='agent', refused: list | None = No
     if ok and p.get('action') == 'break_out':
         p, miss = break_out(store, task_id, p)
         if miss: ok, why = False, miss
+    if ok and p.get('action') == 'forget_memory':
+        # ...its words are the store's, never the agent's: what the card shows is what the press takes out
+        from . import memory, origin
+        try:
+            if origin.stranger(store, int(task_id)): raise ValueError("a stranger's task never changes the owner's memory")
+            lines = memory.named(store, int(task_id), p['memories'])
+            p = {'action': 'forget_memory', 'memories': lines, 'text': '\n'.join(f"{i}. {x['text']}" for i, x in enumerate(lines, 1)),
+                 **({'why': str(p['why'])} if p.get('why') else {})}
+        except ValueError as e: ok, why = False, f'{e} - no card was raised; owner_memory reads out the memories in use, word for word'
     if ok: p = change_card(store, p)
     # ...and a pull request's card says what it opens - its title, the repository, the branch into its base - as the press will read them
     if ok and p.get('action') == 'open_pr':
@@ -995,12 +1012,12 @@ def queue(store, task_id: int, p: dict, actor='agent', refused: list | None = No
                 set(d.get('messages') or ()) & set(p['messages']) or set(d.get('items') or ()) & set(p['items']))), None)):
             ok, why = False, f"rv{r['ReviewId']} already moves part of that to a task of its own - take it back or replace it rather than a second card"
     if ok and p.get('action') == 'save_routine':
-        from . import origin, workflows
+        from . import flow, origin, workflows
         # ...never from work a stranger started: what their mail said may be what wrote the script
         cfg, miss = ({}, "a script from a task a stranger started is not offered as a routine") if origin.of_task(store, task_id)[0] == 'stranger' \
             else workflows.script_routine(store, p)
         if miss: ok, why = False, miss
-        else: p = {**p, **{k: cfg[k] for k in ('goal', 'done_when') if k in cfg}, 'title': cfg['title'], 'runs': workflows.runs_words(cfg), 'steps': [s['label'] for s in cfg.get('flow') or []],
+        else: p = {**p, **{k: cfg[k] for k in ('goal', 'done_when') if k in cfg}, 'title': cfg['title'], **({'clicks': flow.clicks_said(flow.clicks(p['presses']))} if p.get('presses') else {}), 'runs': workflows.runs_words(cfg), 'steps': [s['label'] for s in cfg.get('flow') or []],
                    'kind': 'routine' if workflows.is_workflow(cfg) else 'report'}
     if ok and p.get('action') in ('comment_issue', 'close_issue') and not linked(store, task_id):
         ok, why = False, f"{NO_LINK} - a comment or an issue on a repository you name is a run_tool (the guide tool's `propose` topic)"
@@ -1018,6 +1035,7 @@ def queue(store, task_id: int, p: dict, actor='agent', refused: list | None = No
             else f"change the routine \"{p['title']}\"" if p['action'] == 'repair_workflow' and actor != 'workflow'
             else f"change the {p.get('kind') or 'report'} \"{p['title']}\"" if p['action'] == 'change_setup'
             else f"change your skill \"{p[ADDS]['slug']}\"" if p['action'] == SKILL_CHANGE
+            else f"take {len(p['memories'])} {'memory' if len(p['memories']) == 1 else 'memories'} out of what Taskuary knows about you" if p['action'] == 'forget_memory'
             else f"start \"{p['title']}\" as its own task" if p['action'] == 'start_task'
             else f"run this task on {p.get('ai') or p['pick']}" if p['action'] == 'switch_ai'
             else f"run \"{p.get('title') or p['source_id']}\" now" if p['action'] == 'rerun_report'
@@ -1108,6 +1126,12 @@ def greyed_by_input(rv: dict | None) -> bool:
     return bool(rv) and rv.get('Status') == 'superseded' and rv.get('DecideNote') == SET_ASIDE
 
 
+def greyed_by_line(store, rv: dict | None) -> bool:
+    "...by his typed line, whose words are told as his (_set_aside's record) - never by a message."
+    r = greyed_by_input(rv) and store._one("SELECT Detail FROM audit WHERE EntityType='task' AND EntityId=? AND Action='cards_passed' ORDER BY Id DESC LIMIT 1", (rv['TaskId'],))
+    return bool(r) and rv['ReviewId'] in (json.loads(r['Detail'] or '{}').get('line') or ())
+
+
 def finished_without(store, tid: int, card: int = None) -> list:
     """A STEP HELD IN A TURN THAT THEN FINISHED THE JOB IS NOT LEFT LIT UNDER ITS ANSWER (the owner, 2026-11-16: a research turn's PDF read-back
     was held, it finished the report another way, and the Approve stood live under the complete answer). With no `card`, the steps
@@ -1146,7 +1170,8 @@ def set_aside_drafts(store, tid: int, before: float = 0., mails=(), said=None) -
     his = said and {'at': said[0], 'words': said[1], **({'CommentId': said[2]} if len(said) > 2 and said[2] else {})}
     line = {r: (x, (before, None, his)) for r, (x, _) in (_older(store, tid, [(his['at'] if his else before, None, his)]) if before else {}).items() if r not in mail}
     out = _set_aside(store, tid, {**mail, **line})
-    if before and landing.pass_over(store, int(tid), before, his): out.append(LAND)
+    theirs = max(((at, m) for at, m in mails or () if at and not m.get('Own')), key=lambda x: x[0], default=None)
+    if before and landing.pass_over(store, int(tid), before, his) or theirs and landing.pass_over(store, int(tid), theirs[0], m=theirs[1]): out.append(LAND)
     return out
 
 
@@ -1177,18 +1202,24 @@ def _set_aside(store, tid: int, picked: dict) -> list:
 
 
 def bears(store, r: dict, m: dict | None, reach=None) -> bool:
-    """DOES AN INPUT MOVE THE CHAT PAST CARD `r` - THE ONE RULE, every road (the owner, 2026-12-06: "WHILE CARD AWAITS APPROVAL THE AGENT SHOULD
-    WAIT AND NOTHING SHOULD HAPPEN. NOTHING SHOULD BE WRITTEN ABOVE OR BELOW.. EVER"): only his own acts do. His line on the task (`m` None)
-    bears on every card - his answer to the agent's own question too (the owner, 2026-11-30: "never have action card open after we moved
-    on..") - and what still applies is a new card of its agent's. His own mail is his answer: it bears on a card to someone it went to, or on
-    one written on its own thread. Anybody else's message never does (the owner, 2026-12-03): it waits by the box while the card waits, the
-    card goes on his press as shown, and its agent hears it once the card is settled (ingest.asked, verdicts.told). The chat's log
-    reads the same rule off its rows (chatlog.HIS). Structure, never meaning. `reach`: the card's (reached)."""
+    """DOES AN INPUT MOVE THE CHAT PAST CARD `r` - THE ONE RULE, every road. His line on the task (`m` None) bears on every card - his answer
+    to the agent's own question too (the owner, 2026-11-30: "never have action card open after we moved on..") - and what still applies is a
+    new card of its agent's. A message somebody else wrote on the task does as his line does (the owner, 2026-12-23: "it should just bring in
+    the new inputs as is" ... "why is it different than manual prompt input"), but for a card in his hands (his_now): that one is his until he
+    settles it, and the message waits by the box. His own mail is his answer: it bears on a card to someone it went to, or on one written on
+    its own thread. Structure, never meaning. `reach`: the card's (reached)."""
     if m is None: return _action(r) != ASKS           # ...a questions card he answers is answered by his line (by_line)
-    if not m.get('Own'): return False
+    if not m.get('Own'): return not his_now(store, r)
     to, conv = reach or reached(store, r)
     from .context import _recipients
     return bool({a.lower() for a in _recipients(m)} & to) or bool(m.get('ConversationId')) and m['ConversationId'] == conv
+def his_now(store, r: dict) -> bool:
+    """Is card `r` in his hands - words, a field or a file he put on it, a step on a page he is taking, or his press at work or not yet known to have
+    gone (greyed, it would read "Not sent" over what may have been): nobody else's message takes it from him."""
+    from . import cardrow, verdicts
+    from .wrapup import his_hand
+    return _action(r) == 'page_step' or r.get('DeliveryClaim') is not None or r.get('DeliveryState') in ('sending', 'unknown') or verdicts.pressing(r['ReviewId']) \
+        or bool(r.get('Batch')) and r['Batch'] in cardrow.running(store, r['TaskId']) or his_hand(store, r)
 def reached(store, r: dict) -> tuple:
     "(the addresses card `r` goes to, the thread of the message it answers) - what a message bears on it by (bears), read once a card."
     from .continuity import addressees, answers
@@ -1239,7 +1270,7 @@ def _older(store, tid: int, inputs) -> dict:
     if not inputs: return {}
     from .verdicts import pressing
     rows = [r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND Status='pending' AND DeliveryClaim IS NULL", (int(tid),)) if not pressing(r['ReviewId'])]
-    from . import cardrow
+    from . import cardrow, events
     words, at_work = (lambda r: bool(str(r.get('DraftText') or '').strip())), None
     # ...A REPLY'S WORDS BY WHEN THEY WERE WRITTEN (DraftAt), not when its card was raised: one owed is raised empty as its mail lands and the
     # agent writes it later - a line between the two is one it saw (CI, 2026-11-15). ORDERED BY THE CHAT'S OWN SEQUENCE where there is one
@@ -1254,7 +1285,9 @@ def _older(store, tid: int, inputs) -> dict:
     def by(r, t):
         reach = None
         for at, m, c in inputs:          # ...the newest first: the input that set it aside is the last that came
-            if not (r['After'] < cid if (cid := (c or {}).get('CommentId')) and r.get('After') is not None else t < at): continue
+            # ...somebody else's by when it was put on the task (events.came_after): a mail polled after the card went up was sent before it
+            if not (m['MessageId'] in events.came_after(store, tid, [r['ReviewId']]) if m is not None and not m.get('Own') else
+                    r['After'] < cid if (cid := (c or {}).get('CommentId')) and r.get('After') is not None else t < at): continue
             if m is not None and reach is None: reach = reached(store, r)
             if bears(store, r, m, reach): return at, m, c
     return {r['ReviewId']: (r, i) for r in rows if card(r) and (t := ep(r.get('DraftAt') or r['CreatedAt'])) is not None and (i := by(r, t))}
@@ -1583,6 +1616,9 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
                 store.set_setting(c['name'], str(c['value']), actor)
                 done.append(f"{c['name']} = {store.get_setting(c['name'])}")          # ...as it now reads back, never what was meant
         out = {'changed': done}
+    elif a == 'forget_memory':
+        from . import memory
+        out = memory.forget_shown(store, p['memories'])
     elif a == 'repair_workflow':
         from . import flow, workflows
         if not isinstance(p.get('flow'), list): raise RuntimeError('the repaired steps are not a list')
@@ -1591,7 +1627,10 @@ def _run(store, rv: dict, p: dict, tid, a: str, actor: str, edited, skip_checks:
         if p.get('was') != now: raise RuntimeError('the steps have changed since this fix was written - run the workflow again, or Fix with AI on it')
         k = _keep_skill(store, p) if p.get(ADDS) else None          # ...the skill its step now uses, first: the step never names one not there
         # ...its steps, clock and name in the one save the editor uses (workflows.save), re-validated and audited there: one card, one press
+        # ...and the buttons it may press, as the card showed them: the ones named, else those it had (a card that shows no facts keeps none)
+        had = flow.allowed_clicks(store, p['source_id'], workflows.cfg_of(store.get_source(int(p['source_id'])) or {})) if p.get('facts') else []
         d = flow.apply(store, p['source_id'], p['flow'], actor, p.get('why') or '', p.get('patch'))
+        flow.allow_clicks(store, p['source_id'], p['presses'] if p.get('presses') is not None else had, actor)
         # ...and its answer is the routine as the store now holds it, read back - never the card's words echoed
         held = store.get_source(int(p['source_id'])) or {}
         said = workflows.change_card({**p, 'flow': flow.held(workflows.cfg_of(held))})['changes'] if p.get('changes') else flow.diff_text(d)

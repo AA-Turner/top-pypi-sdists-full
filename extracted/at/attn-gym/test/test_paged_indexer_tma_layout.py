@@ -9,9 +9,7 @@ from attn_gym.sparse import paged_lightning_indexer
 from attn_gym.testing.indexer import assert_paged_indexer_selection, make_paged_indexer_test_inputs
 
 requires_tma = pytest.mark.skipif(
-    not torch.cuda.is_available()
-    or torch.version.hip is not None
-    or torch.cuda.get_device_capability()[0] < 9,
+    not torch.cuda.is_available() or torch.version.hip is not None or torch.cuda.get_device_capability()[0] < 9,
     reason="requires NVIDIA hardware TMA",
 )
 
@@ -28,6 +26,7 @@ requires_tma = pytest.mark.skipif(
         ("oversized-extent", False),
     ],
 )
+@pytest.mark.usefixtures("fresh_compile_cache")
 def test_paged_indexer_tma_layout(layout, eligible):
     args = list(make_paged_indexer_test_inputs((2,), (128,), page_size=32, head_dim=16))
     q, k = args[:2]

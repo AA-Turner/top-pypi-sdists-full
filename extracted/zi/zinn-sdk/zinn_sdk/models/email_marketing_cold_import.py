@@ -41,6 +41,8 @@ class EmailMarketingColdImport:
             import only). It runs with the org's own ZeroBounce key, one credit per address. The run is org-wide, so
             org_pending and to_check cover every pending lead of the org (not only this import); to_check is exactly what
             the next run sends to ZeroBounce (pending leads minus addresses with a fresh verdict).
+        pool_opt_in (bool | Unset): CB-D3 the import shares to the shared lead pool.
+        pool_labels (list[str] | Unset):
     """
 
     id: UUID
@@ -57,6 +59,8 @@ class EmailMarketingColdImport:
     attested_by: str | Unset = UNSET
     finished_at: datetime.datetime | None | Unset = UNSET
     address_check: EmailMarketingColdAddressCheck | Unset = UNSET
+    pool_opt_in: bool | Unset = UNSET
+    pool_labels: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -99,6 +103,12 @@ class EmailMarketingColdImport:
         if not isinstance(self.address_check, Unset):
             address_check = self.address_check.to_dict()
 
+        pool_opt_in = self.pool_opt_in
+
+        pool_labels: list[str] | Unset = UNSET
+        if not isinstance(self.pool_labels, Unset):
+            pool_labels = self.pool_labels
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -123,6 +133,10 @@ class EmailMarketingColdImport:
             field_dict["finished_at"] = finished_at
         if address_check is not UNSET:
             field_dict["address_check"] = address_check
+        if pool_opt_in is not UNSET:
+            field_dict["pool_opt_in"] = pool_opt_in
+        if pool_labels is not UNSET:
+            field_dict["pool_labels"] = pool_labels
 
         return field_dict
 
@@ -186,6 +200,10 @@ class EmailMarketingColdImport:
         else:
             address_check = EmailMarketingColdAddressCheck.from_dict(_address_check)
 
+        pool_opt_in = d.pop("pool_opt_in", UNSET)
+
+        pool_labels = cast(list[str], d.pop("pool_labels", UNSET))
+
         email_marketing_cold_import = cls(
             id=id,
             status=status,
@@ -201,6 +219,8 @@ class EmailMarketingColdImport:
             attested_by=attested_by,
             finished_at=finished_at,
             address_check=address_check,
+            pool_opt_in=pool_opt_in,
+            pool_labels=pool_labels,
         )
 
         email_marketing_cold_import.additional_properties = d

@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "bandwidth"
-version = "24.1.1"
+version = "24.2.0"
 description = "Bandwidth"
 authors = ["Bandwidth <letstalk@bandwidth.com>"]
 license = "NoLicense"

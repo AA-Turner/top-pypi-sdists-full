@@ -24,11 +24,11 @@ class VolatilityModelExtensions(System.Object):
         :param volatility_model: The volatility model to be warmed up
         :param history_provider: The history provider to use to get historical data
         :param subscription_manager: The subscription manager to use
-        :param security: The security which volatility model is being warmed up
+        :param security: The security whose volatility model is being warmed up
         :param utc_time: The current UTC time
         :param time_zone: The algorithm time zone
         :param live_mode: Whether the algorithm is in live mode
-        :param data_normalization_mode: The security subscribed data normalization mode
+        :param data_normalization_mode: The security's subscribed data normalization mode
         """
         ...
 
@@ -42,13 +42,13 @@ class VolatilityModelExtensions(System.Object):
         :param volatility_model: The volatility model to be warmed up
         :param history_provider: The history provider to use to get historical data
         :param subscription_manager: The subscription manager to use
-        :param security: The security which volatility model is being warmed up
+        :param security: The security whose volatility model is being warmed up
         :param utc_time: The current UTC time
         :param time_zone: The algorithm time zone
         :param resolution: The data resolution required for the indicator
         :param bar_count: The bar count required to fully warm the indicator up
         :param live_mode: Whether the algorithm is in live mode
-        :param data_normalization_mode: The security subscribed data normalization mode
+        :param data_normalization_mode: The security's subscribed data normalization mode
         """
         ...
 
@@ -61,10 +61,10 @@ class VolatilityModelExtensions(System.Object):
         
         :param volatility_model: The volatility model to be warmed up
         :param algorithm: The algorithm running
-        :param security: The security which volatility model is being warmed up
+        :param security: The security whose volatility model is being warmed up
         :param resolution: The data resolution required for the indicator
         :param bar_count: The bar count required to fully warm the indicator up
-        :param data_normalization_mode: The security subscribed data normalization mode
+        :param data_normalization_mode: The security's subscribed data normalization mode
         """
         ...
 
@@ -93,7 +93,7 @@ class BaseVolatilityModel(System.Object, QuantConnect.Securities.IVolatilityMode
     @overload
     def get_history_requirements(self, security: QuantConnect.Securities.Security, utc_time: typing.Union[datetime.datetime, datetime.date]) -> typing.Sequence[QuantConnect.Data.HistoryRequest]:
         """
-        Returns history requirements for the volatility model expressed in the form of history request
+        Returns history requirements for the volatility model expressed in the form of history requests
         
         :param security: The security of the request
         :param utc_time: The date/time of the request

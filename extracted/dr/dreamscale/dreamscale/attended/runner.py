@@ -7,6 +7,7 @@ and print its actions, and a rig (dreamscale.hardware.rig.Rig) owns its hardware
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import inspect
 import json
 import select
@@ -16,6 +17,7 @@ import uuid
 from dataclasses import asdict
 from pathlib import Path
 
+from dreamscale import errors
 from dreamscale.codec_feed import start_camera_feed
 from dreamscale.hardware.rig import RigFault
 from dreamscale.policy.capture import capture_negotiated, start_capture
@@ -44,6 +46,57 @@ from dreamscale.region_probe import (
 
 from .lifecycle import AttendedLifecycle, safe_printer
 from .sync import run_sync, validate_mode
+
+# Maximum automatic hold-and-reconnect attempts for a transient server drop mid-task.
+MAX_ATTENDED_RECONNECTS = 2
+_RECONNECTABLE_CODES = frozenset(
+    {
+        "server_lost",
+        "idle_timeout",
+        "server_time_limit",
+        "session_closed",
+        "session_expired",
+        "connection_lost",
+    }
+)
+
+
+def _is_reconnectable_drop(exc: BaseException) -> bool:
+    """True when an attended run failed due to a recoverable server/transport drop
+    (never hardware faults, user cancellations, auth/credit/org errors, or bad requests)."""
+    import httpx
+
+    if isinstance(
+        exc,
+        (
+            RigFault,
+            asyncio.CancelledError,
+            KeyboardInterrupt,
+            errors.AuthError,
+            errors.CreditsError,
+            errors.CapacityError,
+            errors.ObservationError,
+            errors.DeploymentInUseError,
+            httpx.HTTPStatusError,
+            httpx.InvalidURL,
+        ),
+    ):
+        return False
+    if isinstance(exc, (errors.SessionExpiredError, errors.ConnectionLostError)):
+        return True
+    code = getattr(exc, "code", None)
+    if isinstance(code, str):
+        return code.lower() in _RECONNECTABLE_CODES
+    if isinstance(exc, (httpx.TransportError, TimeoutError, OSError, asyncio.IncompleteReadError)):
+        return True
+    name = type(exc).__name__
+    if name in ("ConnectionClosed", "ConnectionClosedError", "ConnectionClosedOK"):
+        return True
+    module = type(exc).__module__ or ""
+    if module.startswith(("dreamscale_transport", "aioquic")):
+        return True
+    text = str(exc).lower()
+    return "server_lost" in text or "connection closed" in text or "transport closed" in text
 
 RTC_VALUES = ("auto", "on", "off", "inference_time", "train_time")
 RTC_VALUES_MESSAGE = "rtc must be auto, on, off, inference_time, or train_time."
@@ -517,38 +570,54 @@ class AttendedTaskRunner:
 
             # A camera codec that codes frames as they arrive gets each new frame now, not when
             # the observation is taken (t16_latency_v1 LP); None for every other session.
-            feed = start_camera_feed(self.rig, self.policy)
+            base_hooks = hooks
             state_hook = getattr(self.rig, "on_state", None)
-            try:
+            feed = None
+
+            def _bind_stream_taps():
+                nonlocal feed, capture, hooks
+                feed = start_camera_feed(self.rig, self.policy)
                 # A session that records rollouts or streams live video taps the cameras'
                 # capture processes for this task; None for every other session, and for one
                 # whose capture could not start (it never raises).
                 capture = start_capture(self.rig, self.policy, instruction)
+                hooks = capture.hooks(base_hooks) if capture is not None else base_hooks
                 if capture is not None:
-                    hooks = capture.hooks(hooks)
+                    active_capture = capture
 
                     def record_capture_state(state):
                         if state_hook is not None:
                             state_hook(state)
-                        capture.measured(state)
+                        active_capture.measured(state)
 
                     self.rig.on_state = record_capture_state
-                if self.mode == "sync":
-                    return await run_sync(
-                        policy=self.policy, instruction=instruction, observe=self.observe,
-                        act=act, strategy=self.strategy, max_actions=max_actions,
-                        hooks=hooks,
-                        execution_contract=(self.execution_contract
-                                            if self.end_effector_adapter is not None else None),
-                    )
-                return await self.policy.run(
+                else:
+                    self.rig.on_state = state_hook
+
+            async def _unbind_stream_taps():
+                nonlocal feed, capture
+                if feed is not None:
+                    feed.stop()
+                    feed = None
+                if capture is not None:
+                    self.rig.on_state = state_hook
+                    old_capture = capture
+                    capture = None
+                    try:
+                        await asyncio.to_thread(old_capture.stop)
+                    except BaseException as exc:
+                        self.print_fn(f"Capture stop failed: {type(exc).__name__}.")
+
+            _bind_stream_taps()
+            try:
+                return await self._run_with_reconnect(
                     instruction=instruction,
-                    observe=self.observe,
                     act=act,
-                    read_hold_action=self.read_hold_action,
                     max_actions=max_actions,
-                    strategy=self.strategy,
-                    **({"hooks": hooks} if hooks is not None else {}),
+                    get_hooks=lambda: hooks,
+                    sync=(self.mode == "sync"),
+                    before_reconnect=_unbind_stream_taps,
+                    after_reconnect=_bind_stream_taps,
                 )
             finally:
                 if feed is not None:
@@ -614,6 +683,112 @@ class AttendedTaskRunner:
                     self.print_fn(f"Recording finalization failed: {type(exc).__name__}.")
             if cleanup_error is not None and failure is None:
                 raise cleanup_error
+
+    async def _run_with_reconnect(
+        self,
+        *,
+        instruction,
+        act,
+        max_actions,
+        get_hooks,
+        sync: bool,
+        before_reconnect=None,
+        after_reconnect=None,
+    ):
+        """Run the control loop with safe hold-and-reconnect on transient server drops.
+
+        If the server drops mid-task (e.g. preemption or idle timeout before dispatch),
+        the arms immediately hold measured pose while a fresh session connects, then
+        resume for the remaining action budget. Unconfirmed holds, hardware faults, and
+        user cancels always stop immediately."""
+        executed = 0
+
+        def counted_act(action, ctx=None):
+            nonlocal executed
+            result = act(action, ctx)
+            executed += 1
+            return result
+
+        reconnects = 0
+        while True:
+            remaining = None if max_actions is None else max(0, max_actions - executed)
+            hooks = get_hooks()
+            try:
+                if sync:
+                    result = await run_sync(
+                        policy=self.policy,
+                        instruction=instruction,
+                        observe=self.observe,
+                        act=counted_act,
+                        strategy=self.strategy,
+                        max_actions=remaining,
+                        hooks=hooks,
+                        execution_contract=(
+                            self.execution_contract
+                            if self.end_effector_adapter is not None
+                            else None
+                        ),
+                    )
+                else:
+                    result = await self.policy.run(
+                        instruction=instruction,
+                        observe=self.observe,
+                        act=counted_act,
+                        read_hold_action=self.read_hold_action,
+                        max_actions=remaining,
+                        strategy=self.strategy,
+                        **({"hooks": hooks} if hooks is not None else {}),
+                    )
+                if (
+                    reconnects > 0
+                    and result is not None
+                    and hasattr(result, "actions")
+                    and executed > getattr(result, "actions", 0)
+                ):
+                    try:
+                        return dataclasses.replace(result, actions=executed)
+                    except TypeError:
+                        result.actions = executed
+                return result
+            except BaseException as exc:
+                if (
+                    self._cancel_requested
+                    or self.rig.faulted
+                    or executed == 0
+                    or reconnects >= MAX_ATTENDED_RECONNECTS
+                    or (max_actions is not None and executed >= max_actions)
+                    or not _is_reconnectable_drop(exc)
+                ):
+                    raise
+                holds = self.lifecycle.stop_and_hold()
+                if not holds or not all(holds.values()):
+                    raise RigFault(
+                        "Server connection lost and arm hold was unconfirmed; stopped safely."
+                    ) from exc
+                reconnects += 1
+                self.print_fn(
+                    f"Server connection lost — arms holding position while reconnecting "
+                    f"({reconnects}/{MAX_ATTENDED_RECONNECTS})…"
+                )
+                saved_on_conversion = getattr(self.policy, "on_conversion", None)
+                if before_reconnect is not None:
+                    await before_reconnect()
+                await self._close_policy()
+                if self._cancel_requested or self.rig.faulted:
+                    raise
+                policy = await self._connect_policy(self.print_fn)
+                if self.end_effector_adapter is not None:
+                    policy = self.end_effector_adapter.bind(policy, self.rig)
+                if saved_on_conversion is not None and hasattr(policy, "on_conversion"):
+                    policy.on_conversion = saved_on_conversion
+                self.policy = policy
+                if after_reconnect is not None:
+                    after_reconnect()
+                if getattr(self.policy, "requires_task_preparation", False):
+                    await self.policy.prepare(instruction=instruction)
+                self.lifecycle.task_started()
+                self.rig.enable_dispatch()
+                self.print_fn("Reconnected — resuming task.")
 
     def _recorded_contract(self):
         """The contract a recording describes: the end-effector adapter's, a robot

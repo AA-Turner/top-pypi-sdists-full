@@ -2,20 +2,47 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "collections",
+    "copy",
+    "datetime",
+    "json",
+    "pathlib",
+    "pyarrow",
+    "singer_sdk.batch",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers",
+    "singer_sdk.helpers._batch",
+    "singer_sdk.helpers._catalog",
+    "singer_sdk.helpers._compat",
+    "singer_sdk.helpers._flattening",
+    "singer_sdk.helpers._typing",
+    "singer_sdk.helpers._util",
+    "singer_sdk.mapper",
+    "singer_sdk.singerlib",
+    "singer_sdk.singerlib.catalog",
+    "singer_sdk.singerlib.types",
+    "singer_sdk.streams._state",
+    "singer_sdk.tap_base",
+    "types",
+    "warnings",
+}
+
 import abc
 import copy
-import datetime
+import datetime as dt
 import json
 import logging
 import typing as t
 import warnings
+from collections import Counter
 from os import PathLike
 from pathlib import Path
 from types import MappingProxyType
 
 import singer_sdk.singerlib as singer
 from singer_sdk import metrics
-from singer_sdk.batch import Batcher
+from singer_sdk.batch import Batcher, import_batch_dependency
 from singer_sdk.exceptions import (
     AbortedSyncFailedException,
     AbortedSyncPausedException,
@@ -31,7 +58,11 @@ from singer_sdk.helpers._compat import (
     datetime_fromisoformat,
 )
 from singer_sdk.helpers._flattening import get_flattening_options
-from singer_sdk.helpers._typing import conform_record_data_types, is_datetime_type
+from singer_sdk.helpers._typing import (
+    _warn_unmapped_properties,
+    conform_record_data_types,
+    is_datetime_type,
+)
 from singer_sdk.helpers._util import utc_now
 from singer_sdk.helpers.conform import TypeConformanceLevel
 from singer_sdk.mapper import RemoveRecordTransform, SameRecordTransform
@@ -43,11 +74,14 @@ from singer_sdk.singerlib.catalog import (
 from singer_sdk.streams._state import StreamStateManager
 
 if t.TYPE_CHECKING:
+    import pyarrow as pa
+
     from singer_sdk.helpers import types
     from singer_sdk.helpers._batch import BaseBatchFileEncoding
     from singer_sdk.helpers._compat import Traversable
     from singer_sdk.mapper import StreamMap
     from singer_sdk.singerlib.catalog import StreamMetadata
+    from singer_sdk.singerlib.types import KeyProperties
     from singer_sdk.tap_base import Tap
 
 
@@ -126,7 +160,10 @@ class Stream(abc.ABC):  # noqa: PLR0904
             msg = "Missing argument or class variable 'name'."
             raise ValueError(msg)
 
-        self._logger: logging.Logger = tap.logger.getChild(self.name)
+        self._logger = logging.LoggerAdapter(
+            tap.logger.getChild(self.name),
+            extra={"stream_name": self.name},
+        )
         self.metrics_logger = tap.metrics_logger
         self.tap_name: str = tap.name
         self.context: types.Context | None = None
@@ -144,23 +181,23 @@ class Stream(abc.ABC):  # noqa: PLR0904
         self._stream_maps: list[StreamMap] | None = None
         self.forced_replication_method: str | None = None
         self._replication_key: str | None = None
-        self._primary_keys: t.Sequence[str] | None = None
+        self._primary_keys: KeyProperties | None = None
         self._state_partitioning_keys: t.Sequence[str] | None = None
         self._schema_filepath: Path | Traversable | None = None
         self._metadata: singer.MetadataMapping | None = None
         self._mask: singer.SelectionMask | None = None
         self._schema: dict | None = None
-        self._sync_costs: dict[str, int] = {}
+        self._sync_costs: Counter[str] = Counter()
         self._state_manager: StreamStateManager | None = None
         self.child_streams: list[Stream] = []
 
         if schema:
             if isinstance(schema, (PathLike, str)):
-                if not Path(schema).is_file():  # ty: ignore[invalid-argument-type]
+                if not Path(schema).is_file():
                     msg = f"Could not find schema file '{self.schema_filepath}'."
                     raise FileNotFoundError(msg)
 
-                self._schema_filepath = Path(schema)  # ty: ignore[invalid-argument-type]
+                self._schema_filepath = Path(schema)
                 warnings.warn(
                     "Passing a schema filepath is deprecated. Please pass a schema "
                     "dictionary or a Singer Schema object instead.",
@@ -185,13 +222,13 @@ class Stream(abc.ABC):  # noqa: PLR0904
             self._schema = json.loads(self.schema_filepath.read_text())
 
     @property
-    def logger(self) -> logging.Logger:
-        """Get stream logger."""
+    def logger(self) -> logging.LoggerAdapter:
+        """Stream logger."""
         return self._logger
 
     @property
     def state_manager(self) -> StreamStateManager:
-        """Get stream state manager."""
+        """Stream state manager."""
         if self._state_manager is None:
             self._state_manager = StreamStateManager(
                 tap_name=self.tap_name,
@@ -215,12 +252,9 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def stream_maps(self) -> list[StreamMap]:
-        """Get stream transformation maps.
+        """A list of one or more map transformations for this stream.
 
         The 0th item is the primary stream map. List should not be empty.
-
-        Returns:
-            A list of one or more map transformations for this stream.
         """
         if self._stream_maps:
             return self._stream_maps
@@ -247,7 +281,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
                     stream_alias=self.name,
                     raw_schema=self.schema,
                     key_properties=self.primary_keys,
-                    flattening_options=get_flattening_options(self.config),  # ty: ignore[invalid-argument-type]
+                    flattening_options=get_flattening_options(self.config),
                 ),
             ]
         return self._stream_maps
@@ -311,7 +345,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
     def get_starting_timestamp(
         self,
         context: types.Context | None,
-    ) -> datetime.datetime | None:
+    ) -> dt.datetime | None:
         """Get starting replication timestamp.
 
         Will return the value of the stream's replication key when `--state` is passed.
@@ -346,7 +380,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
             raise ValueError(msg)
 
         result = datetime_fromisoformat(value)
-        return result if result.tzinfo else result.replace(tzinfo=datetime.timezone.utc)
+        return result if result.tzinfo else result.replace(tzinfo=dt.timezone.utc)
 
     @property
     def selected(self) -> bool:
@@ -383,11 +417,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
     @t.final
     @property
     def descendent_streams(self) -> list[Stream]:
-        """Get child streams.
-
-        Returns:
-            A list of all children, recursively.
-        """
+        """List of child streams, added recursively."""
         result: list[Stream] = [*self.child_streams]
         for child in self.child_streams:
             result += child.descendent_streams or []
@@ -411,7 +441,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
     def _write_replication_key_signpost(
         self,
         context: types.Context | None,
-        value: datetime.datetime | str | float | None,
+        value: dt.datetime | str | float | None,
     ) -> None:
         """Write the signpost value, if available.
 
@@ -421,7 +451,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
         """
         self.state_manager.write_replication_key_signpost(value, context=context)
 
-    def _parse_datetime(self, value: str) -> datetime.datetime:  # noqa: PLR6301
+    def _parse_datetime(self, value: str) -> dt.datetime:  # noqa: PLR6301
         """Parse a datetime string.
 
         Args:
@@ -434,7 +464,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
         # Ensure datetime is timezone-aware
         if not result.tzinfo:
-            result = result.replace(tzinfo=datetime.timezone.utc)
+            result = result.replace(tzinfo=dt.timezone.utc)
 
         return result
 
@@ -478,7 +508,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
     def get_replication_key_signpost(
         self,
         context: types.Context | None = None,  # noqa: ARG002
-    ) -> datetime.datetime | t.Any | None:  # noqa: ANN401
+    ) -> dt.datetime | t.Any | None:  # noqa: ANN401
         """Get the replication signpost.
 
         For timestamp-based replication keys, this defaults to `utc_now()`. For
@@ -497,9 +527,9 @@ class Stream(abc.ABC):  # noqa: PLR0904
             Max allowable bookmark value for this stream's replication key.
         """
         return (
-            datetime.datetime.fromtimestamp(
+            dt.datetime.fromtimestamp(
                 self._initialized_at / 1000.0,
-                tz=datetime.timezone.utc,
+                tz=dt.timezone.utc,
             )
             if self.is_timestamp_replication_key
             else None
@@ -507,19 +537,12 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def schema_filepath(self) -> Path | Traversable | None:
-        """Get path to schema file.
-
-        Returns:
-            Path to a schema file for the stream or `None` if n/a.
-        """
+        """Path to a schema file for the stream or `None` if n/a."""
         return self._schema_filepath
 
     @property
     def schema(self) -> dict:
-        """Get schema.
-
-        Returns:
-            JSON Schema dictionary for this stream.
+        """JSON Schema dictionary for this stream.
 
         Raises:
             DiscoveryError: If the schema was not provided.
@@ -530,16 +553,12 @@ class Stream(abc.ABC):  # noqa: PLR0904
         return self._schema
 
     @property
-    def primary_keys(self) -> t.Sequence[str]:
-        """Get primary keys.
-
-        Returns:
-            A list of primary key(s) for the stream.
-        """
+    def primary_keys(self) -> KeyProperties:
+        """Primary keys."""
         return self._primary_keys or []
 
     @primary_keys.setter
-    def primary_keys(self, new_value: t.Sequence[str]) -> None:
+    def primary_keys(self, new_value: KeyProperties) -> None:
         """Set primary key(s) for the stream.
 
         Args:
@@ -549,13 +568,10 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def state_partitioning_keys(self) -> t.Sequence[str] | None:
-        """Get state partition keys.
+        """State partition keys.
 
         If not set, a default partitioning will be inherited from the stream's context.
         If an empty list or tuple is set, state will be held in one bookmark per stream.
-
-        Returns:
-            Partition keys for the stream state bookmarks.
         """
         return self._state_partitioning_keys
 
@@ -573,11 +589,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def replication_key(self) -> str | None:
-        """Get replication key.
-
-        Returns:
-            Replication key for the stream.
-        """
+        """Stream replication key."""
         return self._replication_key or None
 
     @replication_key.setter
@@ -615,14 +627,12 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def metadata(self) -> singer.MetadataMapping:
-        """Get stream metadata.
+        """A mapping from property breadcrumbs to metadata objects.
 
         Metadata attributes (`inclusion`, `selected`, etc.) are part of the Singer spec.
 
         Metadata from an input catalog will override standard metadata.
 
-        Returns:
-            A mapping from property breadcrumbs to metadata objects.
         """
         if self._metadata is not None:
             return self._metadata
@@ -653,11 +663,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def _singer_catalog_entry(self) -> singer.CatalogEntry:
-        """Return catalog entry as specified by the Singer catalog spec.
-
-        Returns:
-            TODO
-        """
+        """Catalog entry as specified by the Singer catalog spec."""
         return singer.CatalogEntry(
             tap_stream_id=self.tap_stream_id,
             stream=self.name,
@@ -684,32 +690,21 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def config(self) -> t.Mapping[str, t.Any]:
-        """Get stream configuration.
-
-        Returns:
-            A frozen (read-only) config dictionary map.
-        """
+        """Stream configuration dictionary."""
         return MappingProxyType(self._config)
 
     @property
     def tap_stream_id(self) -> str:
-        """Return a unique stream ID.
+        """A unique stream ID.
 
         Default implementations will return `self.name` but this behavior may be
         overridden if required by the developer.
-
-        Returns:
-            Unique stream ID.
         """
         return self.name
 
     @property
     def replication_method(self) -> str:
-        """Get replication method.
-
-        Returns:
-            Replication method to be used for this stream.
-        """
+        """The stream replication method."""
         if self.forced_replication_method:
             return str(self.forced_replication_method)
         if self.replication_key:
@@ -718,14 +713,14 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def emit_activate_version_messages(self) -> bool:
-        """Get whether to emit `ACTIVATE_VERSION` messages."""
+        """Whether to emit `ACTIVATE_VERSION` messages."""
         return self.config.get("emit_activate_version_messages", False)  # type: ignore[no-any-return]
 
     # State properties:
 
     @property
     def tap_state(self) -> types.TapState:
-        """Return a writeable state dict for the entire tap.
+        """A writeable state dict for the entire tap.
 
         Note: This dictionary is shared (and writable) across all streams.
 
@@ -736,9 +731,6 @@ class Stream(abc.ABC):  # noqa: PLR0904
         for timestamp keys, or
         :meth:`~singer_sdk.Stream.get_starting_replication_key_value()` for
         non-timestamp keys.
-
-        Returns:
-            A writeable state dict for the entire tap.
         """
         return self._tap_state
 
@@ -770,7 +762,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def stream_state(self) -> dict:
-        """Get writable state.
+        """Writable state dictionary for this stream.
 
         This method is internal to the SDK and should not need to be overridden.
         Developers may access this property but this is not recommended except in
@@ -781,9 +773,6 @@ class Stream(abc.ABC):  # noqa: PLR0904
         non-timestamp keys.
 
         A blank state entry will be created if one doesn't already exist.
-
-        Returns:
-            A writable state dict for this stream.
         """
         return self.state_manager.stream_state
 
@@ -791,15 +780,12 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def partitions(self) -> list[dict] | None:
-        """Get stream partitions.
+        """A list of partition key dicts (if applicable), otherwise `None`.
 
         Developers may override this property to provide a default partitions list.
 
         By default, this method returns a list of any partitions which are already
         defined in state, otherwise None.
-
-        Returns:
-            A list of partition key dicts (if applicable), otherwise `None`.
         """
         result: list[dict] = [
             partition_state["context"]
@@ -896,11 +882,10 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
     @property
     def mask(self) -> singer.SelectionMask:
-        """Get a boolean mask for stream and property selection.
+        """A boolean mask for stream and property selection.
 
-        Returns:
-            A mapping of breadcrumbs to boolean values, representing stream and field
-            selection.
+        A mapping of breadcrumbs to boolean values, representing stream and field
+        selection.
         """
         if self._mask is None:
             self._mask = self.metadata.resolve_selection()
@@ -927,6 +912,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
             level=self.TYPE_CONFORMANCE_LEVEL,
             logger=self.logger,
         )
+        time_extracted = utc_now()
         for stream_map in self.stream_maps:
             mapped_record = stream_map.transform(record)
             # Emit record if not filtered
@@ -935,7 +921,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
                     stream=stream_map.stream_alias,
                     record=mapped_record,
                     version=self._stream_version,
-                    time_extracted=utc_now(),
+                    time_extracted=time_extracted,
                 )
 
     def _generate_batch_messages(
@@ -1003,7 +989,9 @@ class Stream(abc.ABC):  # noqa: PLR0904
         the stream.
         """
         if len(self._sync_costs) > 0:
-            self.log(f"Total Sync costs for stream {self.name}: {self._sync_costs}")
+            self.log(
+                f"Total Sync costs for stream {self.name}: {dict(self._sync_costs)}"
+            )
 
     def get_record_counter(
         self,
@@ -1164,8 +1152,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
         partition_context = partition_context or {}
         for key, val in partition_context.items():
             # Add state context to records if not already present
-            if key not in record:
-                record[key] = val
+            record.setdefault(key, val)
 
         for context in self.generate_child_contexts(
             record=record,
@@ -1273,8 +1260,13 @@ class Stream(abc.ABC):  # noqa: PLR0904
 
                     record_index += 1
 
-                if current_context == state_partition_context:
-                    # Finalize per-partition state only if 1:1 with context
+                if (
+                    current_context == state_partition_context
+                    and self.replication_method != REPLICATION_FULL_TABLE
+                ):
+                    # Finalize per-partition state only if 1:1 with context.
+                    # FULL_TABLE streams never write bookmarks, so skip creating
+                    # an empty state entry for the partition.
                     state = self.get_context_state(current_context)
                     self._finalize_state(state)
 
@@ -1525,7 +1517,7 @@ class Stream(abc.ABC):  # noqa: PLR0904
             context: Stream partition or context dictionary.
         """
 
-    def get_batch_config(self, config: t.Mapping) -> BatchConfig | None:  # noqa: PLR6301
+    def get_batch_config(self, config: t.Mapping) -> BatchConfig | None:
         """Return the batch config for this stream.
 
         Args:
@@ -1535,7 +1527,19 @@ class Stream(abc.ABC):  # noqa: PLR0904
             Batch config for this stream.
         """
         raw = config.get("batch_config")
-        return BatchConfig.from_dict(raw) if raw else None
+        if not raw:
+            return None
+
+        if not raw.get("encoding"):
+            # Settings managers may send a partial `batch_config` (e.g. only default
+            # values for `storage` or `batch_size`) to users who never enabled BATCH.
+            self.logger.warning(
+                "Ignoring `batch_config` because it has no `encoding`. "
+                "Set `batch_config.encoding.format` to emit BATCH messages.",
+            )
+            return None
+
+        return BatchConfig.from_dict(raw)
 
     def get_batches(
         self,
@@ -1554,6 +1558,38 @@ class Stream(abc.ABC):  # noqa: PLR0904
         Yields:
             A tuple of (encoding, manifest) for each batch.
         """
+        # Only get_records() can produce child contexts, and a deselected stream is
+        # only synced to drive its selected children, so both use the record path.
+        # Tap.sync_all() skips streams that are neither selected nor have selected
+        # descendants, so the child check alone covers deselected streams there.
+        # `self.selected` states the intent, and still guards a deselected stream
+        # when sync() is called directly.
+        if (
+            batch_config.encoding.format == "arrow"
+            and self.selected
+            and not self.child_streams
+        ):
+            # Iterate partitions the same way _sync_records() does
+            context_list = [context] if context is not None else self.partitions
+            rows_written = 0  # Counted across partitions, like _sync_records()
+            for index, context_element in enumerate(context_list or [{}]):
+                current_context = context_element or None
+                # Lets get_record_batches() call get_starting_replication_key_value()
+                self._write_starting_replication_value(current_context)
+                tables = self.get_record_batches(current_context)
+                if tables is None and index == 0:
+                    break  # The stream doesn't produce Arrow data
+                for encoding, manifest, rows in self._get_arrow_batches(
+                    tables or (),
+                    batch_config,
+                    current_context,
+                    rows_written=rows_written,
+                ):
+                    rows_written += rows
+                    yield encoding, manifest
+            else:
+                return
+
         batcher = Batcher(
             tap_name=self.tap_name,
             stream_name=self.name,
@@ -1562,6 +1598,134 @@ class Stream(abc.ABC):  # noqa: PLR0904
         records = self._sync_records(context, write_messages=False)
         for manifest in batcher.get_batches(records=records):
             yield batch_config.encoding, manifest
+
+    def get_record_batches(  # noqa: PLR6301
+        self,
+        context: types.Context | None,  # noqa: ARG002
+    ) -> t.Iterable[pa.Table | pa.RecordBatch] | None:
+        """Return the stream's data as native Arrow tables or record batches.
+
+        Override this method when the source can produce Arrow data directly, e.g.
+        with an ADBC driver, ``fetch_arrow_batches()`` or ``pymongoarrow``. When the
+        ``arrow`` batch encoding is configured, the SDK then writes these tables to
+        Arrow IPC batch files of ``batch_size`` rows without converting each row to
+        a Python dictionary. The SDK:
+
+        - re-slices the tables to the configured ``batch_size``,
+        - drops columns for deselected top-level properties,
+        - advances the replication key bookmark from each batch file's data, and
+          emits a STATE message once the file is written.
+
+        The tables must contain one column per schema property, already conformed
+        to the stream schema, and rows must be ordered by the replication key if
+        :attr:`is_sorted` is ``True``. Unlike RECORD mode, the SDK only checks that
+        order between batch files, not between the rows inside one, so the source
+        query must guarantee it. Stream maps and :meth:`post_process` are not
+        applied.
+
+        Streams with child streams, and deselected streams synced only for their
+        children, are batched from :meth:`get_records` instead, since only records
+        can produce child contexts.
+
+        For a partitioned stream, this is called once per partition, like
+        :meth:`get_records`, and each partition's bookmark advances separately.
+        Return ``None`` for every partition to batch from :meth:`get_records`. If
+        the first partition returns Arrow data, a later partition that returns
+        ``None`` is treated as having no rows.
+
+        Args:
+            context: Stream partition or context dictionary.
+
+        Returns:
+            An iterable of Arrow tables or record batches, or ``None`` (the
+            default) to batch the records from :meth:`get_records` instead.
+
+        .. versionadded:: 0.55.0
+        """
+        return None
+
+    def _get_arrow_batches(
+        self,
+        tables: t.Iterable[pa.Table | pa.RecordBatch],
+        batch_config: BatchConfig,
+        context: types.Context | None,
+        *,
+        rows_written: int,
+    ) -> t.Iterator[tuple[BaseBatchFileEncoding, list[str], int]]:
+        """Write native Arrow data to batch files, advancing state after each one.
+
+        Args:
+            tables: Arrow tables or record batches from :meth:`get_record_batches`.
+            batch_config: Batch config for this stream.
+            context: Stream partition or context dictionary.
+            rows_written: Rows already written by this sync, for the record limit.
+
+        Yields:
+            A tuple of (encoding, manifest, number of rows) for each batch.
+        """
+        pc = import_batch_dependency(
+            "pyarrow.compute",
+            feature="Writing Arrow batch files",
+            install="pyarrow",
+        )
+
+        from singer_sdk.contrib.batch_encoder_arrow import (  # noqa: PLC0415
+            ArrowBatcher,
+            rechunk_tables,
+        )
+
+        batcher = ArrowBatcher(
+            tap_name=self.tap_name,
+            stream_name=self.name,
+            batch_config=batch_config,
+        )
+        properties = self.schema.get("properties", {})
+        # Same rule as conform_record_data_types() in RECORD mode
+        keep_undeclared = self.TYPE_CONFORMANCE_LEVEL == TypeConformanceLevel.NONE or (
+            bool(self.schema.get("additionalProperties"))
+        )
+
+        with self.get_record_counter() as record_counter:
+            record_counter.with_context(context)
+            for table in rechunk_tables(tables, batch_config.batch_size):
+                # Abort before writing past the limit, like _sync_records()
+                self._check_max_record_limit(current_record_index=rows_written)
+                limit = self.ABORT_AT_RECORD_COUNT
+                truncated = False
+                if limit is not None and rows_written + table.num_rows > limit:
+                    # Before the bookmark, so it never covers rows left unwritten
+                    table = table.slice(0, limit - rows_written)  # noqa: PLW2901
+                    truncated = True
+
+                if self.replication_key in table.column_names:
+                    # The max, not the last value: the state manager treats streams
+                    # with custom state partitioning as unsorted, and max skips nulls
+                    latest = pc.max(table[self.replication_key])
+                    latest_record = {self.replication_key: latest.as_py()}
+                else:
+                    latest_record = {}
+
+                undeclared = [n for n in table.column_names if n not in properties]
+                if undeclared and not keep_undeclared:
+                    _warn_unmapped_properties(self.name, tuple(undeclared), self.logger)
+                columns = [
+                    name
+                    for name in table.column_names
+                    if self.mask["properties", name]
+                    and (name in properties or keep_undeclared)
+                ]
+                if len(columns) < table.num_columns:
+                    table = table.select(columns)  # noqa: PLW2901
+
+                manifest = batcher.write_table(table)
+                record_counter.increment(table.num_rows)
+                # Only advance the bookmark once the batch file is written
+                self._increment_stream_state(latest_record, context=context)
+                yield batch_config.encoding, manifest, table.num_rows
+
+                rows_written += table.num_rows
+                if truncated:  # Rows past the limit were dropped, so abort now
+                    self._check_max_record_limit(current_record_index=rows_written)
 
     def preprocess_context(  # noqa: PLR6301
         self,

@@ -1882,7 +1882,7 @@ class TestAccessors:
                         [np.nan, np.nan, np.nan],
                         [np.nan, np.nan, np.nan],
                         [np.nan, np.nan, np.nan],
-                        [np.nan, 11.7, 10.8],
+                        [np.nan, 11.0, 10.8],
                         [9.9, np.nan, np.nan],
                     ]
                 ),
@@ -2048,8 +2048,8 @@ class TestAccessors:
                         [9.0, np.nan, np.nan],
                         [np.nan, np.nan, np.nan],
                         [np.nan, 12.1, np.nan],
-                        [np.nan, np.nan, 11.7],
-                        [10.8, 9.0, np.nan],
+                        [np.nan, np.nan, 11.0],
+                        [10.0, 9.0, np.nan],
                     ]
                 ),
                 index=mask.index,
@@ -2121,6 +2121,33 @@ class TestAccessors:
                 columns=mask.columns,
             ),
         )
+
+    def test_generate_ohlc_stop_exits_gap(self, test_engine):
+        entries = pd.DataFrame([[True, True, True], [False, False, False]], columns=["down", "up", "inside"])
+        gap_open = pd.DataFrame([[100.0, 100.0, 100.0], [80.0, 120.0, 100.0]], columns=entries.columns)
+        gap_high = pd.DataFrame([[100.0, 100.0, 100.0], [81.0, 125.0, 115.0]], columns=entries.columns)
+        gap_low = pd.DataFrame([[100.0, 100.0, 100.0], [78.0, 119.0, 85.0]], columns=entries.columns)
+        gap_close = pd.DataFrame([[100.0, 100.0, 100.0], [80.0, 122.0, 100.0]], columns=entries.columns)
+        for kwargs, expected in [
+            (dict(sl_stop=0.1), [80.0, np.nan, 90.0]),
+            (dict(tp_stop=0.1), [np.nan, 120.0, 110.0]),
+            (dict(sl_stop=0.1, reverse=True), [np.nan, 120.0, 110.0]),
+            (dict(tp_stop=0.1, reverse=True), [80.0, np.nan, 90.0]),
+        ]:
+            out_dict = {"stop_price": np.nan, "stop_type": -1}
+            entries.vbt.signals.generate_ohlc_stop_exits(
+                gap_open,
+                gap_high,
+                gap_low,
+                gap_close,
+                out_dict=out_dict,
+                engine=test_engine,
+                **kwargs,
+            )
+            pd.testing.assert_frame_equal(
+                out_dict["stop_price"],
+                pd.DataFrame([[np.nan, np.nan, np.nan], expected], columns=entries.columns),
+            )
 
     def test_between_ranges(self):
         ranges = mask.vbt.signals.between_ranges()
@@ -2491,6 +2518,11 @@ class TestAccessors:
             mask.vbt.signals.partition_rate(group_by=group_by),
             pd.Series([1.0, 1.0], index=["g1", "g2"], name="partition_rate"),
         )
+        pd.testing.assert_series_equal(
+            mask.vbt.signals.partition_rate(engine="numba"),
+            mask.vbt.signals.partition_rate(),
+        )
+        assert pd.Series([True, True, False, True]).vbt.signals.partition_rate(attach_ts=False) == 2 / 3
 
     def test_stats(self):
         stats_index = pd.Index(
@@ -3915,7 +3947,7 @@ class TestGenerators:
                         [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan],
                         [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, 11.0, np.nan, np.nan],
                         [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, 12.1, np.nan],
-                        [np.nan, np.nan, 10.8, np.nan, 11.7, 10.8, np.nan, np.nan, np.nan],
+                        [np.nan, np.nan, 10.8, np.nan, 11.0, 10.8, np.nan, np.nan, np.nan],
                         [9.9, np.nan, np.nan, 9.9, np.nan, np.nan, np.nan, np.nan, np.nan],
                     ]
                 ),
@@ -4038,7 +4070,7 @@ class TestGenerators:
                         [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan],
                         [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, 11.0, np.nan, np.nan],
                         [np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, 12.1, np.nan],
-                        [np.nan, np.nan, 10.8, 11.7, 11.7, 10.8, np.nan, np.nan, np.nan],
+                        [np.nan, np.nan, 10.8, 11.0, 11.0, 10.8, np.nan, np.nan, np.nan],
                         [9.0, 9.9, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan],
                     ]
                 ),

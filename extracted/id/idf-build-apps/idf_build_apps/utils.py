@@ -16,9 +16,6 @@ from pathlib import Path
 from packaging.version import Version
 from pydantic import BaseModel as _BaseModel
 
-from .log import is_colored
-from .log import strip_ansi
-
 LOGGER = logging.getLogger(__name__)
 
 
@@ -182,7 +179,6 @@ def subprocess_run(
         subprocess_env.update(additional_env_dict)
 
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=subprocess_env, **kwargs)
-    colored = log_terminal and is_colored(stderr=False)
 
     def _log_stdout(fs: t.Optional[t.IO[str]] = None):
         if p.stdout:
@@ -191,7 +187,7 @@ def subprocess_run(
                     line = line.decode('utf-8')
 
                 if log_terminal:
-                    sys.stdout.write(line if colored else strip_ansi(line))
+                    sys.stdout.write(line)
 
                 if fs:
                     fs.write(line)
@@ -344,23 +340,25 @@ class BaseModel(_BaseModel):
     __EQ_IGNORE_FIELDS__: t.List[str] = []
     __EQ_TUNE_FIELDS__: t.Dict[str, t.Callable[[t.Any], t.Any]] = {}
 
-    def _sort_key(self) -> t.List[t.Any]:
-        key = []
-        for k in self.model_dump():
-            if k in self.__EQ_IGNORE_FIELDS__:
-                continue
-
-            attr = getattr(self, k, '') or ''
-            if k in self.__EQ_TUNE_FIELDS__:
-                attr = str(self.__EQ_TUNE_FIELDS__[k](attr))
-
-            key.append(attr)
-
-        return key
-
     def __lt__(self, other: t.Any) -> bool:
         if isinstance(other, self.__class__):
-            return self._sort_key() < other._sort_key()
+            for k in self.model_dump():
+                if k in self.__EQ_IGNORE_FIELDS__:
+                    continue
+
+                self_attr = getattr(self, k, '') or ''
+                other_attr = getattr(other, k, '') or ''
+
+                if k in self.__EQ_TUNE_FIELDS__:
+                    self_attr = str(self.__EQ_TUNE_FIELDS__[k](self_attr))
+                    other_attr = str(self.__EQ_TUNE_FIELDS__[k](other_attr))
+
+                if self_attr != other_attr:
+                    return self_attr < other_attr
+
+                continue
+
+            return False
 
         return NotImplemented
 

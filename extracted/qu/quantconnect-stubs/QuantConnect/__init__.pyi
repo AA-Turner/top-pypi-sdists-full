@@ -185,7 +185,7 @@ class Compression(System.Object):
         
         :param stream: The input tar stream
         :param is_tar_gz: True if the input stream is a .tar.gz or .tgz
-        :returns: An enumerable containing each tar entry and it's contents.
+        :returns: An enumerable containing each tar entry and its contents.
         """
         ...
 
@@ -202,7 +202,7 @@ class Compression(System.Object):
     @staticmethod
     def un_tar_files(source: str, destination: str) -> None:
         """
-        Extracts all file from a zip archive and copies them to a destination folder.
+        Extracts all files from a zip archive and copies them to a destination folder.
         
         :param source: The source zip file.
         :param destination: The destination folder to extract the file to.
@@ -264,7 +264,7 @@ class Compression(System.Object):
         """
         Streams the unzipped file as key value pairs of file name to file contents.
         NOTE: When the returned enumerable finishes enumerating, the zip stream will be
-        closed rendering all key value pair Value properties unaccessible. Ideally this
+        closed rendering all key value pair Value properties inaccessible. Ideally this
         would be enumerated depth first.
         
         :param filename: The zip file to stream
@@ -291,7 +291,7 @@ class Compression(System.Object):
         
         :param zip_data: Byte data array of zip compressed information
         :param encoding: Specifies the encoding used to read the bytes. If not specified, defaults to ASCII
-        :returns: Uncompressed dictionary string-sting of files in the zip.
+        :returns: Uncompressed dictionary string-string of files in the zip.
         """
         ...
 
@@ -302,7 +302,7 @@ class Compression(System.Object):
         
         :param stream: Stream data of zip compressed information
         :param encoding: Specifies the encoding used to read the bytes. If not specified, defaults to ASCII
-        :returns: Uncompressed dictionary string-sting of files in the zip.
+        :returns: Uncompressed dictionary string-string of files in the zip.
         """
         ...
 
@@ -601,7 +601,7 @@ class ZipStreamWriter(System.IO.TextWriter):
 
 
 class Market(System.Object):
-    """Markets Collection: Soon to be expanded to a collection of items specifying the market hour, timezones and country codes."""
+    """Markets Collection: Soon to be expanded to a collection of items specifying the market hours, timezones and country codes."""
 
     USA: str = "usa"
     """USA Market"""
@@ -873,7 +873,7 @@ class Candlestick(System.Object, QuantConnect.ISeriesPoint):
         """
         Constructor taking candlestick values and time in DateTime format
         
-        :param bar: Bar which data will be used to create the candlestick
+        :param bar: Bar whose data will be used to create the candlestick
         """
         ...
 
@@ -883,7 +883,7 @@ class Candlestick(System.Object, QuantConnect.ISeriesPoint):
         Constructor taking candlestick values and time in DateTime format
         
         :param time: Candlestick time in seconds
-        :param bar: Bar which data will be used to create the candlestick
+        :param bar: Bar whose data will be used to create the candlestick
         """
         ...
 
@@ -1040,7 +1040,7 @@ class OptionRight(IntEnum):
     def get_exercise_direction(self, is_short: bool) -> QuantConnect.Orders.OrderDirection:
         """
         Gets the option exercise order direction resulting from the specified right and
-        whether or not we wrote the option (is_short is true) or bought to
+        whether or not we wrote the option (is_short is true) or bought the
         option (is_short is false)
         
         :param is_short: True if we wrote the option, false if we purchased the option
@@ -1110,7 +1110,7 @@ class Symbol(str, System.Object, System.IEquatable[QuantConnect_Symbol], System.
 
     @property
     def underlying(self) -> QuantConnect.Symbol:
-        """Gets the security underlying symbol, if any"""
+        """Gets the security's underlying symbol, if any"""
         ...
 
     @property
@@ -1398,7 +1398,7 @@ class Symbol(str, System.Object, System.IEquatable[QuantConnect_Symbol], System.
         
         :param sid: The option SID
         :param value: The alias
-        :param underlying: Optional underlying symbol to use. If null, it will we created from the given option SID and value
+        :param underlying: Optional underlying symbol to use. If null, it will be created from the given option SID and value
         :returns: A new Symbol object for the specified option.
         """
         ...
@@ -1714,7 +1714,7 @@ class DataDownloaderGetParameters(System.Object):
         Get DataDownloaderGetParameters for all mapped symbol with appropriate ticker name in specific date time range.
         
         :param map_file_provider: Provides instances of MapFileResolver at run time
-        :param exchange_time_zone: Provides the time zone this exchange
+        :param exchange_time_zone: Provides the time zone of this exchange
         :returns: Return DataDownloaderGetParameters with different
         DataDownloaderGetParameters.start_utc - DataDownloaderGetParameters.end_utc range
         and symbol.
@@ -1982,7 +1982,7 @@ class AlgorithmConfiguration(System.Object):
     @staticmethod
     def create(algorithm: QuantConnect.Interfaces.IAlgorithm, backtest_node_packet: QuantConnect.Packets.BacktestNodePacket) -> QuantConnect.AlgorithmConfiguration:
         """
-        Provides a convenience method for creating a AlgorithmConfiguration for a given algorithm.
+        Provides a convenience method for creating an AlgorithmConfiguration for a given algorithm.
         
         :param algorithm: Algorithm for which the configuration object is being created
         :param backtest_node_packet: The associated backtest node packet if any
@@ -2556,7 +2556,7 @@ class Chart(System.Object):
         Gets Series if already present in chart, else will add a new series and return it
         
         :param name: Name of the series
-        :param template_series: Series to be used as a template. It will be clone without values if the series is added to the chart
+        :param template_series: Series to be used as a template. It will be cloned without values if the series is added to the chart
         :param force_add_new: True will always add a new Series instance, stepping on existing if any
         """
         ...
@@ -2853,7 +2853,7 @@ class Holding(System.Object):
     @overload
     def __init__(self, security: QuantConnect.Securities.Security) -> None:
         """
-        Create a simple JSON holdings from a Security holding class.
+        Create a simple JSON holding from a Security holding class.
         
         :param security: The security instance
         """
@@ -3061,7 +3061,7 @@ class AlgorithmControl(System.Object):
 
     @property
     def initialized(self) -> bool:
-        """Register this control packet as not defaults."""
+        """Register this control packet as not default."""
         ...
 
     @initialized.setter
@@ -3088,7 +3088,7 @@ class AlgorithmControl(System.Object):
 
     @property
     def has_subscribers(self) -> bool:
-        """True if there's subscribers on the channel"""
+        """True if there are subscribers on the channel"""
         ...
 
     @has_subscribers.setter
@@ -3126,7 +3126,7 @@ class WritePolicy(IntEnum):
     """Will overwrite any existing file or zip entry with the new content (0)"""
 
     MERGE = 1
-    """Will inject and merge new content with the existings file content (1)"""
+    """Will inject and merge new content with the existing file content (1)"""
 
     APPEND = 2
     """Will append new data to the end of the file or zip entry (2)"""
@@ -3203,7 +3203,7 @@ class DataNormalizationMode(IntEnum):
     """Eliminates price jumps between two consecutive contracts, multiplying the prices by their ratio. The last contract has the true price. Factor 1. (6)"""
 
     SCALED_RAW = 7
-    """Splits and dividends are adjusted into the prices in a given date. Only for history requests. (7)"""
+    """Splits and dividends are adjusted into the prices on a given date. Only for history requests. (7)"""
 
 
 class DataMappingMode(IntEnum):
@@ -3462,7 +3462,7 @@ class Exchange(str, System.Object):
 
 
 class Exchanges(System.Object):
-    """Defines Lean exchanges codes and names"""
+    """Defines Lean exchange codes and names"""
 
     @staticmethod
     def get_primary_exchange(exchange: str, security_type: QuantConnect.SecurityType = ..., market: str = ...) -> QuantConnect.Exchange:
@@ -3486,7 +3486,7 @@ class ChannelStatus(System.Object):
 
 
 class DeploymentTarget(IntEnum):
-    """Represents the types deployment targets for algorithms"""
+    """Represents the types of deployment targets for algorithms"""
 
     CLOUD_PLATFORM = 0
     """Cloud Platform (0)"""
@@ -3516,14 +3516,14 @@ class AlgorithmMode(IntEnum):
 
 class TimeZoneOffsetProvider(System.Object):
     """
-    Represents the discontinuties in a single time zone and provides offsets to UTC.
+    Represents the discontinuities in a single time zone and provides offsets to UTC.
     This type assumes that times will be asked in a forward marching manner.
     This type is not thread safe.
     """
 
     @property
     def time_zone(self) -> typing.Any:
-        """Gets the time zone this instances provides offsets for"""
+        """Gets the time zone this instance provides offsets for"""
         ...
 
     def __init__(self, time_zone: typing.Any, utc_start_time: typing.Union[datetime.datetime, datetime.date], utc_end_time: typing.Union[datetime.datetime, datetime.date]) -> None:
@@ -3689,7 +3689,7 @@ class BinaryComparison(System.Object):
     """
     Enumeration class defining binary comparisons and providing access to expressions and functions
     capable of evaluating a particular comparison for any type. If a particular type does not implement
-    a binary comparison than an exception will be thrown.
+    a binary comparison then an exception will be thrown.
     """
 
     EQUAL: QuantConnect.BinaryComparison = ...
@@ -4648,7 +4648,7 @@ class ChartPoint(System.Object, QuantConnect.ISeriesPoint):
 
     @overload
     def __init__(self) -> None:
-        """Default constructor. Using in SeriesSampler."""
+        """Default constructor. Used in SeriesSampler."""
         ...
 
     @overload
@@ -4666,7 +4666,7 @@ class ChartPoint(System.Object, QuantConnect.ISeriesPoint):
         """
         Constructor that takes both x, y value pairs
         
-        :param time: This point time
+        :param time: This point's time
         :param value: Y value
         """
         ...
@@ -4718,22 +4718,22 @@ class IIsolatorLimitResultProvider(metaclass=abc.ABCMeta):
     @overload
     def consume(self, time_provider: QuantConnect.ITimeProvider, code: typing.Callable[[], typing.Any], time_monitor: QuantConnect.Scheduling.TimeMonitor, name: str = None) -> None:
         """
-        Executes the provided code block and while the code block is running, continually consume from
-        the limit result provided one token each minute. This function allows the code to run for the
+        Executes the provided code block and while the code block is running, continually consumes from
+        the limit result provider one token each minute. This function allows the code to run for the
         first full minute without requesting additional time from the provider. Following that, every
         minute an additional one minute will be requested from the provider.
         """
         ...
 
     def is_within_limit(self) -> QuantConnect.IsolatorLimitResult:
-        """Determines whether or not a custom isolator limit has be reached."""
+        """Determines whether or not a custom isolator limit has been reached."""
         ...
 
     def request_additional_time(self, minutes: int) -> None:
         """
         Requests additional time from the isolator result provider. This is intended
         to prevent is_within_limit from returning an error result.
-        This method will throw a TimeoutException if there is insufficient
+        This method will throw a TimeoutException if there are insufficient
         resources available to fulfill the specified number of minutes.
         
         :param minutes: The number of additional minutes to request
@@ -4744,7 +4744,7 @@ class IIsolatorLimitResultProvider(metaclass=abc.ABCMeta):
         """
         Attempts to request additional time from the isolator result provider. This is intended
         to prevent is_within_limit from returning an error result.
-        This method will only return false if there is insufficient resources available to fulfill
+        This method will only return false if there are insufficient resources available to fulfill
         the specified number of minutes.
         
         :param minutes: The number of additional minutes to request
@@ -4768,8 +4768,8 @@ class IsolatorLimitResultProvider(System.Object):
     @overload
     def consume(isolator_limit_provider: QuantConnect.IIsolatorLimitResultProvider, time_provider: QuantConnect.ITimeProvider, code: typing.Callable[[], typing.Any], time_monitor: QuantConnect.Scheduling.TimeMonitor, name: str = None) -> None:
         """
-        Executes the provided code block and while the code block is running, continually consume from
-        the limit result provided one token each minute. This function allows the code to run for the
+        Executes the provided code block and while the code block is running, continually consumes from
+        the limit result provider one token each minute. This function allows the code to run for the
         first full minute without requesting additional time from the provider. Following that, every
         minute an additional one minute will be requested from the provider.
         """
@@ -4925,7 +4925,7 @@ class TimeZones(System.Object):
     """Gets the time zone for Moscow, Russia."""
 
     MADRID: typing.Any = ...
-    """Gets the time zone for Madrid, Span. This is a daylight savings time zone."""
+    """Gets the time zone for Madrid, Spain. This is a daylight savings time zone."""
 
     BUENOS_AIRES: typing.Any = ...
     """Gets the time zone for Buenos Aires, Argentina."""
@@ -5010,7 +5010,7 @@ class _Typed_Extensions_TryGetPropertyValue(typing.Generic[QuantConnect_Extensio
         
         :param j_object: The jobject source
         :param name: The property name
-        :returns: The property value if present or it's default value.
+        :returns: The property value if present or its default value.
         """
         ...
 
@@ -5292,7 +5292,7 @@ class _Typed_Extensions_Clear(typing.Generic[QuantConnect_Extensions_Clear_T]):
     @overload
     def __call__(self, queue: System.Collections.Concurrent.ConcurrentQueue[QuantConnect_Extensions_Clear_T]) -> None:
         """
-        Extentsion method to clear all items from a thread safe queue
+        Extension method to clear all items from a thread safe queue
         
         :param queue: queue object
         """
@@ -5334,7 +5334,7 @@ class _Typed_Extensions_AddOrUpdate(typing.Generic[QuantConnect_Extensions_AddOr
     @overload
     def __call__(self, dictionary: System.Collections.Concurrent.ConcurrentDictionary[QuantConnect_Extensions_AddOrUpdate_K, QuantConnect_Extensions_AddOrUpdate_V], key: QuantConnect_Extensions_AddOrUpdate_K, value: QuantConnect_Extensions_AddOrUpdate_V) -> None:
         """
-        Extension method to automatically set the update value to same as "add" value for TryAddUpdate.
+        Extension method to automatically set the update value to the same as "add" value for TryAddUpdate.
         This makes the API similar for traditional and concurrent dictionaries.
         
         :param dictionary: Dictionary object we're operating on
@@ -5446,7 +5446,7 @@ class _Extensions_ConvertTo:
         :param time: The time to be converted in terms of the from time zone
         :param _from: The time zone the specified time is in
         :param to: The time zone to be converted to
-        :param strict: True for strict conversion, this will throw during ambiguitities, false for lenient conversion
+        :param strict: True for strict conversion, this will throw during ambiguities, false for lenient conversion
         :returns: The time in terms of the to time zone.
         """
         ...
@@ -5596,7 +5596,7 @@ class _Typed_Extensions_ConvertToDictionary(typing.Generic[QuantConnect_Extensio
         """
         Convert a PyObject into a managed dictionary
         
-        :param py_object: PyObject to be converted
+        :param py_object: Python dictionary, or wrapped managed dictionary, to be converted
         :returns: Dictionary of TValue keyed by TKey.
         """
         ...
@@ -5718,7 +5718,7 @@ class _Extensions_IsCustomDataType:
     @overload
     def __call__(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], type: typing.Type) -> bool:
         """
-        Determines if certain data type is custom
+        Determines if a certain data type is custom
         
         :param symbol: Symbol associated with the data type
         :param type: Data type to determine if it's custom
@@ -5834,7 +5834,7 @@ class _Extensions_GetListHashCode:
 
 
 class Extensions(System.Object):
-    """Extensions function collections - group all static extensions functions here."""
+    """Extension function collections - group all static extension functions here."""
 
     delisting_market_close_offset_span: datetime.timedelta
     """The offset span from the market close to liquidate or exercise a security on the delisting date"""
@@ -5906,7 +5906,7 @@ class Extensions(System.Object):
         """
         Helper method that will return a back month, with future expiration, future contract based on the given offset
         
-        :param symbol: The none canonical future symbol
+        :param symbol: The non canonical future symbol
         :param offset: The quantity of contracts to move into the future expiration chain
         :returns: A new future expiration symbol instance.
         """
@@ -5917,7 +5917,7 @@ class Extensions(System.Object):
         """
         Helper method to batch a collection of AlphaResultPacket into 1 single instance.
         Will return null if the provided list is empty. Will keep the last Order instance per order id,
-        which is the latest. Implementations trusts the provided 'result_packets' list to batch is in order
+        which is the latest. Implementations trust the provided 'result_packets' list to batch is in order
         """
         ...
 
@@ -5939,8 +5939,8 @@ class Extensions(System.Object):
         Converts the specified time from UTC to the to time zone
         
         :param time: The time to be converted expressed in UTC
-        :param to: The destinatio time zone
-        :param strict: True for strict conversion, this will throw during ambiguitities, false for lenient conversion
+        :param to: The destination time zone
+        :param strict: True for strict conversion, this will throw during ambiguities, false for lenient conversion
         :returns: The time in terms of the to time zone.
         """
         ...
@@ -5962,7 +5962,7 @@ class Extensions(System.Object):
         
         :param time: The time to be converted in terms of the from time zone
         :param _from: The time zone the specified time is in
-        :param strict: True for strict conversion, this will throw during ambiguitities, false for lenient conversion
+        :param strict: True for strict conversion, this will throw during ambiguities, false for lenient conversion
         :returns: The time in terms of the to time zone.
         """
         ...
@@ -5997,7 +5997,7 @@ class Extensions(System.Object):
     @overload
     def create_option_chain(algorithm: QuantConnect.Interfaces.IAlgorithm, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], filter: typing.Any, universe_settings: QuantConnect.Data.UniverseSelection.UniverseSettings = None) -> QuantConnect.Data.UniverseSelection.OptionChainUniverse:
         """
-        Creates a OptionChainUniverse for a given symbol
+        Creates an OptionChainUniverse for a given symbol
         
         :param algorithm: The algorithm instance to create universes for
         :param symbol: Symbol of the option
@@ -6011,7 +6011,7 @@ class Extensions(System.Object):
     @overload
     def create_option_chain(algorithm: QuantConnect.Interfaces.IAlgorithm, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], filter: typing.Callable[[QuantConnect.Securities.OptionFilterUniverse], QuantConnect.Securities.OptionFilterUniverse], universe_settings: QuantConnect.Data.UniverseSelection.UniverseSettings = None) -> QuantConnect.Data.UniverseSelection.OptionChainUniverse:
         """
-        Creates a OptionChainUniverse for a given symbol
+        Creates an OptionChainUniverse for a given symbol
         
         :param algorithm: The algorithm instance to create universes for
         :param symbol: Symbol of the option
@@ -6150,7 +6150,7 @@ class Extensions(System.Object):
         Gets a type's name with the generic parameters filled in the way they would look when
         defined in code, such as converting Dictionary<`1,`2> to Dictionary<string,int>
         
-        :param type: The type who's name we seek
+        :param type: The type whose name we seek
         :returns: A better type name.
         """
         ...
@@ -6180,7 +6180,7 @@ class Extensions(System.Object):
     @staticmethod
     def get_custom_data_type_from_symbols(symbols: typing.List[QuantConnect.Symbol]) -> typing.Type:
         """
-        Retrieve a common custom data types from the given symbols if any
+        Retrieve a common custom data type from the given symbols if any
         
         :param symbols: The target symbols to search
         :returns: The custom data type or null.
@@ -6221,7 +6221,7 @@ class Extensions(System.Object):
         """
         Gets the delisting date for the provided Symbol
         
-        :param symbol: The symbol to lookup the last trading date
+        :param symbol: The symbol to lookup the last trading date for
         :param map_file: Map file to use for delisting date. Defaults to SID.DefaultDate if no value is passed and is equity.
         """
         ...
@@ -6247,7 +6247,7 @@ class Extensions(System.Object):
         Deprecated as of 2025-07. Please use `str()`.
         
         :param value: Numeric value
-        :param py_object: Python object that encapsulated a Enum Type
+        :param py_object: Python object that encapsulates an Enum Type
         :returns: String that represents the enumerated object.
         """
         ...
@@ -6262,7 +6262,7 @@ class Extensions(System.Object):
         Deprecated as of 2025-07. Please use `str()`.
         
         :param value: Numeric value
-        :param py_object: Python object that encapsulated a Enum Type
+        :param py_object: Python object that encapsulates an Enum Type
         :returns: String that represents the enumerated object.
         """
         ...
@@ -6271,7 +6271,7 @@ class Extensions(System.Object):
     def get_exercise_direction(right: QuantConnect.OptionRight, is_short: bool) -> QuantConnect.Orders.OrderDirection:
         """
         Gets the option exercise order direction resulting from the specified right and
-        whether or not we wrote the option (is_short is true) or bought to
+        whether or not we wrote the option (is_short is true) or bought the
         option (is_short is false)
         
         :param right: The option right
@@ -6303,7 +6303,7 @@ class Extensions(System.Object):
     @staticmethod
     def get_market_order_fees(security: QuantConnect.Securities.Security, quantity: float, time: typing.Union[datetime.datetime, datetime.date]) -> QuantConnect.Securities.CashAmount:
         """
-        Returns the amount of fee's charged by executing a market order with the given arguments
+        Returns the amount of fees charged by executing a market order with the given arguments
         
         :param security: Security for which we would like to make a market order
         :param quantity: Quantity of the security we are seeking to trade
@@ -6362,7 +6362,7 @@ class Extensions(System.Object):
         and a best effort configuration setup.
         
         :param algorithm: The algorithm instance
-        :param symbol: The symbol which security is being looked up
+        :param symbol: The symbol whose security is being looked up
         :param security: The found or added security instance
         :param on_error: Callback to invoke in case of unsupported security type
         :returns: True if the security was found or added.
@@ -6377,7 +6377,7 @@ class Extensions(System.Object):
     @staticmethod
     def get_python_arg_count(method: typing.Any) -> int:
         """
-        Get a python methods arg count
+        Get a python method's arg count
         
         :param method: The Python method
         :returns: Count of arguments.
@@ -6477,7 +6477,7 @@ class Extensions(System.Object):
         """
         Gets the greatest common divisor of a list of numbers
         
-        :param values: List of numbers which greatest common divisor is requested
+        :param values: List of numbers whose greatest common divisor is requested
         :returns: The greatest common divisor for the given list of numbers.
         """
         ...
@@ -6488,7 +6488,7 @@ class Extensions(System.Object):
         """
         Gets the greatest common divisor of a list of numbers
         
-        :param values: List of numbers which greatest common divisor is requested
+        :param values: List of numbers whose greatest common divisor is requested
         :returns: The greatest common divisor for the given list of numbers.
         """
         ...
@@ -6702,7 +6702,7 @@ class Extensions(System.Object):
     @staticmethod
     def matches_type_name(type: typing.Type, type_name: str) -> bool:
         """
-        Function used to match a type against a string type name. This function compares on the AssemblyQualfiedName,
+        Function used to match a type against a string type name. This function compares on the AssemblyQualifiedName,
         the FullName, and then just the Name of the type.
         
         :param type: The type to test for a match
@@ -6832,7 +6832,7 @@ class Extensions(System.Object):
 
     @staticmethod
     def process_security_changes(algorithm: QuantConnect.Interfaces.IAlgorithm, security_changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
-        """Helper method to process an algorithms security changes, will add and remove securities according to them"""
+        """Helper method to process an algorithm's security changes, will add and remove securities according to them"""
         ...
 
     @staticmethod
@@ -6995,7 +6995,7 @@ class Extensions(System.Object):
     @staticmethod
     def round_to_significant_digits(d: float, digits: int) -> float:
         """
-        Extension method to round a double value to a fixed number of significant figures instead of a fixed decimal places.
+        Extension method to round a double value to a fixed number of significant figures instead of fixed decimal places.
         
         :param d: Double we're rounding
         :param digits: Number of significant figures
@@ -7019,7 +7019,7 @@ class Extensions(System.Object):
         """
         Safely convert PyObject to ManagedObject using Py.GIL Lock
         If no type is given it will convert the PyObject's Python Type to a ManagedObject Type
-        in a attempt to resolve the target type to convert to.
+        in an attempt to resolve the target type to convert to.
         
         :param py_object: PyObject to convert to managed
         :param type_to_convert_to: The target type to convert to
@@ -7033,7 +7033,7 @@ class Extensions(System.Object):
         Casts the specified input value to a decimal while acknowledging the overflow conditions
         
         :param input: The value to be cast
-        :returns: The input value as a decimal, if the value is too large or to small to be represented
+        :returns: The input value as a decimal, if the value is too large or too small to be represented
         as a decimal, then the closest decimal value will be returned.
         """
         ...
@@ -7052,7 +7052,7 @@ class Extensions(System.Object):
     @staticmethod
     def safe_multiply_100(value: float) -> float:
         """
-        Safe multiplies a decimal by 100
+        Safely multiplies a decimal by 100
         
         :param value: The decimal to multiply
         :returns: The result, maxed out at decimal.MaxValue.
@@ -7253,7 +7253,7 @@ class Extensions(System.Object):
     def to_higher_resolution_equivalent(time_span: datetime.timedelta, require_exact_match: bool) -> QuantConnect.Resolution:
         """
         Converts the specified time span into a resolution enum value. If an exact match
-        is not found and `require_exact_match` is false, then the higher resoluion will be
+        is not found and `require_exact_match` is false, then the higher resolution will be
         returned. For example, time_span=5min will return Minute resolution.
         
         :param time_span: The time span to convert to resolution
@@ -7295,7 +7295,7 @@ class Extensions(System.Object):
     @staticmethod
     def to_md_5(str: str) -> str:
         """
-        Extension method to convert a string to a MD5 hash.
+        Extension method to convert a string to an MD5 hash.
         
         :param str: String we want to MD5 encode.
         :returns: MD5 hash of a string.
@@ -7453,7 +7453,7 @@ class Extensions(System.Object):
         :param csv_line: The CSV line
         :param index: The index of the value to be extracted from the CSV line
         :param value: The decimal value at the given index
-        :returns: Whether there was a value at the given index and could be extracted and converted into a decimal.
+        :returns: Whether there was a value at the given index and it could be extracted and converted into a decimal.
         """
         ...
 
@@ -7465,7 +7465,7 @@ class Extensions(System.Object):
         :param csv_line: The CSV line
         :param index: The index of the value to be extracted from the CSV line
         :param result: The value at the given index
-        :returns: Whether there was a value at the given index and could be extracted.
+        :returns: Whether there was a value at the given index and it could be extracted.
         """
         ...
 
@@ -7701,7 +7701,7 @@ class Currencies(System.Object):
     @overload
     def is_stable_coin_without_pair(account_currency: str, cash_symbol: str, market: str) -> bool:
         """
-        Checks whether or not certain symbol is a StableCoin without pair in a given market
+        Checks whether or not a certain symbol is a StableCoin without pair in a given market
         
         :param account_currency: The account currency
         :param cash_symbol: The target cash symbol
@@ -7714,7 +7714,7 @@ class Currencies(System.Object):
     @overload
     def is_stable_coin_without_pair(symbol: str, market: str) -> bool:
         """
-        Checks whether or not certain symbol is a StableCoin without pair in a given market
+        Checks whether or not a certain symbol is a StableCoin without pair in a given market
         
         :param symbol: The Symbol from which we want to know if it's a StableCoin without pair
         :param market: The market in which we want to search for that StableCoin
@@ -7725,7 +7725,7 @@ class Currencies(System.Object):
     @staticmethod
     def parse(value: str) -> float:
         """
-        Converts the string representation of number with currency in the format {currency}{value} to its decimal equivalent.
+        Converts the string representation of a number with currency in the format {currency}{value} to its decimal equivalent.
         It throws if the value cannot be converted to a decimal number.
         
         :param value: The value with currency
@@ -7736,7 +7736,7 @@ class Currencies(System.Object):
     @staticmethod
     def try_parse(value: str, parsed_value: typing.Optional[float]) -> typing.Tuple[bool, float]:
         """
-        Converts the string representation of number with currency in the format {currency}{value} to its decimal equivalent.
+        Converts the string representation of a number with currency in the format {currency}{value} to its decimal equivalent.
         
         :param value: The value with currency
         :param parsed_value: The decimal equivalent to the string value after conversion
@@ -7949,7 +7949,7 @@ class SecurityIdentifier(System.Object, System.IEquatable[QuantConnect_SecurityI
     """Gets the date to be used when it does not apply."""
 
     INVALID_SYMBOL_CHARACTERS: System.Collections.Generic.HashSet[str] = ...
-    """Gets the set of invalids symbol characters"""
+    """Gets the set of invalid symbol characters"""
 
     @property
     def has_underlying(self) -> bool:
@@ -8006,7 +8006,7 @@ class SecurityIdentifier(System.Object, System.IEquatable[QuantConnect_SecurityI
     def strike_price(self) -> float:
         """
         Gets the option strike price. This only applies if SecurityType is Option,
-        IndexOption or FutureOption and will thrown anexception if accessed otherwise.
+        IndexOption or FutureOption and will throw an exception if accessed otherwise.
         """
         ...
 
@@ -8258,7 +8258,7 @@ class SecurityIdentifier(System.Object, System.IEquatable[QuantConnect_SecurityI
     @staticmethod
     def generate_index(symbol: str, market: str) -> QuantConnect.SecurityIdentifier:
         """
-        Generates a new SecurityIdentifier for a INDEX security
+        Generates a new SecurityIdentifier for an INDEX security
         
         :param symbol: The Index contract symbol
         :param market: The security's market
@@ -8431,7 +8431,7 @@ class _Typed_Parse_Enum(typing.Generic[QuantConnect_Parse_Enum_T]):
 
     @overload
     def __call__(self, input: str, ignore_case: bool = True) -> QuantConnect_Parse_Enum_T:
-        """Parses the provided value as a an enumeration type t"""
+        """Parses the provided value as an enumeration type t"""
         ...
 
 
@@ -8447,7 +8447,7 @@ class _Typed_Parse_TryParse(typing.Generic[QuantConnect_Parse_TryParse_T]):
 
     @overload
     def __call__(self, input: str, value: typing.Optional[QuantConnect_Parse_TryParse_T], ignore_case: bool = True) -> typing.Tuple[bool, QuantConnect_Parse_TryParse_T]:
-        """Parses the provided value as a an enumeration type t"""
+        """Parses the provided value as an enumeration type t"""
         ...
 
 
@@ -8738,7 +8738,7 @@ class StringExtensions(System.Object):
 
     @staticmethod
     def to_iso_8601_invariant(date_time: typing.Union[datetime.datetime, datetime.date]) -> str:
-        """Provides a convenience methods for converting a DateTime to an invariant ISO-8601 string"""
+        """Provides a convenience method for converting a DateTime to an invariant ISO-8601 string"""
         ...
 
     @staticmethod
@@ -8762,7 +8762,7 @@ class StringExtensions(System.Object):
         Truncates a string to the specified maximum length
         
         :param value: The string
-        :param max_length: The maximum allowed string
+        :param max_length: The maximum allowed string length
         :returns: A new string with max_length characters if the original one's length was greater than the maximum allowed length.
         Otherwise, the original string is returned.
         """
@@ -8794,7 +8794,7 @@ class DocumentationAttribute(System.Attribute):
 
     @property
     def type_id(self) -> System.Object:
-        """The attributes type id, we override it to ignore it when serializing"""
+        """The attribute's type id, we override it to ignore it when serializing"""
         ...
 
     def __init__(self, tag: str, weight: int = 0, line: int = 0, file_name: str = ...) -> None:
@@ -8803,7 +8803,7 @@ class DocumentationAttribute(System.Attribute):
 
 
 class OS(System.Object):
-    """Operating systems class for managing anything that is operation system specific."""
+    """Operating systems class for managing anything that is operating system specific."""
 
     IS_LINUX: bool
     """Global Flag :: Operating System"""
@@ -8865,6 +8865,9 @@ class Globals(System.Object):
 
     organization_id: str
     """The organization id"""
+
+    environment: str
+    """The environment the running job was deployed from, as set in its job packet. Reported in the API requests"""
 
     results_destination_folder: str
     """The results destination folder"""
@@ -9224,7 +9227,7 @@ class SymbolCache(System.Object):
         Removes the mapping for the specified symbol from the cache
         
         :param symbol: The symbol whose mappings are to be removed
-        :returns: True if the symbol mapping were removed from the cache.
+        :returns: True if the symbol mapping was removed from the cache.
         """
         ...
 
@@ -9235,7 +9238,7 @@ class SymbolCache(System.Object):
         Removes the mapping for the specified symbol from the cache
         
         :param ticker: The ticker whose mappings are to be removed
-        :returns: True if the symbol mapping were removed from the cache.
+        :returns: True if the symbol mapping was removed from the cache.
         """
         ...
 
@@ -9290,7 +9293,7 @@ class AlgorithmSettings(System.Object, QuantConnect.Interfaces.IAlgorithmSetting
 
     @property
     def minimum_order_margin_portfolio_percentage(self) -> float:
-        """Configurable minimum order margin portfolio percentage to ignore bad orders, orders with unrealistic small sizes"""
+        """Configurable minimum order margin portfolio percentage to ignore bad orders, orders with unrealistically small sizes"""
         ...
 
     @minimum_order_margin_portfolio_percentage.setter
@@ -9445,7 +9448,7 @@ class AlgorithmSettings(System.Object, QuantConnect.Interfaces.IAlgorithmSetting
 
 class StubsAvoidImplicitsAttribute(System.Attribute):
     """
-    Custom attribute used for marking properties, fields or arguments types that should not
+    Custom attribute used for marking properties, fields or argument types that should not
     be expanded to include other types they can be implicitly converted to.
     """
 
@@ -9624,7 +9627,7 @@ class Field(System.Object):
     """Defines an average price that is equal to (2*O + H + L + 3*C)/7"""
 
     VOLUME: typing.Callable[[QuantConnect.Data.IBaseData], float]
-    """Gets a selector that selectors the Volume value"""
+    """Gets a selector that selects the Volume value"""
 
 
 class DataMonitorReport(System.Object):
@@ -9673,7 +9676,7 @@ class DataMonitorReport(System.Object):
 
     @property
     def failed_data_requests_percentage(self) -> float:
-        """Fets the percentage of data requests that could not be satisfied"""
+        """Gets the percentage of data requests that could not be satisfied"""
         ...
 
     @property
@@ -9683,7 +9686,7 @@ class DataMonitorReport(System.Object):
 
     @property
     def failed_universe_data_requests_percentage(self) -> float:
-        """Fets the percentage of universe data requests that could not be satisfied"""
+        """Gets the percentage of universe data requests that could not be satisfied"""
         ...
 
     @property
@@ -9890,9 +9893,9 @@ class ExtendedDictionary(typing.Generic[QuantConnect_ExtendedDictionary_TKey, Qu
 
     def items(self) -> typing.List[typing.Tuple[QuantConnect_ExtendedDictionary_TKey, QuantConnect_ExtendedDictionary_TValue]]:
         """
-        Returns a view object that displays a list of dictionary's (key, value) tuple pairs.
+        Returns a view object that displays a list of the dictionary's (key, value) tuple pairs.
         
-        :returns: Returns a view object that displays a list of a given dictionary's (key, value) tuple pair.
+        :returns: Returns a view object that displays a list of a given dictionary's (key, value) tuple pairs.
         """
         ...
 
@@ -9901,7 +9904,7 @@ class ExtendedDictionary(typing.Generic[QuantConnect_ExtendedDictionary_TKey, Qu
         Returns a view object that displays a list of all the key objects in the dictionary
         
         :returns: Returns a view object that displays a list of all the key objects.
-        When the dictionary is changed, the view object also reflect these changes.
+        When the dictionary is changed, the view object also reflects these changes.
         """
         ...
 
@@ -9934,7 +9937,7 @@ class ExtendedDictionary(typing.Generic[QuantConnect_ExtendedDictionary_TKey, Qu
         
         :returns: Returns an arbitrary element (key, value) pair from the dictionary
         removes an arbitrary element(the same element which is returned) from the dictionary.
-        Note: Arbitrary elements and random elements are not same.The popitem() doesn't return a random element.
+        Note: Arbitrary elements and random elements are not the same.The popitem() doesn't return a random element.
         """
         ...
 
@@ -9982,7 +9985,7 @@ class ExtendedDictionary(typing.Generic[QuantConnect_ExtendedDictionary_TKey, Qu
 
     def update(self, other: typing.Any) -> None:
         """
-        Updates the dictionary with the elements from the another dictionary object or from an iterable of key/value pairs.
+        Updates the dictionary with the elements from another dictionary object or from an iterable of key/value pairs.
         The update() method adds element(s) to the dictionary if the key is not in the dictionary.If the key is in the dictionary, it updates the key with the new value.
         
         :param other: Takes either a dictionary or an iterable object of key/value pairs (generally tuples).
@@ -10201,12 +10204,12 @@ class SymbolRepresentation(System.Object):
     @staticmethod
     def generate_future_ticker(underlying: str, expiration: typing.Union[datetime.datetime, datetime.date], double_digits_year: bool = True, include_expiration_date: bool = True) -> str:
         """
-        Returns future symbol ticker from underlying and expiration date. Function can generate tickers of two formats: one and two digits year.
+        Returns future symbol ticker from underlying and expiration date. Function can generate tickers of two formats: one and two digit year.
         Format <Ticker><2 digit day code><1 char month code><2/1 digit year code>, more information at http://help.tradestation.com/09_01/tradestationhelp/symbology/futures_symbology.htm
         
         :param underlying: String underlying
         :param expiration: Expiration date
-        :param double_digits_year: True if year should represented by two digits; False - one digit
+        :param double_digits_year: True if year should be represented by two digits; False - one digit
         :param include_expiration_date: True if expiration date should be included
         :returns: The user friendly future ticker.
         """
@@ -10303,7 +10306,7 @@ class SymbolRepresentation(System.Object):
     def parse_future_ticker(ticker: str) -> QuantConnect.SymbolRepresentation.FutureTickerProperties:
         """
         Function returns underlying name, expiration year, expiration month, expiration day for the future contract ticker. Function detects if
-        the format used is either 1 or 2 digits year, and if day code is present (will default to 1rst day of month). Returns null, if parsing failed.
+        the format used is either 1 or 2 digits year, and if day code is present (will default to 1st day of month). Returns null, if parsing failed.
         Format <Ticker><2 digit day code OPTIONAL><1 char month code><2/1 digit year code>
         
         :param ticker: 
@@ -10396,7 +10399,7 @@ class SymbolRepresentation(System.Object):
 
 
 class TradingCalendar(System.Object):
-    """Class represents trading calendar, populated with variety of events relevant to currently trading instruments"""
+    """Class represents trading calendar, populated with a variety of events relevant to currently trading instruments"""
 
     def __init__(self, security_manager: QuantConnect.Securities.SecurityManager, market_hours_database: QuantConnect.Securities.MarketHoursDatabase) -> None:
         """
@@ -10451,7 +10454,7 @@ class Time(System.Object):
     """Time helper class collection for working with trading dates"""
 
     class DateTimeWithZone:
-        """Live charting is sensitive to timezone so need to convert the local system time to a UTC and display in browser as UTC."""
+        """Live charting is sensitive to timezone so need to convert the local system time to UTC and display in browser as UTC."""
 
         @property
         def universal_time(self) -> datetime.datetime:
@@ -10642,7 +10645,7 @@ class Time(System.Object):
     @staticmethod
     def get_end_time_for_trade_bars(exchange_hours: QuantConnect.Securities.SecurityExchangeHours, start: typing.Union[datetime.datetime, datetime.date], bar_size: datetime.timedelta, bar_count: int, extended_market_hours: bool) -> datetime.datetime:
         """
-        Determines the end time at which the requested number of bars of the given  will have elapsed.
+        Determines the end time at which the requested number of bars of the given size will have elapsed.
         NOTE: The start time is not discretized by bar_size units like is done in get_start_time_for_trade_bars
         
         :param exchange_hours: The exchange hours used to test for market open hours
@@ -10714,7 +10717,7 @@ class Time(System.Object):
     @staticmethod
     def get_start_time_for_trade_bars(exchange_hours: QuantConnect.Securities.SecurityExchangeHours, end: typing.Union[datetime.datetime, datetime.date], bar_size: datetime.timedelta, bar_count: int, extended_market_hours: bool, data_time_zone: typing.Any, daily_precise_end_time: bool = False) -> datetime.datetime:
         """
-        Determines the start time required to produce the requested number of bars and the given size
+        Determines the start time required to produce the requested number of bars of the given size
         
         :param exchange_hours: The exchange hours used to test for market open hours
         :param end: The end time of the last bar over the requested period
@@ -10830,7 +10833,7 @@ class Time(System.Object):
     @staticmethod
     def tradeable_dates(securities: System.Collections.Generic.ICollection[QuantConnect.Securities.Security], start: typing.Union[datetime.datetime, datetime.date], finish: typing.Union[datetime.datetime, datetime.date]) -> int:
         """
-        Could of the number of tradeable dates within this period.
+        Count of the number of tradeable dates within this period.
         
         :param securities: Securities we're trading
         :param start: Start of Date Loop
@@ -10955,7 +10958,7 @@ class Messages(System.Object):
         @staticmethod
         def failed_to_converge_on_the_target_margin_underlying_security_info(underlying: QuantConnect.Securities.Security) -> str:
             """
-            Returns a string message containing basic information related with the underlying security such as the price,
+            Returns a string message containing basic information related to the underlying security such as the price,
             the holdings and the average price of them
             """
             ...
@@ -10984,7 +10987,7 @@ class Messages(System.Object):
         @staticmethod
         def margin_being_adjusted_in_the_wrong_direction_underlying_security_info(underlying: QuantConnect.Securities.Security) -> str:
             """
-            Returns a string message containing basic information related with the underlying security such as the price,
+            Returns a string message containing basic information related to the underlying security such as the price,
             the holdings and the average price of them
             """
             ...
@@ -10992,7 +10995,7 @@ class Messages(System.Object):
         @staticmethod
         def order_quantity_less_than_lot_size(security: QuantConnect.Securities.Security, target_order_margin: float) -> str:
             """
-            Returns a string message saying that the order quantity is less that the lot size of the given security
+            Returns a string message saying that the order quantity is less than the lot size of the given security
             and that it has been rounded to zero
             """
             ...
@@ -11007,7 +11010,7 @@ class Messages(System.Object):
         @overload
         def target_order_margin_not_above_minimum() -> str:
             """
-            Returns a string message warning the user that the Portfolio rebalance result ignored as it resulted in
+            Returns a string message warning the user that the Portfolio rebalance result was ignored as it resulted in
             a single share trade recommendation which can generate high fees.
             """
             ...
@@ -11145,21 +11148,21 @@ class Messages(System.Object):
         def sell_order_short_holdings_not_supported(total_quantity: float, open_orders_reserved_quantity: float, order_quantity: float, base_currency: QuantConnect.Securities.IBaseCurrencySymbol) -> str:
             """
             Returns a string message saying Cash Modeling trading does not permit short holdings as well as portfolio
-            holdings and an advise to ensure the user is selling only what it has
+            holdings and advice to ensure the user is selling only what it has
             """
             ...
 
         @staticmethod
         def unsupported_security(security: QuantConnect.Securities.Security) -> str:
             """
-            Returns a string message saying: The security is not supported by this cash model. It also mentioned that
-            currently just crypt and forex securities are supported
+            Returns a string message saying: The security is not supported by this cash model. It also mentions that
+            currently just crypto and forex securities are supported
             """
             ...
 
         @staticmethod
         def zero_contract_multiplier(security: QuantConnect.Securities.Security) -> str:
-            """Returns a string mesasge saying the contract multiplier for the given security is zero"""
+            """Returns a string message saying the contract multiplier for the given security is zero"""
             ...
 
     class DefaultMarginCallModel(System.Object):
@@ -11172,7 +11175,7 @@ class Messages(System.Object):
         """Provides user-facing messages for the Securities.DynamicSecurityData class and its consumers or related classes"""
 
         properties_cannot_be_set: str = "DynamicSecurityData is a view of the SecurityCache. It is readonly, properties can not be set"
-        """String message saying: DynamicSecurityData is a view of the SecurityCache. It is readonly, properties can not bet set"""
+        """String message saying: DynamicSecurityData is a view of the SecurityCache. It is readonly, properties can not be set"""
 
         @staticmethod
         def property_not_found(name: str) -> str:
@@ -11255,7 +11258,7 @@ class Messages(System.Object):
         def exchange_hours_not_found(key: QuantConnect.Securities.SecurityDatabaseKey, available_keys: typing.List[QuantConnect.Securities.SecurityDatabaseKey] = None) -> str:
             """
             Returns a string message saying it was impossible to locate exchange hours for the given key. It also
-            mentiones the available keys
+            mentions the available keys
             """
             ...
 
@@ -11406,7 +11409,7 @@ class Messages(System.Object):
         dictionary_add_not_implemented: str = "Portfolio object is an adaptor for Security Manager. To add a new asset add the required data during initialization."
         """
         Returns a string message saying Portfolio object is an adaptor for Security Manager and that to add a new asset
-        the required data should added during initialization
+        the required data should be added during initialization
         """
 
         dictionary_clear_not_implemented: str = "Portfolio object is an adaptor for Security Manager and cannot be cleared."
@@ -11446,7 +11449,7 @@ class Messages(System.Object):
 
         @staticmethod
         def order_request_margin_information(margin_used: float, margin_remaining: float) -> str:
-            """Returns a string message saying the order request margin information, this is, the margin used and the margin remaining"""
+            """Returns a string message saying the order request margin information, that is, the margin used and the margin remaining"""
             ...
 
         @staticmethod
@@ -11457,7 +11460,7 @@ class Messages(System.Object):
         @staticmethod
         def total_margin_information(total_margin_used: float, margin_remaining: float) -> str:
             """
-            Returns a string message saying the total margin information, this is, the total margin used as well as the
+            Returns a string message saying the total margin information, that is, the total margin used as well as the
             margin remaining
             """
             ...
@@ -11485,7 +11488,7 @@ class Messages(System.Object):
 
         @staticmethod
         def unable_to_locate_order_ticket(order_id: int) -> str:
-            """Returns a string message saying the ticket for the given order ID could not be localized"""
+            """Returns a string message saying the ticket for the given order ID could not be located"""
             ...
 
     class SymbolProperties(System.Object):
@@ -11516,7 +11519,7 @@ class Messages(System.Object):
 
         @staticmethod
         def database_file_not_found(file: str) -> str:
-            """Returns a string saying the given symbol properties file could not be localized"""
+            """Returns a string saying the given symbol properties file could not be located"""
             ...
 
         @staticmethod
@@ -11603,8 +11606,8 @@ class Messages(System.Object):
         @staticmethod
         def interpret_exception(exception: typing.Any) -> str:
             """
-            Returns a string message saying: Trying to include an invalid token/character in any statement throws s SyntaxError
-            exception. It also contains an advice to prevent that exception
+            Returns a string message saying: Trying to include an invalid token/character in any statement throws a SyntaxError
+            exception. It also contains advice to prevent that exception
             """
             ...
 
@@ -11652,7 +11655,7 @@ class Messages(System.Object):
         invalid_multiple_inheritance: str = ...
         """
         String message saying a Python class cannot inherit from multiple classes when one of them is a C# class.
-        It also contains an advice on how to fix it
+        It also contains advice on how to fix it
         """
 
     class NoMethodMatchPythonExceptionInterpreter(System.Object):
@@ -11664,8 +11667,8 @@ class Messages(System.Object):
         @staticmethod
         def attempted_to_access_method_that_does_not_exist(method_name: str) -> str:
             """
-            Returns a string message saying the given method does not exists. It also contains the exception
-            thrown is this case and an advice on how to prevent it
+            Returns a string message saying the given method does not exist. It also contains the exception
+            thrown in this case and advice on how to prevent it
             """
             ...
 
@@ -11793,7 +11796,7 @@ class Messages(System.Object):
         """Provides user-facing common messages for the Python.PythonWrapper namespace classes"""
 
         expected_interface_type_parameter: str = "expected an interface type parameter."
-        """String message saying: expected and interface type parameter"""
+        """String message saying: expected an interface type parameter"""
 
         @staticmethod
         def interface_not_fully_implemented(interface_name: str, python_type_name: str, missing_members: typing.List[str]) -> str:
@@ -11976,7 +11979,7 @@ class Messages(System.Object):
 
         @staticmethod
         def filled_at_stale_price(security: QuantConnect.Securities.Security, prices: QuantConnect.Orders.Fills.Prices) -> str:
-            """Returns a string message warning saying the order was filled at stale price"""
+            """Returns a string message warning saying the order was filled at a stale price"""
             ...
 
         @staticmethod
@@ -12044,7 +12047,7 @@ class Messages(System.Object):
         @staticmethod
         def filled_with_quote_bar_data(security: QuantConnect.Securities.Security, quote_bar: QuantConnect.Data.Market.QuoteBar) -> str:
             """
-            Returns a string message warning the user that the fill was at stale price, so quote bar data
+            Returns a string message warning the user that the fill was at a stale price, so quote bar data
             was used to fill the order
             """
             ...
@@ -12060,7 +12063,7 @@ class Messages(System.Object):
         @staticmethod
         def filled_with_quote_tick_data(security: QuantConnect.Securities.Security, quote_tick: QuantConnect.Data.Market.Tick) -> str:
             """
-            Returns a string message warning the user that the fill is at stale price and that the order will
+            Returns a string message warning the user that the fill is at a stale price and that the order will
             be filled using quote tick data
             """
             ...
@@ -12103,7 +12106,7 @@ class Messages(System.Object):
 
         @staticmethod
         def command_file_does_not_exist(command_file_path: str) -> str:
-            """Returns a string message saying the given command_file_path does not exists"""
+            """Returns a string message saying the given command_file_path does not exist"""
             ...
 
         @staticmethod
@@ -12117,7 +12120,7 @@ class Messages(System.Object):
         @staticmethod
         def command_info(order_type: QuantConnect.Orders.OrderType, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], quantity: float, response: QuantConnect.Orders.OrderResponse) -> str:
             """
-            Returns a string message with basic information about a command, such us:
+            Returns a string message with basic information about a command, such as:
             order type, symbol, quantity and response
             """
             ...
@@ -12132,7 +12135,7 @@ class Messages(System.Object):
         """Provides user-facing messages for the Algorithm.Framework.Alphas.Insight class and its consumers or related classes"""
 
         invalid_bar_count: str = "Insight barCount must be greater than zero."
-        """Returns a string message saying: Insight barCount must be grater than zero"""
+        """Returns a string message saying: Insight barCount must be greater than zero"""
 
         invalid_period: str = "Insight period must be greater than or equal to 1 second."
         """Returns a string message saying: Insight period must be greater than or equal to 1 second"""
@@ -12341,7 +12344,7 @@ class Messages(System.Object):
         @staticmethod
         def convert_to_symbol_enumerable_failed(item: typing.Any) -> str:
             """
-            Returns a string message saying the given argument type should Symbol or a list of Symbol. It also
+            Returns a string message saying the given argument type should be Symbol or a list of Symbol. It also
             shows the given item as well as its Python type
             """
             ...
@@ -12467,7 +12470,7 @@ class Messages(System.Object):
         @staticmethod
         def memory_usage_info(memory_used: str, last_sample: str, memory_used_by_app: str, current_time_step_elapsed: datetime.timedelta, cpu_usage: int) -> str:
             """
-            Returns a string message with useful information about the memory usage, such us the memory used, the last sample
+            Returns a string message with useful information about the memory usage, such as the memory used, the last sample
             the current memory used by the given app and the CPU usage
             """
             ...
@@ -12541,7 +12544,7 @@ class Messages(System.Object):
         """Provides user-facing messages for the QuantConnect.SecurityIdentifier class and its consumers or related classes"""
 
         no_underlying_for_identifier: str = "No underlying specified for this identifier. Check that HasUnderlying is true before accessing the Underlying property."
-        """Returns a string message saying no underlying was specified for certain identifier"""
+        """Returns a string message saying no underlying was specified for a certain identifier"""
 
         date_not_supported_by_security_type: str = "Date is only defined for SecurityType.Equity, SecurityType.Option, SecurityType.Future, SecurityType.FutureOption, SecurityType.IndexOption, and SecurityType.Base"
         """Returns a string message saying Date is only defined for SecurityType.Equity, SecurityType.Option, SecurityType.Future, SecurityType.FutureOption, SecurityType.IndexOption, and SecurityType.Base"""
@@ -12600,20 +12603,20 @@ class Messages(System.Object):
 
         @staticmethod
         def convert_invariant_cannot_convert_to(target_type_code: System.TypeCode) -> str:
-            """Returns a string message saying StringExtensinos.ConvertInvariant does not support converting to the given TypeCode"""
+            """Returns a string message saying StringExtensions.ConvertInvariant does not support converting to the given TypeCode"""
             ...
 
     class Symbol(System.Object):
         """Provides user-facing messages for the QuantConnect.Symbol class and its consumers or related classes"""
 
         insufficient_information_to_create_future_option_symbol: str = "Cannot create future option Symbol using this method (insufficient information). Use `CreateOption(Symbol, ...)` instead."
-        """Returns a string message saying there is insufficient information for creating certain future option symbol"""
+        """Returns a string message saying there is insufficient information for creating a certain future option symbol"""
 
         canonical_not_defined: str = "Canonical is only defined for SecurityType.Option, SecurityType.Future, SecurityType.FutureOption"
         """Returns a string message saying Canonical is only defined for SecurityType.Option, SecurityType.Future, SecurityType.FutureOption"""
 
         unexpected_object_type_to_compare_to: str = "Object must be of type Symbol or string."
-        """Returns a string message saying certain object must be of type Symbol or string"""
+        """Returns a string message saying a certain object must be of type Symbol or string"""
 
         @staticmethod
         def no_option_type_for_underlying(security_type: QuantConnect.SecurityType) -> str:
@@ -12648,12 +12651,12 @@ class Messages(System.Object):
 
         @staticmethod
         def multiple_matching_tickers_located(tickers: typing.List[str]) -> str:
-            """Returns a string message saying multiple potentially matching tickers were localized"""
+            """Returns a string message saying multiple potentially matching tickers were located"""
             ...
 
         @staticmethod
         def unable_to_locate_ticker(ticker: str) -> str:
-            """Returns a string message saying the given ticker could not be localized"""
+            """Returns a string message saying the given ticker could not be located"""
             ...
 
     class SymbolRepresentation(System.Object):
@@ -12717,12 +12720,12 @@ class Messages(System.Object):
 
         @staticmethod
         def invalid_object_type_to_compare_to(type: typing.Type) -> str:
-            """Returns a string message saying the given type is invalid for certain object"""
+            """Returns a string message saying the given type is invalid for a certain object"""
             ...
 
         @staticmethod
         def to_string(instance: QuantConnect.Indicators.IndicatorDataPoint) -> str:
-            """Parses a IndicatorDataPoint instance into a string message containing basic information about it"""
+            """Parses an IndicatorDataPoint instance into a string message containing basic information about it"""
             ...
 
         @staticmethod
@@ -12741,7 +12744,7 @@ class Messages(System.Object):
 
         @staticmethod
         def invalid_size(minimum_size: int) -> str:
-            """String message saying the rolling windows must have size of at least 1"""
+            """String message saying the rolling windows must have a size of at least 1"""
             ...
 
     class CancelOrderRequest(System.Object):
@@ -12955,7 +12958,7 @@ class Messages(System.Object):
         @staticmethod
         @overload
         def trailing_amount(trailing_amount: float, trailing_as_percentage: bool, price_currency: str) -> str:
-            """Returns a message for the given TrailingAmount and PriceCurrency values taking into account if the trailing is as percentage"""
+            """Returns a message for the given TrailingAmount and PriceCurrency values taking into account if the trailing is a percentage"""
             ...
 
     class SubmitOrderRequest(System.Object):
@@ -13034,7 +13037,7 @@ class Messages(System.Object):
 
         @staticmethod
         def invalid_security_type_to_get_fill_model(brokerage_model: QuantConnect.Brokerages.IBrokerageModel, security: QuantConnect.Securities.Security) -> str:
-            """Returns a string message saying the type of the given security is invalid for the given brokerage GetFillModel() method"""
+            """Returns a string message saying the type of the given security is invalid for the given brokerage's GetFillModel() method"""
             ...
 
         @staticmethod
@@ -13191,7 +13194,7 @@ class Messages(System.Object):
         """String message saying: DefaultBrokerageMessageHandler.Handle(): Disconnected"""
 
         reconnected: str = "DefaultBrokerageMessageHandler.Handle(): Reconnected."
-        """String message saying: DefaultBrookerageMessageHandler.Handle(): Reconnected"""
+        """String message saying: DefaultBrokerageMessageHandler.Handle(): Reconnected"""
 
         disconnected_when_exchanges_are_closed: str = "DefaultBrokerageMessageHandler.Handle(): Disconnect when exchanges are closed, checking back before exchange open."
         """
@@ -13226,10 +13229,10 @@ class Messages(System.Object):
         @staticmethod
         def ignore_unrecognized_order(brokerage_order_id: str) -> str:
             """
-            Returns a string message notify about unrecognized orders that are not being observed by Lean
+            Returns a string message notifying about unrecognized orders that are not being observed by Lean
             
             :param brokerage_order_id: The brokerage order id.
-            :returns: The string represent unrecognized message.
+            :returns: The string representing unrecognized message.
             """
             ...
 
@@ -13458,7 +13461,7 @@ class Messages(System.Object):
         """Provides user-facing messages for the Optimizer.Parameters.OptimizationStepParameter class and its consumers or related classes"""
 
         step_less_than_min_step: str = ...
-        """String message saying the step should be great or equal than minStep"""
+        """String message saying the step should be greater than or equal to minStep"""
 
         @staticmethod
         def invalid_step_range(min: float, max: float) -> str:
@@ -13467,7 +13470,7 @@ class Messages(System.Object):
 
         @staticmethod
         def non_positive_step_value(step_var_name: str, value: float) -> str:
-            """Returns a string message saying the step should be positive value"""
+            """Returns a string message saying the step should be a positive value"""
             ...
 
     @staticmethod
@@ -13524,7 +13527,7 @@ class ExtendedDictionary_RemoveInvalidOperation(typing.Generic[QuantConnect_Mess
     @overload
     def __call__(self, instance: QuantConnect.ExtendedDictionary[QuantConnect_Messages_RemoveInvalidOperation_ExtendedDictionary_TKey, QuantConnect_Messages_RemoveInvalidOperation_ExtendedDictionary_TValue]) -> str:
         """
-        Returns a string message saying that Remove/pop call method is an invalid operation. It also says that the given instance
+        Returns a string message saying that Remove/pop method call is an invalid operation. It also says that the given instance
         is a read-only collection
         """
         ...

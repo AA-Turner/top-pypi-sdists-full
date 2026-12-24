@@ -1,19 +1,18 @@
 [project]
   name = "pulumi_xyz"
   description = "A test provider used by Pulumi CI to exercise provider tooling. It manages no real cloud resources and is not intended for use in Pulumi programs."
-  dependencies = ["packaging>=24.0", "pulumi>=3.231.0,<4.0.0", "semver>=2.8.1", "typing-extensions>=4.11,<5; python_version < \"3.11\""]
+  dependencies = ["packaging>=24.0", "pulumi>=3.269.0,<4.0.0", "semver>=2.8.1", "typing-extensions>=4.11,<5; python_version < \"3.11\""]
   keywords = ["pulumi", "xyz", "category/cloud"]
+  license = "Apache-2.0"
   readme = "README.md"
   requires-python = ">=3.9"
-  version = "1.1.379"
-  [project.license]
-    text = "Apache-2.0"
+  version = "1.1.380"
   [project.urls]
     Homepage = "https://www.pulumi.com"
     Repository = "https://github.com/pulumi/pulumi-xyz"
 
 [build-system]
-  requires = ["setuptools>=61.0"]
+  requires = ["setuptools>=77.0"]
   build-backend = "setuptools.build_meta"
 
 [tool]

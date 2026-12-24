@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: apache-beam
-Version: 2.78.0
+Version: 2.79.0
 Summary: Apache Beam SDK for Python
 Home-page: https://beam.apache.org
 Download-URL: https://pypi.python.org/pypi/apache-beam
@@ -32,7 +32,7 @@ Requires-Dist: packaging>=22.0
 Requires-Dist: pillow<14,>=12.1.1
 Requires-Dist: pymongo<5.0.0,>=3.8.0
 Requires-Dist: proto-plus<2,>=1.7.1
-Requires-Dist: protobuf!=4.0.*,!=4.21.*,!=4.22.0,!=4.23.*,!=4.24.*,<7.0.0.dev0,>=3.20.3
+Requires-Dist: protobuf!=4.0.*,!=4.21.*,!=4.22.0,!=4.23.*,!=4.24.*,<8.0.0.dev0,>=3.20.3
 Requires-Dist: python-dateutil<3,>=2.8.0
 Requires-Dist: pytz>=2018.3
 Requires-Dist: requests<3.0.0,>=2.32.4
@@ -40,11 +40,11 @@ Requires-Dist: sortedcontainers>=2.4.0
 Requires-Dist: typing-extensions>=3.7.0
 Requires-Dist: zstandard<1,>=0.18.0
 Requires-Dist: pyyaml<7.0.0,>=3.12
-Requires-Dist: beartype<0.23.0,>=0.21.0
-Requires-Dist: pyarrow<26.0.0,>=14.0.1
+Requires-Dist: beartype<0.24.0,>=0.21.0
+Requires-Dist: pyarrow<27.0.0,>=14.0.1
 Provides-Extra: dev
-Requires-Dist: pyrefly==1.1.1; extra == "dev"
-Requires-Dist: ruff==0.15.22; extra == "dev"
+Requires-Dist: pyrefly==1.5.0; extra == "dev"
+Requires-Dist: ruff==0.17.6; extra == "dev"
 Requires-Dist: yapf==0.43.0; extra == "dev"
 Provides-Extra: dill
 Requires-Dist: dill<0.3.2,>=0.3.1.1; extra == "dill"
@@ -111,7 +111,7 @@ Requires-Dist: google-cloud-secret-manager<3,>=2.0; extra == "gcp"
 Requires-Dist: google-cloud-videointelligence<3,>=2.0; extra == "gcp"
 Requires-Dist: google-cloud-vision<4,>=2; extra == "gcp"
 Requires-Dist: google-cloud-recommendations-ai<0.11.0,>=0.1.0; extra == "gcp"
-Requires-Dist: google-cloud-aiplatform<2.0,>=1.26.0; extra == "gcp"
+Requires-Dist: google-cloud-aiplatform<3.0,>=1.26.0; extra == "gcp"
 Requires-Dist: cloud-sql-python-connector<2.0.0,>=1.18.2; extra == "gcp"
 Requires-Dist: python-tds>=1.16.1; extra == "gcp"
 Requires-Dist: pg8000>=1.31.5; extra == "gcp"
@@ -139,7 +139,6 @@ Requires-Dist: chromedriver-binary<118,>=117; extra == "interactive-test"
 Requires-Dist: pillow<10,>=7.1.1; extra == "interactive-test"
 Requires-Dist: urllib3<2,>=1.21.1; extra == "interactive-test"
 Provides-Extra: ml-test
-Requires-Dist: datatable; extra == "ml-test"
 Requires-Dist: dill; extra == "ml-test"
 Requires-Dist: tensorflow_transform<1.22.0,>=1.21.0; extra == "ml-test"
 Requires-Dist: tf2onnx<1.18,>=1.17.0; extra == "ml-test"
@@ -147,7 +146,7 @@ Requires-Dist: embeddings>=0.0.4; extra == "ml-test"
 Requires-Dist: onnxruntime; extra == "ml-test"
 Requires-Dist: onnx<2,>=1.14.1; extra == "ml-test"
 Requires-Dist: onnxscript<1,>=0.5.0; extra == "ml-test"
-Requires-Dist: langchain; extra == "ml-test"
+Requires-Dist: langchain-text-splitters; extra == "ml-test"
 Requires-Dist: sentence-transformers>=2.2.2; extra == "ml-test"
 Requires-Dist: skl2onnx; extra == "ml-test"
 Requires-Dist: pyod>=0.7.6; extra == "ml-test"
@@ -164,7 +163,7 @@ Requires-Dist: embeddings>=0.0.4; extra == "p311-ml-test"
 Requires-Dist: onnxruntime; extra == "p311-ml-test"
 Requires-Dist: onnx<2,>=1.14.1; extra == "p311-ml-test"
 Requires-Dist: onnxscript<1,>=0.5.0; extra == "p311-ml-test"
-Requires-Dist: langchain; extra == "p311-ml-test"
+Requires-Dist: langchain-text-splitters; extra == "p311-ml-test"
 Requires-Dist: sentence-transformers>=2.2.2; extra == "p311-ml-test"
 Requires-Dist: skl2onnx; extra == "p311-ml-test"
 Requires-Dist: pyod>=0.7.6; extra == "p311-ml-test"
@@ -178,12 +177,11 @@ Requires-Dist: transformers<4.56.0,>=4.28.0; extra == "p311-ml-test"
 Requires-Dist: tokenizers<0.22.0,>=0.13.3; extra == "p311-ml-test"
 Requires-Dist: google-adk<3,>=2.0.0; extra == "p311-ml-test"
 Requires-Dist: proto-plus<2,>=1.26.1; extra == "p311-ml-test"
-Requires-Dist: opentelemetry-api<1.43,>=1.36.0; extra == "p311-ml-test"
-Requires-Dist: opentelemetry-sdk<1.43,>=1.36.0; extra == "p311-ml-test"
-Requires-Dist: opentelemetry-exporter-otlp-proto-http<1.43,>=1.36.0; extra == "p311-ml-test"
+Requires-Dist: opentelemetry-api<2.0,>=1.36.0; extra == "p311-ml-test"
+Requires-Dist: opentelemetry-sdk<2.0,>=1.36.0; extra == "p311-ml-test"
+Requires-Dist: opentelemetry-exporter-otlp-proto-http<2.0,>=1.36.0; extra == "p311-ml-test"
 Requires-Dist: tf2onnx<1.18,>=1.17.0; extra == "p311-ml-test"
 Requires-Dist: xgboost<4,>=2.0.0; extra == "p311-ml-test"
-Requires-Dist: datatable<2,>=1.1.0; extra == "p311-ml-test"
 Requires-Dist: qdrant-client>=1.15.0; extra == "p311-ml-test"
 Provides-Extra: p312-ml-test
 Requires-Dist: typesafe-sdk<0.8,>=0.7.1; extra == "p312-ml-test"
@@ -191,7 +189,7 @@ Requires-Dist: embeddings>=0.0.4; extra == "p312-ml-test"
 Requires-Dist: onnxruntime; extra == "p312-ml-test"
 Requires-Dist: onnx<2,>=1.14.1; extra == "p312-ml-test"
 Requires-Dist: onnxscript<1,>=0.5.0; extra == "p312-ml-test"
-Requires-Dist: langchain; extra == "p312-ml-test"
+Requires-Dist: langchain-text-splitters; extra == "p312-ml-test"
 Requires-Dist: sentence-transformers>=2.2.2; extra == "p312-ml-test"
 Requires-Dist: skl2onnx; extra == "p312-ml-test"
 Requires-Dist: pyod>=0.7.6; extra == "p312-ml-test"
@@ -205,19 +203,18 @@ Requires-Dist: transformers<4.56.0,>=4.28.0; extra == "p312-ml-test"
 Requires-Dist: tokenizers<0.22.0,>=0.13.3; extra == "p312-ml-test"
 Requires-Dist: google-adk<3,>=2.0.0; extra == "p312-ml-test"
 Requires-Dist: proto-plus<2,>=1.26.1; extra == "p312-ml-test"
-Requires-Dist: opentelemetry-api<1.43,>=1.36.0; extra == "p312-ml-test"
-Requires-Dist: opentelemetry-sdk<1.43,>=1.36.0; extra == "p312-ml-test"
-Requires-Dist: opentelemetry-exporter-otlp-proto-http<1.43,>=1.36.0; extra == "p312-ml-test"
+Requires-Dist: opentelemetry-api<2.0,>=1.36.0; extra == "p312-ml-test"
+Requires-Dist: opentelemetry-sdk<2.0,>=1.36.0; extra == "p312-ml-test"
+Requires-Dist: opentelemetry-exporter-otlp-proto-http<2.0,>=1.36.0; extra == "p312-ml-test"
 Requires-Dist: tf2onnx<1.18,>=1.17.0; extra == "p312-ml-test"
 Requires-Dist: xgboost<4,>=2.0.0; extra == "p312-ml-test"
-Requires-Dist: datatable<2,>=1.1.0; extra == "p312-ml-test"
 Requires-Dist: qdrant-client>=1.15.0; extra == "p312-ml-test"
 Provides-Extra: p313-ml-test
 Requires-Dist: embeddings>=0.0.4; extra == "p313-ml-test"
 Requires-Dist: onnxruntime; extra == "p313-ml-test"
 Requires-Dist: onnx<2,>=1.14.1; extra == "p313-ml-test"
 Requires-Dist: onnxscript<1,>=0.5.0; extra == "p313-ml-test"
-Requires-Dist: langchain; extra == "p313-ml-test"
+Requires-Dist: langchain-text-splitters; extra == "p313-ml-test"
 Requires-Dist: sentence-transformers>=2.2.2; extra == "p313-ml-test"
 Requires-Dist: skl2onnx; extra == "p313-ml-test"
 Requires-Dist: pyod>=0.7.6; extra == "p313-ml-test"
@@ -262,8 +259,8 @@ Requires-Dist: tensorflow>=2.12.0; extra == "transformers"
 Requires-Dist: torch<2.12.0,>=2.3.0; extra == "transformers"
 Provides-Extra: ml-cpu
 Requires-Dist: tensorflow>=2.12.0; extra == "ml-cpu"
-Requires-Dist: torch==2.8.0+cpu; extra == "ml-cpu"
-Requires-Dist: transformers<4.56.0,>=4.28.0; extra == "ml-cpu"
+Requires-Dist: torch==2.13.0+cpu; extra == "ml-cpu"
+Requires-Dist: transformers!=4.56.*,<5.21.0,>=4.41.0; extra == "ml-cpu"
 Requires-Dist: absl-py>=0.12.0; extra == "ml-cpu"
 Provides-Extra: redis
 Requires-Dist: redis<6,>=5.0.0; extra == "redis"
@@ -283,7 +280,6 @@ Requires-Dist: onnxscript<1,>=0.5.0; extra == "onnx"
 Requires-Dist: absl-py>=0.12.0; extra == "onnx"
 Provides-Extra: xgboost
 Requires-Dist: xgboost<4,>=2.0.0; extra == "xgboost"
-Requires-Dist: datatable<2,>=1.1.0; extra == "xgboost"
 Provides-Extra: tensorflow-hub
 Requires-Dist: tensorflow-hub<0.17,>=0.16.1; extra == "tensorflow-hub"
 Requires-Dist: setuptools<82; extra == "tensorflow-hub"
@@ -292,9 +288,8 @@ Requires-Dist: pymilvus<3.0.0,>=2.5.10; extra == "milvus"
 Provides-Extra: qdrant
 Requires-Dist: qdrant-client>=1.15.0; extra == "qdrant"
 Provides-Extra: vllm
-Requires-Dist: openai==1.107.1; extra == "vllm"
-Requires-Dist: vllm==0.10.1.1; extra == "vllm"
-Requires-Dist: triton==3.3.1; extra == "vllm"
+Requires-Dist: openai<3.0.0,>=2.25.0; extra == "vllm"
+Requires-Dist: vllm==0.32.0; extra == "vllm"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

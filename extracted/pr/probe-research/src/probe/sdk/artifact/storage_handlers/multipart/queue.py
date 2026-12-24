@@ -49,7 +49,8 @@ def build_op(
 
     A run's op names ``run_id``; any other anchor passes ``anchor`` and
     ``anchor_id`` (None for Shared) and rides no run's lane (``run_ref`` None; every
-    op here has its own lane). ``kind``/``meta``/``span_id``/``step_index``/``coords``/``labels`` are run-only.
+    op here has its own lane). ``kind``/``meta``/``span_id``/``step_index``/``coords``/``labels`` are run-only,
+    but for a ``meta`` of `kept` alone (sent as `kept_rules`).
     ``op_id``: an op it stands in for (a renamed dead letter); ``can_link``, ``staged_name``: as `stage`."""
     from probe.sdk.artifact.storage_handlers.multipart.staging import stage  # call time: staging imports this module
 

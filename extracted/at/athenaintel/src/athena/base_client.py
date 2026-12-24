@@ -13,14 +13,20 @@ from .environment import AthenaEnvironment
 if typing.TYPE_CHECKING:
     from .agents.client import AgentsClient, AsyncAgentsClient
     from .aop.client import AopClient, AsyncAopClient
+    from .approvals.client import ApprovalsClient, AsyncApprovalsClient
     from .assets.client import AssetsClient, AsyncAssetsClient
+    from .automations.client import AsyncAutomationsClient, AutomationsClient
+    from .bundles.client import AsyncBundlesClient, BundlesClient
     from .collab_agents.client import AsyncCollabAgentsClient, CollabAgentsClient
     from .computer.client import AsyncComputerClient, ComputerClient
+    from .connectors.client import AsyncConnectorsClient, ConnectorsClient
     from .databases.client import AsyncDatabasesClient, DatabasesClient
+    from .lakehouse_namespaces.client import AsyncLakehouseNamespacesClient, LakehouseNamespacesClient
     from .meetings.client import AsyncMeetingsClient, MeetingsClient
     from .query.client import AsyncQueryClient, QueryClient
     from .semantic_model.client import AsyncSemanticModelClient, SemanticModelClient
     from .sessions.client import AsyncSessionsClient, SessionsClient
+    from .tasks.client import AsyncTasksClient, TasksClient
     from .threads.client import AsyncThreadsClient, ThreadsClient
     from .tools.client import AsyncToolsClient, ToolsClient
     from .users.client import AsyncUsersClient, UsersClient
@@ -101,15 +107,21 @@ class BaseAthena:
             timeout=_defaulted_timeout,
         )
         self._aop: typing.Optional[AopClient] = None
+        self._approvals: typing.Optional[ApprovalsClient] = None
         self._assets: typing.Optional[AssetsClient] = None
+        self._automations: typing.Optional[AutomationsClient] = None
+        self._bundles: typing.Optional[BundlesClient] = None
         self._collab_agents: typing.Optional[CollabAgentsClient] = None
         self._computer: typing.Optional[ComputerClient] = None
+        self._connectors: typing.Optional[ConnectorsClient] = None
         self._databases: typing.Optional[DatabasesClient] = None
+        self._lakehouse_namespaces: typing.Optional[LakehouseNamespacesClient] = None
         self._users: typing.Optional[UsersClient] = None
         self._meetings: typing.Optional[MeetingsClient] = None
         self._query: typing.Optional[QueryClient] = None
         self._semantic_model: typing.Optional[SemanticModelClient] = None
         self._sessions: typing.Optional[SessionsClient] = None
+        self._tasks: typing.Optional[TasksClient] = None
         self._threads: typing.Optional[ThreadsClient] = None
         self._tools: typing.Optional[ToolsClient] = None
         self._workspaces: typing.Optional[WorkspacesClient] = None
@@ -124,12 +136,36 @@ class BaseAthena:
         return self._aop
 
     @property
+    def approvals(self):
+        if self._approvals is None:
+            from .approvals.client import ApprovalsClient  # noqa: E402
+
+            self._approvals = ApprovalsClient(client_wrapper=self._client_wrapper)
+        return self._approvals
+
+    @property
     def assets(self):
         if self._assets is None:
             from .assets.client import AssetsClient  # noqa: E402
 
             self._assets = AssetsClient(client_wrapper=self._client_wrapper)
         return self._assets
+
+    @property
+    def automations(self):
+        if self._automations is None:
+            from .automations.client import AutomationsClient  # noqa: E402
+
+            self._automations = AutomationsClient(client_wrapper=self._client_wrapper)
+        return self._automations
+
+    @property
+    def bundles(self):
+        if self._bundles is None:
+            from .bundles.client import BundlesClient  # noqa: E402
+
+            self._bundles = BundlesClient(client_wrapper=self._client_wrapper)
+        return self._bundles
 
     @property
     def collab_agents(self):
@@ -148,12 +184,28 @@ class BaseAthena:
         return self._computer
 
     @property
+    def connectors(self):
+        if self._connectors is None:
+            from .connectors.client import ConnectorsClient  # noqa: E402
+
+            self._connectors = ConnectorsClient(client_wrapper=self._client_wrapper)
+        return self._connectors
+
+    @property
     def databases(self):
         if self._databases is None:
             from .databases.client import DatabasesClient  # noqa: E402
 
             self._databases = DatabasesClient(client_wrapper=self._client_wrapper)
         return self._databases
+
+    @property
+    def lakehouse_namespaces(self):
+        if self._lakehouse_namespaces is None:
+            from .lakehouse_namespaces.client import LakehouseNamespacesClient  # noqa: E402
+
+            self._lakehouse_namespaces = LakehouseNamespacesClient(client_wrapper=self._client_wrapper)
+        return self._lakehouse_namespaces
 
     @property
     def users(self):
@@ -194,6 +246,14 @@ class BaseAthena:
 
             self._sessions = SessionsClient(client_wrapper=self._client_wrapper)
         return self._sessions
+
+    @property
+    def tasks(self):
+        if self._tasks is None:
+            from .tasks.client import TasksClient  # noqa: E402
+
+            self._tasks = TasksClient(client_wrapper=self._client_wrapper)
+        return self._tasks
 
     @property
     def threads(self):
@@ -302,15 +362,21 @@ class AsyncBaseAthena:
             timeout=_defaulted_timeout,
         )
         self._aop: typing.Optional[AsyncAopClient] = None
+        self._approvals: typing.Optional[AsyncApprovalsClient] = None
         self._assets: typing.Optional[AsyncAssetsClient] = None
+        self._automations: typing.Optional[AsyncAutomationsClient] = None
+        self._bundles: typing.Optional[AsyncBundlesClient] = None
         self._collab_agents: typing.Optional[AsyncCollabAgentsClient] = None
         self._computer: typing.Optional[AsyncComputerClient] = None
+        self._connectors: typing.Optional[AsyncConnectorsClient] = None
         self._databases: typing.Optional[AsyncDatabasesClient] = None
+        self._lakehouse_namespaces: typing.Optional[AsyncLakehouseNamespacesClient] = None
         self._users: typing.Optional[AsyncUsersClient] = None
         self._meetings: typing.Optional[AsyncMeetingsClient] = None
         self._query: typing.Optional[AsyncQueryClient] = None
         self._semantic_model: typing.Optional[AsyncSemanticModelClient] = None
         self._sessions: typing.Optional[AsyncSessionsClient] = None
+        self._tasks: typing.Optional[AsyncTasksClient] = None
         self._threads: typing.Optional[AsyncThreadsClient] = None
         self._tools: typing.Optional[AsyncToolsClient] = None
         self._workspaces: typing.Optional[AsyncWorkspacesClient] = None
@@ -325,12 +391,36 @@ class AsyncBaseAthena:
         return self._aop
 
     @property
+    def approvals(self):
+        if self._approvals is None:
+            from .approvals.client import AsyncApprovalsClient  # noqa: E402
+
+            self._approvals = AsyncApprovalsClient(client_wrapper=self._client_wrapper)
+        return self._approvals
+
+    @property
     def assets(self):
         if self._assets is None:
             from .assets.client import AsyncAssetsClient  # noqa: E402
 
             self._assets = AsyncAssetsClient(client_wrapper=self._client_wrapper)
         return self._assets
+
+    @property
+    def automations(self):
+        if self._automations is None:
+            from .automations.client import AsyncAutomationsClient  # noqa: E402
+
+            self._automations = AsyncAutomationsClient(client_wrapper=self._client_wrapper)
+        return self._automations
+
+    @property
+    def bundles(self):
+        if self._bundles is None:
+            from .bundles.client import AsyncBundlesClient  # noqa: E402
+
+            self._bundles = AsyncBundlesClient(client_wrapper=self._client_wrapper)
+        return self._bundles
 
     @property
     def collab_agents(self):
@@ -349,12 +439,28 @@ class AsyncBaseAthena:
         return self._computer
 
     @property
+    def connectors(self):
+        if self._connectors is None:
+            from .connectors.client import AsyncConnectorsClient  # noqa: E402
+
+            self._connectors = AsyncConnectorsClient(client_wrapper=self._client_wrapper)
+        return self._connectors
+
+    @property
     def databases(self):
         if self._databases is None:
             from .databases.client import AsyncDatabasesClient  # noqa: E402
 
             self._databases = AsyncDatabasesClient(client_wrapper=self._client_wrapper)
         return self._databases
+
+    @property
+    def lakehouse_namespaces(self):
+        if self._lakehouse_namespaces is None:
+            from .lakehouse_namespaces.client import AsyncLakehouseNamespacesClient  # noqa: E402
+
+            self._lakehouse_namespaces = AsyncLakehouseNamespacesClient(client_wrapper=self._client_wrapper)
+        return self._lakehouse_namespaces
 
     @property
     def users(self):
@@ -395,6 +501,14 @@ class AsyncBaseAthena:
 
             self._sessions = AsyncSessionsClient(client_wrapper=self._client_wrapper)
         return self._sessions
+
+    @property
+    def tasks(self):
+        if self._tasks is None:
+            from .tasks.client import AsyncTasksClient  # noqa: E402
+
+            self._tasks = AsyncTasksClient(client_wrapper=self._client_wrapper)
+        return self._tasks
 
     @property
     def threads(self):

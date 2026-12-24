@@ -93,6 +93,15 @@ class OptimizationNodePacket(QuantConnect.Packets.Packet):
         ...
 
     @property
+    def environment(self) -> str:
+        """The environment this job was deployed from"""
+        ...
+
+    @environment.setter
+    def environment(self, value: str) -> None:
+        ...
+
+    @property
     def maximum_concurrent_backtests(self) -> int:
         """Limit for the amount of concurrent backtests being run"""
         ...
@@ -668,7 +677,7 @@ class OptimizationResult(System.Object):
 
 
 class OptimizationStatus(IntEnum):
-    """The different optimization status"""
+    """The different optimization statuses"""
 
     NEW = 0
     """Just created and not running optimization (0)"""
@@ -816,7 +825,7 @@ class LeanOptimizer(System.Object, System.IDisposable, metaclass=abc.ABCMeta):
 
     def get_log_details(self) -> str:
         """
-        Helper method to have pretty more informative logs
+        Helper method to have prettier more informative logs
         
         
         This Class is protected.

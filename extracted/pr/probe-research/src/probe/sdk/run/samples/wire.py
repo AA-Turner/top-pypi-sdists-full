@@ -10,7 +10,7 @@ import numbers
 import os
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -973,17 +973,11 @@ def read_env_pass_mark() -> tuple[float | None, bool]:
     return (mark, False) if math.isfinite(mark) else (None, True)
 
 
-def cut_activity(activity: str | None) -> str | None:
+def cut_activity(activity: str | None, scrub: Callable[[str], str]) -> str | None:
     """The activity line, scrubbed, at most 512 characters (keeping its start: the tool and its command)."""
     if not activity:
         return None
-    return scrub_text(" ".join(str(activity).split()))[:MAX_ACTIVITY_CHARS]
-
-
-def scrub_text(text: str) -> str:
-    from ...redaction import scrub_string
-
-    return scrub_string(text)
+    return scrub(" ".join(str(activity).split()))[:MAX_ACTIVITY_CHARS]
 
 
 def split_unsupported(given: Any) -> tuple[dict[str, str], list[str]]:

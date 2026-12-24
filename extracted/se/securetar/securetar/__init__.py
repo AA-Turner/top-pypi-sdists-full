@@ -9,11 +9,12 @@ import enum
 import hashlib
 import hmac
 import os
+import stat
 import struct
 import tarfile
 import time
 from pathlib import Path, PurePath
-from types import NoneType, TracebackType
+from types import NoneType, SimpleNamespace, TracebackType
 from typing import TYPE_CHECKING, Any, IO, BinaryIO, Literal
 
 from cryptography.hazmat.backends import default_backend
@@ -378,6 +379,15 @@ class EncryptReader(CipherReader):
         """Return the total ciphertext size."""
         return self._ciphertext_size
 
+    def _read_plaintext(self, size: int) -> bytes:
+        """Read up to size bytes of plaintext, raise if the source ended early."""
+        data = self._source.read(size)
+        if not data and size > 0:
+            raise SecureTarReadError(
+                f"Unexpected end of source, expected {self._plaintext_size} bytes"
+            )
+        return data
+
 
 class CipherStreamFactory(ABC):
     """Abstract factory for creating cipher streams."""
@@ -544,7 +554,7 @@ class _AesCbcEncryptReader(EncryptReader):
             to_read = min(max(size, DEFAULT_BUFSIZE), remaining) if remaining > 0 else 0
 
             if to_read > 0:
-                plaintext = self._source.read(to_read)
+                plaintext = self._read_plaintext(to_read)
                 self._pos += len(plaintext)
                 padded = self._padder.update(plaintext)
                 if padded:
@@ -616,9 +626,14 @@ class _SecretStreamDecryptReader(DecryptReader):
             encrypted = self._source.read(chunk_size)
 
             self._pos += len(encrypted)
-            plaintext, tag = nss.crypto_secretstream_xchacha20poly1305_pull(
-                self._state, encrypted
-            )
+            try:
+                plaintext, tag = nss.crypto_secretstream_xchacha20poly1305_pull(
+                    self._state, encrypted
+                )
+            except CryptoError as err:
+                raise SecureTarReadError(
+                    f"Decryption failed, data is corrupt or truncated: {err}"
+                ) from err
             self._buffer += plaintext
 
             remaining = self._ciphertext_size - self._pos
@@ -715,7 +730,7 @@ class _SecretStreamEncryptReader(EncryptReader):
             remaining = self._plaintext_size - self._pos
             to_read = min(V3_SECRETSTREAM_CHUNK_SIZE, remaining)
 
-            plaintext = self._source.read(to_read)
+            plaintext = self._read_plaintext(to_read)
             self._pos += len(plaintext)
 
             is_final = self._pos >= self._plaintext_size
@@ -999,7 +1014,7 @@ class SecureTarFile:
         if not self._encrypted:
             # Plain tar, no encryption
             # Ignore mypy because of typing issues with the mode and extra args
-            self._tar = tarfile.open(  # type: ignore[call-overload]
+            tar: tarfile.TarFile = tarfile.open(  # type: ignore[call-overload]
                 name=str(self._name),
                 mode=self._tar_mode,
                 dereference=False,
@@ -1007,7 +1022,8 @@ class SecureTarFile:
                 fileobj=self._fileobj,
                 **self._extra_tar_args,
             )
-            return self._tar
+            self._tar = tar
+            return tar
 
         # When encrypted, we have root key context
         if TYPE_CHECKING:
@@ -1059,13 +1075,14 @@ class SecureTarFile:
 
         # Open tar with cipher as fileobj
         # Ignore mypy because of typing issues with the mode and fileobj
-        self._tar = tarfile.open(  # type: ignore[call-overload]
+        tar: tarfile.TarFile = tarfile.open(  # type: ignore[call-overload]
             fileobj=self._cipher_stream,
             mode=self._tar_mode,
             dereference=False,
             bufsize=self._bufsize,
         )
-        return self._tar
+        self._tar = tar
+        return tar
 
     def _open_file(self) -> IO[bytes] | BinaryIO:
         if self._fileobj:
@@ -1240,7 +1257,13 @@ class InnerSecureTarFile(SecureTarFile):
         self._header_length = len(tar_info_header)
         fileobj.write(tar_info_header)
 
-        return super().__enter__()
+        tar = super().__enter__()
+        # TarFile.add() and atomic_contents_add() skip the file at the path of
+        # the archive. The inner tar has no path of its own, its name must not
+        # be taken for a file in the working directory. The file being written
+        # is the outer tar.
+        tar.name = outer_tar.name
+        return tar
 
     def __exit__(
         self,
@@ -1840,6 +1863,31 @@ class SecureTarRootKeyContext:
         return strategy.get_key_material(header.cipher_initialization)
 
 
+def backup_tar_filter(member: tarfile.TarInfo, dest_path: str) -> tarfile.TarInfo:
+    """Filter tar members on extraction of a backup.
+
+    To be passed as filter to tarfile's extract and extractall. Applies
+    tarfile.tar_filter, which keeps ownership and permissions, and additionally
+    rejects hard links to a target outside of the destination. Without that, a
+    regular file member of the same name as such a hard link overwrites the
+    link target.
+
+    Symlinks are not restricted, a backup may contain symlinks to anywhere.
+
+    :raises tarfile.FilterError: If the member is rejected.
+    """
+    filtered = tarfile.tar_filter(member, dest_path)
+    if not member.islnk():
+        return filtered
+
+    # Depending on the Python version, data_filter checks the link target as
+    # given or normalized. Normalize first so it checks what gets extracted.
+    linkname = os.path.normpath(member.linkname)
+    # Only called for its link target check, tar_filter has none
+    tarfile.data_filter(member.replace(linkname=linkname, deep=False), dest_path)
+    return filtered.replace(linkname=linkname, deep=False)
+
+
 def atomic_contents_add(
     tar_file: tarfile.TarFile,
     origin_path: Path,
@@ -1848,27 +1896,62 @@ def atomic_contents_add(
 ) -> None:
     """Append directories and/or files to the TarFile if file_filter returns False.
 
+    The directory is walked by file descriptor and symlinks below origin_path
+    are never followed, also not if an item is replaced with a symlink while it
+    is added. If origin_path itself is a symlink to a directory, the directory
+    it points to is added. This requires a POSIX platform and a TarFile which
+    was not opened with dereference=True.
+
     :param file_filter: A filter function, should return True if the item should
     be excluded from the archive. The function should take a single argument, a
     pathlib.PurePath object representing the relative path of the item to be archived.
     """
 
+    if not os.supports_dir_fd:
+        raise NotImplementedError("atomic_contents_add requires a POSIX platform")
+    if tar_file.dereference:
+        raise ValueError(
+            "atomic_contents_add requires a TarFile with dereference=False"
+        )
+
     if file_filter(PurePath(arcname)):
         return None
-    return _atomic_contents_add(tar_file, origin_path, file_filter, arcname)
+
+    try:
+        origin_fd = os.open(origin_path, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as err:
+        raise AddFileError(
+            origin_path,
+            f"Error adding {origin_path} to tarfile: {err} ({err.__class__.__name__})",
+        ) from err
+    try:
+        return _atomic_contents_add(
+            tar_file, origin_path, origin_fd, file_filter, arcname
+        )
+    finally:
+        os.close(origin_fd)
 
 
 def _atomic_contents_add(
     tar_file: tarfile.TarFile,
     origin_path: Path,
+    origin_fd: int,
     file_filter: Callable[[PurePath], bool],
     arcname: str,
 ) -> None:
-    """Append directories and/or files to the TarFile if file_filter returns False."""
+    """Append the directory referenced by origin_fd and its content to the TarFile."""
 
-    # Add directory only (recursive=False) to ensure we also archive empty directories
+    # Add the directory itself to ensure we also archive empty directories
     try:
-        tar_file.add(origin_path.as_posix(), arcname=arcname, recursive=False)
+        tar_file.addfile(
+            tar_file.gettarinfo(
+                arcname=arcname,
+                # gettarinfo only needs the name and the file descriptor
+                fileobj=SimpleNamespace(  # type: ignore[arg-type]
+                    name=origin_path.as_posix(), fileno=lambda: origin_fd
+                ),
+            )
+        )
     except (OSError, tarfile.TarError) as err:
         raise AddFileError(
             origin_path,
@@ -1876,46 +1959,89 @@ def _atomic_contents_add(
         ) from err
 
     try:
-        dir_iterator = origin_path.iterdir()
+        names = os.listdir(origin_fd)
     except OSError as err:
         raise AddFileError(
             origin_path,
             f"Error iterating over {origin_path}: {err} ({err.__class__.__name__})",
         ) from err
 
-    for directory_item in dir_iterator:
+    for name in names:
+        item_path = origin_path / name
         try:
-            item_arcpath = PurePath(arcname, directory_item.name)
-            if file_filter(PurePath(item_arcpath)):
+            item_arcpath = PurePath(arcname, name)
+            if file_filter(item_arcpath):
                 continue
 
-            item_arcname = item_arcpath.as_posix()
-            if directory_item.is_dir() and not directory_item.is_symlink():
-                _atomic_contents_add(
-                    tar_file, directory_item, file_filter, item_arcname
-                )
-                continue
-
-            tar_file.add(
-                directory_item.as_posix(), arcname=item_arcname, recursive=False
-            )
+            _add_item(tar_file, item_path, origin_fd, file_filter, item_arcpath)
         except FileNotFoundError:
             # Removed after the directory was listed, so there is nothing to add
             continue
         except AddFileError as err:
             # A subdirectory removed while the recursive call added it
-            if err.path == directory_item and isinstance(
-                err.__cause__, FileNotFoundError
-            ):
+            if err.path == item_path and isinstance(err.__cause__, FileNotFoundError):
                 continue
             raise
         except (OSError, tarfile.TarError) as err:
             raise AddFileError(
-                directory_item,
+                item_path,
                 (
-                    f"Error adding {directory_item} to tarfile: "
+                    f"Error adding {item_path} to tarfile: "
                     f"{err} ({err.__class__.__name__})"
                 ),
             ) from err
 
     return None
+
+
+def _add_item(
+    tar_file: tarfile.TarFile,
+    item_path: Path,
+    parent_fd: int,
+    file_filter: Callable[[PurePath], bool],
+    item_arcpath: PurePath,
+) -> None:
+    """Append an item of the directory referenced by parent_fd to the TarFile.
+
+    The item is opened relative to its parent directory and without following
+    symlinks. Replacing the item or one of its parent directories with a
+    symlink while it is added can therefore not make us add something else.
+    """
+    name = item_path.name
+    arcname = item_arcpath.as_posix()
+    if tar_file.name is not None and os.path.abspath(item_path) == tar_file.name:
+        # Like TarFile.add(), do not add the archive to itself
+        return
+    mode = os.stat(name, dir_fd=parent_fd, follow_symlinks=False).st_mode
+
+    if not stat.S_ISDIR(mode) and not stat.S_ISREG(mode):
+        # Symlinks, FIFOs and device nodes have no data and are not opened.
+        # Their metadata is read by path, make sure this gave no file (a hard
+        # link is a file as well), directory or other symlink in case the path
+        # now leads elsewhere.
+        tar_info = tar_file.gettarinfo(item_path.as_posix(), arcname)
+        if tar_info is None:
+            return
+        if tar_info.isreg() or tar_info.islnk() or tar_info.isdir():
+            raise OSError(f"{item_path} changed while it was added")
+        if tar_info.issym() and tar_info.linkname != os.readlink(
+            name, dir_fd=parent_fd
+        ):
+            raise OSError(f"{item_path} changed while it was added")
+        tar_file.addfile(tar_info)
+        return
+
+    # O_NOFOLLOW makes this fail if the item was replaced with a symlink since
+    # it was examined, O_NONBLOCK avoids blocking if it was replaced with a FIFO
+    item_fd = os.open(
+        name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd
+    )
+    try:
+        if stat.S_ISDIR(os.fstat(item_fd).st_mode):
+            _atomic_contents_add(tar_file, item_path, item_fd, file_filter, arcname)
+            return
+        with open(item_fd, "rb", closefd=False) as file:
+            tar_info = tar_file.gettarinfo(arcname=arcname, fileobj=file)
+            tar_file.addfile(tar_info, file if tar_info.isreg() else None)
+    finally:
+        os.close(item_fd)

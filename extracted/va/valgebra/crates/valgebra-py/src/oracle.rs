@@ -156,8 +156,8 @@ impl<'py, 'pool> PoolRelations<'py, 'pool> {
 }
 
 impl Drop for PoolRelations<'_, '_> {
-    /// The patterns this query's walks compiled outside an index are its own,
-    /// and go with it.
+    /// The programs this query's walks read outside an index are held for it, and go
+    /// with it.
     fn drop(&mut self) {
         if self.walked.get() {
             forget_unindexed();
@@ -692,6 +692,22 @@ pub(crate) fn keeps<'py>(
     Ok(true)
 }
 
+/// Whether `ty`, a class deriving from `builtin`, answers `name` with a method
+/// that is not the builtin's: one written over it, or one the builtin lacks, as
+/// a `list` lacks `__mod__`. Read where Python dispatches it, as [`keeps`] is.
+pub(crate) fn writes<'py>(
+    ty: &Bound<'py, PyType>,
+    builtin: &Bound<'py, PyType>,
+    name: &Bound<'py, PyString>,
+) -> PyResult<bool> {
+    let theirs = special_lookup(builtin, name)?;
+    let mine = special_lookup(ty, name)?;
+    Ok(match (mine, theirs) {
+        (Some(mine), Some(theirs)) => !mine.is(&theirs),
+        (mine, _) => mine.is_some(),
+    })
+}
+
 impl PoolRelations<'_, '_> {
     /// The members of an enumeration that *is* the union of them, if this class
     /// is one.
@@ -725,7 +741,10 @@ impl PoolRelations<'_, '_> {
     ///
     /// A class failing any of them stays the `isinstance` atom it was, which is
     /// sound for every enumeration and merely less complete.
-    fn enum_members<'py>(&self, class: &Bound<'py, PyAny>) -> Option<Vec<Bound<'py, PyAny>>> {
+    pub(crate) fn enum_members<'py>(
+        &self,
+        class: &Bound<'py, PyAny>,
+    ) -> Option<Vec<Bound<'py, PyAny>>> {
         let py = class.py();
         let class = class.cast::<PyType>().ok()?;
         let (meta, flag, base) = enum_types(py)?;
@@ -899,6 +918,41 @@ pub(crate) fn kind_of(value: &Bound<'_, PyAny>) -> Option<Kind> {
     ]
     .into_iter()
     .find_map(|(tag, exact)| ty.is(&exact).then_some(tag))
+}
+
+/// The kind whose builtin `value`'s type strictly derives from, and `None` for a
+/// value of a builtin itself and for one that derives from none.
+///
+/// [`kind_of`] asks what a constant *is*; this asks what a subclass's instance
+/// *holds*. The kinds a type's flags name are asked before the three a call into
+/// the interpreter answers.
+pub(crate) fn kind_beneath(value: &Bound<'_, PyAny>) -> Option<Kind> {
+    // A `bool` is an `int` that no class derives from: its own builtin.
+    if value.is_exact_instance_of::<PyBool>() {
+        return None;
+    }
+    let (kind, exact) = if value.is_instance_of::<PyInt>() {
+        (Kind::Int, value.is_exact_instance_of::<PyInt>())
+    } else if value.is_instance_of::<PyString>() {
+        (Kind::Str, value.is_exact_instance_of::<PyString>())
+    } else if value.is_instance_of::<PyBytes>() {
+        (Kind::Bytes, value.is_exact_instance_of::<PyBytes>())
+    } else if value.is_instance_of::<PyList>() {
+        (Kind::List, value.is_exact_instance_of::<PyList>())
+    } else if value.is_instance_of::<PyTuple>() {
+        (Kind::Tuple, value.is_exact_instance_of::<PyTuple>())
+    } else if value.is_instance_of::<PyDict>() {
+        (Kind::Dict, value.is_exact_instance_of::<PyDict>())
+    } else if value.is_instance_of::<PyFloat>() {
+        (Kind::Float, value.is_exact_instance_of::<PyFloat>())
+    } else if value.is_instance_of::<PySet>() {
+        (Kind::Set, value.is_exact_instance_of::<PySet>())
+    } else if value.is_instance_of::<PyFrozenSet>() {
+        (Kind::FrozenSet, value.is_exact_instance_of::<PyFrozenSet>())
+    } else {
+        return None;
+    };
+    (!exact).then_some(kind)
 }
 
 /// The builtin type whose direct values have `kind`.

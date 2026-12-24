@@ -1,4 +1,5 @@
 import errno
+import fnmatch
 import os
 import re
 import stat
@@ -88,6 +89,35 @@ _configured_positive_int = configured_positive_int
 
 def _positive_int(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
+def _explicit_hidden_glob_segments(
+    raw_globs: list[str] | None,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Extract hidden dir/file segment patterns from positive globs (e.g. ``-g .gitignore``)."""
+    if not raw_globs:
+        return (), ()
+    dir_pats: list[str] = []
+    file_pats: list[str] = []
+    for raw_glob in raw_globs:
+        if raw_glob.startswith("!"):
+            continue
+        for expanded in _expand_glob_braces(raw_glob):
+            parts = [
+                p for p in expanded.replace("\\", "/").split("/") if p and p not in (".", "..")
+            ]
+            if not parts:
+                continue
+            for seg in parts[:-1]:
+                if seg.startswith(".") and seg not in dir_pats:
+                    dir_pats.append(seg)
+            last = parts[-1]
+            if last.startswith("."):
+                if last not in file_pats:
+                    file_pats.append(last)
+                if last not in dir_pats:
+                    dir_pats.append(last)
+    return tuple(dir_pats), tuple(file_pats)
 
 
 def _strip_dot_slash(path_str: str) -> str:
@@ -319,10 +349,12 @@ def apply_scan_limit_truncation_to_result(
         all_results.incomplete_reason = f"{surface_label} stopped early; returning partial results."
 
 
-def format_scanner_incompleteness(scanner: Any) -> tuple[str, str] | None:
+def format_scanner_incompleteness(
+    scanner: Any, *, strict_attributes: bool = True
+) -> tuple[str, str] | None:
     """Return ``(incomplete_reason_class, incomplete_reason)`` for a truncated walk, else ``None``."""
     info = classify_scanner_incompleteness(
-        scanner, strict_attributes=True, surface_label="directory scan"
+        scanner, strict_attributes=strict_attributes, surface_label="directory scan"
     )
     if not info["truncated"] or info["reason_class"] is None or info["reason"] is None:
         return None
@@ -531,21 +563,79 @@ class DirectoryScanner:
 
         return raw.decode("utf-8", errors="replace").splitlines()
 
-    def _load_ignore_spec(self, base_path: Path) -> "list[tuple[int, GitIgnoreSpec]]":
-        if self.config.no_ignore or self.config.no_ignore_files or self.config.unrestricted > 0:
-            return []
-
+    def _compile_ignore_spec(self, patterns: list[str]) -> "GitIgnoreSpec":
         import pathspec
+        from pathspec.patterns.gitignore.spec import GitIgnoreSpecPattern
 
+        case_insensitive = bool(
+            self.config.ignore_file_case_insensitive
+            and not self.config.no_ignore_file_case_insensitive
+        )
+        if not case_insensitive:
+            return pathspec.GitIgnoreSpec.from_lines(patterns)
+
+        compiled: list[GitIgnoreSpecPattern] = []
+        for raw_line in patterns:
+            pat = GitIgnoreSpecPattern(raw_line)
+            if pat.regex is not None:
+                pat = GitIgnoreSpecPattern(
+                    re.compile(pat.regex.pattern, pat.regex.flags | re.IGNORECASE),
+                    include=pat.include,
+                )
+            compiled.append(pat)
+        return pathspec.GitIgnoreSpec(compiled)
+
+    def _load_ignore_spec(
+        self, base_path: Path, *, is_root: bool = False
+    ) -> "list[tuple[int, GitIgnoreSpec]]":
         specs: list[tuple[int, GitIgnoreSpec]] = []
-        for priority, ignore_name in enumerate(_IGNORE_SOURCE_NAMES):
-            if ignore_name == ".gitignore" and self.config.no_ignore_vcs:
+        if not (
+            self.config.no_ignore or self.config.no_ignore_files or self.config.unrestricted > 0
+        ):
+            for priority, ignore_name in enumerate(_IGNORE_SOURCE_NAMES):
+                if ignore_name == ".gitignore" and self.config.no_ignore_vcs:
+                    continue
+                if ignore_name != ".gitignore" and self.config.no_ignore_dot:
+                    continue
+                patterns = self._read_capped_ignore_lines(base_path / ignore_name)
+                if patterns is not None:
+                    specs.append((priority, self._compile_ignore_spec(patterns)))
+
+        # Explicit --ignore-file entries apply once at cwd with lower precedence than discovered
+        # ignore files (handled by _load_explicit_ignore_specs during walk()). Keep a fallback here
+        # only when callers invoke _load_ignore_spec directly.
+        if is_root and self.config.ignore_file and not self.config.no_ignore_files:
+            base_priority = -len(self.config.ignore_file)
+            for idx, raw_ignore in enumerate(self.config.ignore_file):
+                ignore_path = Path(raw_ignore)
+                patterns = self._read_capped_ignore_lines(ignore_path)
+                if patterns is None:
+                    self._on_walk_error(
+                        OSError(errno.ENOENT, "ignore file could not be read", str(ignore_path))
+                    )
+                    continue
+                specs.append((base_priority + idx, self._compile_ignore_spec(patterns)))
+        return specs
+
+    def _load_explicit_ignore_specs(
+        self, anchor_dir: Path
+    ) -> "list[tuple[Path, int, GitIgnoreSpec]]":
+        # Explicit --ignore-file entries survive --no-ignore/-u, are anchored to cwd (not the
+        # search root), and have LOWER precedence than discovered ignore files (matching rg).
+        # --no-ignore-files disables ALL --ignore-file flags in ripgrep, including later ones.
+        if not (self.config.ignore_file and not self.config.no_ignore_files):
+            return []
+        specs: list[tuple[Path, int, GitIgnoreSpec]] = []
+        base_priority = -len(self.config.ignore_file)
+        for idx, raw_ignore in enumerate(self.config.ignore_file):
+            ignore_path = Path(raw_ignore)
+            patterns = self._read_capped_ignore_lines(ignore_path)
+            if patterns is None:
+                self._on_walk_error(
+                    OSError(errno.ENOENT, "ignore file could not be read", str(ignore_path))
+                )
                 continue
-            if ignore_name != ".gitignore" and self.config.no_ignore_dot:
-                continue
-            patterns = self._read_capped_ignore_lines(base_path / ignore_name)
-            if patterns is not None:
-                specs.append((priority, pathspec.GitIgnoreSpec.from_lines(patterns)))
+            specs.append((anchor_dir, base_priority + idx, self._compile_ignore_spec(patterns)))
         return specs
 
     @staticmethod
@@ -553,6 +643,7 @@ class DirectoryScanner:
         base_path: Path,
         root_path: Path,
         dir_specs: "dict[Path, list[tuple[int, GitIgnoreSpec]]]",
+        explicit_specs: "list[tuple[Path, int, GitIgnoreSpec]] | None" = None,
     ) -> "list[tuple[Path, int, GitIgnoreSpec]]":
         # Source precedence applies across ancestors; depth breaks ties within a source.
         chain: list[Path] = []
@@ -563,7 +654,10 @@ class DirectoryScanner:
                 break
             directory = directory.parent
         chain.reverse()
-        stack = [(d, priority, spec) for d in chain for priority, spec in dir_specs.get(d, ())]
+        stack = [
+            *(explicit_specs or ()),
+            *((d, priority, spec) for d in chain for priority, spec in dir_specs.get(d, ())),
+        ]
         stack.sort(key=lambda item: item[1])
         return stack
 
@@ -579,8 +673,27 @@ class DirectoryScanner:
         decision: bool | None = None
         for spec_dir, _, spec in spec_stack:
             try:
-                rel = path.relative_to(spec_dir).as_posix()
+                rel_path = (
+                    Path(os.path.abspath(path)).relative_to(Path(os.path.abspath(spec_dir)))
+                    if path.is_absolute() != spec_dir.is_absolute()
+                    else path.relative_to(spec_dir)
+                )
+                rel = rel_path.as_posix()
             except ValueError:
+                # Path is outside spec_dir (e.g. explicit --ignore-file anchored to cwd while
+                # searching a sibling directory): evaluate only unrooted patterns against the
+                # basename so cwd-rooted patterns like `/keep.txt` never re-anchor to base_path.
+                if not path.name:
+                    continue
+                rel = f"{path.name}/" if is_dir else path.name
+                for pat in spec.patterns:
+                    pat_regex = getattr(pat, "regex", None)
+                    if pat.include is None or pat_regex is None:
+                        continue
+                    if not pat_regex.pattern.startswith("^(?:.+/)?"):
+                        continue
+                    if pat_regex.match(rel) is not None:
+                        decision = pat.include
                 continue
             if not rel or rel == ".":
                 continue
@@ -681,18 +794,50 @@ class DirectoryScanner:
         # exported by rust_core; see HAS_RUST_SCANNER above).
         max_depth = self.config.max_depth
         base_depth = len(base_path.parts)
+        include_hidden = bool(
+            (self.config.hidden or self.config.unrestricted >= 2) and not self.config.no_hidden
+        )
+        follow_symlinks = bool(self.config.follow and not self.config.no_follow)
+        hidden_dir_globs, hidden_file_globs = (
+            ((), ()) if include_hidden else _explicit_hidden_glob_segments(self.config.glob)
+        )
+        glob_case_insensitive = bool(
+            self.config.glob_case_insensitive and not self.config.no_glob_case_insensitive
+        )
+
+        def _hidden_name_allowed(name: str, patterns: tuple[str, ...]) -> bool:
+            if not patterns:
+                return False
+            if glob_case_insensitive:
+                candidate = name.lower()
+                return any(fnmatch.fnmatchcase(candidate, pat.lower()) for pat in patterns)
+            return any(fnmatch.fnmatchcase(name, pat) for pat in patterns)
+
         # Nested-ignore support: cache each directory's ignore specs as os.walk descends, then
         # test paths against the full ancestor chain so nested ignore files are honored too.
+        explicit_anchor = cwd if cwd is not None else base_path
+        explicit_ignore_specs = self._load_explicit_ignore_specs(explicit_anchor)
         dir_specs: dict[Path, list[tuple[int, GitIgnoreSpec]]] = {
-            base_path: self._load_ignore_spec(base_path)
+            base_path: self._load_ignore_spec(base_path, is_root=False)
         }
 
         def _relative_posix(path: Path) -> str:
             return path.relative_to(base_path).as_posix()
 
+        dir_ancestors: dict[Path, frozenset[tuple[int, int]]] = {}
+        if follow_symlinks:
+            try:
+                root_stat = os.stat(base_path)
+                dir_ancestors[base_path] = frozenset({(root_stat.st_dev, root_stat.st_ino)})
+            except OSError as exc:
+                self._on_walk_error(exc)
+                return
+
         entries_visited = 0
 
-        for root, dirs, files in os.walk(base_path, onerror=self._on_walk_error):
+        for root, dirs, files in os.walk(
+            base_path, onerror=self._on_walk_error, followlinks=follow_symlinks
+        ):
             # Traversal budget (Q14): count this root plus every dir/file entry it exposes
             # BEFORE any filtering, since those are the entries the walk had to stat via
             # readdir. Once the budget is exceeded, stop descending and surface truncation
@@ -707,17 +852,25 @@ class DirectoryScanner:
             current_depth = len(Path(root).parts) - base_depth
 
             if max_depth is not None and current_depth >= max_depth:
+                if follow_symlinks:
+                    dir_ancestors.pop(Path(root), None)
                 dirs.clear()  # Stop walking deeper
                 continue
 
             # Filter directories (hidden, etc)
-            if not self.config.hidden:
-                dirs[:] = [d for d in dirs if not d.startswith(".")]
+            if not include_hidden:
+                dirs[:] = [
+                    d
+                    for d in dirs
+                    if not d.startswith(".") or _hidden_name_allowed(d, hidden_dir_globs)
+                ]
 
             root_path = Path(root)
             if root_path not in dir_specs:
                 dir_specs[root_path] = self._load_ignore_spec(root_path)
-            spec_stack = self._ancestor_spec_stack(base_path, root_path, dir_specs)
+            spec_stack = self._ancestor_spec_stack(
+                base_path, root_path, dir_specs, explicit_ignore_specs
+            )
 
             dirs[:] = [
                 directory
@@ -732,9 +885,30 @@ class DirectoryScanner:
                     if not self._path_ignored_by_stack(root_path / directory, True, spec_stack)
                 ]
 
+            if follow_symlinks:
+                current_ancestors = dir_ancestors.pop(root_path, frozenset())
+                next_dirs: list[str] = []
+                for directory in dirs:
+                    candidate = root_path / directory
+                    try:
+                        st = os.stat(candidate)
+                    except OSError as exc:
+                        self._on_walk_error(exc)
+                        continue
+                    dir_key = (st.st_dev, st.st_ino)
+                    if dir_key in current_ancestors:
+                        continue
+                    dir_ancestors[candidate] = current_ancestors | {dir_key}
+                    next_dirs.append(directory)
+                dirs[:] = next_dirs
+
             for file_name in files:
                 # Filter hidden files
-                if not self.config.hidden and file_name.startswith("."):
+                if (
+                    not include_hidden
+                    and file_name.startswith(".")
+                    and not _hidden_name_allowed(file_name, hidden_file_globs)
+                ):
                     continue
 
                 file_path = Path(root) / file_name
@@ -761,8 +935,20 @@ class DirectoryScanner:
                 # still reachable by its real path, so skipping loses no legitimate content while
                 # a resolve-then-compare would have to get root-containment exactly right on every
                 # platform to avoid reintroducing the escape.
-                if file_path.is_symlink():
+                try:
+                    file_lstat = os.lstat(file_path)
+                except FileNotFoundError:
+                    is_link = False
+                except OSError as exc:
+                    self._on_walk_error(exc)
                     continue
+                else:
+                    is_link = stat.S_ISLNK(file_lstat.st_mode) or bool(
+                        getattr(file_lstat, "st_file_attributes", 0) & 0x400
+                    )
+                if is_link:
+                    if not follow_symlinks or not file_path.is_file():
+                        continue
                 relative_path = Path(_relative_posix(file_path))
                 if spec_stack and self._path_ignored_by_stack(file_path, False, spec_stack):
                     continue
@@ -774,7 +960,10 @@ class DirectoryScanner:
 
     def _ensure_compiled_globs(self) -> list[tuple[bool, re.Pattern[str]]]:
         raw_globs = tuple(self.config.glob or ())
-        cache_key = (raw_globs, bool(self.config.glob_case_insensitive))
+        case_insensitive = bool(
+            self.config.glob_case_insensitive and not self.config.no_glob_case_insensitive
+        )
+        cache_key = (raw_globs, case_insensitive)
         if self._compiled_globs_key == cache_key:
             return self._compiled_globs
 
@@ -785,7 +974,6 @@ class DirectoryScanner:
 
             from tensor_grep.core.pipeline import ConfigurationError
 
-            case_insensitive = bool(self.config.glob_case_insensitive)
             for raw_glob in raw_globs:
                 is_exclude = raw_glob.startswith("!")
                 for expanded in _expand_glob_braces(raw_glob):

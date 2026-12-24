@@ -266,7 +266,7 @@ class IntrinioConfig(System.Object):
         Sets the time interval between calls.
         For more information, please refer to: https://intrinio.com/documentation/api#limits
         
-        :param time_span: Time interval between to consecutive calls.
+        :param time_span: Time interval between two consecutive calls.
         """
         ...
 
@@ -292,7 +292,7 @@ class IntrinioDataTransformation(IntEnum):
     """The continuously compounded annual rate of change"""
 
     CC_ROC = 4
-    """The continuously compounded rateof change"""
+    """The continuously compounded rate of change"""
 
     LEVEL = 5
     """The level, no transformation."""

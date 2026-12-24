@@ -7,7 +7,9 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from .. import errors
+from ...foundation.keep_secrets import KEEP_SECRETS_HEADER
 from ...foundation.safe_warn import safe_warn
+from ..secret_gate import SEND_AS_IS
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..client.client import Client
@@ -90,7 +92,8 @@ def describe(exc: BaseException, what: str) -> str:
         return f"probe: {what}: Probe could not be reached ({type(exc).__name__}: {exc}); nothing was recorded."
     if isinstance(exc, errors.RosError):
         status = f" ({exc.status})" if exc.status else ""
-        return f"probe: {what} was refused{status}: {exc}"
+        hint = f" {SEND_AS_IS}" if KEEP_SECRETS_HEADER in str(exc) else ""
+        return f"probe: {what} was refused{status}: {exc}{hint}"
     if isinstance(exc, CatalogRefused):
         return f"probe: {what}: {exc}"
     return f"probe: {what} failed ({type(exc).__name__}: {exc}); nothing was recorded."

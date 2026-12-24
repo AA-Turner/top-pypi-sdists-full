@@ -11,13 +11,12 @@ from torch._subclasses.fake_tensor import FakeTensorMode
 
 from attn_gym._backends.arch import cuda_runs_sm100_kernels
 from attn_gym.linear._delta_rule import chunk_ops, chunk_schedule
+from attn_gym.linear._delta_rule.span import prepare_span
 
 
 def test_chunk_ops_preserve_registered_graph_targets() -> None:
     """Moving contracts must not create alternate schemas or operator boundaries."""
-    assert (
-        chunk_ops.prepare_chunk_offsets_op is torch.ops.attn_gym.kda_prepare_chunk_offsets.default
-    )
+    assert chunk_ops.prepare_chunk_offsets_op is torch.ops.attn_gym.kda_prepare_chunk_offsets.default
     assert chunk_ops._plain_gate_scan_op is torch.ops.attn_gym._kda_plain_gate_scan.default
 
 
@@ -34,6 +33,12 @@ def test_shared_gate_scan_fake_preserves_compact_output(reverse: bool, packed: b
         assert output.device == values.device
         assert output.is_contiguous()
         assert output is not values
+
+
+def test_dense_partial_tail_must_fit_packed_boundary() -> None:
+    q = torch.empty(1, 2**31 + 1, 1, 1, device="meta")
+    with pytest.raises(ValueError, match="dense token count must fit int32"):
+        prepare_span(q, q, q, q[..., 0], cu_seqlens=None, scale=1.0)
 
 
 @pytest.mark.parametrize("tokens", [0, 65, 256])
@@ -102,6 +107,7 @@ def test_warpdrive_backward_zeroes_only_the_dgate_tail(monkeypatch, family, head
     """The backward prologue zeroes ``dgate`` from ``cu_seqlens[-1]`` on. KDA rows of 3 and 40
     heads are narrower and wider than one prologue CTA; GDN rows hold one value per head."""
     from attn_gym.linear._delta_rule.warpdrive.drivers import gdn, kda
+    from attn_gym.linear._delta_rule.warpdrive.drivers.plan import PieceTable
     from attn_gym.linear._delta_rule.warpdrive.launchers.backward import (
         chunk_delta_rule_bwd_warpdrive_packed,
     )
@@ -110,14 +116,15 @@ def test_warpdrive_backward_zeroes_only_the_dgate_tail(monkeypatch, family, head
     )
 
     driver, backward = (
-        (kda, chunk_delta_rule_bwd_warpdrive_packed)
-        if family == "kda"
-        else (gdn, chunk_gdn_bwd_warpdrive_packed)
+        (kda, chunk_delta_rule_bwd_warpdrive_packed) if family == "kda" else (gdn, chunk_gdn_bwd_warpdrive_packed)
     )
     build = driver.BackwardPlan.build
-    pieces = 4 if plan == "chain" else 0
+
+    def chain(num_seqs):
+        return PieceTable(4 * num_seqs) if plan == "chain" else None
+
     monkeypatch.setattr(
-        driver.BackwardPlan, "build", lambda *args: replace(build(*args), pieces=pieces)
+        driver.BackwardPlan, "build", lambda *args, **kwargs: replace(build(*args, **kwargs), chain=chain(args[1]))
     )
     cases = ((256, (191, 256, 255, 0)),)
     if plan == "uncut":

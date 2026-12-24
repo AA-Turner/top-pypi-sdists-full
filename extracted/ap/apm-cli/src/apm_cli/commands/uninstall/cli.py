@@ -92,6 +92,7 @@ from .engine import (
 )
 from .engine_support import warn_released_only
 from .hook_absence import absence_proven, held_hook_scripts, root_identity
+from .hook_keeps import defer_unrecorded_hook_keeps as _defer_hook_keeps
 from .local_bundle import uninstall_selected_local_bundles
 from .local_reanchor import (
     _UNSAVED_LOCK,
@@ -253,7 +254,6 @@ def _report_uninstall_outcome(
     integration_cleanup_error: Exception | None,
     mcp_cleanup_error: Exception | None,
     lsp_cleanup_error: Exception | None,
-    mcp_cleanup_fatal: bool,
     consented_deletions: Iterable[str] = (),
     *,
     lock_saved: bool = True,
@@ -261,7 +261,8 @@ def _report_uninstall_outcome(
     """Render the final summary and return whether cleanup was incomplete.
 
     A reported package failure leaves the uninstall incomplete, so the command
-    exits non-zero instead of claiming success (#4703).
+    exits non-zero instead of claiming success (#4703); so does any MCP cleanup
+    error, whatever its type (#7111).
     """
     _report_consented_deletions(logger, consented_deletions)
     # Cleanup evidence warnings (#3701) name kept files before the outcome.
@@ -276,7 +277,7 @@ def _report_uninstall_outcome(
     elif package_failures:
         noun = "package" if package_failures == 1 else "packages"
         logger.error(f"Uninstall incomplete: {package_failures} {noun} failed (see above).")
-    elif not mcp_cleanup_fatal and lsp_cleanup_error is None and not integration_incomplete:
+    elif mcp_cleanup_error is None and lsp_cleanup_error is None and not integration_incomplete:
         if integration_cleanup_error is None:
             _report_complete_once_committed(logger, f"Uninstall complete: {summary}")
         else:
@@ -286,7 +287,7 @@ def _report_uninstall_outcome(
     return (
         not lock_saved
         or package_failures > 0
-        or mcp_cleanup_fatal
+        or mcp_cleanup_error is not None
         or lsp_cleanup_error is not None
         or integration_incomplete
         or integration_cleanup_error is not None
@@ -424,7 +425,11 @@ def _retire_personal_outputs(lockfile, lockfile_path, logger: CommandLogger, bef
         notes = unfailing_state_write(
             lockfile_path.parent,
             lambda: retire_uninstalled(
-                lockfile_path.parent, lockfile, before=before, named=logger.progress
+                lockfile_path.parent,
+                lockfile,
+                before=before,
+                named=logger.progress,
+                noted=logger.warning,
             ),
             logger,
             what="this clone's personal file records",
@@ -825,6 +830,22 @@ def _retain_failed_claims(
     return True
 
 
+def _consent_kept_claims(consent_kept, blocking=frozenset()) -> tuple[set[str], set[str]]:
+    """The claims ``--trust-lockfile`` keeps, one spelling each, and every ancestor
+    directory holding one (#4295). A *blocking* (failed or rejected) path is never
+    waived. Shared by uninstall's preflight and its post-removal stop."""
+    from ...integration.cleanup import _claim_key
+
+    kept = {_claim_key(path) for path in consent_kept} - set(blocking)
+    # Every ancestor directory of a kept file, built once: lookups stay O(1).
+    dirs = {
+        "/".join(parts[:index])
+        for parts in (path.split("/") for path in kept)
+        for index in range(1, len(parts))
+    }
+    return kept, dirs
+
+
 def _abort_if_retained_target_cleanup_paths(
     outcome: Any,
     lockfile: Any,
@@ -850,14 +871,7 @@ def _abort_if_retained_target_cleanup_paths(
     rejected = getattr(outcome, "rejected_paths", {})
     # Only evidence-based retention is waived; a failed or rejected path stays.
     blocking = {_claim_key(path) for path in (*getattr(outcome, "failed_paths", ()), *rejected)}
-    # One spelling per file, as consent records it (#4295).
-    consent_kept = {_claim_key(kept) for kept in consent_kept} - blocking
-    # Every ancestor directory of a kept file, built once: lookups stay O(1).
-    kept_dirs = {
-        "/".join(parts[:index])
-        for parts in (kept.split("/") for kept in consent_kept)
-        for index in range(1, len(parts))
-    }
+    consent_kept, kept_dirs = _consent_kept_claims(consent_kept, blocking)
     outcome.retained_paths -= {
         path
         for path in outcome.retained_paths
@@ -973,7 +987,10 @@ def _refuse_uninstall_without_evidence(
         )
         logger.error(f"  - {claim}: {refusal_reason(verdict)}; {under_flag}")
     for remedy in uninstall_evidence_remedies(
-        user_scope=user_scope, trust_lockfile=bool(deletable), packages=packages
+        user_scope=user_scope,
+        trust_lockfile=bool(deletable),
+        packages=packages,
+        denied_hooks=(lockfile, [claim for claim, _ in refused]),
     ):
         logger.error(remedy)
     sys.exit(1)
@@ -1025,7 +1042,45 @@ def _uninstall_evidence_preflight(
         trust_lockfile=trust_lockfile,
         packages=packages,
     )
+    _refuse_unproven_cleanup(
+        lockfile, cleanup_keys, (shrunk, preserved_values), consent_kept | evidence.kept_under_consent(),
+        deploy_root, logger, staged=(staged_refreshes, modules_dir), user_scope=user_scope,
+    )  # fmt: skip
     return evidence, consent_kept
+
+
+def _refuse_unproven_cleanup(
+    lockfile, cleanup_keys, selection, consent_kept, deploy_root, logger: CommandLogger, *,
+    staged, user_scope: bool,
+) -> None:  # fmt: skip
+    """Refuse before any change when cleanup could only keep a file it would retire (I7).
+
+    The files are the ones uninstall deletes (:func:`uninstall_deletion_candidates`),
+    less what ``--trust-lockfile`` keeps (:func:`_consent_kept_claims`); the verdict
+    is cleanup's own (:func:`protected_sources.unproven_paths`).
+    """
+    from ...integration.cleanup import _claim_key
+    from ...integration.protected_sources import unproven_paths
+    from .selection_shrink import uninstall_deletion_candidates
+
+    shrunk, preserved = selection
+    candidates = uninstall_deletion_candidates(
+        lockfile, cleanup_keys, shrunk=shrunk, preserved=preserved
+    )
+    kept, kept_dirs = _consent_kept_claims(consent_kept)
+    retiring = [path for path in candidates if _claim_key(path) not in kept | kept_dirs]
+    unproven = unproven_paths(deploy_root, retiring, user_scope, logger.diagnostics)
+    if not unproven:
+        return
+    _cleanup_staged_local_refreshes(*staged)
+    logger.render_summary()
+    logger.error(
+        "Uninstall refused: cleanup cannot prove these tracked files lie outside a local "
+        "source. Nothing was removed; apm.yml and apm.lock.yaml were not changed."
+    )
+    for path in unproven:
+        logger.error(f"  - {path}")
+    sys.exit(1)
 
 
 def _report_package_removal_failure(
@@ -1285,6 +1340,9 @@ def uninstall(ctx, packages, dry_run, verbose, global_, trust_lockfile):
 
     scope = InstallScope.USER if global_ else InstallScope.PROJECT
     _enter_user_link_policy(ctx, global_)
+    from ...core.remediation import bind_remedy_scope
+
+    bind_remedy_scope(user_scope=global_)  # every remedy in this scope's form (#7365)
     from .._helpers import note_ignored_policy_variable
 
     note_ignored_policy_variable(user_scope=global_)
@@ -1552,6 +1610,7 @@ def uninstall(ctx, packages, dry_run, verbose, global_, trust_lockfile):
         # rather than claiming that already-deleted files were rolled back.
         refreshed_survivor_keys = builtins.set()
         compile_inputs = _snapshot_compile_inputs(deploy_root, manifest_path, modules_dir, scope)
+        _defer_hook_keeps(host_scope, lockfile, removed_keys, projected_orphans, scope, logger)
         try:
             from ...codex_plugins.registrar import remove_codex_plugins
 
@@ -1798,7 +1857,6 @@ def uninstall(ctx, packages, dry_run, verbose, global_, trust_lockfile):
         from ...adapters.client.intellij import IntelliJConfigError
 
         mcp_cleanup_error = None
-        mcp_cleanup_fatal = False
         try:
             if _pre_uninstall_mcp_servers or (lockfile and lockfile.mcp_target_servers):
                 apm_package = APMPackage.from_apm_yml(manifest_path)
@@ -1822,7 +1880,6 @@ def uninstall(ctx, packages, dry_run, verbose, global_, trust_lockfile):
             # Only kept and released proven edits: the removal converged (QL ruling (1)).
             if not warn_released_only(cleanup_error, logger):
                 mcp_cleanup_error = cleanup_error
-                mcp_cleanup_fatal = True
                 # The remedies render here, uninstall's own (remedy inventory).
                 _report_mcp_cleanup_failure(
                     cleanup_error,
@@ -1893,7 +1950,6 @@ def uninstall(ctx, packages, dry_run, verbose, global_, trust_lockfile):
             integration_cleanup_error,
             mcp_cleanup_error,
             lsp_cleanup_error,
-            mcp_cleanup_fatal,
             deletion_evidence.take_consented_deletions(),
             lock_saved=lock_saved,
         )

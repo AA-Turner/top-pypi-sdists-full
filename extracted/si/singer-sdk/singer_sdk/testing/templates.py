@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "contextlib",
+    "importlib.resources",
+    "singer_sdk.helpers._compat",
+    "singer_sdk.streams",
+    "singer_sdk.testing",
+    "singer_sdk.testing.config",
+    "warnings",
+}
+
 import contextlib
 import importlib.resources
+import sys
 import typing as t
 import warnings
 from functools import cached_property
@@ -11,12 +22,16 @@ from functools import cached_property
 from singer_sdk.testing import target_test_streams
 from singer_sdk.testing.runners import SingerTestRunner, TargetTestRunner
 
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
+
 if t.TYPE_CHECKING:
     from singer_sdk.helpers._compat import Traversable
     from singer_sdk.streams import Stream
+    from singer_sdk.testing.config import SuiteConfig
     from singer_sdk.testing.runners import TapTestRunner
-
-    from .config import SuiteConfig
 
 
 _T = t.TypeVar("_T", bound=SingerTestRunner)
@@ -132,6 +147,7 @@ class TapTestTemplate(TestTemplate):
     """Base Tap test template."""
 
     @property
+    @override
     def id(self) -> str:
         """Test ID.
 
@@ -140,6 +156,7 @@ class TapTestTemplate(TestTemplate):
         """
         return f"tap__{self.name}"
 
+    @override
     def run(
         self,
         config: SuiteConfig,
@@ -163,6 +180,7 @@ class StreamTestTemplate(TestTemplate):
     required_kwargs: t.ClassVar[list[str]] = ["stream"]
 
     @property
+    @override
     def id(self) -> str:
         """Test ID.
 
@@ -179,13 +197,14 @@ class StreamTestTemplate(TestTemplate):
             or self.stream.name in self.config.ignore_no_records_for_streams
         )
 
+    @override
     def run(  # type: ignore[override]
         self,
         config: SuiteConfig,
         resource: t.Any,
         runner: TapTestRunner,
         stream: Stream,
-    ) -> None:  # ty:ignore[invalid-method-override]
+    ) -> None:  # ty:ignore[incompatible-method-override]
         """Test main run method.
 
         Args:
@@ -203,6 +222,7 @@ class AttributeTestTemplate(StreamTestTemplate):
     """Base Tap Stream Attribute template."""
 
     @property
+    @override
     def id(self) -> str:
         """Test ID.
 
@@ -211,6 +231,7 @@ class AttributeTestTemplate(StreamTestTemplate):
         """
         return f"{self.stream.name}__{self.attribute_name}__{self.name}"
 
+    @override
     def run(  # type: ignore[override]
         self,
         config: SuiteConfig,
@@ -218,7 +239,7 @@ class AttributeTestTemplate(StreamTestTemplate):
         runner: TapTestRunner,
         stream: Stream,
         attribute_name: str,
-    ) -> None:  # ty:ignore[invalid-method-override]
+    ) -> None:  # ty:ignore[incompatible-method-override]
         """Test main run method.
 
         Args:
@@ -279,6 +300,7 @@ class AttributeTestTemplate(StreamTestTemplate):
 class TargetTestTemplate(TestTemplate[TargetTestRunner]):
     """Base Target test template."""
 
+    @override
     def run(
         self,
         config: SuiteConfig,
@@ -296,6 +318,7 @@ class TargetTestTemplate(TestTemplate[TargetTestRunner]):
         super().run(config, resource, runner)
 
     @property
+    @override
     def id(self) -> str:
         """Test ID.
 
@@ -311,6 +334,7 @@ class TargetFileTestTemplate(TargetTestTemplate):
     Use this when sourcing Target test input from a .singer file.
     """
 
+    @override
     def run(
         self,
         config: SuiteConfig,
@@ -334,11 +358,8 @@ class TargetFileTestTemplate(TargetTestTemplate):
 
     @property
     def singer_filepath(self) -> Traversable:
-        """Get path to singer JSONL formatted messages file.
+        """Path to singer JSONL formatted messages file.
 
         Files will be sourced from `./target_test_streams/<test name>.singer`.
-
-        Returns:
-            The expected Path to this tests singer file.
         """
         return importlib.resources.files(target_test_streams) / f"{self.name}.singer"

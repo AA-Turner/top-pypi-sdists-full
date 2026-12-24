@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 import decimal
 import logging
+import sys
 import typing as t
 import urllib.parse
 import warnings
@@ -20,12 +21,17 @@ from singer_sdk.exceptions import (
 from singer_sdk.helpers._compat import SingerSDKDeprecationWarning
 from singer_sdk.helpers._compat import datetime_fromisoformat as parse
 from singer_sdk.helpers.jsonpath import _compile_jsonpath
-from singer_sdk.singerlib import Catalog, MetadataMapping
+from singer_sdk.singerlib import Catalog
 from singer_sdk.streams.core import REPLICATION_FULL_TABLE, REPLICATION_INCREMENTAL
 from singer_sdk.streams.graphql import GraphQLStream
 from singer_sdk.streams.rest import RESTStream
 from singer_sdk.typing import IntegerType, PropertiesList, Property, StringType
 from tests.core.conftest import SimpleTestStream
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 if t.TYPE_CHECKING:
     import requests_mock
@@ -97,7 +103,7 @@ def test_stream_apply_catalog(
                 "streams": [
                     {
                         "tap_stream_id": stream.name,
-                        "metadata": MetadataMapping(),
+                        "metadata": {},
                         "key_properties": ["id"],
                         "stream": stream.name,
                         "schema": stream.schema,
@@ -159,14 +165,14 @@ def test_stream_apply_catalog__singer_standard(stream: Stream):
             "test",
             None,
             None,
-            parse(CONFIG_START_DATE).replace(tzinfo=datetime.timezone.utc),
+            parse(CONFIG_START_DATE).replace(tzinfo=dt.timezone.utc),
             id="datetime-repl-key-no-state",
         ),
         pytest.param(
             "test",
             None,
             "2021-02-01",
-            datetime.datetime(2021, 2, 1, tzinfo=datetime.timezone.utc),
+            dt.datetime(2021, 2, 1, tzinfo=dt.timezone.utc),
             id="datetime-repl-key-recent-bookmark",
         ),
         pytest.param(
@@ -180,18 +186,18 @@ def test_stream_apply_catalog__singer_standard(stream: Stream):
             "test",
             None,
             "2020-01-01",
-            parse(CONFIG_START_DATE).replace(tzinfo=datetime.timezone.utc),
+            parse(CONFIG_START_DATE).replace(tzinfo=dt.timezone.utc),
             id="datetime-repl-key-old-bookmark",
         ),
         pytest.param(
             "test",
             None,
             "2021-01-02T00:00:00-08:00",
-            datetime.datetime(
+            dt.datetime(
                 2021,
                 1,
                 2,
-                tzinfo=datetime.timezone(datetime.timedelta(hours=-8)),
+                tzinfo=dt.timezone(dt.timedelta(hours=-8)),
             ),
             id="datetime-repl-key-recent-bookmark-tz-aware",
         ),
@@ -536,6 +542,25 @@ def test_sync_costs_calculation(tap: Tap, caplog):
         assert f"Total Sync costs for stream {stream.name}" in record.message
 
 
+def test_sync_costs_keep_domains_missing_from_later_requests(tap: Tap, caplog):
+    """Test a cost domain stays in the total when a later request omits it."""
+    fake_request = requests.PreparedRequest()
+    fake_response = requests.Response()
+
+    stream = RestTestStream(tap)
+    call_costs = iter([{"a": 1}, {"b": 1}])
+    stream.calculate_sync_cost = lambda *_: next(call_costs)
+
+    stream.update_sync_costs(fake_request, fake_response, None)
+    total = stream.update_sync_costs(fake_request, fake_response, None)
+    assert total == {"a": 1, "b": 1}
+
+    with caplog.at_level(logging.INFO, logger=tap.name):
+        stream.log_sync_costs()
+
+    assert caplog.records[0].message.endswith("{'a': 1, 'b': 1}")
+
+
 def test_non_json_payload(tap: Tap, requests_mock: requests_mock.Mocker):
     """Test non-JSON payload is handled correctly."""
 
@@ -558,7 +583,8 @@ def test_non_json_payload(tap: Tap, requests_mock: requests_mock.Mocker):
         path = "/non-json"
         records_jsonpath = "$.data[*]"
 
-        def prepare_request_payload(self, context, next_page_token):  # noqa: ARG002
+        @override
+        def prepare_request_payload(self, context, next_page_token):
             return {"my_key": "my_value"}
 
     stream = NonJsonStream(tap)
@@ -745,13 +771,14 @@ def test_post_process_drops_record(tap: Tap):
     """Test post-processing is applied to records."""
 
     class DropsRecord(SimpleTestStream):
+        @override
         def post_process(
             self,
-            record: Record,
-            context: Context | None,  # noqa: ARG002
+            row: Record,
+            context: Context | None = None,
         ) -> Record | None:
             # Drop even IDs
-            return None if record["id"] % 2 == 0 else record
+            return None if row["id"] % 2 == 0 else row
 
     stream = DropsRecord(tap)
     records = list(stream._sync_records(None, write_messages=False))
@@ -765,13 +792,14 @@ def test_post_process_transforms_record(tap: Tap):
     """Test post-processing is applied to records."""
 
     class TransformsRecord(SimpleTestStream):
+        @override
         def post_process(
             self,
-            record: Record,
-            context: Context | None,  # noqa: ARG002
+            row: Record,
+            context: Context | None = None,
         ) -> Record | None:
-            record["extra"] = "transformed"
-            return record
+            row["extra"] = "transformed"
+            return row
 
     stream = TransformsRecord(tap)
     records = stream._sync_records(None, write_messages=False)
@@ -837,3 +865,41 @@ def test_state_partitioning_keys_class_variable(
         stream.state_manager.get_state_partition_context(original_context)
         == expected_context
     )
+
+
+@pytest.mark.parametrize(
+    "batch_config",
+    [
+        pytest.param(None, id="missing"),
+        pytest.param({}, id="empty"),
+        pytest.param(
+            {"batch_size": 100_000, "storage": {"root": "file://.batch_files"}},
+            id="partial-without-encoding",
+        ),
+    ],
+)
+def test_get_batch_config_without_encoding(
+    stream: SimpleTestStream,
+    batch_config: dict | None,
+):
+    """BATCH is only enabled when an encoding is configured."""
+    config = {} if batch_config is None else {"batch_config": batch_config}
+    assert stream.get_batch_config(config) is None
+
+
+def test_get_batch_config_partial_warns(
+    stream: SimpleTestStream,
+    caplog: pytest.LogCaptureFixture,
+):
+    config = {"batch_config": {"storage": {"root": "file://.batch_files"}}}
+    with caplog.at_level("WARNING"):
+        assert stream.get_batch_config(config) is None
+    assert "Ignoring `batch_config` because it has no `encoding`" in caplog.text
+
+
+def test_get_batch_config_with_encoding(stream: SimpleTestStream):
+    batch_config = stream.get_batch_config(
+        {"batch_config": {"encoding": {"format": "jsonl"}}},
+    )
+    assert batch_config is not None
+    assert batch_config.encoding.format == "jsonl"

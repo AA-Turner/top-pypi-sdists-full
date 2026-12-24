@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: numtag
-Version: 4.33.1a2
+Version: 4.33.5a1
 Summary: Find every number in a text: exact values as digit strings, kinds and character spans.
 Author: TigreGotico
 License-Expression: Apache-2.0 AND Unicode-3.0

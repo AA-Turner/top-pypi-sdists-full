@@ -132,6 +132,11 @@
 //!         }
 //!         Err(NodeWaitFailure::Interrupt) => {
 //!             println!("Someone send an interrupt signal ...");
+//!             break;
+//!         }
+//!         Err(e) => {
+//!             println!("Failure while waiting. [{e:?}]");
+//!             break;
 //!         }
 //!     }
 //! }
@@ -162,23 +167,34 @@ use iceoryx2_bb_concurrency::cell::UnsafeCell;
 use iceoryx2_bb_container::semantic_string::SemanticString;
 use iceoryx2_bb_derive_macros::ZeroCopySend;
 use iceoryx2_bb_elementary::CallbackProgression;
+use iceoryx2_bb_elementary::package_version::PackageVersion;
 use iceoryx2_bb_elementary::scope_guard::ScopeGuardBuilder;
 use iceoryx2_bb_elementary_traits::testing::abandonable::Abandonable;
 use iceoryx2_bb_elementary_traits::zero_copy_send::ZeroCopySend;
 use iceoryx2_bb_posix::adaptive_wait::{AdaptiveWaitBuilder, AdaptiveWaitStrategy};
 use iceoryx2_bb_posix::clock::Time;
-use iceoryx2_bb_posix::clock::{NanosleepError, nanosleep};
 use iceoryx2_bb_posix::mutex::Handle;
 use iceoryx2_bb_posix::mutex::Mutex;
 use iceoryx2_bb_posix::mutex::MutexBuilder;
 use iceoryx2_bb_posix::mutex::MutexHandle;
 use iceoryx2_bb_posix::mutex::MutexType;
 use iceoryx2_bb_posix::process::Process;
-use iceoryx2_bb_posix::process::ProcessId;
 use iceoryx2_bb_posix::signal::SignalHandler;
+use iceoryx2_bb_si_units::TimePoint;
 use iceoryx2_bb_system_types::file_name::FileName;
 use iceoryx2_cal::bag::BagFamily;
 use iceoryx2_cal::bag::BagHandleFamily;
+use iceoryx2_cal::clock::ClockBlockingSleepError;
+use iceoryx2_cal::clock::ClockListenerSchedule;
+use iceoryx2_cal::clock::ClockListenerScheduleError;
+use iceoryx2_cal::clock::ClockNow;
+use iceoryx2_cal::clock::ClockNowError;
+use iceoryx2_cal::clock::ClockReactorSchedule;
+use iceoryx2_cal::clock::ClockReactorScheduleError;
+use iceoryx2_cal::clock::TimeControllerBuilder;
+use iceoryx2_cal::clock::TimeControllerBuilderOpenOrCreateError;
+use iceoryx2_cal::clock::Timeout;
+use iceoryx2_cal::clock::{Clock, ClockBuilder};
 use iceoryx2_cal::named_concept::{NamedConceptPathHintRemoveError, NamedConceptRemoveError};
 use iceoryx2_cal::{
     monitoring::*, named_concept::NamedConceptListError, serialize::*, static_storage::*,
@@ -186,10 +202,13 @@ use iceoryx2_cal::{
 use iceoryx2_log::{debug, fail, fatal_panic, trace, warn};
 
 use crate::identifiers::UniqueNodeId;
+use crate::name_generator::*;
 use crate::node::node_name::NodeName;
 use crate::prelude::MessagingPattern;
 use crate::service::ServiceRemoveError;
 use crate::service::builder::{Builder, OpenDynamicStorageFailure};
+use crate::service::config_scheme::clock_config;
+use crate::service::config_scheme::event_config;
 use crate::service::config_scheme::port_tag_config;
 use crate::service::config_scheme::{
     node_details_path, node_monitoring_config, service_tag_config,
@@ -201,7 +220,11 @@ use crate::service::stale_resource_cleanup::remove_stale_port_resources;
 use crate::service::{self, ServiceRemoveNodeError};
 use crate::signal_handling_mode::SignalHandlingMode;
 use crate::unique_id_generator::*;
+use crate::user_trigger::{UserTrigger, UserTriggerCreateError};
+use crate::waitset::WaitSetBuilder;
 use crate::{config::Config, service::config_scheme::node_details_config};
+
+const CLOCK_NAME: FileName = unsafe { FileName::new_unchecked_const(b"iceoryx2") };
 
 impl UniqueNodeId {
     pub(crate) fn as_file_name(&self) -> FileName {
@@ -221,6 +244,12 @@ pub enum NodeCreationFailure {
     SystemCorrupted,
     /// The [`UniqueNodeId`] could not be generated.
     UnableToGenerateUniqueNodeId,
+    /// The [`NameGenerator`] could not be opened/created.
+    UnableToOpenOrCreateNameGenerator,
+    /// The [`Clock`] used for all time related operations could not be opened.
+    FailedToOpenClock,
+    /// A [`Signal`](iceoryx2_bb_posix::signal::Signal) was raised while creating the [`Node`]
+    InterruptedBySignal,
 }
 
 impl core::fmt::Display for NodeCreationFailure {
@@ -238,6 +267,8 @@ pub enum NodeWaitFailure {
     Interrupt,
     /// A termination signal `SIGTERM` was received.
     TerminationRequest,
+    /// Errors that indicate either an implementation issue or a wrongly configured system.
+    InternalError,
 }
 
 impl core::fmt::Display for NodeWaitFailure {
@@ -318,33 +349,17 @@ enum NodeReadPortTagsFailure {
 /// process has sufficient access permissions.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct NodeDetails {
+    iceoryx2_version: PackageVersion,
     executable: FileName,
-    process: ProcessId,
     name: NodeName,
     config: Config,
 }
 
 impl NodeDetails {
-    #[doc(hidden)]
-    pub fn __internal_new(node_name: &Option<NodeName>, config: &Config) -> Self {
-        Self::new(node_name, config)
-    }
-
-    fn new(node_name: &Option<NodeName>, config: &Config) -> Self {
-        let process = Process::from_self();
-
-        let executable = match process.executable() {
-            Ok(n) => n.file_name(),
-            Err(e) => {
-                debug!(from "NodeDetails::new()", "Unable to acquire executable name of the Node's process ({:?}).", e);
-                const FALLBACK_EXEC: &[u8] = b"undefined";
-                unsafe { FileName::new_unchecked(FALLBACK_EXEC) }
-            }
-        };
-
+    fn new(node_name: &Option<NodeName>, config: &Config, executable: FileName) -> Self {
         Self {
+            iceoryx2_version: PackageVersion::get(),
             executable,
-            process: process.id(),
             name: if let Some(name) = node_name {
                 name.clone()
             } else {
@@ -354,14 +369,14 @@ impl NodeDetails {
         }
     }
 
+    /// Returns the iceoryx2 version that is used by the [`Node`].
+    pub fn iceoryx2_version(&self) -> PackageVersion {
+        self.iceoryx2_version
+    }
+
     /// Returns the executable [`FileName`] of the [`Node`]s owner process.
     pub fn executable(&self) -> &FileName {
         &self.executable
-    }
-
-    /// Returns the [`ProcessId`] of the [`Node`]s owner process.
-    pub fn process_id(&self) -> ProcessId {
-        self.process
     }
 
     /// Returns the [`NodeName`]. Multiple [`Node`]s are allowed to have the same [`NodeName`], it
@@ -513,29 +528,52 @@ impl<Service: service::Service> NodeView for DeadNodeView<Service> {
 impl<Service: service::Service> DeadNodeView<Service> {
     #[doc(hidden)]
     pub fn __internal_try_remove_stale_resources(
-        id: UniqueNodeId,
-        details: NodeDetails,
+        id: &UniqueNodeId,
+        config: &Config,
     ) -> Result<(), NodeCleanupFailure> {
-        DeadNodeView(AliveNodeView {
-            id,
-            details: Some(details),
-            _service: PhantomData::<Service>,
-        })
-        .try_remove_stale_resources()
+        Self::remove_stale_resources_impl(id, config)
     }
 
     #[doc(hidden)]
     pub fn __internal_blocking_remove_stale_resources(
-        id: UniqueNodeId,
-        details: NodeDetails,
+        id: &UniqueNodeId,
+        config: &Config,
         timeout: Duration,
     ) -> Result<(), NodeCleanupFailure> {
-        DeadNodeView(AliveNodeView {
-            id,
-            details: Some(details),
-            _service: PhantomData::<Service>,
-        })
-        .blocking_remove_stale_resources(timeout)
+        let msg = "Unable to block until the stale resources of the dead node are removed";
+        let mut adaptive_wait = fail!(from id,
+                                      when AdaptiveWaitBuilder::new()
+                                      .strategy(AdaptiveWaitStrategy::FixedTicks(Duration::from_millis(1)))
+                                      .create(),
+                                      with NodeCleanupFailure::InternalError,
+                                      "{msg} since the adaptive wait builder could not be initiated.");
+        let start = fail!(from id,
+                          when Time::now(),
+                          with NodeCleanupFailure::InternalError,
+                          "{msg} since the current system time could not be acquired.");
+
+        loop {
+            match Self::remove_stale_resources_impl(id, config) {
+                Ok(()) | Err(NodeCleanupFailure::ResourcesAlreadyCleanedUp) => return Ok(()),
+                Err(NodeCleanupFailure::AnotherInstanceIsCleaningUpTheNode) => (),
+                Err(e) => return Err(e),
+            }
+
+            fail!(from id,
+                  when adaptive_wait.wait(),
+                  with NodeCleanupFailure::InternalError,
+                  "{msg} since the adaptive wait failed.");
+
+            let elapsed = fail!(from id,
+                                when start.elapsed(),
+                                with NodeCleanupFailure::InternalError,
+                                "{msg} due to a failure while acquiring the elapsed time.");
+
+            if elapsed > timeout {
+                fail!(from id, with NodeCleanupFailure::AnotherInstanceIsCleaningUpTheNode,
+                      "{msg} since another instance requires longer than {timeout:?} to cleanup the resources.");
+            }
+        }
     }
 
     /// Removes all stale resources of a dead [`Node`]. If another instance
@@ -551,53 +589,35 @@ impl<Service: service::Service> DeadNodeView<Service> {
         self,
         timeout: Duration,
     ) -> Result<(), NodeCleanupFailure> {
-        let msg = "Unable to block until the stale resources of the dead node are removed";
-        let mut adaptive_wait = fail!(from self,
-                                        when AdaptiveWaitBuilder::new()
-                                                .strategy(AdaptiveWaitStrategy::FixedTicks(Duration::from_millis(1)))
-                                                .create(),
-                                        with NodeCleanupFailure::InternalError,
-                                       "{msg} since the adaptive wait builder could not be initiated.");
-        let start = fail!(from self,
-                          when Time::now(),
-                          with NodeCleanupFailure::InternalError,
-                          "{msg} since the current system time could not be acquired.");
+        let config = if let Some(d) = self.details() {
+            d.config()
+        } else {
+            Config::global_config()
+        };
 
-        loop {
-            match self.remove_stale_resources_impl() {
-                Ok(()) | Err(NodeCleanupFailure::ResourcesAlreadyCleanedUp) => return Ok(()),
-                Err(NodeCleanupFailure::AnotherInstanceIsCleaningUpTheNode) => (),
-                Err(e) => return Err(e),
-            }
-
-            fail!(from self,
-                  when adaptive_wait.wait(),
-                  with NodeCleanupFailure::InternalError,
-                  "{msg} since the adaptive wait failed.");
-
-            let elapsed = fail!(from self,
-                                when start.elapsed(),
-                                with NodeCleanupFailure::InternalError,
-                                "{msg} due to a failure while acquiring the elapsed time.");
-
-            if elapsed > timeout {
-                fail!(from self, with NodeCleanupFailure::AnotherInstanceIsCleaningUpTheNode,
-                    "{msg} since another instance requires longer than {timeout:?} to cleanup the resources.");
-            }
-        }
+        Self::__internal_blocking_remove_stale_resources(self.id(), config, timeout)
     }
 
     /// Tries to remove all stale resources of a dead [`Node`]. If another instance
     /// is already removing the dead [`Node`] or the [`Node`] is already removed it will
     /// return immediately.
     pub fn try_remove_stale_resources(self) -> Result<(), NodeCleanupFailure> {
-        self.remove_stale_resources_impl()
+        let config = if let Some(d) = self.details() {
+            d.config()
+        } else {
+            Config::global_config()
+        };
+
+        Self::__internal_try_remove_stale_resources(self.id(), config)
     }
 
-    fn remove_stale_resources_impl(&self) -> Result<(), NodeCleanupFailure> {
+    fn remove_stale_resources_impl(
+        id: &UniqueNodeId,
+        config: &Config,
+    ) -> Result<(), NodeCleanupFailure> {
         let msg = "Unable to remove stale resources";
-        let monitor_name = fatal_panic!(from self,
-                            when FileName::new(self.id().0.value().to_string().as_bytes()),
+        let monitor_name = fatal_panic!(from id,
+                            when FileName::new(id.value().to_string().as_bytes()),
                             "This should never happen! {msg} since the NodeId is not a valid file name.");
 
         // The cleaner guarantees that the lock can be acquired only once in the inter-process context.
@@ -610,7 +630,7 @@ impl<Service: service::Service> DeadNodeView<Service> {
             .on_init(|v| {
                 // if swap returns true, someone else is holding the lock
                 if v.swap(true, Ordering::Relaxed) {
-                    fail!(from self, with NodeCleanupFailure::AnotherInstanceIsCleaningUpTheNode,
+                    fail!(from id, with NodeCleanupFailure::AnotherInstanceIsCleaningUpTheNode,
                         "{msg} since another instance is already cleaning up the dead nodes resources.");
                 }
 
@@ -619,37 +639,31 @@ impl<Service: service::Service> DeadNodeView<Service> {
             .on_drop(|v| v.store(false, Ordering::Relaxed))
             .create()?;
 
-        let config = if let Some(d) = self.details() {
-            d.config()
-        } else {
-            Config::global_config()
-        };
-
-        let cleaner = fail!(from self, when self.acquire_cleaner_lock(&monitor_name, config),
+        let cleaner = fail!(from id, when Self::acquire_cleaner_lock(&monitor_name, config),
                         "{} since the monitor cleaner lock could not be acquired.", msg);
 
         let mut cleanup_failure = Ok(());
         let remove_node_from_service = |service_hash: &ServiceHash| {
-            match Service::__internal_remove_node_from_service(self.id(), service_hash, config) {
+            match Service::__internal_remove_node_from_service(id, service_hash, config) {
                 Ok(()) => (),
                 Err(ServiceRemoveNodeError::VersionMismatch) => {
                     cleanup_failure = Err(NodeCleanupFailure::VersionMismatch);
-                    debug!(from self,
+                    debug!(from id,
                         "{msg} since the dead node was using a different iceoryx2 version.");
                 }
                 Err(ServiceRemoveNodeError::Interrupt) => {
                     cleanup_failure = Err(NodeCleanupFailure::Interrupt);
-                    debug!(from self,
+                    debug!(from id,
                         "{msg} since an interrupt signal was raised while removing the node from the service.");
                 }
                 Err(ServiceRemoveNodeError::InsufficientPermissions) => {
                     cleanup_failure = Err(NodeCleanupFailure::InsufficientPermissions);
-                    debug!(from self,
+                    debug!(from id,
                         "{msg} since an interrupt signal was raised while removing the node from the service.");
                 }
                 Err(ServiceRemoveNodeError::InternalError) => {
                     cleanup_failure = Err(NodeCleanupFailure::InternalError);
-                    debug!(from self,
+                    debug!(from id,
                         "{msg} since an internal failure occurred while removing the node from the service.");
                 }
             }
@@ -657,16 +671,16 @@ impl<Service: service::Service> DeadNodeView<Service> {
         };
 
         // the tags need to be removed at the end of the cleanup process; at first the service tags
-        match Node::<Service>::service_tags(config, self.id(), remove_node_from_service) {
+        match Node::<Service>::service_tags(config, id, remove_node_from_service) {
             Ok(()) => (),
             Err(NodeReadServiceTagsFailure::InsufficientPermissions) => {
                 cleaner.abandon();
-                fail!(from self, with NodeCleanupFailure::InsufficientPermissions,
+                fail!(from id, with NodeCleanupFailure::InsufficientPermissions,
                     "{} since the service tags could not be read due to insufficient permissions.", msg);
             }
             Err(NodeReadServiceTagsFailure::InternalError) => {
                 cleaner.abandon();
-                fail!(from self, with NodeCleanupFailure::InternalError,
+                fail!(from id, with NodeCleanupFailure::InternalError,
                     "{} since the service tags could not be read due to an internal error.", msg);
             }
         };
@@ -675,30 +689,30 @@ impl<Service: service::Service> DeadNodeView<Service> {
 
         // remove the port tags last, after the ports have been removed from the service;
         // now, everything not belonging to a service can be removed
-        match Node::<Service>::port_tags(config, self.id(), |port_id| {
-            match unsafe { remove_stale_port_resources::<Service>(self.id(), port_id, config) } {
+        match Node::<Service>::port_tags(config, id, |port_id| {
+            match unsafe { remove_stale_port_resources::<Service>(id, port_id, config) } {
                 Ok(()) => CallbackProgression::Continue,
                 Err(RemoveStalePortResourcesError::InsufficientPermissions) => {
                     cleanup_failure = Err(NodeCleanupFailure::InsufficientPermissions);
-                    debug!(from self,
+                    debug!(from id,
                         "{} since the stale resources of the port {port_id} could not be removed due to insufficient permissions.", msg);
                     CallbackProgression::Stop
                 }
                 Err(RemoveStalePortResourcesError::VersionMismatch) => {
                     cleanup_failure = Err(NodeCleanupFailure::VersionMismatch);
-                    debug!(from self,
+                    debug!(from id,
                         "{} since the stale resources of the port {port_id} could not be removed since the iceoryx2 version does not match.", msg);
                     CallbackProgression::Stop
                 }
                 Err(RemoveStalePortResourcesError::InternalError) => {
                     cleanup_failure = Err(NodeCleanupFailure::InternalError);
-                    debug!(from self,
+                    debug!(from id,
                         "{} since the stale resources of the port {port_id} could not be removed due to an internal failure.", msg);
                     CallbackProgression::Stop
                 }
                 Err(RemoveStalePortResourcesError::Interrupt) => {
                     cleanup_failure = Err(NodeCleanupFailure::Interrupt);
-                    debug!(from self,
+                    debug!(from id,
                         "{} since the stale resources of the port {port_id} could not be removed due to an interrupt signal.", msg);
                     CallbackProgression::Stop
                 }
@@ -707,32 +721,31 @@ impl<Service: service::Service> DeadNodeView<Service> {
             Ok(()) => (),
             Err(NodeReadPortTagsFailure::InsufficientPermissions) => {
                 cleaner.abandon();
-                fail!(from self, with NodeCleanupFailure::InsufficientPermissions,
+                fail!(from id, with NodeCleanupFailure::InsufficientPermissions,
                     "{} since the port tags could not be read due to insufficient permissions.", msg);
             }
             Err(NodeReadPortTagsFailure::InternalError) => {
                 cleaner.abandon();
-                fail!(from self, with NodeCleanupFailure::InternalError,
+                fail!(from id, with NodeCleanupFailure::InternalError,
                     "{} since the port tags could not be read due to an internal error.", msg);
             }
         }
 
         cleanup_failure?;
 
-        match remove_node::<Service>(*self.id(), config) {
+        match remove_node::<Service>(*id, config) {
             Ok(_) => {
                 drop(cleaner);
                 Ok(())
             }
             Err(e) => {
                 cleaner.abandon();
-                fail!(from self, with e, "{} since the node itself could not be removed.", msg);
+                fail!(from id, with e, "{} since the node itself could not be removed.", msg);
             }
         }
     }
 
     fn acquire_cleaner_lock(
-        &self,
         monitor_name: &FileName,
         config: &Config,
     ) -> Result<<Service::Monitoring as Monitoring>::Cleaner, NodeCleanupFailure> {
@@ -747,23 +760,23 @@ impl<Service: service::Service> DeadNodeView<Service> {
             | Err(
                 MonitoringCreateCleanerError::IsBeingCleanedUpOrAnotherCleanerCrashedDuringCleanup,
             ) => {
-                fail!(from self, with NodeCleanupFailure::AnotherInstanceIsCleaningUpTheNode,
+                fail!(from monitor_name, with NodeCleanupFailure::AnotherInstanceIsCleaningUpTheNode,
                     "{} since another instance is already cleaning up all resources.", msg);
             }
             Err(MonitoringCreateCleanerError::DoesNotExist) => {
-                fail!(from self, with NodeCleanupFailure::ResourcesAlreadyCleanedUp,
+                fail!(from monitor_name, with NodeCleanupFailure::ResourcesAlreadyCleanedUp,
                     "{} since another instance has already cleaned up all resources.", msg);
             }
-            Err(MonitoringCreateCleanerError::Interrupt) => {
-                fail!(from self, with NodeCleanupFailure::Interrupt,
+            Err(MonitoringCreateCleanerError::InterruptedBySignal) => {
+                fail!(from monitor_name, with NodeCleanupFailure::Interrupt,
                     "{} since an interrupt signal was received.", msg);
             }
             Err(MonitoringCreateCleanerError::InternalError) => {
-                fail!(from self, with NodeCleanupFailure::InternalError,
+                fail!(from monitor_name, with NodeCleanupFailure::InternalError,
                     "{} due to an internal error while acquiring monitoring cleaner.", msg);
             }
             Err(MonitoringCreateCleanerError::InstanceStillAlive) => {
-                fatal_panic!(from self,
+                fatal_panic!(from monitor_name,
                         "This should never happen! {} since the Node is still alive.", msg);
             }
         }
@@ -951,13 +964,43 @@ impl<BagHandle: BagHandleFamily> RegisteredServices<BagHandle> {
 
 #[derive(Debug)]
 struct SharedNodeState<Service: service::Service> {
+    name_generator: Service::NameGenerator,
+    id_generator: Service::UniqueId,
     id: UniqueNodeId,
     details: NodeDetails,
     monitoring_token: UnsafeCell<Option<<Service::Monitoring as Monitoring>::Token>>,
     registered_services: RegisteredServices<<Service::Bag as BagFamily>::BagHandle>,
     signal_handling_mode: SignalHandlingMode,
     details_storage: Service::StaticStorage,
+    clock: Service::Clock,
 }
+
+impl<Service: service::Service> ClockNow for SharedNodeState<Service> {
+    fn now(&self) -> Result<iceoryx2_bb_si_units::TimePoint, iceoryx2_cal::clock::ClockNowError> {
+        self.clock.now()
+    }
+}
+
+impl<Service: service::Service> ClockListenerSchedule for SharedNodeState<Service> {
+    fn schedule_on<'a>(
+        &'a self,
+        timeout: iceoryx2_cal::clock::Timeout,
+        listener_name: &FileName,
+    ) -> Result<iceoryx2_cal::clock::ScheduleOnHandle<'a>, ClockListenerScheduleError> {
+        self.clock.schedule_on(timeout, listener_name)
+    }
+}
+
+impl<Service: service::Service> ClockReactorSchedule for SharedNodeState<Service> {
+    fn schedule<'a>(
+        &'a self,
+        timeout: iceoryx2_cal::clock::Timeout,
+    ) -> Result<iceoryx2_cal::clock::ScheduleHandle<'a>, ClockReactorScheduleError> {
+        self.clock.schedule(timeout)
+    }
+}
+
+impl<Service: service::Service> NodeClock for SharedNodeState<Service> {}
 
 unsafe impl<Service: service::Service> Send for SharedNodeState<Service> {}
 unsafe impl<Service: service::Service> Sync for SharedNodeState<Service> {}
@@ -977,6 +1020,10 @@ impl<Service: service::Service> Abandonable for SharedNodeState<Service> {
                 )
             };
         }
+
+        unsafe {
+            <Service::Clock as Abandonable>::abandon_in_place(NonNull::from_mut(&mut this.clock))
+        };
     }
 }
 
@@ -1052,9 +1099,19 @@ impl<Service: service::Service> Abandonable for SharedNode<Service> {
     }
 }
 
+pub(crate) trait NodeClock: ClockListenerSchedule + ClockReactorSchedule {}
+
 impl<Service: service::Service> SharedNode<Service> {
+    pub(crate) fn clock(&self) -> Arc<dyn NodeClock> {
+        self.state.clone()
+    }
+
     pub(crate) fn config(&self) -> &Config {
         &self.state.details.config
+    }
+
+    pub(crate) fn id_generator(&self) -> &Service::UniqueId {
+        &self.state.id_generator
     }
 
     pub(crate) fn id(&self) -> &UniqueNodeId {
@@ -1065,6 +1122,10 @@ impl<Service: service::Service> SharedNode<Service> {
         &self,
     ) -> &RegisteredServices<<Service::Bag as BagFamily>::BagHandle> {
         &self.state.registered_services
+    }
+
+    pub(crate) fn name_generator(&self) -> &Service::NameGenerator {
+        &self.state.name_generator
     }
 
     pub(crate) fn name(&self) -> &NodeName {
@@ -1139,6 +1200,96 @@ impl<Service: service::Service> Abandonable for Node<Service> {
     }
 }
 
+/// Defines the underlying [`TimeController`](iceoryx2_cal::clock::TimeController) type used to manually
+/// advance the [`Clock`].
+#[allow(type_alias_bounds)] // Introduce bounds for completeness
+pub type TimeController<Service>
+where
+    Service: service::Service,
+    <<Service as service::Service>::Clock as Clock<<Service as service::Service>::Event>>::Builder: TimeControllerBuilder,
+= <<<Service as service::Service>::Clock as Clock<<Service as service::Service>::Event>>::Builder as TimeControllerBuilder>::TimeController;
+
+impl<Service: service::Service> Node<Service>
+where
+    <Service::Clock as Clock<Service::Event>>::Builder: TimeControllerBuilder,
+{
+    /// Returns the underlying [`TimeController`](iceoryx2_cal::clock::TimeController) that allows
+    /// the user to manually advance the [`Clock`]. At most one [`Node`] in the iceoryx2 domain is
+    /// allowed to hold the [`TimeController`](iceoryx2_cal::clock::TimeController)
+    pub fn time_controller(
+        &self,
+    ) -> Result<TimeController<Service>, TimeControllerBuilderOpenOrCreateError> {
+        let event_config = event_config::<Service>(self.shared.config());
+        let clock_config = clock_config::<Service>(self.shared.config());
+
+        match <Service::Clock as Clock<Service::Event>>::Builder::new(&CLOCK_NAME)
+            .config(&clock_config)
+            .event_config(&event_config)
+            .open_or_create_time_controller(self.id().owner_id())
+        {
+            Ok(time_controller) => Ok(time_controller),
+            Err(TimeControllerBuilderOpenOrCreateError::AlreadyOpenedByAnotherInstance) => {
+                // Check whether the instance that owns the time controller is still alive. If not,
+                // try to reset the owner and open the time controller.
+
+                let stored_owner =
+                    match <Service::Clock as Clock<Service::Event>>::Builder::new(&CLOCK_NAME)
+                        .config(&clock_config)
+                        .event_config(&event_config)
+                        .owner_id()
+                    {
+                        Ok(Some(id)) => id,
+                        _ => {
+                            // The owner has already been reset. Try to open the time controller.
+                            return <Service::Clock as Clock<Service::Event>>::Builder::new(
+                                &CLOCK_NAME,
+                            )
+                            .config(&clock_config)
+                            .event_config(&event_config)
+                            .open_or_create_time_controller(self.id().owner_id());
+                        }
+                    };
+
+                // Check whether the stored owner is still alive.
+                let mut owner_reset = false;
+                if Node::<Service>::list(self.shared.config(), |node_state| match node_state {
+                    NodeState::Dead(node) => {
+                        if node.id().owner_id() == stored_owner {
+                            // The stored owner is dead, so reset it.
+                            if let Ok(res) = unsafe {
+                                <Service::Clock as Clock<Service::Event>>::Builder::new(&CLOCK_NAME)
+                                    .config(&clock_config)
+                                    .event_config(&event_config)
+                                    .reset_owner(stored_owner)
+                            } {
+                                owner_reset = res;
+                            }
+                            return CallbackProgression::Stop;
+                        }
+                        CallbackProgression::Continue
+                    }
+                    _ => CallbackProgression::Continue,
+                })
+                .is_err()
+                {
+                    return Err(
+                        TimeControllerBuilderOpenOrCreateError::AlreadyOpenedByAnotherInstance,
+                    );
+                }
+                if owner_reset {
+                    // The owner has been reset. Try to open the time controller.
+                    return <Service::Clock as Clock<Service::Event>>::Builder::new(&CLOCK_NAME)
+                        .config(&clock_config)
+                        .event_config(&event_config)
+                        .open_or_create_time_controller(self.id().owner_id());
+                }
+                Err(TimeControllerBuilderOpenOrCreateError::AlreadyOpenedByAnotherInstance)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
 impl<Service: service::Service> Node<Service> {
     /// Returns the [`NodeName`].
     pub fn name(&self) -> &NodeName {
@@ -1158,6 +1309,18 @@ impl<Service: service::Service> Node<Service> {
     /// Instantiates a [`ServiceBuilder`](Builder) for a service with the provided name.
     pub fn service_builder(&self, name: &ServiceName) -> Builder<Service> {
         Builder::new(name, self.shared.clone())
+    }
+
+    /// Instantiates a [`WaitSetBuilder`] to construct a new [`WaitSet`](crate::waitset::WaitSet),
+    /// iceoryx2 event multiplexer.
+    pub fn waitset_builder(&self) -> WaitSetBuilder<Service> {
+        WaitSetBuilder::new(self.shared.clock())
+    }
+
+    /// Creates a [`UserTrigger`] that wakes up a [`WaitSet`](crate::waitset::WaitSet) from any
+    /// thread of the process.
+    pub fn create_user_trigger(&self) -> Result<UserTrigger<Service>, UserTriggerCreateError> {
+        UserTrigger::new()
     }
 
     /// Returns the [`NodeState`] of a specific [`Node`] that has the provided [`UniqueNodeId`].
@@ -1248,26 +1411,35 @@ impl<Service: service::Service> Node<Service> {
         Ok(())
     }
 
+    /// Returns the current time.
+    pub fn now(&self) -> Result<TimePoint, ClockNowError> {
+        self.shared.state.clock.now()
+    }
+
     /// Waits until the cycle time has passed. It returns [`NodeWaitFailure::TerminationRequest`]
     /// when a `SIGTERM` signal was received or [`NodeWaitFailure::Interrupt`] when a `SIGINT`
     /// signal was received.
     pub fn wait(&self, cycle_time: Duration) -> Result<(), NodeWaitFailure> {
-        let msg = "Unable to wait on node";
+        let msg = "Unable to wait on node with cycle time";
         self.handle_termination_request(msg)?;
 
-        match nanosleep(cycle_time) {
+        match self
+            .shared
+            .state
+            .clock
+            .blocking_sleep(Timeout::By(cycle_time))
+        {
             Ok(()) => {
                 self.handle_termination_request(msg)?;
                 Ok(())
             }
-            Err(NanosleepError::InterruptedBySignal(_)) => {
+            Err(ClockBlockingSleepError::InterruptedBySignal) => {
                 fail!(from self, with NodeWaitFailure::Interrupt,
-                        "{msg} since a interrupt signal was received.");
+                        "{msg} {cycle_time:?} since an interrupt signal was received.");
             }
             Err(v) => {
-                fatal_panic!(from self,
-                    "Failed to wait with cycle time {:?} in main event look, caused by ({:?}).",
-                    cycle_time, v);
+                fail!(from self, with NodeWaitFailure::InternalError,
+                    "{msg} {cycle_time:?} in main event loop, caused by ({v:?}).");
             }
         }
     }
@@ -1356,7 +1528,7 @@ impl<Service: service::Service> Node<Service> {
                 fail!(from origin, with NodeListFailure::InsufficientPermissions,
                     "{} due to insufficient permissions to acquire the nodes state.", msg);
             }
-            MonitoringStateError::Interrupt => {
+            MonitoringStateError::InterruptedBySignal => {
                 fail!(from origin, with NodeListFailure::Interrupt,
                     "{} due to an interrupt signal while acquiring the nodes state.", msg);
             }
@@ -1384,7 +1556,7 @@ impl<Service: service::Service> Node<Service> {
                 fail!(from origin, with NodeListFailure::InsufficientPermissions,
                         "{} due to insufficient permissions while acquiring the node state.", msg);
             }
-            MonitoringCreateMonitorError::Interrupt => {
+            MonitoringCreateMonitorError::InterruptedBySignal => {
                 fail!(from origin, with NodeListFailure::Interrupt,
                         "{} since an interrupt was received while acquiring the node state.", msg);
             }
@@ -1552,6 +1724,7 @@ impl<Service: service::Service> Node<Service> {
 #[derive(Debug, Default, Clone)]
 pub struct NodeBuilder {
     name: Option<NodeName>,
+    executable: Option<FileName>,
     signal_handling_mode: SignalHandlingMode,
     config: Option<Config>,
 }
@@ -1565,6 +1738,12 @@ impl NodeBuilder {
     /// Sets the [`NodeName`] of the to be created [`Node`].
     pub fn name(mut self, value: &NodeName) -> Self {
         self.name = Some(value.clone());
+        self
+    }
+
+    #[doc(hidden)]
+    pub unsafe fn __internal_set_executable(mut self, value: &FileName) -> Self {
+        self.executable = Some(*value);
         self
     }
 
@@ -1593,27 +1772,51 @@ impl NodeBuilder {
             .as_ref()
             .unwrap_or_else(|| Config::global_config());
 
+        let name_generator = fail!(from self, when Service::NameGenerator::open_or_create(config),
+            with NodeCreationFailure::UnableToOpenOrCreateNameGenerator,
+            "{msg} because the name generator could not be opened/created.");
         let name = match &self.name {
             Some(n) => n.clone(),
-            None => NodeName::default(),
+            None => name_generator.generate_node_name(),
         };
-        let node_id = fail!(from self, when UniqueNodeId::new::<Service>(name, config),
+
+        let id_generator = fail!(from self, when Service::UniqueId::open_or_create(config),
+            with NodeCreationFailure::UnableToGenerateUniqueNodeId,
+            "{msg} since the unique id generator could not be opened.");
+        let node_id = fail!(from self, when UniqueNodeId::new::<Service>(name, &id_generator),
             with NodeCreationFailure::UnableToGenerateUniqueNodeId,
             "{msg} since the UniqueNodeId could not be generated.");
+
+        let event_config = event_config::<Service>(config);
+        let clock_config = clock_config::<Service>(config);
+        let clock = match <Service::Clock as Clock<Service::Event>>::Builder::new(&CLOCK_NAME)
+            .config(&clock_config)
+            .event_config(&event_config)
+            .open_clock()
+        {
+            Ok(clock) => clock,
+            Err(e) => {
+                fail!(from self, with NodeCreationFailure::FailedToOpenClock,
+                    "{msg} since the clock could not be opened. [{e:?}]");
+            }
+        };
 
         let monitor_name = fatal_panic!(from self, when FileName::new(node_id.value().to_string().as_bytes()),
                                 "This should never happen! {msg} since the UniqueNodeId is not a valid file name.");
         let (details_storage, details) =
-            self.create_node_details_storage::<Service>(config, &node_id)?;
+            self.create_node_details_storage::<Service>(config, &node_id, &self.executable)?;
         let monitoring_token = self.create_token::<Service>(config, &monitor_name)?;
 
         let state = Arc::new(SharedNodeState {
+            name_generator,
+            id_generator,
             id: node_id,
             monitoring_token: UnsafeCell::new(Some(monitoring_token)),
             registered_services: RegisteredServices::new(),
             details_storage,
             signal_handling_mode: self.signal_handling_mode,
             details,
+            clock,
         });
 
         if config.global.node.cleanup_dead_nodes_on_creation {
@@ -1656,6 +1859,10 @@ impl NodeBuilder {
                 fail!(from self, with NodeCreationFailure::SystemCorrupted,
                     "{msg} since some external instance removed the underlying resources of the monitoring token.");
             }
+            Err(MonitoringCreateTokenError::InterruptedBySignal) => {
+                fail!(from self, with NodeCreationFailure::InterruptedBySignal,
+                    "{msg} since a signal was raised.");
+            }
         }
     }
 
@@ -1663,9 +1870,25 @@ impl NodeBuilder {
         &self,
         config: &Config,
         node_id: &UniqueNodeId,
+        executable: &Option<FileName>,
     ) -> Result<(Service::StaticStorage, NodeDetails), NodeCreationFailure> {
         let msg = "Unable to create node details storage";
-        let details = NodeDetails::new(&self.name, config);
+
+        let executable = if let Some(name) = executable {
+            *name
+        } else {
+            let process = Process::from_self();
+            match process.executable() {
+                Ok(n) => n.file_name(),
+                Err(e) => {
+                    debug!(from "create_node_details_storage()", "Unable to acquire executable name of the Node's process ({:?}).", e);
+                    const FALLBACK_EXEC: &[u8] = b"undefined";
+                    unsafe { FileName::new_unchecked(FALLBACK_EXEC) }
+                }
+            }
+        };
+
+        let details = NodeDetails::new(&self.name, config, executable);
 
         let details_config = node_details_config::<Service>(&details.config, node_id);
         let serialized_details = match <Service::ConfigSerializer>::serialize(&details) {
@@ -1676,13 +1899,32 @@ impl NodeBuilder {
             }
         };
 
-        match <Service::StaticStorage as StaticStorage>::Builder::new(
-            &FileName::new(b"node").unwrap(),
-        )
-        .config(&details_config)
-        .has_ownership(false)
-        .create(&serialized_details)
-        {
+        let create = || {
+            <Service::StaticStorage as StaticStorage>::Builder::new(
+                &FileName::new(b"node").unwrap(),
+            )
+            .config(&details_config)
+            .has_ownership(false)
+            .create(&serialized_details)
+        };
+
+        let mut result = create();
+        if matches!(
+            result,
+            Err(StaticStorageCreateError::InitializationNotYetFinalized)
+        ) {
+            let mut adaptive_wait = fail!(from self, when AdaptiveWaitBuilder::new().create(),
+                with NodeCreationFailure::InternalError,
+                "{msg} since the adaptive wait could not be created.");
+            fail!(from self, when adaptive_wait.timed_wait_while(|| -> Result<bool, ()> {
+                    result = create();
+                    Ok(matches!(result, Err(StaticStorageCreateError::InitializationNotYetFinalized)))
+                }, config.global.creation_timeout),
+                with NodeCreationFailure::InternalError,
+                "{msg} since the adaptive wait failed.");
+        }
+
+        match result {
             Ok(node_details) => Ok((node_details, details)),
             Err(StaticStorageCreateError::InsufficientPermissions) => {
                 fail!(from self, with NodeCreationFailure::InsufficientPermissions,
@@ -1691,6 +1933,10 @@ impl NodeBuilder {
             Err(StaticStorageCreateError::AlreadyExists) => {
                 fatal_panic!(from self,
                     "This should never happen! {msg} since the node details file already exists.");
+            }
+            Err(StaticStorageCreateError::InitializationNotYetFinalized) => {
+                fail!(from self, with NodeCreationFailure::InsufficientPermissions,
+                    "{msg} since another process did not set the final permissions of the node directory in time.");
             }
             Err(e) => {
                 fail!(from self, with NodeCreationFailure::InternalError,

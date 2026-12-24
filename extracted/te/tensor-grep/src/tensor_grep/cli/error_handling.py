@@ -274,7 +274,12 @@ def _eligible_for_pcre2_inline_flag_fallback(config: SearchConfig) -> bool:
     is the same whether the user typed ``--engine default`` or nothing, so both opt in --
     matching the bare ``tg search 'a(?s).*b'`` repro. (Whether a PCRE2-capable rg backend
     actually exists is a separate, environment-dependent check applied at the call site.)"""
-    if config.fixed_strings or _engine_is_explicit_pcre2(config):
+    if (
+        config.fixed_strings
+        or config.no_pcre2
+        or config.no_auto_hybrid_regex
+        or _engine_is_explicit_pcre2(config)
+    ):
         return False
     return str(getattr(config, "engine", "") or "").lower() in {"default", "auto", ""}
 
@@ -342,7 +347,14 @@ def _read_patterns_from_file_list(file_paths: list[str], *, json_mode: bool) -> 
     patterns: list[str] = []
     for file_path in file_paths:
         try:
-            content = Path(file_path).read_bytes().decode("utf-8")
+            if file_path == "-":
+                stdin_buffer = getattr(sys.stdin, "buffer", None)
+                if stdin_buffer is not None:
+                    content = stdin_buffer.read().decode("utf-8")
+                else:
+                    content = sys.stdin.read()
+            else:
+                content = Path(file_path).read_bytes().decode("utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             _exit_search_error(
                 "pattern_file_error",

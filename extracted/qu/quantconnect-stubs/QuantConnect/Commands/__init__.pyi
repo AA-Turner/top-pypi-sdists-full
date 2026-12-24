@@ -182,7 +182,7 @@ class AddSecurityCommand(QuantConnect.Commands.BaseCommand):
         ...
 
     def __init__(self) -> None:
-        """Default construct that applies default values"""
+        """Default constructor that applies default values"""
         ...
 
     def run(self, algorithm: QuantConnect.Interfaces.IAlgorithm) -> QuantConnect.Commands.CommandResultPacket:
@@ -399,7 +399,7 @@ class UpdateOrderCommand(QuantConnect.Commands.BaseCommand):
     def stop_price(self) -> typing.Optional[float]:
         """
         Gets or sets the new stop price, specify null to not update the stop price.
-        This will onky be used if the order has a stop price (StopLimit/StopMarket orders)
+        This will only be used if the order has a stop price (StopLimit/StopMarket orders)
         """
         ...
 
@@ -485,7 +485,7 @@ class BaseCommandHandler(System.Object, QuantConnect.Commands.ICommandHandler, m
         ...
 
     def process_commands(self) -> typing.Sequence[QuantConnect.Commands.CommandResultPacket]:
-        """Will consumer and execute any command in the queue"""
+        """Will consume and execute any command in the queue"""
         ...
 
     def try_get_callback_command(self, payload: str) -> QuantConnect.Commands.ICommand:
@@ -499,7 +499,7 @@ class BaseCommandHandler(System.Object, QuantConnect.Commands.ICommandHandler, m
 
 
 class FileCommandHandler(QuantConnect.Commands.BaseCommandHandler):
-    """Represents a command handler that sources it's commands from a file on the local disk"""
+    """Represents a command handler that sources its commands from a file on the local disk"""
 
     def __init__(self) -> None:
         """
@@ -547,7 +547,7 @@ class Command(DynamicObject):
     @property
     def payload_data(self) -> str:
         """
-        Useful to string representation in python
+        Useful for string representation in python
         
         
         This Property is protected.
@@ -636,7 +636,7 @@ class OrderCommand(QuantConnect.Commands.BaseCommand):
 
     @property
     def order_type(self) -> QuantConnect.Orders.OrderType:
-        """Gets or sets the order type to be submted"""
+        """Gets or sets the order type to be submitted"""
         ...
 
     @order_type.setter

@@ -17,6 +17,7 @@ import cutlass
 import cutlass.utils.blackwell_helpers as sm100_utils
 from cutlass import cute
 from cutlass.cute.nvgpu import cpasync, tcgen05
+from protocol_probe import compile_probe
 
 from attn_gym.testing.warpdrive import alias_section, status
 from attn_gym.warpdrive import (
@@ -40,7 +41,7 @@ from attn_gym.warpdrive import (
 )
 from attn_gym.warpdrive.cache import compile_tvm_ffi, jit_cache, make_fake_compact_tensor
 from attn_gym.warpdrive.examples.gemm import TILE_K, TILE_M, Gemm, GemmParams
-from attn_gym.warpdrive.examples.tma_tiles import tma_partition_tiles
+from attn_gym.warpdrive.primitives.tma_tiles import tma_partition_tiles
 
 JOINT = {"mma": Umma, "cuda": Threads}
 
@@ -60,12 +61,6 @@ class Model(WarpSpecialized):
     def __call__(self, unused: cute.Tensor, n: cutlass.Int32, stream):
         self.kernel.set_name_prefix("warpdrive_per_role_model")
         self.kernel(n).launch(grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream)
-
-
-@jit_cache
-def compile_model(op, name: str):
-    unused = make_fake_compact_tensor(cutlass.Int32, (1,), assumed_align=4)
-    return compile_tvm_ffi(op, unused, cutlass.Int32(1), name=name)
 
 
 class JointRing(Model):
@@ -239,10 +234,9 @@ def test_each_role_signals_and_fences_with_its_own_mechanism(monkeypatch, fence)
     )
     channel = {} if fence is None else {"release_fence": fence}
     op = JointRing(**channel)
-    tag = "derived" if fence is None else "opt_out"
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        compile_model.__wrapped__(op, f"per_role_fences_{tag}")  # traced, not cached
+        compile_probe.__wrapped__(op)  # traced, not cached
     assert len(commits) == 1  # the MMA warp's release
     assert emitted.count("mbarrier_arrive") == 1  # the CUDA threads' release
     if fence is None:
@@ -261,7 +255,12 @@ class WritesForJointReaders(Model):
     the MMA; the MMA warp commits; each ``Warps`` reader warp syncs and elects one arrival."""
 
     def __init__(self):
-        self.ring = Ring(2, Threads, {"mma": Umma, "cuda": Warps}, payload=(cutlass.Int32, (32,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.ring = Ring(2, Threads, {"mma": Umma, "cuda": Warps}, buffer=words_buf)
+
+    def layouts(self):
+        return {"words": cute.make_layout((32, 2))}
 
     @role(warps=0)
     @cute.jit
@@ -294,7 +293,7 @@ def test_thread_writers_fence_for_an_umma_role_and_warps_readers_elect(monkeypat
     op = WritesForJointReaders()
     assert op.ring.commit_fence == ("smem_async",)
     assert op.ring.release_fence == ()
-    compile_model.__wrapped__(op, "per_role_commit_fence")  # traced, not cached
+    compile_probe.__wrapped__(op)  # traced, not cached
     assert op.ring.scope.empty_counts[0] == [1 + 2, 1 + 2]
     # Producer: fence, then arrive. Warps reader: warp sync, then one elected arrive.
     assert emitted == [

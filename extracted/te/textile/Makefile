@@ -15,4 +15,4 @@ upload_to_test: build
 upload_to_prod: build
 	twine check ./dist/*
 	# for now, don't actually upload to prod PyPI, just output the command to do so.
-	twine upload --repository textile ./dist/*
+	@echo "twine upload --repository textile ./dist/*"

@@ -1,4 +1,6 @@
-use crate::backend_ast::{resolve_language, AstBackend};
+use crate::backend_ast::{
+    ast_language_for_file, file_matches_language, resolve_language, AstBackend,
+};
 use crate::backend_ast_workflow::{AstWorkflowOrchestrator, ProjectDataV6};
 use anyhow::Result;
 use ast_grep_core::tree_sitter::LanguageExt;
@@ -371,7 +373,7 @@ fn find_definitions(
 
     for file_path_str in &data.candidate_files {
         let file_path = Path::new(file_path_str);
-        if !file_matches_language_type(file_path, language) {
+        if !file_matches_language(file_path, language) {
             continue;
         }
 
@@ -437,12 +439,13 @@ fn find_references(
 
     for file_path_str in &data.candidate_files {
         let file_path = Path::new(file_path_str);
-        if !file_matches_language_type(file_path, language) {
+        if !file_matches_language(file_path, language) {
             continue;
         }
 
         let source = fs::read_to_string(file_path)?;
-        let ast = language.ast_grep(&source);
+        let file_lang = ast_language_for_file(language, file_path);
+        let ast = file_lang.ast_grep(&source);
         let root = ast.root();
 
         for matched in root.find_all(pattern) {
@@ -495,23 +498,6 @@ fn find_references(
         }
     }
     Ok(references)
-}
-
-fn file_matches_language_type(path: &Path, lang: ast_grep_language::SupportLang) -> bool {
-    let extension = path.extension().and_then(|ext| ext.to_str());
-    matches!(
-        (lang, extension),
-        (
-            ast_grep_language::SupportLang::Python,
-            Some("py" | "py3" | "pyi" | "bzl")
-        ) | (
-            ast_grep_language::SupportLang::JavaScript,
-            Some("js" | "jsx" | "cjs" | "mjs")
-        ) | (
-            ast_grep_language::SupportLang::TypeScript,
-            Some("ts" | "cts" | "mts")
-        ) | (ast_grep_language::SupportLang::Rust, Some("rs"))
-    )
 }
 
 pub(crate) fn find_config_file(path: &Path) -> Result<Option<PathBuf>> {

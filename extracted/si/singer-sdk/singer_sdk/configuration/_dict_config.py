@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "dotenv",
+    "dotenv.main",
+    "singer_sdk.helpers",
+    "singer_sdk.helpers._util",
+    "singer_sdk.helpers.types",
+}
+
 import logging
 import os
 import typing as t
@@ -21,7 +29,7 @@ TRUTHY = ("true", "1", "yes", "on")
 
 
 def _parse_array(value: str) -> list[str]:
-    return load_json(value)  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+    return load_json(value)  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
 
 def _legacy_parse_array_of_strings(value: str) -> list[str]:
@@ -47,7 +55,7 @@ def parse_environment_config(
     result: dict[str, t.Any] = {}
 
     if not dotenv_path:
-        dotenv_path = find_dotenv()
+        dotenv_path = find_dotenv(usecwd=True)
 
     logger.debug("Loading configuration from %s", dotenv_path)
     DotEnv(dotenv_path).set_as_environment_variables()
@@ -99,3 +107,9 @@ def merge_missing_config_jsonschema(
     for k, v in source_jsonschema.get("properties", {}).items():
         if k not in target_jsonschema["properties"]:
             target_jsonschema["properties"][k] = v
+
+    # Merge the required fields
+    source_required = source_jsonschema.get("required", [])
+    target_required = target_jsonschema.get("required", [])
+    if new_required := sorted(set(source_required + target_required)):
+        target_jsonschema["required"] = new_required

@@ -170,7 +170,7 @@ class IResultHandler(QuantConnect.Statistics.IStatisticsService, metaclass=abc.A
     def is_active(self) -> bool:
         """
         Boolean flag indicating the result handler thread is busy.
-        False means it has completely finished and ready to dispose.
+        False means it has completely finished and is ready to dispose.
         """
         ...
 
@@ -248,7 +248,7 @@ class IResultHandler(QuantConnect.Statistics.IStatisticsService, metaclass=abc.A
         """
         Send a logging message to the log list for storage.
         
-        :param message: Message we'd in the log.
+        :param message: Message we'd like in the log.
         """
         ...
 
@@ -277,7 +277,7 @@ class IResultHandler(QuantConnect.Statistics.IStatisticsService, metaclass=abc.A
 
     def runtime_error(self, message: str, stacktrace: str = ...) -> None:
         """
-        Send a runtime error message back to the browser highlighted with in red
+        Send a runtime error message back to the browser highlighted in red
         
         :param message: Error message.
         :param stacktrace: Stacktrace information string
@@ -321,7 +321,7 @@ class IResultHandler(QuantConnect.Statistics.IStatisticsService, metaclass=abc.A
 
     def send_status_update(self, status: QuantConnect.AlgorithmStatus, message: str = ...) -> None:
         """
-        Send a algorithm status update to the user of the algorithms running state.
+        Send an algorithm status update to the user of the algorithm's running state.
         
         :param status: Status enum of the algorithm.
         :param message: Optional string message describing reason for status change.
@@ -330,7 +330,7 @@ class IResultHandler(QuantConnect.Statistics.IStatisticsService, metaclass=abc.A
 
     def set_algorithm(self, algorithm: QuantConnect.Interfaces.IAlgorithm, starting_portfolio_value: float) -> None:
         """
-        Set the algorithm of the result handler after its been initialized.
+        Set the algorithm of the result handler after it's been initialized.
         
         :param algorithm: Algorithm object matching IAlgorithm interface
         :param starting_portfolio_value: Algorithm starting capital for statistics calculations
@@ -525,7 +525,7 @@ class BaseResultsHandler(System.Object, metaclass=abc.ABCMeta):
     @property
     def algorithm_performance_charts(self) -> typing.List[str]:
         """
-        Algorithms performance related chart names
+        Algorithm's performance related chart names
         
         
         This Property is protected.
@@ -654,7 +654,7 @@ class BaseResultsHandler(System.Object, metaclass=abc.ABCMeta):
     @property
     def transaction_handler(self) -> QuantConnect.Lean.Engine.TransactionHandlers.ITransactionHandler:
         """
-        The transaction handler used to get the algorithms Orders information
+        The transaction handler used to get the algorithm's Orders information
         
         
         This Property is protected.
@@ -668,7 +668,7 @@ class BaseResultsHandler(System.Object, metaclass=abc.ABCMeta):
     @property
     def starting_portfolio_value(self) -> float:
         """
-        The algorithms starting portfolio value.
+        The algorithm's starting portfolio value.
         Used to calculate the portfolio return
         
         
@@ -821,11 +821,14 @@ class BaseResultsHandler(System.Object, metaclass=abc.ABCMeta):
     def data_monitor(self, value: QuantConnect.Interfaces.IDataMonitor) -> None:
         ...
 
+    MAX_CHART_TEXT_LENGTH: int = 200
+    """Maximum length of the names, units and tooltips of the charts, longer ones are truncated"""
+
     MAX_RUNTIME_STATISTICS_COUNT: int = 50
-    """Maximum number of runtime statistics"""
+    """Maximum number of runtime statistics, and of custom summary statistics"""
 
     MAX_RUNTIME_STATISTIC_LENGTH: int = 200
-    """Maximum length of a runtime statistic key and value"""
+    """Maximum length of a runtime or custom summary statistic key and value"""
 
     def __init__(self) -> None:
         """
@@ -849,7 +852,7 @@ class BaseResultsHandler(System.Object, metaclass=abc.ABCMeta):
 
     def add_to_log_store(self, message: str) -> None:
         """
-        Save an algorithm message to the log store. Uses a different timestamped method of adding messaging to interweve debug and logging messages.
+        Save an algorithm message to the log store. Uses a different timestamped method of adding messaging to interweave debug and logging messages.
         
         
         This Class is protected.
@@ -986,6 +989,21 @@ class BaseResultsHandler(System.Object, metaclass=abc.ABCMeta):
         """
         ...
 
+    @staticmethod
+    def get_or_add_series(chart: QuantConnect.Chart, name: str, update: QuantConnect.BaseSeries) -> QuantConnect.BaseSeries:
+        """
+        Gets the series the update belongs to, adding it to the chart if it isn't there yet, and limits the length of their text
+        
+        
+        This Class is protected.
+        
+        :param chart: The chart the series belongs to
+        :param name: The name of the series
+        :param update: The series holding the new points
+        :returns: The series of the chart.
+        """
+        ...
+
     def get_portfolio_value(self) -> float:
         """
         Gets the current portfolio value
@@ -1093,7 +1111,7 @@ class BaseResultsHandler(System.Object, metaclass=abc.ABCMeta):
         
         :param chart_name: String chart name to place the sample.
         :param series_name: Series name for the chart.
-        :param series_index: Series chart index - which chart should this series belong
+        :param series_index: Series chart index - which chart should this series belong to
         :param series_type: Series type for the chart.
         :param value: Value for the chart sample.
         :param unit: Unit for the chart axis
@@ -1184,7 +1202,7 @@ class BaseResultsHandler(System.Object, metaclass=abc.ABCMeta):
 
     def sample_sales_volume(self, time: typing.Union[datetime.datetime, datetime.date]) -> None:
         """
-        Sample assets sales volume
+        Sample assets' sales volume
         
         
         This Class is protected.
@@ -1277,7 +1295,7 @@ class BaseResultsHandler(System.Object, metaclass=abc.ABCMeta):
 
     def summary_statistic(self, name: str, value: str) -> None:
         """
-        Sets or updates a custom summary statistic
+        Sets or updates a custom summary statistic, enforcing the same limits as for the runtime statistics
         
         
         This Class is protected.
@@ -1328,7 +1346,7 @@ class BaseResultsHandler(System.Object, metaclass=abc.ABCMeta):
 
 
 class BacktestingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandler, QuantConnect.Lean.Engine.Results.IResultHandler):
-    """Backtesting result handler passes messages back from the Lean to the User."""
+    """Backtesting result handler passes messages back from Lean to the User."""
 
     @property
     def run_results_analysis(self) -> bool:
@@ -1406,6 +1424,15 @@ class BacktestingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
         """Terminate the result thread and apply any required exit procedures like sending final results."""
         ...
 
+    def get_algorithm_runtime_statistics(self, summary: System.Collections.Generic.Dictionary[str, str], capacity_estimate: QuantConnect.CapacityEstimate = None) -> System.Collections.Generic.SortedDictionary[str, str]:
+        """
+        Gets the algorithm runtime statistics
+        
+        
+        This Class is protected.
+        """
+        ...
+
     def initialize(self, parameters: QuantConnect.Lean.Engine.Results.ResultHandlerInitializeParameters) -> None:
         """Initialize the result handler with this result packet."""
         ...
@@ -1414,7 +1441,7 @@ class BacktestingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
         """
         Send a logging message to the log list for storage.
         
-        :param message: Message we'd in the log.
+        :param message: Message we'd like in the log.
         """
         ...
 
@@ -1461,7 +1488,7 @@ class BacktestingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
 
     def runtime_error(self, message: str, stacktrace: str = ...) -> None:
         """
-        Send a runtime error message back to the browser highlighted with in red
+        Send a runtime error message back to the browser highlighted in red
         
         :param message: Error message.
         :param stacktrace: Stacktrace information string
@@ -1507,7 +1534,7 @@ class BacktestingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
 
     def sample_range(self, updates: typing.List[QuantConnect.Chart]) -> None:
         """
-        Add a range of samples from the users algorithms to the end of our current list.
+        Add a range of samples from the user's algorithms to the end of our current list.
         
         
         This Class is protected.
@@ -1614,7 +1641,7 @@ class RegressionResultHandler(QuantConnect.Lean.Engine.Results.BacktestingResult
 
     def add_to_log_store(self, message: str) -> None:
         """
-        Save an algorithm message to the log store. Uses a different timestamped method of adding messaging to interweve debug and logging messages.
+        Save an algorithm message to the log store. Uses a different timestamped method of adding messaging to interweave debug and logging messages.
         
         
         This Class is protected.
@@ -1662,7 +1689,7 @@ class RegressionResultHandler(QuantConnect.Lean.Engine.Results.BacktestingResult
         """
         Send a logging message to the log list for storage.
         
-        :param message: Message we'd in the log.
+        :param message: Message we'd like in the log.
         """
         ...
 
@@ -1687,7 +1714,7 @@ class RegressionResultHandler(QuantConnect.Lean.Engine.Results.BacktestingResult
 
     def runtime_error(self, message: str, stacktrace: str = ...) -> None:
         """
-        Send a runtime error message back to the browser highlighted with in red
+        Send a runtime error message back to the browser highlighted in red
         
         :param message: Error message.
         :param stacktrace: Stacktrace information string
@@ -1757,7 +1784,7 @@ class LiveTradingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
         This Class is protected.
         
         :param chart_name: The name of a chart
-        :returns: The name of the chart will all escape all characters except RFC 2396 unreserved characters.
+        :returns: The name of the chart will escape all characters except RFC 2396 unreserved characters.
         """
         ...
 
@@ -1771,7 +1798,7 @@ class LiveTradingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
 
     def error_message(self, message: str, stacktrace: str = ...) -> None:
         """
-        Send an error message back to the browser console and highlight it read.
+        Send an error message back to the browser console and highlight it red.
         
         :param message: Message we'd like shown in console.
         :param stacktrace: Stacktrace to show in the console.
@@ -1799,14 +1826,14 @@ class LiveTradingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
         """
         Log string messages and send them to the console.
         
-        :param message: String message wed like logged.
+        :param message: String message we'd like logged.
         """
         ...
 
     def on_securities_changed(self, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
         Event fired each time that we add/remove securities from the data feed.
-        On Security change we re determine when should we sample charts, if the user added Crypto, Forex or an extended market hours subscription
+        On Security change we re determine when we should sample charts, if the user added Crypto, Forex or an extended market hours subscription
         we will always sample charts. Else, we will keep the exchange per market to query later on demand
         """
         ...
@@ -1837,7 +1864,7 @@ class LiveTradingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
 
     def runtime_error(self, message: str, stacktrace: str = ...) -> None:
         """
-        Send a runtime error back to the users browser and highlight it red.
+        Send a runtime error back to the user's browser and highlight it red.
         
         :param message: Runtime error message
         :param stacktrace: Associated error stack trace.
@@ -1862,7 +1889,7 @@ class LiveTradingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
         
         :param chart_name: String chart name to place the sample.
         :param series_name: Series name for the chart.
-        :param series_index: Series chart index - which chart should this series belong
+        :param series_index: Series chart index - which chart should this series belong to
         :param series_type: Series type for the chart.
         :param value: Value for the chart sample.
         :param unit: Unit for the chart axis
@@ -1871,7 +1898,7 @@ class LiveTradingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
 
     def sample_range(self, updates: typing.List[QuantConnect.Chart]) -> None:
         """
-        Add a range of samples from the users algorithms to the end of our current list.
+        Add a range of samples from the user's algorithms to the end of our current list.
         
         
         This Class is protected.
@@ -1882,7 +1909,7 @@ class LiveTradingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
 
     def save_logs(self, id: str, logs: typing.List[QuantConnect.Logging.LogEntry]) -> str:
         """
-        Process the log entries and save it to permanent storage
+        Process the log entries and save them to permanent storage
         
         :param id: Id that will be incorporated into the algorithm log name
         :param logs: Log list
@@ -1901,7 +1928,7 @@ class LiveTradingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
 
     def send_status_update(self, status: QuantConnect.AlgorithmStatus, message: str = ...) -> None:
         """
-        Send a algorithm status update to the user of the algorithms running state.
+        Send an algorithm status update to the user of the algorithm's running state.
         
         :param status: Status enum of the algorithm.
         :param message: Optional string message describing reason for status change.
@@ -1910,7 +1937,7 @@ class LiveTradingResultHandler(QuantConnect.Lean.Engine.Results.BaseResultsHandl
 
     def set_algorithm(self, algorithm: QuantConnect.Interfaces.IAlgorithm, starting_portfolio_value: float) -> None:
         """
-        Set the algorithm of the result handler after its been initialized.
+        Set the algorithm of the result handler after it's been initialized.
         
         :param algorithm: Algorithm object matching IAlgorithm interface
         :param starting_portfolio_value: Algorithm starting capital for statistics calculations

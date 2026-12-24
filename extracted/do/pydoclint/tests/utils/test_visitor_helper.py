@@ -1,6 +1,5 @@
 import ast
 from textwrap import dedent
-from typing import TYPE_CHECKING
 
 import pytest
 
@@ -12,26 +11,26 @@ from pydoclint.utils.return_yield_raise import (
     hasIteratorOrIterableAsReturnAnnotation,
 )
 from pydoclint.utils.unparser_custom import unparseName
+from pydoclint.utils.violation import VIOLATION_CODES, Violation
 from pydoclint.utils.visitor_helper import (
     _extractAnnotationSubscriptArgs,
     _extractAnnotationSubscriptSlice,
     _extractAsyncGeneratorAnnotationSubscriptArgs,
     _extractGeneratorAnnotationSubscriptArgs,
     _extractGeneratorOrAsyncGeneratorAnnotationArgs,
+    _removeDocstringDefault,
     addStarsToDocstringArgsWhenApplicable,
+    checkNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs,
     extractClassAttributesFromNode,
-    extractReturnTypeFromGeneratorAnnotation,
     extractYieldTypeFromGeneratorOrIteratorAnnotation,
-    getDocumentedAndActualClassArgLists,
+    getDocumentedAndCodeClassArgLists,
+    getReturnAnnotationToDocument,
     getReturnTypeToDocument,
     removeDocstringDefaults,
     shouldIgnoreArgumentName,
     shouldSkipCheckingPrivateFunction,
     updateDocumentedArgListWithInlineDocstrings,
 )
-
-if TYPE_CHECKING:
-    from pydoclint.utils.violation import Violation
 
 
 @pytest.mark.parametrize(
@@ -187,6 +186,79 @@ if TYPE_CHECKING:
             True,
             "Literal['a', 'b', 'c']",
         ),
+        # A `#` or a `]` inside a string doesn't change how the annotation
+        # is parsed. See https://github.com/jsh9/pydoclint/issues/343
+        ('Iterator[Annotated[int, "#x"]]', None, True, 'Annotated[int, #x]'),
+        ('Iterable[Annotated[int, "#x"]]', None, True, 'Annotated[int, #x]'),
+        ("Iterator[Literal['a]', 'b']]", None, True, "Literal['a], b]"),
+        (
+            'Generator[Annotated[int, "#x"], None, str]',
+            GeneratorAnnotationKind.GENERATOR,
+            False,
+            'Annotated[int, #x]',
+        ),
+        (
+            "Generator[Literal['a]', 'b'], None, str]",
+            GeneratorAnnotationKind.GENERATOR,
+            False,
+            "Literal['a], b]",
+        ),
+        (
+            'Generator[int, None, Annotated[int, "#x"]]',
+            GeneratorAnnotationKind.GENERATOR,
+            False,
+            'int',
+        ),
+        (
+            'AsyncGenerator[Annotated[int, "#x"], None]',
+            GeneratorAnnotationKind.ASYNC_GENERATOR,
+            False,
+            'Annotated[int, #x]',
+        ),
+        (
+            "AsyncGenerator[Literal['a]', 'b']]",
+            GeneratorAnnotationKind.ASYNC_GENERATOR,
+            False,
+            "Literal['a], b]",
+        ),
+        (  # 4 Generator args are malformed; keep full annotation.
+            'Generator[Annotated[int, "#x"], None, str, bytes]',
+            GeneratorAnnotationKind.GENERATOR,
+            False,
+            'Generator[Annotated[int, #x], None, str, bytes]',
+        ),
+        ('Annotated[int, "#x"]', None, False, 'Annotated[int, #x]'),
+        # What's inside the quotes is formatted like the rest
+        ('Iterator["dict[str,int]"]', None, True, 'dict[str, int]'),
+        ('Iterator["int|None"]', None, True, 'int | None'),
+        (
+            'Generator["dict[str,int]", None, None]',
+            GeneratorAnnotationKind.GENERATOR,
+            False,
+            'dict[str, int]',
+        ),
+        # An annotation that has already lost its quotes can't be parsed;
+        # keep the full annotation.
+        (
+            'Iterator[Annotated[int, #x]]',
+            None,
+            True,
+            'Iterator[Annotated[int, #x]]',
+        ),
+        ("Iterator[Literal['a], b]]", None, True, "Iterator[Literal['a], b]]"),
+        (
+            'Generator[Annotated[int, #x], None, str]',
+            GeneratorAnnotationKind.GENERATOR,
+            False,
+            'Generator[Annotated[int, #x], None, str]',
+        ),
+        (
+            'AsyncGenerator[Annotated[int, #x], None]',
+            GeneratorAnnotationKind.ASYNC_GENERATOR,
+            False,
+            'AsyncGenerator[Annotated[int, #x], None]',
+        ),
+        ('Iterator[int', None, True, 'Iterator[int'),
     ],
 )
 def testExtractYieldTypeFromGeneratorOrIteratorAnnotation(
@@ -214,6 +286,19 @@ def testExtractYieldTypeFromGeneratorOrIteratorAnnotation(
 @pytest.mark.parametrize(
     ('returnAnnoText', 'generatorAnnotationKind', 'expected'),
     [
+        ('Iterator[int]', None, 'Iterator[int]'),
+        (None, None, None),
+        ('Annotated[int, "#x"]', None, 'Annotated[int, #x]'),
+        (
+            'Iterator[Annotated[int, "#x"]]',
+            None,
+            'Iterator[Annotated[int, #x]]',
+        ),
+        (
+            'Generator[Annotated[int, "#x"]]',
+            GeneratorAnnotationKind.GENERATOR,
+            'None',
+        ),
         ('Generator', GeneratorAnnotationKind.GENERATOR, 'Generator'),
         ('Generator[int]', GeneratorAnnotationKind.GENERATOR, 'None'),
         ('Generator[int, str]', GeneratorAnnotationKind.GENERATOR, 'None'),
@@ -292,62 +377,277 @@ def testExtractYieldTypeFromGeneratorOrIteratorAnnotation(
             GeneratorAnnotationKind.GENERATOR,
             "Literal['a', 'b', 'c']",
         ),
+        # A `#` or a `]` inside a string doesn't change how the annotation
+        # is parsed. See https://github.com/jsh9/pydoclint/issues/343
+        (
+            'Generator[int, None, Annotated[int, "#x"]]',
+            GeneratorAnnotationKind.GENERATOR,
+            'Annotated[int, #x]',
+        ),
+        (
+            "Generator[int, None, Literal['a]', 'b']]",
+            GeneratorAnnotationKind.GENERATOR,
+            "Literal['a], b]",
+        ),
+        (
+            'Generator[Annotated[int, "#x"], None, str]',
+            GeneratorAnnotationKind.GENERATOR,
+            'str',
+        ),
+        (
+            'Generator[Annotated[int, "#x"], None]',
+            GeneratorAnnotationKind.GENERATOR,
+            'None',
+        ),
+        (
+            'Generator[int, None, tuple[Annotated[int, "#x"], str]]',
+            GeneratorAnnotationKind.GENERATOR,
+            'tuple[Annotated[int, #x], str]',
+        ),
+        (
+            'AsyncGenerator[Annotated[int, "#x"], None]',
+            GeneratorAnnotationKind.ASYNC_GENERATOR,
+            'None',
+        ),
+        (  # 4 Generator args are malformed; keep full annotation.
+            'Generator[int, None, Annotated[int, "#x"], bytes]',
+            GeneratorAnnotationKind.GENERATOR,
+            'Generator[int, None, Annotated[int, #x], bytes]',
+        ),
+        (  # 3 AsyncGenerator args are malformed; keep full annotation.
+            'AsyncGenerator[int, None, Annotated[int, "#x"]]',
+            GeneratorAnnotationKind.ASYNC_GENERATOR,
+            'AsyncGenerator[int, None, Annotated[int, #x]]',
+        ),
+        # What's inside the quotes is formatted like the rest
+        (
+            'Generator[int, None, "dict[str,int]"]',
+            GeneratorAnnotationKind.GENERATOR,
+            'dict[str, int]',
+        ),
+        (
+            'Generator[int, None, tuple["int|None", str]]',
+            GeneratorAnnotationKind.GENERATOR,
+            'tuple[int | None, str]',
+        ),
+        # An annotation that has already lost its quotes can't be parsed;
+        # keep the full annotation.
+        (
+            'Generator[int, None, Annotated[int, #x]]',
+            GeneratorAnnotationKind.GENERATOR,
+            'Generator[int, None, Annotated[int, #x]]',
+        ),
+        (
+            "Generator[int, None, Literal['a], b]]",
+            GeneratorAnnotationKind.GENERATOR,
+            "Generator[int, None, Literal['a], b]]",
+        ),
+        (
+            'AsyncGenerator[Annotated[int, #x], None]',
+            GeneratorAnnotationKind.ASYNC_GENERATOR,
+            'AsyncGenerator[Annotated[int, #x], None]',
+        ),
+        (None, GeneratorAnnotationKind.GENERATOR, None),
+        (None, GeneratorAnnotationKind.ASYNC_GENERATOR, None),
     ],
 )
-def testExtractReturnTypeFromGeneratorAnnotation(
-        returnAnnoText: str,
-        generatorAnnotationKind: GeneratorAnnotationKind,
-        expected: str,
+def testGetReturnTypeToDocument(
+        returnAnnoText: str | None,
+        generatorAnnotationKind: GeneratorAnnotationKind | None,
+        expected: str | None,
 ) -> None:
     """
-    Verify Generator return extraction, including PEP 696 defaults.
+    Verify return-documentation type selection stays centralized, including the
+    PEP 696 defaults of Generator.
 
-    The two-argument case is necessary because its second arg is SendType, not
-    ReturnType, so pydoclint must compare returns against the default None.
-    AsyncGenerator cases pass the kind flag explicitly so return extraction
-    does not infer annotation kind from raw strings.
+    The two-argument Generator case is necessary because its second arg is
+    SendType, not ReturnType, so pydoclint must compare returns against the
+    default None. The generator kind is passed explicitly so that it isn't
+    inferred from raw strings.
     """
-    extracted = extractReturnTypeFromGeneratorAnnotation(
-        returnAnnoText,
+    extracted = getReturnTypeToDocument(
+        returnAnnotation=ReturnAnnotation(returnAnnoText),
         generatorAnnotationKind=generatorAnnotationKind,
     )
     assert extracted == expected
 
 
 @pytest.mark.parametrize(
-    ('returnAnnoText', 'generatorAnnotationKind', 'expected'),
+    (
+        'returnAnnoText',
+        'generatorAnnotationKind',
+        'expectedAnnotation',
+        'expectedRawAnnotation',
+        'expectedDecomposed',
+    ),
     [
-        ('Iterator[int]', None, 'Iterator[int]'),
-        ('Generator[int]', GeneratorAnnotationKind.GENERATOR, 'None'),
-        ('Generator[int, str]', GeneratorAnnotationKind.GENERATOR, 'None'),
+        (None, None, None, None, []),
+        ('int', None, 'int', 'int', ['int']),
         (
-            'Generator[int, str, bool]',
+            'tuple["A", int]',
+            None,
+            'tuple[A, int]',
+            'tuple["A", int]',
+            ['A', 'int'],
+        ),
+        (
+            'Iterator[tuple[int, str]]',
+            None,
+            'Iterator[tuple[int, str]]',
+            'Iterator[tuple[int, str]]',
+            ['Iterator[tuple[int, str]]'],
+        ),
+        (None, GeneratorAnnotationKind.GENERATOR, None, None, []),
+        (
+            'Generator[int]',
             GeneratorAnnotationKind.GENERATOR,
-            'bool',
+            'None',
+            'None',
+            ['None'],
+        ),
+        (
+            'Generator[int, str]',
+            GeneratorAnnotationKind.GENERATOR,
+            'None',
+            'None',
+            ['None'],
         ),
         (
             'AsyncGenerator[int, str]',
             GeneratorAnnotationKind.ASYNC_GENERATOR,
             'None',
+            'None',
+            ['None'],
         ),
+        (
+            'Generator[int, None, bool]',
+            GeneratorAnnotationKind.GENERATOR,
+            'bool',
+            'bool',
+            ['bool'],
+        ),
+        (
+            'Generator[int, None, "MyClass"]',
+            GeneratorAnnotationKind.GENERATOR,
+            'MyClass',
+            "'MyClass'",
+            ['MyClass'],
+        ),
+        (
+            'Generator[int, None, tuple[int, str]]',
+            GeneratorAnnotationKind.GENERATOR,
+            'tuple[int, str]',
+            'tuple[int, str]',
+            ['int', 'str'],
+        ),
+        (
+            'Generator[int, None, tuple[int, ...]]',
+            GeneratorAnnotationKind.GENERATOR,
+            'tuple[int, ...]',
+            'tuple[int, ...]',
+            ['tuple[int, ...]'],
+        ),
+        (
+            'Generator[int, None, "tuple[int, str]"]',
+            GeneratorAnnotationKind.GENERATOR,
+            'tuple[int, str]',
+            "'tuple[int, str]'",
+            ['int', 'str'],
+        ),
+        (
+            'Generator[int, None, tuple["dict[str,int]", "MyClass"]]',
+            GeneratorAnnotationKind.GENERATOR,
+            'tuple[dict[str, int], MyClass]',
+            "tuple['dict[str,int]', 'MyClass']",
+            ['dict[str, int]', 'MyClass'],
+        ),
+        # A `#` or a `]` inside a string doesn't change how the annotation
+        # is parsed. See https://github.com/jsh9/pydoclint/issues/343
+        (
+            'Generator[int, None, Annotated[int, "#x"]]',
+            GeneratorAnnotationKind.GENERATOR,
+            'Annotated[int, #x]',
+            "Annotated[int, '#x']",
+            ['Annotated[int, #x]'],
+        ),
+        (
+            "Generator[int, None, Literal['a]', 'b']]",
+            GeneratorAnnotationKind.GENERATOR,
+            "Literal['a], b]",
+            "Literal['a]', 'b']",
+            ["Literal['a], b]"],
+        ),
+        (
+            "Generator[int, None, tuple[Annotated[int, '#x'], Literal['a]']]]",
+            GeneratorAnnotationKind.GENERATOR,
+            "tuple[Annotated[int, #x], Literal['a]]]",
+            "tuple[Annotated[int, '#x'], Literal['a]']]",
+            ['Annotated[int, #x]', "Literal['a]]"],
+        ),
+        (
+            'AsyncGenerator[Annotated[int, "#x"], None]',
+            GeneratorAnnotationKind.ASYNC_GENERATOR,
+            'None',
+            'None',
+            ['None'],
+        ),
+        # Malformed annotations stay whole
         (
             'Generator[int, str, bool, bytes]',
             GeneratorAnnotationKind.GENERATOR,
             'Generator[int, str, bool, bytes]',
+            'Generator[int, str, bool, bytes]',
+            ['Generator[int, str, bool, bytes]'],
+        ),
+        (
+            'Generator[int, None, Annotated[int, "#x"], bytes]',
+            GeneratorAnnotationKind.GENERATOR,
+            'Generator[int, None, Annotated[int, #x], bytes]',
+            'Generator[int, None, Annotated[int, "#x"], bytes]',
+            ['Generator[int, None, Annotated[int, #x], bytes]'],
+        ),
+        (
+            'AsyncGenerator[int, str, bool]',
+            GeneratorAnnotationKind.ASYNC_GENERATOR,
+            'AsyncGenerator[int, str, bool]',
+            'AsyncGenerator[int, str, bool]',
+            ['AsyncGenerator[int, str, bool]'],
+        ),
+        (
+            'Generator',
+            GeneratorAnnotationKind.GENERATOR,
+            'Generator',
+            'Generator',
+            ['Generator'],
+        ),
+        (
+            'Generator[int, None, Annotated[int, #x]]',
+            GeneratorAnnotationKind.GENERATOR,
+            'Generator[int, None, Annotated[int, #x]]',
+            'Generator[int, None, Annotated[int, #x]]',
+            ['Generator[int, None, Annotated[int, #x]]'],
         ),
     ],
 )
-def testGetReturnTypeToDocument(
-        returnAnnoText: str,
+def testGetReturnAnnotationToDocument(
+        returnAnnoText: str | None,
         generatorAnnotationKind: GeneratorAnnotationKind | None,
-        expected: str,
+        expectedAnnotation: str | None,
+        expectedRawAnnotation: str | None,
+        expectedDecomposed: list[str],
 ) -> None:
-    """Verify return-documentation type selection stays centralized."""
-    extracted = getReturnTypeToDocument(
+    """
+    Verify the annotation that a Returns section should document: its text
+    without quotes (to compare with the docstring), its text with quotes (to
+    parse), and its elements (which numpy style can document one by one).
+    """
+    extracted = getReturnAnnotationToDocument(
         returnAnnotation=ReturnAnnotation(returnAnnoText),
         generatorAnnotationKind=generatorAnnotationKind,
     )
-    assert extracted == expected
+    assert extracted.annotation == expectedAnnotation
+    assert extracted.rawAnnotation == expectedRawAnnotation
+    assert extracted.decompose() == expectedDecomposed
 
 
 @pytest.mark.parametrize(
@@ -535,6 +835,9 @@ def testExtractAnnotationSubscriptArgsRaises(
         ('Generator[int]', 'int'),
         ('Generator[int, str]', '(int, str)'),
         ('Generator[Dict[str, int]]', 'Dict[str, int]'),
+        ('Iterator[Annotated[int, "#x"]]', "Annotated[int, '#x']"),
+        ("Iterator[Literal['a]', 'b']]", "Literal['a]', 'b']"),
+        ('Generator[int, None, "MyClass"]', "(int, None, 'MyClass')"),
     ],
 )
 def testExtractAnnotationSubscriptSlice(
@@ -551,6 +854,12 @@ def testExtractAnnotationSubscriptSlice(
     [
         ('Generator', TypeError),
         (None, TypeError),
+        ('x = 1', TypeError),
+        ('', IndexError),
+        # Without their quotes, `#x]` is a comment and `'a]` is a string
+        ('Iterator[Annotated[int, #x]]', SyntaxError),
+        ("Iterator[Literal['a], b]]", SyntaxError),
+        ('Iterator[int', SyntaxError),
     ],
 )
 def testExtractAnnotationSubscriptSliceRaises(
@@ -951,6 +1260,346 @@ def testPlaceholderDefaultsPreserveAnnotations(
 
 
 @pytest.mark.parametrize(
+    ('typeHint', 'expected'),
+    [
+        ('int, default=3', 'int'),
+        ('int , default = 3', 'int'),
+        (', default=3', ''),
+        ('``int, default=3``', 'int'),
+        ('`int, default=3`', 'int'),
+        (
+            "Annotated[int, 'units, default=3'], default=5",
+            "Annotated[int, 'units, default=3']",
+        ),
+        # No outer default: unchanged, including the backticks
+        ('int', 'int'),
+        ('``int``', '``int``'),
+        (
+            "Annotated[int, 'units, default=3']",
+            "Annotated[int, 'units, default=3']",
+        ),
+        # Not valid Python before `, default=`: unchanged
+        ('list of int, default=3', 'list of int, default=3'),
+        ('list[int, default=3', 'list[int, default=3'),
+        # TODO: Recognize other ways of writing a default, so that these are
+        #  removed too. For now, only `, default=` starts a default (see
+        #  docs/style_deviations.md), so these are unchanged. See:
+        #  https://github.com/jsh9/pydoclint/issues/336
+        ('int, default is 3', 'int, default is 3'),
+        ('int, default: 3', 'int, default: 3'),
+        ('int, default 3', 'int, default 3'),
+        ('int default=3', 'int default=3'),  # no comma before `default`
+    ],
+)
+def testRemoveDocstringDefault(typeHint: str, expected: str) -> None:
+    assert _removeDocstringDefault(typeHint) == expected
+
+
+@pytest.mark.parametrize(
+    (
+        'docArgs',
+        'argTypeHintsInSignature',
+        'argTypeHintsInDocstring',
+        'compareDefaultsWithoutTypes',
+        'placeholderDefaultNames',
+        'argNamesInEachDoc105',
+    ),
+    [
+        # Types and defaults differ: with both type-hint options on, the whole
+        # type hints are compared
+        (
+            ArgList([
+                Arg('a', 'list of int'),
+                Arg('b', 'float, default=4'),
+                Arg('c', ', default=1'),
+            ]),
+            True,
+            True,
+            True,
+            frozenset(),
+            ['a, b, c'],
+        ),
+        # With either type-hint option off, only the defaults are compared
+        (
+            ArgList([
+                Arg('a', 'list of int'),
+                Arg('b', 'float, default=4'),
+                Arg('c', ', default=1'),
+            ]),
+            False,
+            True,
+            True,
+            frozenset(),
+            ['b'],
+        ),
+        (
+            ArgList([
+                Arg('a', 'list of int'),
+                Arg('b', 'float, default=4'),
+                Arg('c', ', default=1'),
+            ]),
+            True,
+            False,
+            True,
+            frozenset(),
+            ['b'],
+        ),
+        (
+            ArgList([
+                Arg('a', 'list of int, default=None'),
+                Arg('b', 'float'),
+                Arg('c', ', default=1'),
+            ]),
+            False,
+            False,
+            True,
+            frozenset(),
+            ['a, b'],
+        ),
+        # ... unless that's turned off (as without --check-arg-defaults)
+        (
+            ArgList([
+                Arg('a', 'list of int'),
+                Arg('b', 'float, default=4'),
+                Arg('c', ', default=1'),
+            ]),
+            False,
+            True,
+            False,
+            frozenset(),
+            [],
+        ),
+        # Placeholder defaults are not compared
+        (
+            ArgList([
+                Arg('a', 'list of int'),
+                Arg('b', 'float, default=4'),
+                Arg('c', ', default=1'),
+            ]),
+            False,
+            False,
+            True,
+            frozenset({'b'}),
+            [],
+        ),
+        # Matching defaults
+        (
+            ArgList([
+                Arg('a', 'list of int'),
+                Arg('b', 'float, default=3'),
+                Arg('c', ', default=1  # noqa'),
+            ]),
+            False,
+            True,
+            True,
+            frozenset(),
+            [],
+        ),
+    ],
+)
+def testCheckNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs(
+        docArgs: ArgList,
+        argTypeHintsInSignature: bool,
+        argTypeHintsInDocstring: bool,
+        compareDefaultsWithoutTypes: bool,
+        placeholderDefaultNames: frozenset[str],
+        argNamesInEachDoc105: list[str],
+) -> None:
+    """
+    Test checkNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs().
+
+    That function compares the args documented in a docstring with the args in
+    the code (the function signature). It reports wrong arg names (DOC103),
+    wrong order (DOC104), and type hints that don't match (DOC105). With
+    ``compareDefaultsWithoutTypes``, it still compares the default values when
+    the type-hint options turn off the comparison of types.
+
+    Here the arg names and their order always match, so this tests which args
+    are listed in DOC105. ``argNamesInEachDoc105`` has the arg names listed in
+    each DOC105 that is expected.
+    """
+    # The args in the signature: `a` has no type and no default, `b` has a
+    # default but no type, and `c` has both
+    codeArgs = ArgList([
+        Arg('a', ''),
+        Arg('b', ', default=3'),
+        Arg('c', 'int, default=1'),
+    ])
+    violations: list[Violation] = []
+    checkNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs(
+        docArgs=docArgs,
+        codeArgs=codeArgs,
+        violations=violations,
+        codeArgsAreClassAttributes=False,
+        violationForOrderMismatch=Violation(code=104, line=1),
+        violationForTypeHintMismatch=Violation(code=105, line=1),
+        shouldCheckArgOrder=True,
+        argTypeHintsInSignature=argTypeHintsInSignature,
+        argTypeHintsInDocstring=argTypeHintsInDocstring,
+        compareDefaultsWithoutTypes=compareDefaultsWithoutTypes,
+        placeholderDefaultNames=placeholderDefaultNames,
+        requireInlineClassVarDocs=False,
+        lineNum=1,
+        msgPrefix='',
+    )
+    assert [str(_) for _ in violations] == [
+        f'DOC105: {VIOLATION_CODES[105]} {_}' for _ in argNamesInEachDoc105
+    ]
+
+
+@pytest.mark.parametrize(
+    (
+        'shouldCheckArgOrder',
+        'argTypeHintsInSignature',
+        'argTypeHintsInDocstring',
+        'compareDefaultsWithoutTypes',
+        'placeholderDefaultNames',
+        'expectedViolations',
+    ),
+    [
+        # Both type-hint options on: the whole type hints are compared
+        (
+            True,
+            True,
+            True,
+            True,
+            frozenset(),
+            [
+                f'DOC104: {VIOLATION_CODES[104]}',
+                f'DOC105: {VIOLATION_CODES[105]} a, b',
+            ],
+        ),
+        # A type-hint option off: only the defaults are compared
+        (
+            True,
+            False,
+            True,
+            True,
+            frozenset(),
+            [
+                f'DOC104: {VIOLATION_CODES[104]}',
+                f'DOC105: {VIOLATION_CODES[105]} b',
+            ],
+        ),
+        (
+            True,
+            True,
+            False,
+            True,
+            frozenset(),
+            [
+                f'DOC104: {VIOLATION_CODES[104]}',
+                f'DOC105: {VIOLATION_CODES[105]} b',
+            ],
+        ),
+        (
+            True,
+            False,
+            False,
+            True,
+            frozenset(),
+            [
+                f'DOC104: {VIOLATION_CODES[104]}',
+                f'DOC105: {VIOLATION_CODES[105]} b',
+            ],
+        ),
+        # ... and the placeholder default of `b` (in a stub) isn't compared
+        (
+            True,
+            False,
+            True,
+            True,
+            frozenset({'b'}),
+            [f'DOC104: {VIOLATION_CODES[104]}'],
+        ),
+        # Without comparing defaults either, only the order is reported (#325)
+        (
+            True,
+            False,
+            True,
+            False,
+            frozenset(),
+            [f'DOC104: {VIOLATION_CODES[104]}'],
+        ),
+        (
+            True,
+            False,
+            False,
+            False,
+            frozenset(),
+            [f'DOC104: {VIOLATION_CODES[104]}'],
+        ),
+        # Without checking the order, DOC104 isn't reported
+        (
+            False,
+            False,
+            True,
+            True,
+            frozenset(),
+            [f'DOC105: {VIOLATION_CODES[105]} b'],
+        ),
+        (
+            False,
+            True,
+            True,
+            True,
+            frozenset(),
+            [f'DOC105: {VIOLATION_CODES[105]} a, b'],
+        ),
+    ],
+)
+def testCheckNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs_differentOrder(
+        shouldCheckArgOrder: bool,
+        argTypeHintsInSignature: bool,
+        argTypeHintsInDocstring: bool,
+        compareDefaultsWithoutTypes: bool,
+        placeholderDefaultNames: frozenset[str],
+        expectedViolations: list[str],
+) -> None:
+    """
+    Test checkNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs() when the
+    docstring lists the args in a different order from the signature.
+
+    The order gets DOC104 (if ``shouldCheckArgOrder``), and the type hints are
+    checked for DOC105 just as when the order is right: whole type hints with
+    both type-hint options on, otherwise only the defaults (if
+    ``compareDefaultsWithoutTypes``), except for ``placeholderDefaultNames``.
+    """
+    # The args in the signature: `a` has no type and no default, `b` has a
+    # default but no type, and `c` has both
+    codeArgs = ArgList([
+        Arg('a', ''),
+        Arg('b', ', default=3'),
+        Arg('c', 'int, default=1'),
+    ])
+    # In reverse order: `a` has a type, `b` has a type and a wrong default, and
+    # `c` matches
+    docArgs = ArgList([
+        Arg('c', 'int, default=1'),
+        Arg('b', 'float, default=4'),
+        Arg('a', 'list of int'),
+    ])
+    violations: list[Violation] = []
+    checkNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs(
+        docArgs=docArgs,
+        codeArgs=codeArgs,
+        violations=violations,
+        codeArgsAreClassAttributes=False,
+        violationForOrderMismatch=Violation(code=104, line=1),
+        violationForTypeHintMismatch=Violation(code=105, line=1),
+        shouldCheckArgOrder=shouldCheckArgOrder,
+        argTypeHintsInSignature=argTypeHintsInSignature,
+        argTypeHintsInDocstring=argTypeHintsInDocstring,
+        compareDefaultsWithoutTypes=compareDefaultsWithoutTypes,
+        placeholderDefaultNames=placeholderDefaultNames,
+        requireInlineClassVarDocs=False,
+        lineNum=1,
+        msgPrefix='',
+    )
+    assert [str(_) for _ in violations] == expectedViolations
+
+
+@pytest.mark.parametrize(
     ('ignorePriv', 'treatProp', 'expected'),
     [
         (
@@ -1333,7 +1982,7 @@ def testRequireInlineClassvarDocs(
     assert isinstance(node, ast.ClassDef)
 
     violations: list[Violation] = []
-    attrs = getDocumentedAndActualClassArgLists(
+    attrs = getDocumentedAndCodeClassArgLists(
         node=node,
         style=style,
         ignorePrivateClassAttributes=True,
@@ -1358,7 +2007,7 @@ expected_src2 = [
     Arg(name='field3', typeHint='int'),
 ]
 expected_doc_src3 = [Arg(name='field1', typeHint='int')]
-expected_actual_src3 = [
+expected_code_src3 = [
     Arg(name='field1', typeHint='int'),
     Arg(name='field2', typeHint='str'),
 ]
@@ -1382,12 +2031,12 @@ class DocstringTypeMismatch:
 '''
 
 src4_expected_doc = [Arg(name='field2', typeHint='')]
-src4_expected_actual = [
+src4_expected_code = [
     Arg(name='field1', typeHint='int'),
     Arg(name='field2', typeHint='str'),
 ]
 src5_expected_doc = [Arg(name='field1', typeHint='str')]
-src5_expected_actual = [Arg(name='field1', typeHint='int')]
+src5_expected_code = [Arg(name='field1', typeHint='int')]
 
 
 @pytest.mark.parametrize(
@@ -1396,7 +2045,7 @@ src5_expected_actual = [Arg(name='field1', typeHint='int')]
         'style',
         'attribute_documentation',
         'expected_docargs',
-        'expected_actualargs',
+        'expected_codeargs',
         'expected_violations',
     ),
     [
@@ -1432,7 +2081,7 @@ src5_expected_actual = [Arg(name='field1', typeHint='int')]
             'sphinx',
             sphinx_attr_doc,
             expected_doc_src3,
-            expected_actual_src3,
+            expected_code_src3,
             # expect DOC607 because inline docs are required in this mode
             [607],
         ),
@@ -1441,7 +2090,7 @@ src5_expected_actual = [Arg(name='field1', typeHint='int')]
             'google',
             google_attr_doc,
             expected_doc_src3,
-            expected_actual_src3,
+            expected_code_src3,
             [607],
         ),
         (
@@ -1449,7 +2098,7 @@ src5_expected_actual = [Arg(name='field1', typeHint='int')]
             'numpy',
             numpy_attr_doc,
             expected_doc_src3,
-            expected_actual_src3,
+            expected_code_src3,
             [607],
         ),
         (
@@ -1457,7 +2106,7 @@ src5_expected_actual = [Arg(name='field1', typeHint='int')]
             'sphinx',
             None,
             src4_expected_doc,
-            src4_expected_actual,
+            src4_expected_code,
             [],
         ),
         (
@@ -1465,7 +2114,7 @@ src5_expected_actual = [Arg(name='field1', typeHint='int')]
             'google',
             None,
             src4_expected_doc,
-            src4_expected_actual,
+            src4_expected_code,
             [],
         ),
         (
@@ -1473,7 +2122,7 @@ src5_expected_actual = [Arg(name='field1', typeHint='int')]
             'numpy',
             None,
             src4_expected_doc,
-            src4_expected_actual,
+            src4_expected_code,
             [],
         ),
         (
@@ -1481,7 +2130,7 @@ src5_expected_actual = [Arg(name='field1', typeHint='int')]
             'sphinx',
             None,
             src5_expected_doc,
-            src5_expected_actual,
+            src5_expected_code,
             # a violation is not thrown at this level for mismatched types
             [],
         ),
@@ -1490,7 +2139,7 @@ src5_expected_actual = [Arg(name='field1', typeHint='int')]
             'google',
             None,
             src5_expected_doc,
-            src5_expected_actual,
+            src5_expected_code,
             # a violation is not thrown at this level for mismatched types
             [],
         ),
@@ -1499,18 +2148,18 @@ src5_expected_actual = [Arg(name='field1', typeHint='int')]
             'numpy',
             None,
             src5_expected_doc,
-            src5_expected_actual,
+            src5_expected_code,
             # a violation is not thrown at this level for mismatched types
             [],
         ),
     ],
 )
-def testGetDocumentedAndActualClassArgListsWithInlineClassVarDocs(
+def testGetDocumentedAndCodeClassArgListsWithInlineClassVarDocs(
         src: str,
         style: str,
         attribute_documentation: str | None,
         expected_docargs: list[Arg],
-        expected_actualargs: list[Arg],
+        expected_codeargs: list[Arg],
         expected_violations: list[int],
 ) -> None:
     final_src = src.format(
@@ -1521,7 +2170,7 @@ def testGetDocumentedAndActualClassArgListsWithInlineClassVarDocs(
     assert isinstance(node, ast.ClassDef)
 
     violations: list[Violation] = []
-    docArgs, actualArgs = getDocumentedAndActualClassArgLists(
+    docArgs, codeArgs = getDocumentedAndCodeClassArgLists(
         node=node,
         style=style,
         ignorePrivateClassAttributes=True,
@@ -1538,11 +2187,11 @@ def testGetDocumentedAndActualClassArgListsWithInlineClassVarDocs(
 
     assert [v.code for v in violations] == expected_violations
     assert docArgs == ArgList(expected_docargs)
-    assert actualArgs == ArgList(expected_actualargs)
+    assert codeArgs == ArgList(expected_codeargs)
 
 
 expected_doc_src3_no_inline = [Arg(name='field2', typeHint='str')]
-expected_actual_src3_no_inline = [
+expected_code_src3_no_inline = [
     Arg(name='field1', typeHint='int'),
     Arg(name='field2', typeHint='str'),
 ]
@@ -1554,7 +2203,7 @@ expected_actual_src3_no_inline = [
         'style',
         'attribute_documentation',
         'expected_docargs',
-        'expected_actualargs',
+        'expected_codeargs',
         'expected_violations',
     ),
     [
@@ -1563,7 +2212,7 @@ expected_actual_src3_no_inline = [
             'sphinx',
             sphinx_attr_doc,
             expected_doc_src3_no_inline,
-            expected_actual_src3_no_inline,
+            expected_code_src3_no_inline,
             # Expect DOC606 because inline docstrings are not accepted here
             [606],
         ),
@@ -1572,7 +2221,7 @@ expected_actual_src3_no_inline = [
             'google',
             google_attr_doc,
             expected_doc_src3_no_inline,
-            expected_actual_src3_no_inline,
+            expected_code_src3_no_inline,
             # Expect DOC606 because inline docstrings are not accepted here
             [606],
         ),
@@ -1581,18 +2230,18 @@ expected_actual_src3_no_inline = [
             'numpy',
             numpy_attr_doc,
             expected_doc_src3_no_inline,
-            expected_actual_src3_no_inline,
+            expected_code_src3_no_inline,
             # Expect DOC606 because inline docstrings are not accepted here
             [606],
         ),
     ],
 )
-def testGetDocumentedAndActualClassArgListsWithoutInlinveClassVarDocs(
+def testGetDocumentedAndCodeClassArgListsWithoutInlineClassVarDocs(
         src: str,
         style: str,
         attribute_documentation: str | None,
         expected_docargs: list[Arg],
-        expected_actualargs: list[Arg],
+        expected_codeargs: list[Arg],
         expected_violations: list[int],
 ) -> None:
     final_src = src.format(
@@ -1603,7 +2252,7 @@ def testGetDocumentedAndActualClassArgListsWithoutInlinveClassVarDocs(
     assert isinstance(node, ast.ClassDef)
 
     violations: list[Violation] = []
-    docArgs, actualArgs = getDocumentedAndActualClassArgLists(
+    docArgs, codeArgs = getDocumentedAndCodeClassArgLists(
         node=node,
         style=style,
         ignorePrivateClassAttributes=True,
@@ -1620,7 +2269,7 @@ def testGetDocumentedAndActualClassArgListsWithoutInlinveClassVarDocs(
 
     assert [v.code for v in violations] == expected_violations
     assert docArgs == ArgList(expected_docargs)
-    assert actualArgs == ArgList(expected_actualargs)
+    assert codeArgs == ArgList(expected_codeargs)
 
 
 @pytest.mark.parametrize(
@@ -1739,8 +2388,8 @@ def testUpdateDocumentedArgListWithInlineDocstrings(
     node = parsed.body[0]
     assert isinstance(node, ast.ClassDef)
 
-    # Extract actual args from the class
-    actualArgs = extractClassAttributesFromNode(
+    # Extract the class attributes from the code
+    codeArgs = extractClassAttributesFromNode(
         node=node,
         ignorePrivateClassAttributes=True,
         ignoreUnderscoreOnlyClassAttributes=True,
@@ -1758,7 +2407,7 @@ def testUpdateDocumentedArgListWithInlineDocstrings(
     updateDocumentedArgListWithInlineDocstrings(
         node=node,
         docArgs=docArgs,
-        actualArgs=actualArgs,
+        codeArgs=codeArgs,
         argTypeHintsInDocstring=argTypeHintsInDocstring,
         requireInlineClassVarDocs=requireInlineClassVarDocs,
         violations=violations,
@@ -1816,7 +2465,7 @@ def testInlineClassAttributeDocsRespectNameKinds(
     )
     node = parsed.body[0]
     assert isinstance(node, ast.ClassDef)
-    actualArgs = extractClassAttributesFromNode(
+    codeArgs = extractClassAttributesFromNode(
         node=node,
         ignorePrivateClassAttributes=ignorePrivateClassAttributes,
         ignoreUnderscoreOnlyClassAttributes=(
@@ -1833,13 +2482,13 @@ def testInlineClassAttributeDocsRespectNameKinds(
     updateDocumentedArgListWithInlineDocstrings(
         node=node,
         docArgs=docArgs,
-        actualArgs=actualArgs,
+        codeArgs=codeArgs,
         argTypeHintsInDocstring=True,
         requireInlineClassVarDocs=True,
         violations=violations,
     )
 
-    assert [arg.name for arg in actualArgs.infoList] == expectedNames
+    assert [arg.name for arg in codeArgs.infoList] == expectedNames
     assert [arg.name for arg in docArgs.infoList] == expectedNames
     assert violations == []
 

@@ -5,7 +5,7 @@ from itertools import repeat
 import torch
 from torch import Tensor
 
-from .ops import _gather_attn_bwd_op, _gather_attn_fwd_op
+from .ops import _gather_attn_bwd_op, _gather_attn_fwd_op, check_inputs
 
 
 class _GatherAttnFunction(torch.autograd.Function):
@@ -43,7 +43,7 @@ class _GatherAttnFunction(torch.autograd.Function):
             sliding_window_size,
             share_kv,
             scale,
-            True,
+            not batch_invariant,  # Only supported backwards need a reverse query map.
             backend,
             bwd_recompute_p,
             query_rope,
@@ -73,6 +73,7 @@ class _GatherAttnFunction(torch.autograd.Function):
         )
         ctx.options = (sliding_window_size, share_kv, scale, backend, bwd_recompute_p)
         ctx.autotune = autotune
+        ctx.batch_invariant = batch_invariant
         ctx.mark_non_differentiable(lse)
         return output, lse
 
@@ -115,6 +116,7 @@ class _GatherAttnFunction(torch.autograd.Function):
             sparse_v,
             local_v,
             autotune=ctx.autotune,
+            batch_invariant=ctx.batch_invariant,
         )
         return (
             *(dq, ds, dl, None, dsink, None, None, None, None, None, None, None),
@@ -189,9 +191,7 @@ def gather_attn(
         local_v,
     )
     shared = (attention_sink, cu_seqlens, cu_seqlens_k)
-    needs_tape = torch.is_grad_enabled() and any(
-        x is not None and x.requires_grad for x in (*batched, *shared)
-    )
+    needs_tape = torch.is_grad_enabled() and any(x is not None and x.requires_grad for x in (*batched, *shared))
     if needs_tape:
         # Distinct views avoid duplicate HOP inputs while preserving leaf accumulation.
         batched = tuple(x.view_as(x) if x is not None else None for x in batched)
@@ -201,9 +201,7 @@ def gather_attn(
         q, sparse, local, indices, *extras = slab
         inputs = (q, sparse, local, indices, *shared, sliding_window_size, share_kv, scale)
         if needs_tape:
-            return _GatherAttnFunction.apply(
-                *inputs, backend, bwd_recompute_p, *extras, autotune, batch_invariant
-            )
+            return _GatherAttnFunction.apply(*inputs, backend, bwd_recompute_p, *extras, autotune, batch_invariant)
         output, lse, _ = _gather_attn_fwd_op(
             *inputs,
             False,
@@ -218,6 +216,23 @@ def gather_attn(
     if not triton_work or batch * heads <= grid_yz_limit:
         return run(batched, shared)
 
+    # Each slab's operator sees only its own batch and the FP32 sink, so check the whole call.
+    check_inputs(
+        query,
+        sparse_kv,
+        sparse_kv if local_kv is None and sliding_window_size else local_kv,
+        kv_indices,
+        attention_sink,
+        cu_seqlens,
+        cu_seqlens_k,
+        sliding_window_size,
+        scale,
+        query_rope,
+        sparse_rope,
+        local_rope,
+        sparse_v,
+        local_v,
+    )
     # Split each batched tensor once so its backward concatenates slab gradients. The sink is
     # shared, so accumulate its slab gradients in FP32 before casting to the caller's dtype.
     max_batch = grid_yz_limit // heads

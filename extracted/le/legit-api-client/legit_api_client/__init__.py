@@ -14,7 +14,7 @@
 """  # noqa: E501
 
 
-__version__ = "1.1.5748"
+__version__ = "1.1.5757"
 
 # Define package exports
 __all__ = [
@@ -49,6 +49,13 @@ __all__ = [
     "ApiKeyError",
     "ApiAttributeError",
     "ApiException",
+    "BadRequestException",
+    "NotFoundException",
+    "UnauthorizedException",
+    "ForbiddenException",
+    "ServiceException",
+    "ConflictException",
+    "UnprocessableEntityException",
     "AddIssueCommentDto",
     "AiModelReputationDto",
     "AiSecretValidationResult",
@@ -337,6 +344,13 @@ from legit_api_client.exceptions import ApiValueError as ApiValueError
 from legit_api_client.exceptions import ApiKeyError as ApiKeyError
 from legit_api_client.exceptions import ApiAttributeError as ApiAttributeError
 from legit_api_client.exceptions import ApiException as ApiException
+from legit_api_client.exceptions import BadRequestException as BadRequestException
+from legit_api_client.exceptions import NotFoundException as NotFoundException
+from legit_api_client.exceptions import UnauthorizedException as UnauthorizedException
+from legit_api_client.exceptions import ForbiddenException as ForbiddenException
+from legit_api_client.exceptions import ServiceException as ServiceException
+from legit_api_client.exceptions import ConflictException as ConflictException
+from legit_api_client.exceptions import UnprocessableEntityException as UnprocessableEntityException
 
 # import models into sdk package
 from legit_api_client.models.add_issue_comment_dto import AddIssueCommentDto as AddIssueCommentDto

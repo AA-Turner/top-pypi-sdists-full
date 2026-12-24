@@ -17,7 +17,7 @@ use pyo3::prelude::*;
 use pyo3::sync::{OnceLockExt, PyOnceLock};
 use pyo3::types::{PyBool, PyString};
 use pyo3::{PyTraverseError, PyVisit};
-use valgebra_core::{Measure, Openness, Relation, Schema};
+use valgebra_core::{Measure, Polarity, Relation, Schema};
 
 use crate::build::{Pool, PoolKeys, build_root, build_root_inside};
 use crate::check::{
@@ -25,6 +25,7 @@ use crate::check::{
     compile_patterns, member, root_scalar,
 };
 use crate::errors::{into_pyerr, refused_memory_is_memory_error};
+use crate::finite::turns_on_its_predicates;
 use crate::input::{JsonInput, Value, decode_json_input, parse_json};
 use crate::oracle::PoolRelations;
 use crate::render::render;
@@ -105,22 +106,15 @@ fn reraise_fatal(state: &WalkState, ok: bool) -> PyResult<bool> {
     }
 }
 
-/// How many failures a refusal reports: one under `fail_fast`, `limit` where it
-/// is given, and every one otherwise, `usize::MAX`.
-///
-/// A count of none reports nothing a refusal could hold, and `fail_fast` beside
-/// any count but one asks for two answers, so both are refused rather than one
-/// read over the other.
-fn failures_reported(fail_fast: bool, limit: Option<usize>) -> PyResult<usize> {
-    match (fail_fast, limit) {
-        (_, Some(0)) => Err(PyValueError::new_err(
+/// How many failures a refusal reports: `limit` where it is given, and every one
+/// otherwise, `usize::MAX`. A count of none reports nothing a refusal could
+/// hold, so it is refused.
+fn failures_reported(limit: Option<usize>) -> PyResult<usize> {
+    match limit {
+        Some(0) => Err(PyValueError::new_err(
             "limit is a count of failures to report, at least 1",
         )),
-        (true, Some(count)) if count != 1 => Err(PyValueError::new_err(format!(
-            "fail_fast reports one failure, and limit asks for {count}"
-        ))),
-        (true, _) => Ok(1),
-        (false, count) => Ok(count.unwrap_or(usize::MAX)),
+        count => Ok(count.unwrap_or(usize::MAX)),
     }
 }
 
@@ -276,8 +270,8 @@ impl Validator {
     /// Assemble a validator, rejecting one whose schema is too deep, holds too
     /// many recursive definitions, or spans too many nodes. Every growth path —
     /// the `Validator(...)` constructor, the `|`/`union`/`intersection`/
-    /// `complement` combinators, `recursive`, `instance_of`, and the
-    /// whole-schema rewrites `open` and `close` — routes through here, so no public call can build a schema that overflows the stack or
+    /// `complement` combinators, `recursive` and `instance_of` — routes through
+    /// here, so no public call can build a schema that overflows the stack or
     /// exhausts memory on a later walk. A combinator's schema reaching this point
     /// grew by one step from operands already within the bounds, so it is at most
     /// one step past them — shallow and small enough that measuring it and
@@ -371,61 +365,6 @@ impl Validator {
             patterns,
             Some(root.nodes),
         ))
-    }
-
-    /// Rebuild this validator with `f` applied to the root schema and to every
-    /// recursive definition.
-    ///
-    /// Both fields hold the carrier. A recursive validator's root is a single
-    /// [`Schema::Ref`] leaf and every record, union and refinement it declares
-    /// lives in the definitions table, so a rewrite reaching only the root is a
-    /// no-op on exactly the schemas with the most to rewrite.
-    ///
-    /// The result goes through [`checked`](Self::checked) because a rewrite is a
-    /// growth path: opening a closed record adds a catch-all clause.
-    fn map_schemas(&self, py: Python<'_>, f: impl Fn(&Schema) -> Schema) -> PyResult<Validator> {
-        Validator::checked(
-            f(&self.schema),
-            self.literals.iter().map(|o| o.clone_ref(py)).collect(),
-            self.definitions.iter().map(&f).collect(),
-        )
-    }
-
-    /// Refuse to open or close a schema holding a `recursive` placeholder.
-    ///
-    /// Both operations reach a fixpoint's records through the reference to its
-    /// definition, and a placeholder names a definition its builder has not
-    /// returned, so there is nothing behind it to rewrite. Read instead as a
-    /// term declaring no record, the placeholder would come out of the rewrite
-    /// as it went in, and the fixpoint built from the body would not be that
-    /// body written out around it: `open(t)` would be `t` inside the builder and
-    /// the definition opened after it. The definitions are asked too, because
-    /// an inner `recursive` naming the outer placeholder holds it in one.
-    fn refuse_a_placeholder(&self, openness: Openness) -> PyResult<()> {
-        let holds = std::iter::once(&self.schema)
-            .chain(&self.definitions)
-            .any(Schema::holds_a_self_ref);
-        if !holds {
-            return Ok(());
-        }
-        let (operation, instead) = match openness {
-            Openness::Open => (
-                "open",
-                "Open the validator recursive(...) returns, or write the clause \
-                 `anything: anything` into the record to open.",
-            ),
-            Openness::Closed => (
-                "close",
-                "Close the validator recursive(...) returns, or declare the record \
-                 with no clause beside its fields.",
-            ),
-        };
-        Err(PyValueError::new_err(format!(
-            "{operation}() rewrites the records a schema declares, those of its \
-             recursive definitions included, and this schema holds a recursive(...) \
-             placeholder, whose definition is not built until its builder returns. \
-             {instead}"
-        )))
     }
 
     /// The precompute, built once from this validator's schema, definitions, and
@@ -586,11 +525,9 @@ impl Validator {
     ///
     /// Args:
     ///     obj: The object to check.
-    ///     fail_fast: Stop at the first failure instead of aggregating every
-    ///         independent failure into the error. The same as `limit=1`.
     ///     limit: Stop once this many failures are found, and report them: the
     ///         first `limit` of the failures the full report lists, in its
-    ///         order. `None` reports every one.
+    ///         order. `None` reports every one, and 1 stops at the first.
     ///
     /// Returns:
     ///     `None` if `obj` is a member of the schema's set.
@@ -598,19 +535,13 @@ impl Validator {
     /// Raises:
     ///     ValidationError: If `obj` is not a member; its `errors` lists each
     ///         failure with a code and a path.
-    ///     ValueError: If `limit` is 0, or `fail_fast` is set beside a `limit`
-    ///         other than 1.
+    ///     ValueError: If `limit` is 0.
     ///     BaseException: If a comparison the walk performs, or a `repr` its
     ///         message names, raises a fatal interpreter signal; it propagates
     ///         rather than being read as a non-member.
-    #[pyo3(signature = (obj, /, *, fail_fast = false, limit = None))]
-    fn validate(
-        &self,
-        obj: &Bound<'_, PyAny>,
-        fail_fast: bool,
-        limit: Option<usize>,
-    ) -> PyResult<()> {
-        let reported = failures_reported(fail_fast, limit)?;
+    #[pyo3(signature = (obj, /, *, limit = None))]
+    fn validate(&self, obj: &Bound<'_, PyAny>, limit: Option<usize>) -> PyResult<()> {
+        let reported = failures_reported(limit)?;
         if root_scalar(&self.schema, obj) == Some(true) {
             return Ok(());
         }
@@ -641,9 +572,10 @@ impl Validator {
             // A composite stops once its report holds `reported` failures, and
             // one child can add several, so the report is cut to the count.
             violations.truncate(reported);
+            let stopped_at = limit.filter(|count| violations.len() == *count);
             // The report is where a refusal builds Python objects, so a member
             // pays for no catch.
-            refused_memory_is_memory_error(|| Err(into_pyerr(obj.py(), violations)))
+            refused_memory_is_memory_error(|| Err(into_pyerr(obj.py(), violations, stopped_at)))
         }
     }
 
@@ -687,8 +619,6 @@ impl Validator {
     ///
     /// Args:
     ///     obj: The object to check.
-    ///     fail_fast: Stop at the first failure instead of aggregating, as
-    ///         `validate` does.
     ///     limit: Report at most this many failures, as `validate` does.
     ///
     /// Returns:
@@ -696,19 +626,17 @@ impl Validator {
     ///
     /// Raises:
     ///     ValidationError: If `obj` is not a member of the schema's set.
-    ///     ValueError: If `limit` is 0, or `fail_fast` is set beside a `limit`
-    ///         other than 1.
+    ///     ValueError: If `limit` is 0.
     ///     BaseException: If a comparison the walk performs, or a `repr` its
     ///         message names, raises a fatal interpreter signal; it propagates
     ///         rather than being read as a non-member.
-    #[pyo3(signature = (obj, /, *, fail_fast = false, limit = None))]
+    #[pyo3(signature = (obj, /, *, limit = None))]
     fn ensure<'py>(
         &self,
         obj: &Bound<'py, PyAny>,
-        fail_fast: bool,
         limit: Option<usize>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        self.validate(obj, fail_fast, limit)?;
+        self.validate(obj, limit)?;
         Ok(obj.clone())
     }
 
@@ -717,11 +645,10 @@ impl Validator {
     /// Parsing runs in Rust, faster than the standard library, and the parsed
     /// value runs the same validation walk as a native object, so this reaches
     /// the same decision and the same errors as `validate` on the parsed object.
-    /// `fail_fast` and `limit` behave as they do for `validate`.
+    /// `limit` behaves as it does for `validate`.
     ///
     /// Args:
     ///     data: The JSON document, as `str` or `bytes`.
-    ///     fail_fast: Stop at the first failure instead of aggregating.
     ///     limit: Report at most this many failures, as `validate` does.
     ///
     /// Returns:
@@ -731,22 +658,16 @@ impl Validator {
     ///     ValidationError: If the document is malformed or undecodable JSON
     ///         (code `json_invalid`) or is not a member of the schema's set.
     ///     TypeError: If `data` is not `str` or `bytes`.
-    ///     ValueError: If `limit` is 0, or `fail_fast` is set beside a `limit`
-    ///         other than 1.
+    ///     ValueError: If `limit` is 0.
     ///     BaseException: If a comparison the walk performs, or a `repr` its
     ///         message names, raises a fatal interpreter signal; it propagates
     ///         rather than being read as a non-member.
-    #[pyo3(signature = (data, /, *, fail_fast = false, limit = None))]
-    fn validate_json(
-        &self,
-        data: &Bound<'_, PyAny>,
-        fail_fast: bool,
-        limit: Option<usize>,
-    ) -> PyResult<()> {
-        failures_reported(fail_fast, limit)?;
+    #[pyo3(signature = (data, /, *, limit = None))]
+    fn validate_json(&self, data: &Bound<'_, PyAny>, limit: Option<usize>) -> PyResult<()> {
+        failures_reported(limit)?;
         refused_memory_is_memory_error(|| {
             let parsed = parse_json(data)?;
-            self.validate(&parsed, fail_fast, limit)
+            self.validate(&parsed, limit)
         })
     }
 
@@ -759,7 +680,6 @@ impl Validator {
     ///
     /// Args:
     ///     data: The JSON document, as `str` or `bytes`.
-    ///     fail_fast: Stop at the first failure instead of aggregating.
     ///     limit: Report at most this many failures, as `validate` does.
     ///
     /// Returns:
@@ -769,22 +689,20 @@ impl Validator {
     ///     ValidationError: If the document is malformed or undecodable JSON
     ///         (code `json_invalid`) or is not a member of the schema's set.
     ///     TypeError: If `data` is not `str` or `bytes`.
-    ///     ValueError: If `limit` is 0, or `fail_fast` is set beside a `limit`
-    ///         other than 1.
+    ///     ValueError: If `limit` is 0.
     ///     BaseException: If a comparison the walk performs, or a `repr` its
     ///         message names, raises a fatal interpreter signal; it propagates
     ///         rather than being read as a non-member.
-    #[pyo3(signature = (data, /, *, fail_fast = false, limit = None))]
+    #[pyo3(signature = (data, /, *, limit = None))]
     fn load<'py>(
         &self,
         data: &Bound<'py, PyAny>,
-        fail_fast: bool,
         limit: Option<usize>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        failures_reported(fail_fast, limit)?;
+        failures_reported(limit)?;
         refused_memory_is_memory_error(|| {
             let parsed = parse_json(data)?;
-            self.validate(&parsed, fail_fast, limit)?;
+            self.validate(&parsed, limit)?;
             Ok(parsed)
         })
     }
@@ -839,27 +757,41 @@ impl Validator {
     ///
     /// A `False` therefore carries two cases -- a value belongs, or nothing
     /// proves none does -- and telling them apart is a relation away.
-    /// Emptiness is `s <= nothing`, so [`relation_to`](Self::relation_to)
-    /// against the bottom gives the three answers: `"subset"` where the schema
-    /// is proved empty, `"not_subset"` where a value says otherwise, and
+    /// Emptiness is `s <= nothing` and is asked as that relation, so
+    /// [`relation_to`](Self::relation_to) against the bottom gives the three
+    /// answers: `"subset"` where the schema is proved empty, `"not_subset"` where a value says otherwise, and
     /// `"undecided"` where no reading settles it. There is no second method
     /// for that, because it would be a second spelling of one question.
     ///
-    /// Deciding a refinement's bounds orders the two operands, which runs their
-    /// rich comparison, so this can call back into Python.
+    /// Runs the same work `relation_to` runs and calls back into Python wherever
+    /// it does.
     ///
     /// Returns:
     ///     `True` if the schema denotes the empty set, else `False`.
     ///
     /// Raises:
-    ///     BaseException: If a comparison of the bounds raises a fatal
-    ///         interpreter signal; it propagates rather than being read as an
-    ///         answer.
+    ///     BaseException: If a predicate, a comparison or a class read the
+    ///         decision runs raises a fatal interpreter signal; it propagates
+    ///         rather than being read as an answer.
     fn is_empty(&self, py: Python<'_>) -> PyResult<bool> {
+        // A schema that shows a value is below no empty one, which the relation would
+        // say after it built its oracle and its budget.
+        if self.schema.shows_a_value() {
+            return Ok(false);
+        }
         refused_memory_is_memory_error(|| {
             let oracle = PoolRelations::new(py, &self.literals, &self.definitions);
-            let empty = self.schema.is_empty_with(&oracle, &self.definitions);
-            oracle.answer(empty)
+            // A set holds no value exactly where it lies in the empty one, so the one
+            // question is one procedure.
+            let below = relation_between(
+                py,
+                &oracle,
+                &self.schema,
+                &Schema::Nothing,
+                &self.literals,
+                &self.definitions,
+            )?;
+            Ok(below == Relation::Holds)
         })
     }
 
@@ -1067,85 +999,6 @@ impl Validator {
         slf
     }
 
-    /// Open every record and mapping in the schema: a key no clause claims is
-    /// admitted with any value, throughout, including inside recursive
-    /// definitions.
-    ///
-    /// Returns a new validator; this one is unchanged. A clause keeps what it
-    /// says: a record claims no key beyond its fields, so opening it admits
-    /// every other key, while `{"a": int, str: int}` opened still maps a `str`
-    /// key to an `int` and frees only the keys that are not strings.
-    /// `open` and `close` are idempotent projections rather than inverses.
-    ///
-    /// Opening a mapping writes the freed region as a clause keyed by the
-    /// complement of the keys it claims. Over whole kinds the relations decide
-    /// the result like any other map. Over literals, which is what
-    /// `dict[Literal["a"], int]` claims, the complement holds part of a kind,
-    /// and a relation about the result may answer `"undecided"`. Membership is
-    /// exact either way.
-    ///
-    /// **These two read the schema, not the set it denotes.** Every relation on
-    /// this surface answers about the set, so two spellings of one set give one
-    /// answer; these rewrite the records the schema is written out of, and two
-    /// spellings can open into two different sets. `{"a?": int}` and
-    /// `union({}, {"a": int})` admit the same dicts, and opening the first keeps
-    /// `a` an integer while opening the second admits every dict -- because the
-    /// branch declaring no field opens to every dict on its own. Apply them to
-    /// the record you mean rather than to a union of spellings of it. One
-    /// record has two spellings of the same kind: an optional field saying
-    /// what the record says of every key it does not name is the record's own
-    /// default, so the closed `{"a?": nothing}` is the closed `{}` and opens to
-    /// every dict, while `{"a?": intersection(int, str)}`, the same set spelled
-    /// as a field, opens with `a` refused. A key stays refused in the record
-    /// opened where it is written beside a clause that frees the rest, as
-    /// `{"a?": nothing, str: anything}` is.
-    ///
-    /// **Not inside a `recursive` builder.** A fixpoint's records are reached
-    /// through the reference to its definition, and the placeholder a builder
-    /// is handed names a definition not built until the builder returns, so a
-    /// schema holding one has nothing there to open and is refused. Open the
-    /// validator `recursive` returns, or write `anything: anything` into the
-    /// record you mean to open.
-    ///
-    /// Returns:
-    ///     A validator whose every record and mapping admits the keys no clause
-    ///     claims.
-    ///
-    /// Raises:
-    ///     ValueError: If the schema holds a `recursive` placeholder, or if
-    ///         admitting undeclared keys expands the schema past the size
-    ///         bound; opening a record adds a catch-all clause, so a validator
-    ///         near the limit can cross it.
-    fn open(&self, py: Python<'_>) -> PyResult<Validator> {
-        self.refuse_a_placeholder(Openness::Open)?;
-        self.map_schemas(py, |schema| schema.with_records_open(Openness::Open))
-    }
-
-    /// Close every record and mapping in the schema: a key no clause claims is
-    /// refused, throughout, including inside recursive definitions.
-    ///
-    /// Returns a new validator; this one is unchanged. A clause short of every
-    /// value keeps what it says, and so does a `str: anything` clause beside
-    /// declared fields; the clauses admitting every value close as one clause,
-    /// so `{str: anything, complement(str): anything}` closes to `{}`. A record
-    /// with no clause admits only its declared keys, `{"a": int, str: int}` closed still admits a `str` key
-    /// mapped to an `int`, and `Validator(dict[str, int]).close()` is the
-    /// mapping it was asked of.
-    ///
-    /// Reads the schema rather than the set, and refuses a schema holding a
-    /// `recursive` placeholder, for the reasons [`open`](Self::open) gives.
-    ///
-    /// Returns:
-    ///     A validator whose every record and mapping refuses the keys no clause
-    ///     claims.
-    ///
-    /// Raises:
-    ///     ValueError: If the schema holds a `recursive` placeholder.
-    fn close(&self, py: Python<'_>) -> PyResult<Validator> {
-        self.refuse_a_placeholder(Openness::Closed)?;
-        self.map_schemas(py, |schema| schema.with_records_open(Openness::Closed))
-    }
-
     /// Whether `obj` is a member of the schema's set: the operator form of
     /// `is_valid`, so `obj in validator` reads as the set membership it is.
     fn __contains__(&self, obj: &Bound<'_, PyAny>) -> PyResult<bool> {
@@ -1255,7 +1108,8 @@ mod tests;
 /// ([`read_by_values`]): the membership of each value of a subject of finitely
 /// many ([`finite`](crate::finite)), and failing that, a value the subject admits
 /// and the supertype refuses, searched for in the two spellings
-/// ([`difference`](crate::difference)), which refutes and proves nothing.
+/// ([`difference`](crate::difference)), which refutes and proves nothing. A pair that
+/// turns on what its predicates take is left at that ([`turns_on_its_predicates`]).
 ///
 /// The value readings ask the walks, which run in Python and spend no decision
 /// step, so the finite one is asked only of a subject of at most
@@ -1277,13 +1131,26 @@ fn relation_between(
 ) -> PyResult<Relation> {
     let mut raised = None;
     let relation = subject.subtype_relation_beside(supertype, oracle, definitions, || {
-        read_by_values(py, oracle, subject, supertype, literals, definitions).unwrap_or_else(
-            |err| {
-                raised = Some(err);
-                // A decided answer ends the asking; the error is what the caller reads.
-                Relation::Fails
-            },
-        )
+        let read = read_by_values(py, oracle, subject, supertype, literals, definitions);
+        read.and_then(|read| match read {
+            Relation::Unknown => {
+                let turns = turns_on_its_predicates(
+                    py,
+                    oracle,
+                    [subject, supertype],
+                    literals,
+                    definitions,
+                    |below, above| read_by_values(py, oracle, below, above, literals, definitions),
+                );
+                turns.map(|turns| turns.then_some(Relation::Unknown))
+            }
+            read => Ok(Some(read)),
+        })
+        .unwrap_or_else(|err| {
+            raised = Some(err);
+            // An answer ends the asking; the error is what the caller reads.
+            Some(Relation::Fails)
+        })
     });
     if let Some(err) = raised {
         return Err(err);
@@ -1296,10 +1163,16 @@ fn relation_between(
 /// both spellings at once, which refutes the pair where the subject admits it and
 /// the supertype refuses it and proves nothing where none is found.
 ///
+/// Where a side holds an atom a walk would not read as a proof does, the supertype is read
+/// widened and the subject narrowed, each to a bound holding no atom correct code may
+/// answer two ways ([`bounded_by_facts`](crate::finite::bounded_by_facts)). A value of the
+/// one outside the other refutes the pair whatever that code answers, and a subject whose
+/// every value the widened supertype admits proves nothing.
+///
 /// Asked before the readings past the rules, which decline every pair a value
 /// refutes ([`Schema::subtype_relation_beside`]). A fatal signal a probe of the
 /// rules raised is answered first, before a walk runs.
-fn read_by_values(
+pub(crate) fn read_by_values(
     py: Python<'_>,
     oracle: &PoolRelations<'_, '_>,
     subject: &Schema,
@@ -1308,24 +1181,30 @@ fn read_by_values(
     definitions: &[Schema],
 ) -> PyResult<Relation> {
     oracle.answer(())?;
-    if !crate::finite::walked_alike(py, oracle, supertype, literals, definitions) {
+    let alike = |schema| crate::finite::walked_alike(py, oracle, schema, literals, definitions);
+    let bounded = |schema, side| crate::finite::bounded_by_facts(oracle, schema, side, definitions);
+    let narrowed = (!alike(subject)).then(|| bounded(subject, Polarity::Narrow));
+    let below = narrowed.as_ref().unwrap_or(subject);
+    if narrowed.is_some() && matches!(below, Schema::Nothing) {
+        return Ok(Relation::Unknown);
+    }
+    let widened = (!alike(supertype)).then(|| bounded(supertype, Polarity::Widen));
+    let above = widened.as_ref().unwrap_or(supertype);
+    if widened.is_some() && matches!(above, Schema::Anything(_)) {
         return Ok(Relation::Unknown);
     }
     if let Some(values) = crate::finite::values_of(py, subject, literals)? {
-        let admitted = oracle.admits_every(supertype, &values);
+        let admitted = oracle.admits_every(above, &values);
         oracle.answer(())?;
         return Ok(match admitted {
-            Some(true) => Relation::Holds,
+            Some(true) if widened.is_none() => Relation::Holds,
             Some(false) => Relation::Fails,
-            None => Relation::Unknown,
+            _ => Relation::Unknown,
         });
     }
-    if !crate::finite::walked_alike(py, oracle, subject, literals, definitions) {
-        return Ok(Relation::Unknown);
-    }
     let value =
-        crate::difference::a_value_outside(py, oracle, subject, supertype, literals, definitions)?;
-    let found = value.is_some_and(|value| oracle.finds_outside(subject, supertype, &value));
+        crate::difference::a_value_outside(py, oracle, below, above, literals, definitions)?;
+    let found = value.is_some_and(|value| oracle.finds_outside(below, above, &value));
     oracle.answer(())?;
     Ok(if found {
         Relation::Fails

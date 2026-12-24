@@ -51,8 +51,8 @@ class Datasets(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> DatasetVersion:
-    """Create an empty draft dataset. When finished adding trajectories, call finalize to use
-    the dataset.
+    """Create a new named dataset and its initial empty draft. When finished adding
+    trajectories, call finalize to publish a version and open the next cumulative draft.
 
     Args:
       name: Dataset name; datasets that share a name are versions of it. Only letters, digits,
@@ -223,16 +223,22 @@ class Datasets(APIResource):
     self,
     dataset_id: str,
     *,
-    filter: RewardThresholdFilterParam | NoErrorsFilterParam | BestPerTaskFilterParam,
     idempotency_key: str | Omit = omit,
     training_run_ids: SequenceNotStr[str] | Omit = omit,
     eval_run_ids: SequenceNotStr[str] | Omit = omit,
+    trace_source_ids: SequenceNotStr[str] | Omit = omit,
+    filter: RewardThresholdFilterParam
+    | NoErrorsFilterParam
+    | BestPerTaskFilterParam
+    | None
+    | Omit = omit,
     extra_headers: Headers | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> DatasetOperation:
-    """Add a training/eval run's trajectories to a draft dataset. Poll the returned operation.
+    """Add trajectories from training runs, eval runs, or trace sources to a draft dataset.
+    Poll the returned operation.
 
     Args:
       idempotency_key: Optional. Without a key, repeated submissions are treated as separate actions. A
@@ -243,6 +249,11 @@ class Datasets(APIResource):
         split.
 
       eval_run_ids: Completed eval runs whose scored attempts join the test split.
+
+      trace_source_ids: Trace sources whose completed trajectories join the train split.
+
+      filter: Selection filter; required for training_run_ids and eval_run_ids. trace_source_ids
+        support only no_errors or no filter.
 
       extra_headers: Send extra headers
 
@@ -262,9 +273,10 @@ class Datasets(APIResource):
       cast_to=DatasetOperation,
       body=maybe_transform(
         {
-          "filter": filter,
           "training_run_ids": training_run_ids,
           "eval_run_ids": eval_run_ids,
+          "trace_source_ids": trace_source_ids,
+          "filter": filter,
         },
         DatasetsAddTrajectoriesParams,
       ),
@@ -387,8 +399,9 @@ class Datasets(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> httpx2.Response:
-    """Delete a dataset; refused while a training or evaluation run reads it. It disappears at
-    once and is deleted permanently 30 days later.
+    """Delete a dataset version; refused while a training or evaluation run, environment build,
+    or pending copy reads it, or for an open draft while finalized versions or a trace
+    source binding remain. It disappears at once and is deleted permanently 30 days later.
 
     Args:
       extra_headers: Send extra headers

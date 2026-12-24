@@ -52,9 +52,7 @@ def fa4_launches(monkeypatch):
         pytest.param(0, False, False, 4, False, "cute", id="dsv4-batched-saved-p"),
     ],
 )
-def test_compiled_training_uses_fa4(
-    fa4_launches, rope_dim, packed, with_sink, window, recompute, backend
-):
+def test_compiled_training_uses_fa4(fa4_launches, rope_dim, packed, with_sink, window, recompute, backend):
     from torch._dynamo.testing import CompileCounterWithBackend
 
     counter = CompileCounterWithBackend("inductor")
@@ -80,9 +78,7 @@ def test_compiled_training_uses_fa4(
             **ref_inputs.kwargs(), **kwargs, impl="reference", return_aux=AuxRequest(lse=True)
         )
         before = fa4_launches.copy()
-        actual, aux = compiled(
-            **inputs.kwargs(), **kwargs, kernel_options=options, return_aux=AuxRequest(lse=True)
-        )
+        actual, aux = compiled(**inputs.kwargs(), **kwargs, kernel_options=options, return_aux=AuxRequest(lse=True))
         grad = torch.randn_like(actual)
         leaves = inputs.differentiable()
         ref_leaves = ref_inputs.differentiable()
@@ -107,9 +103,7 @@ def test_compiled_training_uses_fa4(
 @pytest.mark.parametrize("window", [0, 7])
 def test_compiled_aliases_use_fa4(fa4_launches, window):
     """One KV pool and one offsets tensor may fill both roles, as model callers do."""
-    inputs = make_inputs(
-        heads=64, latent_dim=512, rope_dim=64, seq_len=33, topk=16, with_docs=True, with_sink=False
-    )
+    inputs = make_inputs(heads=64, latent_dim=512, rope_dim=64, seq_len=33, topk=16, with_docs=True, with_sink=False)
     q, kv, indices, cu = inputs.query, inputs.sparse_kv, inputs.kv_indices, inputs.cu_seqlens
 
     def operation(q, kv, indices, cu):
@@ -129,9 +123,7 @@ def test_compiled_aliases_use_fa4(fa4_launches, window):
     with torch.no_grad():
         for local, sparse in zip(ref_inputs.local_kv, ref_inputs.sparse_kv, strict=True):
             local.copy_(sparse)
-    expected = gather_attn(
-        **ref_inputs.kwargs(), sliding_window_size=window, scale=0.0625, impl="reference"
-    )
+    expected = gather_attn(**ref_inputs.kwargs(), sliding_window_size=window, scale=0.0625, impl="reference")
     grad = torch.randn_like(latent(q))
     ref_grads = torch.autograd.grad(expected, ref_inputs.differentiable(), grad.double())
     expected_grads = (*ref_grads[:2], ref_grads[2] + ref_grads[4], ref_grads[3] + ref_grads[5])
@@ -147,17 +139,22 @@ def test_compiled_aliases_use_fa4(fa4_launches, window):
 
 @pytest.mark.parametrize(
     "rope_dim,packed,recompute,with_local",
-    [(64, True, True, True), (64, True, True, False), (0, False, False, True)],
+    [
+        (64, True, True, True),
+        (64, True, True, False),
+        (None, False, False, True),
+        (0, False, False, True),
+    ],
 )
 @pytest.mark.parametrize("permuted", [False, True], ids=["compact", "dense-permuted"])
 def test_fa4_operator_contracts(fa4_launches, rope_dim, packed, recompute, with_local, permuted):
-    """Real allocations and fake metadata agree for both training and inference tapes."""
+    """Check real/fake tape metadata, including bare inputs (None) and empty RoPE pairs (0)."""
     from attn_gym.sparse.gather_attn.impl.ops import _gather_attn_bwd_op, _gather_attn_fwd_op
 
     inputs = make_inputs(
         heads=64,
         latent_dim=512,
-        rope_dim=rope_dim,
+        rope_dim=0 if rope_dim is None else 64,
         seq_len=33,
         topk=16,
         with_docs=packed,
@@ -179,7 +176,7 @@ def test_fa4_operator_contracts(fa4_launches, rope_dim, packed, recompute, with_
     indices, sink = tensors["kv_indices"], tensors["attention_sink"]
     cu, cuk = tensors["cu_seqlens"], tensors["cu_seqlens_k"]
     ropes = tuple(
-        None if x is None or isinstance(x, torch.Tensor) else x.rope for x in (q, sparse, local)
+        None if x is None or isinstance(x, torch.Tensor) else x.rope[..., :rope_dim] for x in (q, sparse, local)
     )
     q, local, sparse = (None if x is None else latent(x) for x in (q, local, sparse))
     window = 0 if rope_dim else 4
@@ -325,9 +322,7 @@ def test_compiled_explicit_fa4_determinism(fa4_launches, warn_only):
         if warn_only:
             with pytest.warns(UserWarning, match="does not support deterministic backward"):
                 out.sum().backward()
-            assert (
-                fa4_launches["_flash_attn_bwd_sparse_mla"] > before["_flash_attn_bwd_sparse_mla"]
-            )
+            assert fa4_launches["_flash_attn_bwd_sparse_mla"] > before["_flash_attn_bwd_sparse_mla"]
         else:
             with pytest.raises(RuntimeError, match="does not support deterministic backward"):
                 out.sum().backward()

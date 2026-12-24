@@ -19,7 +19,7 @@ class AopBatchExecuteResponseOut(UniversalBaseModel):
 
     deduplicated: typing.Optional[int] = pydantic.Field(default=None)
     """
-    Runs in this request that replayed an earlier launch (same `idempotency_key` / `client_ref` in this batch) instead of starting
+    Runs in this request that replayed an earlier launch (same `idempotency_key` / `client_ref` in this batch, or the same position under the request's `Idempotency-Key` header) instead of starting
     """
 
     failed: int = pydantic.Field()

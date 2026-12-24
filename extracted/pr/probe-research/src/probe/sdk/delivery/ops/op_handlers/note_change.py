@@ -13,6 +13,7 @@ from probe.foundation.compat.compat import StrEnum
 from probe.foundation.durable.durable import write_text_atomic
 
 from .... import errors
+from .note_text import is_same_note, load_saved_text, say_hidden_line, to_sent_note
 
 #: Read-and-retries before a queued append or edit gives up on a note that keeps moving for this
 #: pass (the drain tries it again later).
@@ -43,7 +44,7 @@ class NoteRefusal(StrEnum):
     EDIT_UNMATCHED = "note_edit_unmatched"
     #: The sub-note title matches no sub-note, or several.
     SUB_NOTE_UNMATCHED = "sub_note_unmatched"
-    #: The credential scrubber every write passes through would change text this change did not touch.
+    #: Only in dead letters an older client left: a note that looks like it holds a key is saved now, and said.
     NOTE_SCRUBBED = "note_scrubbed"
 
 
@@ -119,9 +120,9 @@ def get_replace_route(target: str, entity_id: str, sub_id: str | None) -> str:
 def deliver_note_change(journal: Any, client: Any, op: dict, op_path: Path) -> dict:
     """Send one queued note change (`OP_HANDLERS["note_change"]`): resolve the note, read it, apply the
     change, replace it pinned to the version read. A 409 re-reads. A push whose note moved, an edit
-    whose text is gone, a sub-note title that no longer matches, a change the credential scrubber
-    would spread, or a 403 raises a refusal naming why, stamped on the op (`NOTE_REFUSAL_KEY`) so
-    the dead letter waits for `probe outbox retry` and is never sent again by itself.
+    whose text is gone, a sub-note title that no longer matches, or a 403 raises a refusal naming why,
+    stamped on the op (`NOTE_REFUSAL_KEY`) so the dead letter waits for `probe outbox retry` and is never
+    sent again by itself.
 
     Each replace is written into the op file (`note_sent`) BEFORE it goes, under its own
     `Idempotency-Key`: after a lost reply the identical request goes again and the server replays
@@ -176,16 +177,17 @@ def _deliver(client: Any, op: dict, op_path: Path) -> dict:
         # Pinned to the version it was read at, so it applies only if that send did not.
         answer = _send(client, change.target, entity_id, sub_id, sent, route=route)
         if answer is not None:
-            stored = get_stored_form(_get_field(sub_id), sent["text"])
-            return _refresh_checkout(client, change, entity_id, sub_id, stored,
-                                     _record_landed(where, change, sent["base_version"], answer))
+            return _finish_save(client, change, entity_id, sub_id, sent["text"], sent["text"],
+                                _record_landed(where, change, sent["base_version"], answer))
     for _ in range(_ATTEMPTS):
         document, version = _read_note(client, change.target, entity_id, sub_id)
-        if change.change is ChangeKind.REPLACE and document == change.text:
+        if change.change is ChangeKind.REPLACE and (document == change.text or (
+                may_have_landed and sent is None
+                and _is_landed(client, document, version, change.text, change.base_version))):
             return _record_landed(where, change, sent["base_version"] if sent else change.base_version,
                                   {"notes_version": version, "already_landed": True})
-        if sent is not None and document == sent["text"]:
-            # Exactly the text last sent, after its key's replay window: that send landed.
+        if sent is not None and _is_landed(client, document, version, sent["text"], sent["base_version"]):
+            # The text last sent, after its key's replay window: that send landed.
             return _refresh_checkout(client, change, entity_id, sub_id, document, _record_landed(
                 where, change, sent["base_version"], {"notes_version": version, "already_landed": True}))
         if is_unsure and change.change is not ChangeKind.REPLACE:
@@ -199,17 +201,21 @@ def _deliver(client: Any, op: dict, op_path: Path) -> dict:
                 f"{change.change.value} of the {change.target} note {change.ref}", status=422)
         is_unsure = False
         parts = split_change(_pin_on_own_pushes(where, change, document, version), document, version)
-        stored = "".join(parts)
-        if change.change is not ChangeKind.REPLACE:
-            # As the command itself refuses it (`rewrite._rewrite_note`); a push replaces all of it.
-            stored = refuse_scrubbed(_get_field(sub_id), document, parts, f"{change.target} note {change.ref}")
-        sent = _record_send(op_path, op, "".join(parts), version)
+        text = "".join(parts)
+        sent = _record_send(op_path, op, to_sent_note(client, text), version)
         answer = _send(client, change.target, entity_id, sub_id, sent, route=route)
         if answer is not None:
-            return _refresh_checkout(client, change, entity_id, sub_id, stored,
-                                     _record_landed(where, change, version, answer))
+            return _finish_save(client, change, entity_id, sub_id, text, sent["text"],
+                                _record_landed(where, change, version, answer))
     raise errors.RosError(f"the {change.target} note kept changing while this queued change was sent; "
                           "it is tried again later")
+
+
+def _is_landed(client: Any, document: str, version: int, text: str, base_version: int | None) -> bool:
+    """Whether the note, now ``document`` at ``version``, is a send of ``text`` pinned to ``base_version``. Hidden keys
+    are looked past only once the note moved: at the same version, a change of a key to its hidden form is still to
+    be made."""
+    return document == text or (version != base_version and is_same_note(document, text, client=client))
 
 
 def split_change(change: NoteChange, document: str, version: int) -> tuple[str, str, str]:
@@ -240,45 +246,6 @@ def split_change(change: NoteChange, document: str, version: int) -> tuple[str, 
         refusal.reason = NoteRefusal.NOTE_CHANGED.value
         raise refusal
     return "", change.text, ""
-
-
-def get_stored_form(field: str, text: str) -> str:
-    """`text` as Probe would store it under `field`.
-
-    The client (`Client.write`) and the server (`app/security/content_guard.py`)
-    both run the credential scrubber over every write body, so this is what lands.
-    Some rules rewrite a span; some rewrite the WHOLE value to `<redacted>`.
-    Applied until it stops changing, because it runs more than once on the way.
-    """
-    from ....redaction import default_scrub
-
-    for _ in range(3):
-        scrubbed = default_scrub({field: text})[field]
-        if scrubbed == text:
-            break
-        text = scrubbed
-    return text
-
-
-def refuse_scrubbed(field: str, document: str, parts: tuple[str, str, str], what: str) -> str:
-    """Refuse (`NOTE_SCRUBBED`) a change whose save the credential scrubber would turn into more than
-    the change: the note already holds text it rewrites, or the new text's rewrite reaches the rest.
-    Else the new note as Probe stores it."""
-    before, _middle, after = parts
-    sent = get_stored_form(field, "".join(parts))
-    if get_stored_form(field, document) != document:
-        why = (f"the {what} holds text Probe's credential scrubber would rewrite, and saving the note "
-               "would rewrite it; nothing was written. Review it with `probe notes checkout`, then "
-               "`probe notes push`.")
-    elif not (sent.startswith(before) and sent.endswith(after) and len(sent) >= len(before) + len(after)):
-        why = (f"the new text holds something Probe's credential scrubber would rewrite, and the rewrite "
-               f"would change the rest of the {what} too; nothing was written. Leave the "
-               "credential-shaped text out.")
-    else:
-        return sent
-    refusal = errors.ValidationError(why, status=422)
-    refusal.reason = NoteRefusal.NOTE_SCRUBBED.value
-    raise refusal
 
 
 def _is_route_keyed(client: Any, route: str) -> bool:
@@ -381,6 +348,16 @@ def _record_landed(where: Any, change: NoteChange, sent_version: int | None, ans
     return answer
 
 
+def _finish_save(client: Any, change: NoteChange, entity_id: str, sub_id: str | None, text: str, sent: str,
+                 answer: dict) -> dict:
+    """`answer`, after a save of `text`, which went as `sent`, landed: say what an older server or `to_sent_note` hid,
+    and refresh this machine's checkout."""
+    stored = load_saved_text(lambda: _read_note(client, change.target, entity_id, sub_id), sent,
+                             answer.get("notes_version"))
+    say_hidden_line(client, f"the {change.target} note", text, stored)
+    return answer if stored is None else _refresh_checkout(client, change, entity_id, sub_id, stored, answer)
+
+
 def _refresh_checkout(client: Any, change: NoteChange, entity_id: str, sub_id: str | None, text: str,
                       answer: dict) -> dict:
     """`answer`, after a landed append or edit moves this machine's clean checkout of the note to `text` (D16,
@@ -392,11 +369,6 @@ def _refresh_checkout(client: Any, change: NoteChange, entity_id: str, sub_id: s
         refresh_if_clean(get_checkout_paths(client.settings, change.target, entity_id, sub_id), text=text,
                          version=version)
     return answer
-
-
-def _get_field(sub_id: str | None) -> str:
-    """The field a note's text is stored under: a sub-note's `body`, an entity's `notes`."""
-    return "body" if sub_id is not None else "notes"
 
 
 def _resolve_entity(client: Any, change: NoteChange) -> str:

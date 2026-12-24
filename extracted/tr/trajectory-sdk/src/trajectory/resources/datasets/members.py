@@ -78,7 +78,7 @@ class Members(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> DatasetVersion:
-    """Set train/test splits for up to 5,000 draft members by trajectory ID. Non-members reject
+    """Set train/test splits for up to 1,500 draft members by trajectory ID. Non-members reject
     the whole batch; finalized datasets or pending adds/copies return 409. To edit a
     finalized version, copy it to a draft, wait, update splits, then finalize. Idempotency
     keys prevent reapplying changes for two days; conflicting reuse returns 409.

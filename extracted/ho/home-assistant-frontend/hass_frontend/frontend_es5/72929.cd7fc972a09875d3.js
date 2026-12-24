@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkhome_assistant_frontend=self.rspackChunkhome_assistant_frontend||[]).push([[72929],{64696(e,t,s){s.r(t);var r=s(96250),a=s(44190),n=s(57775);class i extends a.m{static async generate(e){return{type:"panel",title:e.title,cards:[{type:"iframe",url:e.url}]}}}i.registryDependencies=[],i=r._([n.E("iframe-view-strategy")],i),s.d(t,{IframeViewStrategy:()=>i})}}]);
+//# sourceMappingURL=72929.cd7fc972a09875d3.js.map

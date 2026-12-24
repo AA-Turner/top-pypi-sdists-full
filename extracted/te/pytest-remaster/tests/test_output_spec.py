@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import pytest
+from tests.helpers import InnerTest
 
 
-def test_heterogeneous_outputs(pytester: pytest.Pytester) -> None:
+def test_heterogeneous_outputs(inner_test: InnerTest) -> None:
     """Each suffix carries its own serialization and comparison."""
-    pytester.makepyfile(
-        """
+    inner_test("""
         import json
-        from pytest_remaster import CaseData, Output, tolerance_matcher
+        from pytest_remaster import CaseData, Comparison, Output, tolerance_matcher
 
         def run(case):
             return {"series": [1.05, 2.0], "metrics": {"max_kw": 2.04}, "log": "ok"}
@@ -28,29 +27,29 @@ def test_heterogeneous_outputs(pytester: pytest.Pytester) -> None:
                     ".csv": Output(
                         lambda r: r["series"],
                         serializer=lambda vals: " ".join(f"{v:g}" for v in vals),
-                        deserializer=lambda text: [float(x) for x in text.split()],
-                        matcher=tolerance_matcher(default=0.1),
-                        roundtrip=True,
+                        comparison=Comparison(
+                            deserializer=lambda text: [float(x) for x in text.split()],
+                            matcher=tolerance_matcher(default=0.1),
+                            roundtrip=True,
+                        ),
                     ),
                     ".metrics.json": Output(
                         lambda r: r["metrics"],
                         serializer=json.dumps,
-                        deserializer=json.loads,
-                        matcher=tolerance_matcher({"*_kw": 0.5}),
+                        comparison=Comparison(
+                            deserializer=json.loads,
+                            matcher=tolerance_matcher({"*_kw": 0.5}),
+                        ),
                     ),
                     ".log": lambda r: r["log"],  # bare callable, exact match
                 },
             )
-        """
-    )
-    result = pytester.runpytest("--no-remaster")
-    result.assert_outcomes(passed=1)
+        """).run("--no-remaster", passed=1)
 
 
-def test_name_override_str_and_callable(pytester: pytest.Pytester) -> None:
+def test_name_override_str_and_callable(inner_test: InnerTest) -> None:
     """Output.name replaces expected{suffix}; callables receive the case."""
-    pytester.makepyfile(
-        """
+    inner_test("""
         from pytest_remaster import CaseData, Output
 
         def test_each(golden_master, tmp_path):
@@ -69,17 +68,13 @@ def test_name_override_str_and_callable(pytester: pytest.Pytester) -> None:
                     ".log": Output(lambda r: r["log"], name="trace.log"),
                 },
             )
-        """
-    )
-    result = pytester.runpytest("--no-remaster")
-    result.assert_outcomes(passed=1)
+        """).run("--no-remaster", passed=1)
 
 
-def test_output_comparison_overrides_shared_as_unit(pytester: pytest.Pytester) -> None:
+def test_output_comparison_overrides_shared_as_unit(inner_test: InnerTest) -> None:
     """An Output setting a normalizer does not inherit the shared matcher."""
-    pytester.makepyfile(
-        """
-        from pytest_remaster import CaseData, Output
+    inner_test("""
+        from pytest_remaster import CaseData, Comparison, Output
 
         def boom(actual, expected):
             raise AssertionError("shared matcher must not leak into .log")
@@ -94,22 +89,19 @@ def test_output_comparison_overrides_shared_as_unit(pytester: pytest.Pytester) -
                 runner=lambda case: {"num": 1.2, "log": "OK"},
                 extractors={
                     ".num": lambda r: r["num"],  # uses the shared matcher
-                    ".log": Output(
-                        lambda r: r["log"], normalizer=str.strip
-                    ),  # replaces it
+                    ".log": Output(  # replaces it
+                        lambda r: r["log"],
+                        comparison=Comparison(normalizers=[str.strip]),
+                    ),
                 },
-                matcher=lambda a, e: abs(a - float(e)) < 0.5,
+                comparison=Comparison(matcher=lambda a, e: abs(a - float(e)) < 0.5),
             )
-        """
-    )
-    result = pytester.runpytest("--no-remaster")
-    result.assert_outcomes(passed=1)
+        """).run("--no-remaster", passed=1)
 
 
-def test_output_serializer_falls_back_to_shared(pytester: pytest.Pytester) -> None:
+def test_output_serializer_falls_back_to_shared(inner_test: InnerTest) -> None:
     """Outputs without a serializer use the shared one."""
-    pytester.makepyfile(
-        """
+    inner_test("""
         from pytest_remaster import CaseData, Output
 
         def test_each(golden_master, tmp_path):
@@ -126,16 +118,12 @@ def test_output_serializer_falls_back_to_shared(pytester: pytest.Pytester) -> No
                 },
                 serializer=lambda v: f"<{v}>",
             )
-        """
-    )
-    result = pytester.runpytest("--no-remaster")
-    result.assert_outcomes(passed=1)
+        """).run("--no-remaster", passed=1)
 
 
-def test_name_override_file_mode(pytester: pytest.Pytester) -> None:
+def test_name_override_file_mode(inner_test: InnerTest) -> None:
     """In file mode (input with suffix), Output.name resolves to a sibling."""
-    pytester.makepyfile(
-        """
+    inner_test("""
         from pytest_remaster import CaseData, Output
 
         def test_each(golden_master, tmp_path):
@@ -152,7 +140,4 @@ def test_name_override_file_mode(pytester: pytest.Pytester) -> None:
                     ),
                 },
             )
-        """
-    )
-    result = pytester.runpytest("--no-remaster")
-    result.assert_outcomes(passed=1)
+        """).run("--no-remaster", passed=1)

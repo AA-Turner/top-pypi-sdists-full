@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkhome_assistant_frontend=self.rspackChunkhome_assistant_frontend||[]).push([[24123],{88566(e,a,t){t.r(a);var s=t(96250),n=t(44190),r=t(57775);class i extends n.m{static async generate(e,a){return{type:"panel",title:a.localize("panel.map"),icon:"mdi:map",cards:[{type:"map",auto_fit:!0,show_all:!0}]}}}i.registryDependencies=[],i=s._([r.E("map-view-strategy")],i),t.d(a,{MapViewStrategy:()=>i})}}]);
+//# sourceMappingURL=24123.8cfcc7dd70fbe03c.js.map

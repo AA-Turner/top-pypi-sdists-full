@@ -16,6 +16,8 @@ CreatableAssetType = typing.Union[
         "figure",
         "word_document",
         "presentation",
+        "graphic",
+        "motion_graphic",
     ],
     typing.Any,
 ]

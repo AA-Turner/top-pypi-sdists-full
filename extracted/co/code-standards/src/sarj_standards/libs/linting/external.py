@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from enum import StrEnum
 from functools import cache, partial
 import io
-from itertools import batched, groupby
+from itertools import batched, groupby, takewhile
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -65,7 +66,9 @@ from .process import (
     ProcessRequest as ProcessRequest,
     RequestExecutor,
     ToolResolution,
+    current_cancellation,
     executor_capabilities,
+    initialize_process_cancellation,
     raise_if_cancelled,
 )
 from .result_cache import (
@@ -212,6 +215,7 @@ _JAVASCRIPT_SCAN_SKIP_DIRS = frozenset(
         "vendor",
     }
 )
+_LITERAL_PATH_SEGMENT = re.compile(r"\.?[\w-][\w.-]*")
 _SAFE_ENVIRONMENT_KEYS = frozenset(
     {
         "GOMAXPROCS",
@@ -450,6 +454,7 @@ def analyze_external(
     security_selection: RuleSelection | None = None,
     python_type_check: bool = True,
     typescript: bool = True,
+    parallel: bool = False,
 ) -> tuple[ToolReport, ...]:
     try:
         execute = DEFAULT_EXECUTOR if runner is None else runner
@@ -460,6 +465,85 @@ def analyze_external(
     except (OSError, TypeError, ValueError) as exc:
         issue = ExecutionIssue("external", "invalid-input", str(exc))
         return (ToolReport("external", Completion.FAILED, issues=(issue,)),)
+    source_reports = partial(
+        _source_reports,
+        contained,
+        routed,
+        root=root,
+        execute=execute,
+        local_tools=local_tools,
+        normalized_trust=normalized_trust,
+        policy=policy,
+        capabilities=capabilities,
+        pass_on_unpruned_suppressions=pass_on_unpruned_suppressions,
+        rule_ids=rule_ids,
+        upstream_rules=upstream_rules,
+        security_selection=security_selection,
+        python_type_check=python_type_check,
+        typescript=typescript,
+    )
+    react_doctor_reports = partial(
+        _react_doctor_reports,
+        contained,
+        routed,
+        root=root,
+        runner=react_execute,
+        capabilities=capabilities,
+        enabled=include_react_doctor,
+        force=force_react_doctor,
+        staged=react_doctor_staged,
+        full_scan=react_doctor_full_scan,
+        trust=normalized_trust,
+        typescript=typescript,
+    )
+    if parallel:
+        with ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="react-doctor",
+            initializer=initialize_process_cancellation,
+            initargs=(current_cancellation(),),
+        ) as worker:
+            react_doctor = worker.submit(react_doctor_reports)
+            reports = [*source_reports(), *react_doctor.result()]
+    else:
+        reports = [*source_reports(), *react_doctor_reports()]
+    if policy is None:
+        return tuple(reports)
+    return tuple(
+        ToolReport(
+            report.name,
+            report.completion,
+            diagnostics=policy.filter_diagnostics(report.diagnostics),
+            issues=report.issues,
+            analyzer_id=report.analyzer_id,
+            invocation_id=report.invocation_id,
+            version=report.version,
+            duration_ms=report.duration_ms,
+            file_count=report.file_count,
+            cache_status=report.cache_status,
+            rule_executions=report.rule_executions,
+        )
+        for report in reports
+    )
+
+
+def _source_reports(
+    contained: tuple[str, ...],
+    routed: GroupedPaths,
+    *,
+    root: Path,
+    execute: ProcessExecutor,
+    local_tools: bool,
+    normalized_trust: TrustMode,
+    policy: Policy | None,
+    capabilities: frozenset[str] | None,
+    pass_on_unpruned_suppressions: bool,
+    rule_ids: frozenset[str] | None,
+    upstream_rules: UpstreamRules,
+    security_selection: RuleSelection | None,
+    python_type_check: bool,
+    typescript: bool,
+) -> list[ToolReport]:
     typescript_enabled = typescript and (capabilities is None or TYPESCRIPT_CAPABILITY in capabilities)
     typescript_reports = _typescript_reports(
         routed.typescript,
@@ -567,47 +651,47 @@ def analyze_external(
             enabled=typescript_enabled and rule_ids is None and not upstream_rules.ids,
         )
     )
+    return reports
+
+
+def _react_doctor_reports(
+    contained: tuple[str, ...],
+    routed: GroupedPaths,
+    *,
+    root: Path,
+    runner: ProcessExecutor,
+    capabilities: frozenset[str] | None,
+    enabled: bool,
+    force: bool,
+    staged: bool,
+    full_scan: bool,
+    trust: TrustMode,
+    typescript: bool,
+) -> tuple[ToolReport, ...]:
     react_selection = _selected_react_doctor_projects(
         root,
-        enabled=include_react_doctor,
-        has_typescript=force_react_doctor
+        enabled=enabled,
+        has_typescript=force
         or bool(routed.typescript)
         or any(is_react_doctor_metadata(Path(item)) for item in contained),
         capabilities=capabilities,
     )
-    if react_selection is not None:
-        react_root, react_projects = react_selection
-        reports.append(
-            _invoke_react_doctor(
-                react_root,
-                projects=react_projects,
-                root=root,
-                runner=react_execute,
-                file_count=max(len(routed.typescript), 1),
-                staged=react_doctor_staged,
-                full_scan=react_doctor_full_scan,
-                paths=contained,
-                trust_repository_code=normalized_trust is TrustMode.TRUSTED,
-                include_compiler=not (typescript and (capabilities is None or TYPESCRIPT_CAPABILITY in capabilities)),
-            )
-        )
-    if policy is None:
-        return tuple(reports)
-    return tuple(
-        ToolReport(
-            report.name,
-            report.completion,
-            diagnostics=policy.filter_diagnostics(report.diagnostics),
-            issues=report.issues,
-            analyzer_id=report.analyzer_id,
-            invocation_id=report.invocation_id,
-            version=report.version,
-            duration_ms=report.duration_ms,
-            file_count=report.file_count,
-            cache_status=report.cache_status,
-            rule_executions=report.rule_executions,
-        )
-        for report in reports
+    if react_selection is None:
+        return ()
+    react_root, react_projects = react_selection
+    return (
+        _invoke_react_doctor(
+            react_root,
+            projects=react_projects,
+            root=root,
+            runner=runner,
+            file_count=max(len(routed.typescript), 1),
+            staged=staged,
+            full_scan=full_scan,
+            paths=contained,
+            trust_repository_code=trust is TrustMode.TRUSTED,
+            include_compiler=not (typescript and (capabilities is None or TYPESCRIPT_CAPABILITY in capabilities)),
+        ),
     )
 
 
@@ -1367,8 +1451,8 @@ def _react_project_roots(
     repository_root = root.resolve() if repository is None else repository.resolve()
     exclusions = PathSpec.from_lines("gitignore", excluded)
     projects: list[Path] = []
-    for parent, directories, filenames in os.walk(root, topdown=True, followlinks=False):
-        directory = Path(parent).resolve()
+    for parent, directories, filenames in os.walk(root.resolve(), topdown=True, followlinks=False):
+        directory = Path(parent)
         relative = directory.relative_to(repository_root).as_posix()
         if relative and exclusions.match_file(relative):
             directories[:] = []
@@ -1469,15 +1553,31 @@ def _react_doctor_excluded_directories(root: Path, patterns: Sequence[str]) -> l
     if not patterns:
         return []
     exclusions = PathSpec.from_lines("gitignore", patterns)
+    repository = root.resolve()
     excluded: list[str] = []
-    for parent, directories, _filenames in os.walk(root, topdown=True, followlinks=False):
-        directory = Path(parent).resolve()
-        if exclusions.match_file(directory.relative_to(root).as_posix()):
-            excluded.append(str(directory))
-            directories[:] = []
-            continue
-        directories[:] = sorted(name for name in directories if name not in _JAVASCRIPT_SCAN_SKIP_DIRS)
+    for start in _exclusion_scan_roots(repository, patterns):
+        for parent, directories, _filenames in os.walk(start, topdown=True, followlinks=False):
+            directory = Path(parent)
+            if exclusions.match_file(directory.relative_to(repository).as_posix()):
+                excluded.append(str(directory))
+                directories[:] = []
+                continue
+            directories[:] = sorted(name for name in directories if name not in _JAVASCRIPT_SCAN_SKIP_DIRS)
     return excluded
+
+
+def _exclusion_scan_roots(root: Path, patterns: Sequence[str]) -> list[Path]:
+    candidates: set[Path] = set()
+    for pattern in map(str.rstrip, patterns):
+        anchored_segments = pattern.strip("/").split("/") if "/" in pattern.rstrip("/") else ()
+        candidates.add(root.joinpath(*takewhile(_LITERAL_PATH_SEGMENT.fullmatch, anchored_segments)))
+    return [
+        start
+        for start in sorted(candidates)
+        if candidates.isdisjoint(start.parents)
+        and _JAVASCRIPT_SCAN_SKIP_DIRS.isdisjoint(start.relative_to(root).parts)
+        and start.resolve() == start
+    ]
 
 
 class _NativeReactDoctorReport(_ReactDoctorProtocolModel):

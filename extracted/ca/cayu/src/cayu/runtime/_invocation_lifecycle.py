@@ -76,6 +76,12 @@ from cayu.sessions._invocation_lifecycle import (
     InvocationCheckpointPatch as InvocationCheckpointPatch,
 )
 from cayu.sessions._invocation_lifecycle import (
+    InvocationCreationExpectation as InvocationCreationExpectation,
+)
+from cayu.sessions._invocation_lifecycle import (
+    InvocationCreationProof as InvocationCreationProof,
+)
+from cayu.sessions._invocation_lifecycle import (
     InvocationLifecycleCommand as InvocationLifecycleCommand,
 )
 from cayu.sessions._invocation_lifecycle import (
@@ -103,9 +109,15 @@ from cayu.sessions._invocation_lifecycle import (
 from cayu.sessions._invocation_lifecycle import (
     _compact_invocation_lifecycle_receipts as _compact_invocation_lifecycle_receipts,
 )
+from cayu.sessions._invocation_lifecycle import (
+    _create_result_projection_sha256 as _create_result_projection_sha256,
+)
 from cayu.sessions._invocation_lifecycle import _evict_validated_ledger as _evict_validated_ledger
 from cayu.sessions._invocation_lifecycle import (
     _ExternalExecutionOrigin as _ExternalExecutionOrigin,
+)
+from cayu.sessions._invocation_lifecycle import (
+    _historical_completed_release_from_state as _historical_completed_release_from_state,
 )
 from cayu.sessions._invocation_lifecycle import (
     _invocation_lifecycle_command_identity as _invocation_lifecycle_command_identity,
@@ -138,6 +150,12 @@ from cayu.sessions._invocation_lifecycle import (
 from cayu.sessions._invocation_lifecycle import _receipt_ledger_material as _receipt_ledger_material
 from cayu.sessions._invocation_lifecycle import _receipt_ledger_session as _receipt_ledger_session
 from cayu.sessions._invocation_lifecycle import (
+    _receipt_parent_matches_session as _receipt_parent_matches_session,
+)
+from cayu.sessions._invocation_lifecycle import (
+    _reconcile_invocation_creation_profile_from_state as _reconcile_invocation_creation_profile_from_state,
+)
+from cayu.sessions._invocation_lifecycle import (
     _ReleaseInvocationAuthority as _ReleaseInvocationAuthority,
 )
 from cayu.sessions._invocation_lifecycle import (
@@ -145,6 +163,9 @@ from cayu.sessions._invocation_lifecycle import (
 )
 from cayu.sessions._invocation_lifecycle import (
     _require_receipt_result_matches_command as _require_receipt_result_matches_command,
+)
+from cayu.sessions._invocation_lifecycle import (
+    _require_receipt_result_matches_immutable_session_fields as _require_receipt_result_matches_immutable_session_fields,
 )
 from cayu.sessions._invocation_lifecycle import (
     _require_receipt_result_matches_live_session as _require_receipt_result_matches_live_session,
@@ -174,6 +195,9 @@ from cayu.sessions._invocation_lifecycle import (
     invocation_admission_command_sha256 as invocation_admission_command_sha256,
 )
 from cayu.sessions._invocation_lifecycle import (
+    invocation_creation_expectation as invocation_creation_expectation,
+)
+from cayu.sessions._invocation_lifecycle import (
     invocation_lifecycle_receipt_history_present as invocation_lifecycle_receipt_history_present,
 )
 from cayu.sessions._invocation_lifecycle import (
@@ -181,6 +205,9 @@ from cayu.sessions._invocation_lifecycle import (
 )
 from cayu.sessions._invocation_lifecycle import (
     reconcile_invocation_admission_from_state as reconcile_invocation_admission_from_state,
+)
+from cayu.sessions._invocation_lifecycle import (
+    reconcile_invocation_creation_from_state as reconcile_invocation_creation_from_state,
 )
 from cayu.sessions._invocation_lifecycle import (
     released_invocation_evidence as released_invocation_evidence,
@@ -1000,6 +1027,8 @@ def checkpoint_with_invocation_lifecycle_receipt(
         result_session=result_session,
         external_execution_origin=external_execution_origin(command, ledger),
     )
+    if type(command) is AdmitInvocationCommand:
+        _require_receipt_result_matches_command(receipt, command, result_session)
     retained = {
         item.command_identity: item
         for item in ledger.receipts
@@ -1351,10 +1380,13 @@ async def apply_invocation_lifecycle_command(
 
         def admit_checkpoint(session: Session, checkpoint: dict[str, Any] | None, now: datetime):
             from cayu.runtime._producer_output_store import require_native_admission
+            from cayu.sessions._deadline_replacement import require_execution_deadline_admission
             from cayu.sessions._session_continuation_store import require_admission_claim
 
             require_native_admission(checkpoint, copied, now=now)
             require_admission_claim(session, checkpoint, copied)
+            if copied.deadline_admission is not None:
+                require_execution_deadline_admission(session, copied.deadline_admission, now=now)
             require_invocation_admission_source_authority(
                 session,
                 checkpoint,
@@ -1434,6 +1466,7 @@ async def apply_invocation_lifecycle_command(
                             copied.allow_pending_initial_interaction
                         ),
                         temporary_service_admission=temporary_service,
+                        deadline_admission=copied.deadline_admission,
                     ),
                 )
         except Exception as failure:

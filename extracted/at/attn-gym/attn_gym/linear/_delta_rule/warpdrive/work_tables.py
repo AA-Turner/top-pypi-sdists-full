@@ -3,10 +3,10 @@
 #
 # Derived from cudnn-frontend v1.30.0 (python/cudnn/linear_attention/frost/common/split_k.py and
 # the work-item phase of the kernel prologues), rewritten by Attention Gym in 2026 on CuTeDSL
-# 4.6.2 APIs (cute.arch atomics, shuffles and barriers, SmemAllocator tensors, inline PTX vector
-# loads) in place of cutlass.experimental. The tables are the upstream ones, byte for byte; the
-# per-batch TMA-descriptor arrays the upstream prologues also built are gone (the warpdrive kernels
-# address every sequence through ragged descriptors).
+# 4.6.2 APIs (cute.arch atomics, shuffles and barriers, inline PTX vector loads) as warpdrive
+# kernels with declared SMEM, in place of cutlass.experimental. The tables are the upstream ones,
+# byte for byte; the per-batch TMA-descriptor arrays the upstream prologues also built are gone
+# (the warpdrive kernels address every sequence through ragged descriptors).
 #
 # CuTeDSL traces if-expressions as device selects, which min/max builtins do not reproduce on
 # dynamic values, and a nested `if` guards its loads, which a merged `a and b` condition would not.
@@ -55,17 +55,33 @@ first, so the claim scheduler runs LPT, and zeroes the scheduler counters. Witho
 synthesizes the uncut item per (batch, head) from ``cu_seqlens``, compacting away sequences
 without tokens (a fresh paged slot to clear stays). The bitonic network is fixed, so the table
 is a function of the staged rows in staging order.
+
+Each launch is a warpdrive kernel of one raw role over all its warps (:class:`TableKernel`):
+:class:`SplitPlan`, :class:`SplitScan`, :class:`SplitWalk` and the :class:`WorkTable`
+prologue (:class:`TablePrologue`, shared with the chain prologue).
 """
 
 import functools
 import math
+from dataclasses import dataclass
 from typing import NamedTuple
 
 import cutlass
 import torch
 from cuda.bindings import driver as cuda
-from cutlass import Float32, Int32, Int64, cute
+from cutlass import Float32, Float64, Int32, Int64, Uint32, Uint64, cute
 
+from attn_gym._backends.cute.device import upper_bound
+from attn_gym.utils import cdiv
+from attn_gym.warpdrive import (
+    Local,
+    OneShot,
+    PdlWait,
+    SmemPlan,
+    WarpSpecialized,
+    WorkStream,
+    role,
+)
 from attn_gym.warpdrive.bounds import assert_fail
 from attn_gym.warpdrive.cache import (
     compile_tvm_ffi,
@@ -73,13 +89,26 @@ from attn_gym.warpdrive.cache import (
     make_fake_compact_tensor,
     make_fake_strided_tensor,
 )
-from attn_gym.warpdrive.compat import SmemAllocator
+from attn_gym.warpdrive.primitives.graph_cond import set_graph_conditional
 
+from .common import (
+    BATCH,
+    BATCH_END,
+    BATCH_START,
+    COMPUTE_END,
+    COMPUTE_START,
+    CUTE_DTYPES,
+    DSTATE_DST,
+    FINAL_DST,
+    HEAD,
+    RCP_LN2,
+    TORCH_NAMES,
+    WORK_ITEM_FIELDS,
+    WRITE_END,
+    WRITE_START,
+    chunk_series_rows,
+)
 from .ptx import ld_global_v, st_global_v
-
-WORK_ITEM_FIELDS = 10
-WORK_ITEM_FINAL_DST = 8
-WORK_ITEM_DSTATE_DST = 9
 
 # ---- split planner ---------------------------------------------------------------------------
 WARMUP_CAP_CHANNEL = 32  # per-channel gates: a cut saturates within one warp of chunks per side
@@ -103,7 +132,6 @@ P_BELOW = 8  # how far below the ideal-cap floor the fill-regime search may go
 # flip only where |H_window| < 2^-margin * |H_before|. e^-10 = 2^-14.4, so bf16 (half-ulp 2^-8)
 # keeps a 6.4-bit margin and fp16 (half-ulp 2^-11) a 3.4-bit margin.
 DEFAULT_LOG2_THRESHOLD = -10.0 / math.log(2.0)
-RCP_LN2 = 1.4426950408889634  # natural-log gates -> the scan's log2 domain
 
 # ---- order phase -----------------------------------------------------------------------------
 ORDER_THREADS = 1024
@@ -124,18 +152,13 @@ OPT_LEVEL = 2
 # ---- host-side geometry ----------------------------------------------------------------------
 
 
-def ceil_div(a: int, b: int) -> int:
-    """Exact integer ``ceil(a / b)`` for nonnegative ``a`` and positive ``b``."""
-    return (a + b - 1) // b
-
-
 def compute_ideal_chunks(total_tokens: int, n_heads_out: int, num_sms: int, b_t: int) -> int:
     """Ideal per-item span in chunks: the total work over the SM count, at least one chunk and
     clamped so a tile's block count fits ``MAX_BLOCKS``."""
-    total_chunks = ceil_div(total_tokens, b_t)
-    ideal_tokens = ceil_div(total_tokens * n_heads_out, num_sms)
-    ideal_chunks = max(1, ceil_div(ideal_tokens, b_t))
-    return max(ideal_chunks, ceil_div(total_chunks, MAX_BLOCKS))
+    total_chunks = cdiv(total_tokens, b_t)
+    ideal_tokens = cdiv(total_tokens * n_heads_out, num_sms)
+    ideal_chunks = max(1, cdiv(ideal_tokens, b_t))
+    return max(ideal_chunks, cdiv(total_chunks, MAX_BLOCKS))
 
 
 def warmup_cap_chunks(gate_channels: int) -> int:
@@ -151,7 +174,7 @@ def scan_rows_per_warp(need_rows: int, grid_y: int, num_sms: int) -> int:
     """Chunk rows each scan warp walks: the largest of ``SCAN_ROWS_PER_WARP_MAX``, 2, 1 whose
     grid still covers the SMs."""
     for rows in (SCAN_ROWS_PER_WARP_MAX, 2, 1):
-        if rows == 1 or ceil_div(need_rows, SCAN_WARPS * rows) * grid_y >= num_sms:
+        if rows == 1 or cdiv(need_rows, SCAN_WARPS * rows) * grid_y >= num_sms:
             return rows
     raise AssertionError("unreachable")
 
@@ -160,7 +183,7 @@ def chunk_scratch_rows(total_tokens: int, batch_size: int, b_t: int) -> int:
     """Rows of the ``(rows, HO)`` fp32 chunk scratch: sequence ``b``'s chunks start at row
     ``cu[b] // b_t + b`` (one extra row per sequence covers the ceil), plus the last row, which
     carries the plan."""
-    return total_tokens // b_t + batch_size + 1
+    return chunk_series_rows(total_tokens, batch_size, b_t) + 1
 
 
 def max_work_items(
@@ -169,9 +192,9 @@ def max_work_items(
     """Upper bound on the split table's rows: spans are capped at ``ideal_chunks`` (at most
     ``ceil(nc / ideal) + 1`` pieces per tile) and the fill-regime search can widen a tile by up
     to ``P_WINDOW - 1`` pieces."""
-    total_chunks = ceil_div(total_tokens, b_t)
+    total_chunks = cdiv(total_tokens, b_t)
     window = P_WINDOW - 1 if batch_size * n_heads_out < 2 * num_sms else 0
-    return n_heads_out * (ceil_div(total_chunks, ideal_chunks) + (2 + window) * batch_size)
+    return n_heads_out * (cdiv(total_chunks, ideal_chunks) + (2 + window) * batch_size)
 
 
 class SplitStatic(NamedTuple):
@@ -184,6 +207,9 @@ class SplitStatic(NamedTuple):
     overhead_chunks: int
     warmup_cap: int
     num_sms: int
+
+    def __cute_runtime_key__(self) -> tuple[int, ...]:
+        return tuple(self)
 
 
 class SplitTableFacts(NamedTuple):
@@ -219,29 +245,24 @@ def split_table_facts(gate, cu_seqlens, *, n_tiles, ideal_chunks, num_sms, b_t) 
         and (gate.data_ptr() % vector_bytes or gate.stride(0) % 4 or gate.stride(1) % 4)
     ):
         raise ValueError(
-            f"per-channel gate rows and head slices must be {vector_bytes}-byte aligned "
-            "for vectorized scan loads"
+            f"per-channel gate rows and head slices must be {vector_bytes}-byte aligned for vectorized scan loads"
         )
-    return _split_table_facts(
-        tuple(gate.shape), cu_seqlens.shape[0] - 1, n_tiles, ideal_chunks, num_sms, b_t
-    )
+    return _split_table_facts(tuple(gate.shape), cu_seqlens.shape[0] - 1, n_tiles, ideal_chunks, num_sms, b_t)
 
 
 @functools.lru_cache(maxsize=256)
-def _split_table_facts(
-    gate_shape, batch_size, n_tiles, ideal_chunks, num_sms, b_t
-) -> SplitTableFacts:
+def _split_table_facts(gate_shape, batch_size, n_tiles, ideal_chunks, num_sms, b_t) -> SplitTableFacts:
     gate_channels = gate_shape[2] if len(gate_shape) == 3 else 0
     n_heads_out = gate_shape[1]
     need_rows = chunk_scratch_rows(gate_shape[0], batch_size, b_t)
-    grid_y = n_heads_out if gate_channels else ceil_div(n_heads_out, WARP_SIZE)
+    grid_y = n_heads_out if gate_channels else cdiv(n_heads_out, WARP_SIZE)
     scan_rows = scan_rows_per_warp(need_rows, grid_y, num_sms)
-    n_scan_blocks = ceil_div(need_rows, SCAN_WARPS * scan_rows)
+    n_scan_blocks = cdiv(need_rows, SCAN_WARPS * scan_rows)
     n_scan_ctas = min(
         n_scan_blocks,
         max(
             max(1, SCAN_CTA_CAP * num_sms // grid_y),
-            ceil_div(n_scan_blocks, SCAN_BLOCK_LOOP_MAX),
+            cdiv(n_scan_blocks, SCAN_BLOCK_LOOP_MAX),
         ),
     )
     return SplitTableFacts(
@@ -346,13 +367,9 @@ def zero_inactive_rows(mRows: cute.Tensor, cu_seqlens, tokens: Int32, worker, wo
             unit = unit0
             while head < heads:
                 if cutlass.const_expr(cute.rank(mRows) == 3):
-                    offset = Int64(row) * Int64(mRows.stride[0]) + Int64(head) * Int64(
-                        mRows.stride[1]
-                    )
+                    offset = Int64(row) * Int64(mRows.stride[0]) + Int64(head) * Int64(mRows.stride[1])
                     address = (
-                        mRows.iterator.toint()
-                        + offset * Int64(mRows.element_type.width // 8)
-                        + Int64(unit) * Int64(16)
+                        mRows.iterator.toint() + offset * Int64(mRows.element_type.width // 8) + Int64(unit) * Int64(16)
                     )
                     st_global_v(address, [Int32(0)] * 4, Int32)
                 else:
@@ -381,18 +398,16 @@ def emit_item(
 ):
     """Append one row at the next ``mCount`` slot."""
     slot = Int32(cute.arch.atomic_add(mCount.iterator, Int32(1)))
-    mWorkItems[slot, 0] = batch_idx
-    mWorkItems[slot, 1] = head_idx
-    mWorkItems[slot, 2] = write_start
-    mWorkItems[slot, 3] = write_end
-    mWorkItems[slot, 4] = compute_start
-    mWorkItems[slot, 5] = compute_end
-    mWorkItems[slot, 6] = batch_start
-    mWorkItems[slot, 7] = batch_end
-    mWorkItems[slot, WORK_ITEM_FINAL_DST] = (
-        batch_idx if write_end == batch_num_chunks else Int32(-1)
-    )
-    mWorkItems[slot, WORK_ITEM_DSTATE_DST] = batch_idx if write_start == Int32(0) else Int32(-1)
+    mWorkItems[slot, BATCH] = batch_idx
+    mWorkItems[slot, HEAD] = head_idx
+    mWorkItems[slot, WRITE_START] = write_start
+    mWorkItems[slot, WRITE_END] = write_end
+    mWorkItems[slot, COMPUTE_START] = compute_start
+    mWorkItems[slot, COMPUTE_END] = compute_end
+    mWorkItems[slot, BATCH_START] = batch_start
+    mWorkItems[slot, BATCH_END] = batch_end
+    mWorkItems[slot, FINAL_DST] = batch_idx if write_end == batch_num_chunks else Int32(-1)
+    mWorkItems[slot, DSTATE_DST] = batch_idx if write_start == Int32(0) else Int32(-1)
 
 
 @cute.jit
@@ -437,9 +452,7 @@ def piece_choice(
             p = candidate if hit else p
 
         # ---- margin over uncut ---------------------------------------------------------------
-        uncut_estimate = ((n_tiles + num_sms - Int32(1)) // num_sms) * (
-            batch_num_chunks + Int32(overhead_chunks)
-        )
+        uncut_estimate = ((n_tiles + num_sms - Int32(1)) // num_sms) * (batch_num_chunks + Int32(overhead_chunks))
         if Int32(4) * best > Int32(3) * uncut_estimate:
             p = Int32(1)
     span = Int32(0)
@@ -507,9 +520,7 @@ def common_span(
                     hit = estimate < best
                     best = estimate if hit else best
                     common = s if hit else common
-                uncut = ((n_tiles + num_sms - Int32(1)) // num_sms) * (
-                    max_chunks + Int32(overhead_chunks)
-                )
+                uncut = ((n_tiles + num_sms - Int32(1)) // num_sms) * (max_chunks + Int32(overhead_chunks))
                 chosen = common if Int32(4) * best <= Int32(3) * uncut else Int32(0)
     return chosen
 
@@ -526,9 +537,7 @@ def span_choice(
 ):
     """:func:`piece_choice`, overridden by the batch-wide ``common`` span (0: none) whenever
     the per-sequence choice left this tile in one piece."""
-    span, num_blocks = piece_choice(
-        overhead_chunks, num_sms, batch_num_chunks, n_tiles, ideal_chunks, warmup_est
-    )
+    span, num_blocks = piece_choice(overhead_chunks, num_sms, batch_num_chunks, n_tiles, ideal_chunks, warmup_est)
     if (n_tiles < num_sms) and (num_blocks == Int32(1)) and (common > Int32(0)):
         span = common if common < batch_num_chunks else batch_num_chunks
         num_blocks = cute.ceil_div(batch_num_chunks, span) if span > 0 else Int32(0)
@@ -645,7 +654,7 @@ def locate_row(b_t: cutlass.Constexpr[int], batch_size, mCuSeqlens, row0):
     hi = batch_size - Int32(1)
     while lo < hi:
         mid = (lo + hi + Int32(1)) // Int32(2)
-        take = cu_at(mCuSeqlens, mid) // Int32(b_t) + mid <= row0
+        take = chunk_series_rows(cu_at(mCuSeqlens, mid), mid, b_t) <= row0
         lo = mid if take else lo
         hi = hi if take else mid - Int32(1)
     return lo
@@ -654,8 +663,8 @@ def locate_row(b_t: cutlass.Constexpr[int], batch_size, mCuSeqlens, row0):
 # ---- split kernels ---------------------------------------------------------------------------
 
 
-@cute.kernel
-def split_plan_kernel(
+@cute.jit
+def split_plan_body(
     b_t: cutlass.Constexpr[int],
     overhead_chunks: cutlass.Constexpr[int],
     num_sms: cutlass.Constexpr[int],
@@ -667,15 +676,13 @@ def split_plan_kernel(
     mCuSeqlens: cute.Tensor,
     mChunkVals: cute.Tensor,
     mCount: cute.Tensor,
+    sCut: cute.Tensor,
+    tidx: Int32,
 ):
-    """One CTA: check the offsets against ``tokens``, settle the batch-wide span once, leave it in
-    the chunk scratch's last row (-1 when no tile of the batch admits a cut) and zero the item
-    count."""
-    cute.arch.griddepcontrol_wait()
-    cute.arch.griddepcontrol_launch_dependents()
-    tidx = Int32(cute.arch.thread_idx()[0])
+    """One CTA of ``PLAN_THREADS``: check the offsets against ``tokens``, settle the batch-wide
+    span once, leave it in the chunk scratch's last row (-1 when no tile of the batch admits a
+    cut) and zero the item count. ``sCut`` is one Int32 of SMEM."""
     check_packed_offsets(mCuSeqlens, tokens, tidx, PLAN_THREADS)
-    sCut = SmemAllocator().allocate_tensor(Int32, cute.make_layout(1), 8)
     if tidx == 0:
         sCut[0] = Int32(0)
     cute.arch.barrier()
@@ -725,15 +732,36 @@ def scan_row_sequence(
     batch_start = cu_at(mCuSeqlens, batch_idx)
     batch_end = cu_at(mCuSeqlens, batch_idx + 1)
     batch_num_chunks = cute.ceil_div(batch_end - batch_start, b_t)
-    chunk_value_base = batch_start // Int32(b_t) + batch_idx
-    span, num_blocks = span_choice(
-        overhead_chunks, num_sms, batch_num_chunks, n_tiles, ideal_chunks, common, Int32(0)
-    )
+    chunk_value_base = chunk_series_rows(batch_start, batch_idx, b_t)
+    span, num_blocks = span_choice(overhead_chunks, num_sms, batch_num_chunks, n_tiles, ideal_chunks, common, Int32(0))
     return batch_start, batch_end, batch_num_chunks, chunk_value_base, span, num_blocks
 
 
-@cute.kernel
-def split_scan_channel_kernel(
+@cute.jit
+def advance_scan_row(
+    b_t: cutlass.Constexpr[int],
+    overhead_chunks: cutlass.Constexpr[int],
+    num_sms: cutlass.Constexpr[int],
+    n_tiles,
+    ideal_chunks,
+    common,
+    offsets,
+    batch,
+    batch_size,
+    row,
+    sequence,
+):
+    """Advance a warp's sequence bounds as its contiguous scratch rows cross boundaries."""
+    while (batch + Int32(1) < batch_size) and (
+        chunk_series_rows(cu_at(offsets, batch + 1), batch, b_t) + Int32(1) <= row
+    ):
+        batch = batch + Int32(1)
+        sequence = scan_row_sequence(b_t, overhead_chunks, num_sms, n_tiles, ideal_chunks, common, offsets, batch)
+    return batch, sequence
+
+
+@cute.jit
+def split_scan_channel_body(
     b_t: cutlass.Constexpr[int],
     scan_rows: cutlass.Constexpr[int],
     warmup_cap: cutlass.Constexpr[int],
@@ -747,12 +775,11 @@ def split_scan_channel_kernel(
     mGate: cute.Tensor,
     mCuSeqlens: cute.Tensor,
     mChunkVals: cute.Tensor,
+    tidx: Int32,
 ):
     """Windowed chunk scan of a per-channel gate (KDA): CTA ``(x, h)`` covers chunk-scratch rows
     of head ``h``, one warp per row, lane ``l`` owning channels ``[l * cpl, (l + 1) * cpl)``.
     Chunks outside a cut window never touch the gate."""
-    cute.arch.griddepcontrol_wait()
-    tidx = Int32(cute.arch.thread_idx()[0])
     bidx = cute.arch.block_idx()
     head_idx = Int32(bidx[1])
     lane_idx = tidx % Int32(WARP_SIZE)
@@ -765,41 +792,12 @@ def split_scan_channel_kernel(
         while blk < n_scan_blocks:
             row0 = (blk * Int32(SCAN_WARPS) + widx) * Int32(scan_rows)
             batch_idx = locate_row(b_t, batch_size, mCuSeqlens, row0)
-            batch_start, batch_end, batch_num_chunks, chunk_value_base, span, num_blocks = (
-                scan_row_sequence(
-                    b_t,
-                    overhead_chunks,
-                    num_sms,
-                    n_tiles,
-                    ideal_chunks,
-                    common,
-                    mCuSeqlens,
-                    batch_idx,
-                )
-            )
+            scan = (b_t, overhead_chunks, num_sms, n_tiles, ideal_chunks, common, mCuSeqlens)
+            sequence = scan_row_sequence(*scan, batch_idx)
             for rr in cutlass.range_constexpr(scan_rows):
                 row = row0 + Int32(rr)
-                while (batch_idx + Int32(1) < batch_size) and (
-                    cu_at(mCuSeqlens, batch_idx + 1) // Int32(b_t) + batch_idx + Int32(1) <= row
-                ):
-                    batch_idx = batch_idx + Int32(1)
-                    (
-                        batch_start,
-                        batch_end,
-                        batch_num_chunks,
-                        chunk_value_base,
-                        span,
-                        num_blocks,
-                    ) = scan_row_sequence(
-                        b_t,
-                        overhead_chunks,
-                        num_sms,
-                        n_tiles,
-                        ideal_chunks,
-                        common,
-                        mCuSeqlens,
-                        batch_idx,
-                    )
+                batch_idx, sequence = advance_scan_row(*scan, batch_idx, batch_size, row, sequence)
+                batch_start, batch_end, batch_num_chunks, chunk_value_base, span, num_blocks = sequence
                 c = row - chunk_value_base
                 if (c >= 0) and (c < batch_num_chunks) and (num_blocks > 1):
                     if near_boundary(
@@ -810,9 +808,7 @@ def split_scan_channel_kernel(
                     ):
                         # ---- per-channel clamped-log2 sums, one channel run per lane ---------
                         row_elements = Int32(mGate.stride[0])
-                        lane_base = Int64(
-                            head_idx * Int32(mGate.stride[1]) + lane_idx * Int32(cpl)
-                        )
+                        lane_base = Int64(head_idx * Int32(mGate.stride[1]) + lane_idx * Int32(cpl))
                         gate_addr = mGate.iterator.toint() + lane_base * Int64(gate_elem_bytes)
                         gate_ptr = mGate.iterator + lane_base
                         ch_acc = cute.make_rmem_tensor((cpl,), Float32)
@@ -825,9 +821,7 @@ def split_scan_channel_kernel(
                             grow = Int64(pos_r) * Int64(row_elements)
                             if cutlass.const_expr(cpl % 4 == 0):
                                 for q4 in cutlass.range_constexpr(cpl // 4):
-                                    addr = gate_addr + (grow + Int64(4 * q4)) * Int64(
-                                        gate_elem_bytes
-                                    )
+                                    addr = gate_addr + (grow + Int64(4 * q4)) * Int64(gate_elem_bytes)
                                     if cutlass.const_expr(mGate.element_type is Float32):
                                         quad = ld_global_v(addr, Float32, 4)
                                     else:
@@ -858,11 +852,10 @@ def split_scan_channel_kernel(
                         if lane_idx == 0:
                             mChunkVals[chunk_value_base + c, head_idx] = m
             blk = blk + Int32(cute.arch.grid_dim()[0])
-    cute.arch.griddepcontrol_launch_dependents()
 
 
-@cute.kernel
-def split_scan_scalar_kernel(
+@cute.jit
+def split_scan_scalar_body(
     b_t: cutlass.Constexpr[int],
     scan_rows: cutlass.Constexpr[int],
     overhead_chunks: cutlass.Constexpr[int],
@@ -875,12 +868,11 @@ def split_scan_scalar_kernel(
     mGate: cute.Tensor,
     mCuSeqlens: cute.Tensor,
     mChunkVals: cute.Tensor,
+    tidx: Int32,
 ):
     """Chunk scan of a scalar gate (GDN), read whole: CTA ``(x, hg)`` covers chunk-scratch rows
     for heads ``[hg * 32, (hg + 1) * 32)``, lane ``l`` owning head ``hg * 32 + l``, so reads and
     writes coalesce and no reduction is needed."""
-    cute.arch.griddepcontrol_wait()
-    tidx = Int32(cute.arch.thread_idx()[0])
     bidx = cute.arch.block_idx()
     lane_idx = tidx % Int32(WARP_SIZE)
     widx = tidx // Int32(WARP_SIZE)
@@ -893,41 +885,12 @@ def split_scan_scalar_kernel(
         while blk < n_scan_blocks:
             row0 = (blk * Int32(SCAN_WARPS) + widx) * Int32(scan_rows)
             batch_idx = locate_row(b_t, batch_size, mCuSeqlens, row0)
-            batch_start, batch_end, batch_num_chunks, chunk_value_base, _span, num_blocks = (
-                scan_row_sequence(
-                    b_t,
-                    overhead_chunks,
-                    num_sms,
-                    n_tiles,
-                    ideal_chunks,
-                    common,
-                    mCuSeqlens,
-                    batch_idx,
-                )
-            )
+            scan = (b_t, overhead_chunks, num_sms, n_tiles, ideal_chunks, common, mCuSeqlens)
+            sequence = scan_row_sequence(*scan, batch_idx)
             for rr in cutlass.range_constexpr(scan_rows):
                 row = row0 + Int32(rr)
-                while (batch_idx + Int32(1) < batch_size) and (
-                    cu_at(mCuSeqlens, batch_idx + 1) // Int32(b_t) + batch_idx + Int32(1) <= row
-                ):
-                    batch_idx = batch_idx + Int32(1)
-                    (
-                        batch_start,
-                        batch_end,
-                        batch_num_chunks,
-                        chunk_value_base,
-                        _span,
-                        num_blocks,
-                    ) = scan_row_sequence(
-                        b_t,
-                        overhead_chunks,
-                        num_sms,
-                        n_tiles,
-                        ideal_chunks,
-                        common,
-                        mCuSeqlens,
-                        batch_idx,
-                    )
+                batch_idx, sequence = advance_scan_row(*scan, batch_idx, batch_size, row, sequence)
+                batch_start, batch_end, batch_num_chunks, chunk_value_base, _span, num_blocks = sequence
                 c = row - chunk_value_base
                 if (c >= 0) and (c < batch_num_chunks) and (num_blocks > 1):
                     # ---- clamped-log2 sum over the chunk, one head per lane --------------
@@ -950,11 +913,10 @@ def split_scan_scalar_kernel(
                     if h_ok:
                         mChunkVals[chunk_value_base + c, h] = acc
             blk = blk + Int32(cute.arch.grid_dim()[0])
-    cute.arch.griddepcontrol_launch_dependents()
 
 
-@cute.kernel
-def split_walk_kernel(
+@cute.jit
+def split_walk_body(
     b_t: cutlass.Constexpr[int],
     overhead_chunks: cutlass.Constexpr[int],
     warmup_cap: cutlass.Constexpr[int],
@@ -968,22 +930,22 @@ def split_walk_kernel(
     mChunkVals: cute.Tensor,
     mStaging: cute.Tensor,
     mCount: cute.Tensor,
+    tile: Int32,
+    tidx: Int32,
+    sPartial: cute.Tensor,
+    sWarmup: cute.Tensor,
+    sPre: cute.Tensor,
 ):
-    """One CTA per (batch, head). With ``full_scan`` the tile's chunk values are summed first: a
+    """CTA ``tile`` of one per (batch, head), ``WALK_THREADS`` threads; ``sPartial``, ``sWarmup``
+    and ``sPre`` hold ``WALK_WARPS`` fp32, ``MAX_BLOCKS`` Int32 and ``WALK_WARPS`` windows of
+    :func:`walk_window` fp32. With ``full_scan`` the tile's chunk values are summed first: a
     tile that does not saturate as a whole stays uncut, otherwise the mean decay gives the warmup
     every piece will recompute and the piece count is re-chosen with it priced in. Then every
     candidate boundary is probed by its own warp; thread 0 emits every saturating cut."""
-    cute.arch.griddepcontrol_wait()
-    tidx = Int32(cute.arch.thread_idx()[0])
-    tile = Int32(cute.arch.block_idx()[0])
     lane_idx = tidx % Int32(WARP_SIZE)
     widx = tidx // Int32(WARP_SIZE)
     zero = Int32(0)
-    window_len = cutlass.const_expr(2 * (warmup_cap + SNAP_CHUNKS) + 1)
-    smem = SmemAllocator()
-    sPartial = smem.allocate_tensor(Float32, cute.make_layout(WALK_WARPS), 16)
-    sWarmup = smem.allocate_tensor(Int32, cute.make_layout(MAX_BLOCKS), 16)
-    sPre = smem.allocate_tensor(Float32, cute.make_layout(WALK_WARPS * window_len), 16)
+    window_len = cutlass.const_expr(walk_window(warmup_cap))
 
     common = read_plan(mChunkVals)
 
@@ -993,13 +955,11 @@ def split_walk_kernel(
     batch_start = cu_at(mCuSeqlens, batch_idx)
     batch_end = cu_at(mCuSeqlens, batch_idx + 1)
     batch_num_chunks = cute.ceil_div(batch_end - batch_start, b_t)
-    chunk_value_base = batch_start // Int32(b_t) + batch_idx
+    chunk_value_base = chunk_series_rows(batch_start, batch_idx, b_t)
     span = Int32(0)
     num_blocks = Int32(1)
     if common >= Int32(0):
-        span, num_blocks = span_choice(
-            overhead_chunks, num_sms, batch_num_chunks, n_tiles, ideal_chunks, common, zero
-        )
+        span, num_blocks = span_choice(overhead_chunks, num_sms, batch_num_chunks, n_tiles, ideal_chunks, common, zero)
 
     if cutlass.const_expr(full_scan):
         if num_blocks > 1:
@@ -1024,12 +984,8 @@ def split_walk_kernel(
                 w_f = (batch_num_chunks.to(Float32) * log2_thresh) / total
                 w_est = (w_f + Float32(0.999)).to(Int32)
                 w_est = w_est if w_est > 0 else Int32(1)
-                _, nb0 = piece_choice(
-                    overhead_chunks, num_sms, batch_num_chunks, n_tiles, ideal_chunks, zero
-                )
-                span_w, nb_w = piece_choice(
-                    overhead_chunks, num_sms, batch_num_chunks, n_tiles, ideal_chunks, w_est
-                )
+                _, nb0 = piece_choice(overhead_chunks, num_sms, batch_num_chunks, n_tiles, ideal_chunks, zero)
+                span_w, nb_w = piece_choice(overhead_chunks, num_sms, batch_num_chunks, n_tiles, ideal_chunks, w_est)
                 if (nb0 == Int32(1)) and (common > Int32(0)):
                     # ---- ragged underfill override under the 3/4 margin ------------------
                     s_c = common if common < batch_num_chunks else batch_num_chunks
@@ -1074,9 +1030,7 @@ def split_walk_kernel(
             hi_c = target + half + cap
             hi_c = hi_c if hi_c < batch_num_chunks else batch_num_chunks
             n_w = hi_c - lo_c
-            window_prefix(
-                window_len, sPre, base, lo_c, n_w, lane_idx, chunk_value_base, head_idx, mChunkVals
-            )
+            window_prefix(window_len, sPre, base, lo_c, n_w, lane_idx, chunk_value_base, head_idx, mChunkVals)
 
             # ---- one lane per snap offset, |d| order 0, +1, -1, +2, -2, ... ------------------
             best_key = big
@@ -1094,16 +1048,10 @@ def split_walk_kernel(
                 xi = (x if in_range else target) - lo_c
                 wb = search_fwd(sPre, base, xi, warmup_cap, log2_thresh)
                 wa = search_bwd(sPre, base, xi, n_w, warmup_cap, log2_thresh)
-                key = ((wb + wa + ad) * Int32(64) + ad) * Int32(2) + (
-                    Int32(1) if neg else Int32(0)
-                )
+                key = ((wb + wa + ad) * Int32(64) + ad) * Int32(2) + (Int32(1) if neg else Int32(0))
                 live = in_range and (i < n_off) and (wb > 0) and (wa > 0) and (key < best_key)
                 best_key = key if live else best_key
-                best_pack = (
-                    (wb + wa * Int32(1024) + (d + Int32(SNAP_CHUNKS)) * Int32(1048576))
-                    if live
-                    else best_pack
-                )
+                best_pack = (wb + wa * Int32(1024) + (d + Int32(SNAP_CHUNKS)) * Int32(1048576)) if live else best_pack
                 i = i + Int32(WARP_SIZE)
                 # ---- prune: the next pass's offsets cannot beat a pair found closer --------
                 kmin = best_key
@@ -1132,9 +1080,7 @@ def split_walk_kernel(
                     warmup_after = (r // Int32(1024)) % Int32(1024)
                     write_end = jj * span + (r // Int32(1048576) - Int32(SNAP_CHUNKS))
                     compute_end = write_end + warmup_after
-                    compute_end = (
-                        compute_end if compute_end < batch_num_chunks else batch_num_chunks
-                    )
+                    compute_end = compute_end if compute_end < batch_num_chunks else batch_num_chunks
                     emit_item(
                         mStaging,
                         mCount,
@@ -1164,7 +1110,181 @@ def split_walk_kernel(
                 batch_end,
                 batch_num_chunks,
             )
-    cute.arch.griddepcontrol_launch_dependents()
+
+
+def walk_window(warmup_cap: int) -> int:
+    """Chunk values a walk warp prefix-sums per boundary: the warmup cap and the snap search on
+    each side of the target, and the target."""
+    return 2 * (warmup_cap + SNAP_CHUNKS) + 1
+
+
+# ---- table kernels ---------------------------------------------------------------------------
+
+
+class TableKernel(WarpSpecialized):
+    """Base of the table kernels, none warp-specialized: one raw role of every warp takes the
+    launch arguments and runs a table body (this module's, or ``piece_chain``'s piece table),
+    reading its ``smem_plan`` buffers by name. warpdrive supplies the constructor-keyed kernel,
+    the declared SMEM and, where the grid is the item space, the work stream. They launch as
+    programmatic dependents without a cluster attribute, named ``NAME``: an explicit 1x1x1
+    cluster measured 0.1-0.35 us slower per small launch on GB300 (``StateChain.launch``)."""
+
+    NAME = ""
+
+    def get_name(self) -> str:
+        return self.NAME
+
+    def launch_with(self, config: dict, stream, *args) -> None:
+        del config["cluster"]
+        self.kernel.set_name_prefix(self.get_name())
+        self.kernel(*args).launch(**config, stream=stream, use_pdl=True)
+
+
+@dataclass(frozen=True)
+class SplitArgs:
+    """The runtime arguments of the split kernels; each phase reads its share."""
+
+    n_heads_out: Int32
+    n_tiles: Int32
+    ideal_chunks: Int32
+    batch_size: Int32
+    log2_thresh: Float32
+    n_scan_blocks: Int32
+    gate: cute.Tensor
+    cu_seqlens: cute.Tensor
+    chunk_scratch: cute.Tensor
+    staging: cute.Tensor
+    work_count: cute.Tensor
+
+
+class SplitPlan(TableKernel):
+    """Phase 0 (:func:`split_plan_body`) on one CTA. Its programmatic-launch wait and early
+    trigger open the role. The ``cut`` Int32 (declared SMEM, no channel) is zeroed by thread 0
+    before a CTA barrier, raised by every thread's atomic max and read by thread 0 after the
+    next barrier."""
+
+    NAME = "wd_split_plan"
+
+    def __init__(self, b_t: int, overhead_chunks: int, num_sms: int):
+        self.b_t, self.overhead_chunks, self.num_sms = b_t, overhead_chunks, num_sms
+        self.smem_plan = SmemPlan()
+        self.smem_plan.buffer("cut", Int32, align=8)
+
+    @role(warps=range(PLAN_THREADS // WARP_SIZE), raw=True)
+    @cute.jit
+    def plan(self, a: SplitArgs, me: Local):
+        cute.arch.griddepcontrol_wait()
+        cute.arch.griddepcontrol_launch_dependents()
+        split_plan_body(
+            self.b_t, self.overhead_chunks, self.num_sms, a.n_heads_out, a.n_tiles,
+            a.ideal_chunks, a.batch_size, Int32(a.gate.shape[0]), a.cu_seqlens, a.chunk_scratch,
+            a.work_count, self.buffer("cut"), me.tid,
+        )  # fmt: skip
+
+    @cute.kernel
+    def kernel(self, args: SplitArgs):
+        self.begin_roles(layouts={"cut": cute.make_layout(1)})
+        self.run_roles(args, entry_sync=False)
+
+    def launch(self, args: SplitArgs, stream) -> None:
+        self.launch_with(self.launch_config(grid=(1, 1, 1)), stream, args)
+
+
+class SplitScan(TableKernel):
+    """Phase 1: the chunk scan of a per-channel (``gate_channels > 0``,
+    :func:`split_scan_channel_body`) or scalar gate (:func:`split_scan_scalar_body`). Each CTA
+    strides over the scan blocks by the grid's x extent, so there is no work stream; the role
+    waits on the plan before reading it and triggers its dependents when done."""
+
+    NAME = "wd_split_scan"
+
+    def __init__(
+        self,
+        b_t: int,
+        scan_rows: int,
+        warmup_cap: int,
+        gate_channels: int,
+        overhead_chunks: int,
+        num_sms: int,
+    ):
+        self.b_t, self.scan_rows, self.warmup_cap = b_t, scan_rows, warmup_cap
+        self.gate_channels, self.overhead_chunks = gate_channels, overhead_chunks
+        self.num_sms = num_sms
+
+    @role(warps=range(SCAN_WARPS), raw=True)
+    @cute.jit
+    def scan(self, a: SplitArgs, me: Local):
+        cute.arch.griddepcontrol_wait()
+        if cutlass.const_expr(self.gate_channels > 0):
+            split_scan_channel_body(
+                self.b_t, self.scan_rows, self.warmup_cap, self.gate_channels,
+                self.overhead_chunks, self.num_sms, a.n_tiles, a.ideal_chunks, a.batch_size,
+                a.n_scan_blocks, a.gate, a.cu_seqlens, a.chunk_scratch, me.tid,
+            )  # fmt: skip
+        else:
+            split_scan_scalar_body(
+                self.b_t, self.scan_rows, self.overhead_chunks, self.num_sms, a.n_heads_out,
+                a.n_tiles, a.ideal_chunks, a.batch_size, a.n_scan_blocks, a.gate, a.cu_seqlens,
+                a.chunk_scratch, me.tid,
+            )  # fmt: skip
+        cute.arch.griddepcontrol_launch_dependents()
+
+    @cute.kernel
+    def kernel(self, args: SplitArgs):
+        self.begin_roles()
+        self.run_roles(args, entry_sync=False)
+
+    def launch(self, args: SplitArgs, n_scan_ctas: Int32, stream) -> None:
+        head_ctas = args.n_heads_out
+        if self.gate_channels == 0:  # one CTA row per 32 heads
+            head_ctas = cute.ceil_div(args.n_heads_out, WARP_SIZE)
+        self.launch_with(self.launch_config(grid=(n_scan_ctas, head_ctas, 1)), stream, args)
+
+
+class SplitWalk(TableKernel):
+    """Phase 2 (:func:`split_walk_body`): one CTA per (batch, head) tile, the item of a
+    ``OneShot`` stream whose ``PdlWait`` readiness waits on the scan. The grid is exactly the
+    item space (at least one sequence), so every CTA's item is valid. The SMEM buffers belong to
+    no channel: each warp's ``partial`` sum is read after a CTA barrier, each warp's
+    ``pre`` window is its own (warp syncs inside :func:`window_prefix`), and the per-boundary
+    ``warmup`` cells thread 0 emits from are published by the CTA barrier after the probes."""
+
+    NAME = "wd_split_walk"
+
+    def __init__(self, b_t: int, overhead_chunks: int, warmup_cap: int, full_scan: bool, num_sms: int):
+        self.b_t, self.overhead_chunks, self.warmup_cap = b_t, overhead_chunks, warmup_cap
+        self.full_scan, self.num_sms = full_scan, num_sms
+        self.smem_plan = SmemPlan()
+        self.smem_plan.buffer("partial", Float32)
+        self.smem_plan.buffer("warmup", Int32)
+        self.smem_plan.buffer("pre", Float32)
+        self.work = WorkStream(schedule=OneShot(grid="3d"), ready=PdlWait())
+
+    @role(warps=range(WALK_WARPS), raw=True)
+    @cute.jit
+    def walk(self, a: SplitArgs, me: Local):
+        _, (tile, _, _) = self.work.single_item()
+        split_walk_body(
+            self.b_t, self.overhead_chunks, self.warmup_cap, self.full_scan, self.num_sms,
+            a.n_heads_out, a.n_tiles, a.ideal_chunks, a.log2_thresh, a.cu_seqlens,
+            a.chunk_scratch, a.staging, a.work_count, tile, me.tid, self.buffer("partial"),
+            self.buffer("warmup"), self.buffer("pre"),
+        )  # fmt: skip
+        cute.arch.griddepcontrol_launch_dependents()
+
+    @cute.kernel
+    def kernel(self, args: SplitArgs, bound):
+        layouts = {
+            "partial": cute.make_layout(WALK_WARPS),
+            "warmup": cute.make_layout(MAX_BLOCKS),
+            "pre": cute.make_layout(WALK_WARPS * walk_window(self.warmup_cap)),
+        }
+        self.begin_roles(work=bound, layouts=layouts)
+        self.run_roles(args, entry_sync=False)
+
+    def launch(self, args: SplitArgs, n_walk_ctas: Int32, stream) -> None:
+        bound = self.work.bind((n_walk_ctas, 1, 1))
+        self.launch_with(self.launch_config(bound), stream, args, bound)
 
 
 @cute.jit
@@ -1184,81 +1304,34 @@ def launch_split_table(
     staging: cute.Tensor,
     work_count: cute.Tensor,
     stream: cuda.CUstream,
+    *,
+    checked: cutlass.Constexpr[bool] = False,
 ) -> None:
     """Plan, scan and walk: the split rows into ``staging`` and their count into
     ``work_count``. ``static`` is a :class:`SplitStatic` and the scalars follow
     :meth:`SplitTableFacts.scalars`; callable from a launch bundle's ``@cute.jit`` host. The
-    order phase consumes the staged rows."""
+    order phase consumes the staged rows. ``checked`` builds the kernels with index checks."""
     b_t, scan_rows, gate_channels, overhead_chunks, warmup_cap, num_sms = static
-    split_plan_kernel(
-        b_t,
-        overhead_chunks,
-        num_sms,
+    args = SplitArgs(
         n_heads_out,
         n_tiles,
         ideal_chunks,
         batch_size,
-        Int32(gate.shape[0]),
-        cu_seqlens,
-        chunk_scratch,
-        work_count,
-    ).launch(grid=(1, 1, 1), block=(PLAN_THREADS, 1, 1), stream=stream, use_pdl=True)
-    if cutlass.const_expr(gate_channels > 0):
-        split_scan_channel_kernel(
-            b_t,
-            scan_rows,
-            warmup_cap,
-            gate_channels,
-            overhead_chunks,
-            num_sms,
-            n_tiles,
-            ideal_chunks,
-            batch_size,
-            n_scan_blocks,
-            gate,
-            cu_seqlens,
-            chunk_scratch,
-        ).launch(
-            grid=(n_scan_ctas, n_heads_out, 1),
-            block=(SCAN_THREADS, 1, 1),
-            stream=stream,
-            use_pdl=True,
-        )
-    else:
-        split_scan_scalar_kernel(
-            b_t,
-            scan_rows,
-            overhead_chunks,
-            num_sms,
-            n_heads_out,
-            n_tiles,
-            ideal_chunks,
-            batch_size,
-            n_scan_blocks,
-            gate,
-            cu_seqlens,
-            chunk_scratch,
-        ).launch(
-            grid=(n_scan_ctas, cute.ceil_div(n_heads_out, WARP_SIZE), 1),
-            block=(SCAN_THREADS, 1, 1),
-            stream=stream,
-            use_pdl=True,
-        )
-    split_walk_kernel(
-        b_t,
-        overhead_chunks,
-        warmup_cap,
-        gate_channels == 0,
-        num_sms,
-        n_heads_out,
-        n_tiles,
-        ideal_chunks,
         log2_thresh,
+        n_scan_blocks,
+        gate,
         cu_seqlens,
         chunk_scratch,
         staging,
         work_count,
-    ).launch(grid=(n_walk_ctas, 1, 1), block=(WALK_THREADS, 1, 1), stream=stream, use_pdl=True)
+    )
+    SplitPlan(b_t, overhead_chunks, num_sms, checked=checked).launch(args, stream)
+    SplitScan(b_t, scan_rows, warmup_cap, gate_channels, overhead_chunks, num_sms, checked=checked).launch(
+        args, n_scan_ctas, stream
+    )
+    SplitWalk(b_t, overhead_chunks, warmup_cap, gate_channels == 0, num_sms, checked=checked).launch(
+        args, n_walk_ctas, stream
+    )
 
 
 # ---- order phase -----------------------------------------------------------------------------
@@ -1276,9 +1349,7 @@ def gen_item_bounds(b_t: cutlass.Constexpr[int], n_heads_out, mCuSeqlens, item):
 
 
 @cute.jit
-def piece_item_bounds(
-    b_t: cutlass.Constexpr[int], n_heads_out, mCuPieces, mRowBase, mSlotRows, item
-):
+def piece_item_bounds(b_t: cutlass.Constexpr[int], n_heads_out, mCuPieces, mRowBase, mSlotRows, item):
     """``(slot, head, row_start, row_end, num_chunks, final_dst, dstate_dst)`` of piece-table
     row ``item``: the owning sequence by binary search over ``mRowBase`` (each sequence's first
     row in this table, ``[num_seqs + 1]``), then the slot and head within its block of
@@ -1286,15 +1357,7 @@ def piece_item_bounds(
     table (``mSlotRows`` None), else the sequence's first main slot ``mSlotRows[seq] //
     n_heads_out`` plus the slot within the sequence; the last filled slot stores
     ``final_state``, slot 0 ``d_initial_state``."""
-    lo = Int32(0)
-    hi = Int32(mRowBase.shape[0]) - Int32(2)
-    while lo < hi:
-        mid = (lo + hi + Int32(1)) >> Int32(1)
-        if mRowBase[mid] <= item:
-            lo = mid
-        else:
-            hi = mid - Int32(1)
-    batch_idx = lo
+    batch_idx = upper_bound(mRowBase, item, Int32(1), Int32(mRowBase.shape[0]) - 1) - 1
     local = item - mRowBase[batch_idx]
     slot_in_seq = local // n_heads_out
     head_idx = local - slot_in_seq * n_heads_out
@@ -1331,30 +1394,30 @@ def write_item(
         slot, head_idx, row_start, row_end, num_chunks, final_dst, dstate_dst = piece_item_bounds(
             b_t, n_heads_out, mCuSeqlens, mRowBase, mSlotRows, src
         )
-        mWorkItems[dst, 0] = slot
-        mWorkItems[dst, 1] = head_idx
-        mWorkItems[dst, 2] = Int32(0)
-        mWorkItems[dst, 3] = num_chunks
-        mWorkItems[dst, 4] = Int32(0)
-        mWorkItems[dst, 5] = num_chunks
-        mWorkItems[dst, 6] = row_start
-        mWorkItems[dst, 7] = row_end
-        mWorkItems[dst, WORK_ITEM_FINAL_DST] = final_dst
-        mWorkItems[dst, WORK_ITEM_DSTATE_DST] = dstate_dst
+        mWorkItems[dst, BATCH] = slot
+        mWorkItems[dst, HEAD] = head_idx
+        mWorkItems[dst, WRITE_START] = Int32(0)
+        mWorkItems[dst, WRITE_END] = num_chunks
+        mWorkItems[dst, COMPUTE_START] = Int32(0)
+        mWorkItems[dst, COMPUTE_END] = num_chunks
+        mWorkItems[dst, BATCH_START] = row_start
+        mWorkItems[dst, BATCH_END] = row_end
+        mWorkItems[dst, FINAL_DST] = final_dst
+        mWorkItems[dst, DSTATE_DST] = dstate_dst
     elif cutlass.const_expr(source == "uncut"):
         batch_idx, head_idx, batch_start, batch_end, batch_num_chunks = gen_item_bounds(
             b_t, n_heads_out, mCuSeqlens, src
         )
-        mWorkItems[dst, 0] = batch_idx
-        mWorkItems[dst, 1] = head_idx
-        mWorkItems[dst, 2] = Int32(0)
-        mWorkItems[dst, 3] = batch_num_chunks
-        mWorkItems[dst, 4] = Int32(0)
-        mWorkItems[dst, 5] = batch_num_chunks
-        mWorkItems[dst, 6] = batch_start
-        mWorkItems[dst, 7] = batch_end
-        mWorkItems[dst, WORK_ITEM_FINAL_DST] = batch_idx
-        mWorkItems[dst, WORK_ITEM_DSTATE_DST] = batch_idx
+        mWorkItems[dst, BATCH] = batch_idx
+        mWorkItems[dst, HEAD] = head_idx
+        mWorkItems[dst, WRITE_START] = Int32(0)
+        mWorkItems[dst, WRITE_END] = batch_num_chunks
+        mWorkItems[dst, COMPUTE_START] = Int32(0)
+        mWorkItems[dst, COMPUTE_END] = batch_num_chunks
+        mWorkItems[dst, BATCH_START] = batch_start
+        mWorkItems[dst, BATCH_END] = batch_end
+        mWorkItems[dst, FINAL_DST] = batch_idx
+        mWorkItems[dst, DSTATE_DST] = batch_idx
     else:
         for f in cutlass.range_constexpr(WORK_ITEM_FIELDS):
             mWorkItems[dst, Int32(f)] = mStaging[src, Int32(f)]
@@ -1378,7 +1441,7 @@ def item_key(
     elif cutlass.const_expr(source == "uncut"):
         key = gen_item_bounds(b_t, n_heads_out, mCuSeqlens, src)[4]
     else:
-        key = mStaging[i, 5] - mStaging[i, 4]
+        key = mStaging[i, COMPUTE_END] - mStaging[i, COMPUTE_START]
     return key
 
 
@@ -1430,6 +1493,15 @@ def compact_sequences(
 
 
 @cute.jit
+def zero_words(mWords: cute.Tensor):
+    """Zero every word of ``mWords`` from the calling thread."""
+    i = Int32(0)
+    while i < mWords.shape[0]:
+        mWords[i] = Int32(0)
+        i = i + Int32(1)
+
+
+@cute.jit
 def order_body(
     source: cutlass.Constexpr[str],
     b_t: cutlass.Constexpr[int],
@@ -1462,10 +1534,7 @@ def order_body(
     # ---- zero the scheduler counters ---------------------------------------------------------
     if cutlass.const_expr(mScheduler is not None):
         if tidx == 0:
-            si = Int32(0)
-            while si < mScheduler.shape[0]:
-                mScheduler[si] = Int32(0)
-                si = si + Int32(1)
+            zero_words(mScheduler)
 
     # The uncut table emits no item for a sequence without tokens (unless its fresh paged slot
     # needs clearing), so padded cu_seqlens cost neither sort slots nor main-kernel tiles.
@@ -1622,19 +1691,7 @@ def order_body(
 
 
 @cute.jit
-def order_storage():
-    """``(sKey, sIdx, sSpread)`` SMEM of :func:`order_body`."""
-    smem = SmemAllocator()
-    sKey = smem.allocate_tensor(Int32, cute.make_layout(ORDER_CAPACITY), 16)
-    sIdx = smem.allocate_tensor(Int32, cute.make_layout(ORDER_CAPACITY), 16)
-    sSpread = smem.allocate_tensor(Int32, cute.make_layout(2), 8)
-    return sKey, sIdx, sSpread
-
-
-@cute.jit
-def emit_chunk_rows(
-    b_t: cutlass.Constexpr[int], cu_seqlens, mRows, mCount, lane_idx, chunk_limits=None
-):
+def emit_chunk_rows(b_t: cutlass.Constexpr[int], cu_seqlens, mRows, mCount, lane_idx, chunk_limits=None):
     """One warp: the chunk row table, one ``(chunk, batch, batch_start, batch_end)`` entry per
     chunk in sequence order, and the row count; lanes scan the chunk counts of 32 sequences at
     a time and write their rows. With ``chunk_limits`` (nonnegative ``int32 [N]``, any stride),
@@ -1683,70 +1740,207 @@ def emit_chunk_rows(
         mCount[0] = carry
 
 
-@cute.kernel
-def work_table_kernel(
-    source: cutlass.Constexpr[str],
-    b_t: cutlass.Constexpr[int],
-    num_ctas: cutlass.Constexpr[int],
-    rows_b_t: cutlass.Constexpr[int],
-    n_heads_out: Int32,
-    tokens: Int32,
-    cu_seqlens: cute.Tensor,
-    staging: cute.Tensor | None,
-    work_count: cute.Tensor,
-    work_items: cute.Tensor,
-    scheduler: cute.Tensor | None,
-    state_indices: cute.Tensor | None,
-    has_initial_state: cute.Tensor | None,
-    rows: cute.Tensor | None,
-    row_count: cute.Tensor | None,
-    tail_rows: cute.Tensor | None,
-):
-    """Every block checks the offsets against ``tokens``; block 0 then orders the table
-    (:func:`order_body`), block 1 (bound ``rows``) builds the chunk row table of
-    ``rows_b_t``-token chunks on its first warp. With ``tail_rows`` bound, the blocks after
-    them zero the gate cotangent's inactive rows (:func:`zero_inactive_rows`)."""
-    cute.arch.griddepcontrol_wait()
-    cute.arch.griddepcontrol_launch_dependents()
-    tidx = Int32(cute.arch.thread_idx()[0])
-    check_packed_offsets(cu_seqlens, tokens, tidx, ORDER_THREADS)
-    n_batch = Int32(cu_seqlens.shape[0]) - Int32(1)
-    block = Int32(cute.arch.block_idx()[0])
-    if block == Int32(0):
-        sKey, sIdx, sSpread = order_storage()
+@cute.jit
+def choose_device_plan(rule: cutlass.Constexpr, tidx, cu_seqlens, heads_out: Int32, sCells) -> Int32:
+    """Pick the forward plan of this pack from its lengths: 1 to cut long sequences into pieces and
+    chain them, 0 to scan every sequence whole. ``rule`` is a ``drivers.plan.PlanRule``; NOTE
+    [Device plan rule] there explains the costs and draws an example.
+
+    1. ``span``: the pack's chunks spread over the SMs one head gets. No piece needs to be shorter.
+    2. Thread ``t`` visits sequences ``t, t + ORDER_THREADS, ...``. Each would be cut into
+       ``chunks // span`` near-equal pieces (at least one). The thread tracks the longest
+       sequence, the longest piece and the number of pieces.
+    3. Each warp combines its threads' three values, and thread 0 combines the warps'.
+    4. Thread 0 prices both plans from them (``rule.chain_wins``) and shares the choice.
+
+    Every thread of an ``ORDER_THREADS`` CTA must call it, and all return the choice. ``heads_out``
+    is at most ``rule.num_sm // 2``. ``sCells`` is Int32 scratch, free again on return::
+
+        | longest per warp | piece per warp | filled per warp | choice |
+          num_warps          num_warps        num_warps         1
+    """
+    num_warps = cutlass.const_expr(ORDER_THREADS // WARP_SIZE)
+    b_t = cutlass.const_expr(rule.b_t)
+    n = Int32(cu_seqlens.shape[0]) - Int32(1)
+
+    # 1. chunks per piece
+    total_chunks = cute.ceil_div(cu_at(cu_seqlens, n) - cu_at(cu_seqlens, Int32(0)), b_t)
+    budget = Int32(rule.num_sm) // heads_out
+    span = cutlass.max(cute.ceil_div(total_chunks, budget), Int32(1))
+
+    # 2. this thread's sequences
+    longest = Int32(0)
+    piece = Int32(0)
+    filled = Int32(0)
+    for b in cutlass.range(tidx, n, ORDER_THREADS, unroll=1):
+        chunks = chunks_of(b_t, cu_seqlens, b)
+        count = cutlass.max(chunks // span, Int32(1))
+        longest = cutlass.max(longest, chunks)
+        piece = cutlass.max(piece, cute.ceil_div(chunks, count))
+        filled = filled + count
+
+    # 3. combine threads, then warps
+    lane = tidx % Int32(WARP_SIZE)
+    warp = tidx // Int32(WARP_SIZE)
+    longest = cute.arch.warp_redux_sync(longest, "max")
+    piece = cute.arch.warp_redux_sync(piece, "max")
+    filled = cute.arch.warp_redux_sync(filled, "add")
+    if lane == Int32(0):
+        sCells[warp] = longest
+        sCells[warp + Int32(num_warps)] = piece
+        sCells[warp + Int32(2 * num_warps)] = filled
+    cute.arch.barrier()
+    if tidx == Int32(0):
+        for w in cutlass.range_constexpr(1, num_warps):
+            longest = cutlass.max(longest, sCells[w])
+            piece = cutlass.max(piece, sCells[w + num_warps])
+            filled = filled + sCells[w + 2 * num_warps]
+
+        # 4. compare the costs
+        wins = rule.chain_wins(Float64(longest), Float64(piece), Float64(filled), Float64(heads_out))
+        sCells[3 * num_warps] = Int32(1) if wins else Int32(0)
+    cute.arch.barrier()
+    chain = sCells[3 * num_warps]
+    cute.arch.barrier()  # every thread has read it, so the caller may reuse sCells
+    return chain
+
+
+class TablePrologue(TableKernel):
+    """Base of the table prologues (:class:`WorkTable`, :class:`~piece_chain.ChainTables`).
+    Every block checks ``cu_seqlens`` against ``tokens``; the table blocks (one, or two when
+    ``separate_rows`` gives a chunk row table its own block) run :meth:`tables`, and with ``tail_rows`` bound the blocks after them zero
+    the gate cotangent's inactive rows (:func:`zero_inactive_rows`). The subclass's arguments
+    include ``tokens``, ``cu_seqlens``, ``rows`` and ``tail_rows``.
+
+    One raw role of ``ORDER_THREADS`` threads, opened by the programmatic-launch wait and early
+    trigger. Its SMEM buffers (:meth:`smem_cells`) belong to no channel: the order phase and the
+    piece table order their accesses with the CTA barriers inside them."""
+
+    separate_rows = True
+
+    def __init__(self):
+        self.smem_plan = SmemPlan()
+        for name in self.smem_cells():
+            self.smem_plan.buffer(name, Int32)
+
+    def smem_cells(self) -> dict[str, int]:
+        """Int32 cells of each SMEM buffer: the order phase's ``sKey``, ``sIdx`` and
+        ``sSpread``."""
+        return {"key": ORDER_CAPACITY, "idx": ORDER_CAPACITY, "spread": 2}
+
+    @role(warps=range(ORDER_THREADS // WARP_SIZE), raw=True)
+    @cute.jit
+    def prologue(self, a, me: Local):
+        cute.arch.griddepcontrol_wait()
+        cute.arch.griddepcontrol_launch_dependents()
+        tidx = me.tid
+        check_packed_offsets(a.cu_seqlens, a.tokens, tidx, ORDER_THREADS)
+        in_tables = cutlass.Boolean(True)
+        if cutlass.const_expr(a.tail_rows is not None):
+            table_ctas = Int32(1 if cutlass.const_expr(a.rows is None or not self.separate_rows) else 2)
+            tail_block = Int32(cute.arch.block_idx()[0]) - table_ctas
+            in_tables = tail_block < Int32(0)
+            if tail_block >= Int32(0):
+                workers = Int32(cute.arch.grid_dim()[0]) - table_ctas
+                zero_inactive_rows(a.tail_rows, a.cu_seqlens, a.tokens, tail_block, workers, tidx)
+        if in_tables:
+            self.tables(a, tidx)
+
+    @cute.kernel
+    def kernel(self, args):
+        layouts = {name: cute.make_layout(cells) for name, cells in self.smem_cells().items()}
+        self.begin_roles(layouts=layouts)
+        self.run_roles(args, entry_sync=False)
+
+    def launch(self, args, stream) -> None:
+        ctas = prologue_ctas(args.tokens, args.rows if self.separate_rows else None, args.tail_rows)
+        self.launch_with(self.launch_config(grid=(ctas, 1, 1)), stream, args)
+
+
+@dataclass(frozen=True)
+class WorkTableArgs:
+    n_heads_out: Int32
+    tokens: Int32
+    cu_seqlens: cute.Tensor
+    staging: cute.Tensor | None
+    work_count: cute.Tensor
+    work_items: cute.Tensor
+    scheduler: cute.Tensor | None
+    state_indices: cute.Tensor | None
+    has_initial_state: cute.Tensor | None
+    rows: cute.Tensor | None
+    row_count: cute.Tensor | None
+    tail_rows: cute.Tensor | None
+    plan_heads: Int32 | None
+    cond_handle: Uint64 | None
+
+
+class WorkTable(TablePrologue):
+    """The main kernels' table prologue (:func:`launch_work_table`): block 0 orders the
+    ``source`` rows (:func:`order_body`), and block 1 (bound ``rows``) builds the chunk row
+    table of ``rows_b_t``-token chunks on its first warp. With a device plan (``plan``, a
+    ``drivers.plan.PlanRule``) block 0 first decides between the uncut table and the chain
+    (:func:`choose_device_plan`), sets the CUDA-graph conditional ``cond_handle`` to the choice
+    (1: chain; handle 0: no capture), and on a chain leaves the table empty (no items, scheduler
+    zeroed). The deciding block also owns KDA's prep rows instead of block 1: only it knows
+    whether to emit them or zero their count."""
+
+    NAME = "wd_work_table"
+
+    def __init__(self, source: str, b_t: int, num_ctas: int, rows_b_t: int, plan=None):
+        self.source, self.b_t, self.num_ctas, self.rows_b_t = source, b_t, num_ctas, rows_b_t
+        self.plan = plan
+        self.separate_rows = plan is None
+        super().__init__()
+
+    @cute.jit
+    def tables(self, a: WorkTableArgs, tidx: Int32):
+        if Int32(cute.arch.block_idx()[0]) == Int32(0):
+            if cutlass.const_expr(self.plan is None):
+                self.order(a, tidx)
+            else:
+                chain = choose_device_plan(self.plan, tidx, a.cu_seqlens, a.plan_heads, self.buffer("key"))
+                if tidx == Int32(0):
+                    # Every launch sets it: the handle has no per-launch default.
+                    set_graph_conditional(a.cond_handle, Uint32(chain))
+                if chain == Int32(0):
+                    self.order(a, tidx)
+                    if cutlass.const_expr(a.rows is not None):
+                        if tidx < Int32(32):
+                            emit_chunk_rows(self.rows_b_t, a.cu_seqlens, a.rows, a.row_count, tidx)
+                elif tidx == Int32(0):
+                    a.work_count[0] = Int32(0)
+                    if cutlass.const_expr(a.rows is not None):
+                        a.row_count[0] = Int32(0)
+                    if cutlass.const_expr(a.scheduler is not None):
+                        zero_words(a.scheduler)
+        else:
+            if cutlass.const_expr(a.rows is not None):
+                if tidx < Int32(32):
+                    emit_chunk_rows(self.rows_b_t, a.cu_seqlens, a.rows, a.row_count, tidx)
+
+    @cute.jit
+    def order(self, a: WorkTableArgs, tidx: Int32):
+        sKey, sIdx, sSpread = (self.buffer(name) for name in ("key", "idx", "spread"))
+        n_batch = Int32(a.cu_seqlens.shape[0]) - Int32(1)
         order_body(
-            source,
-            b_t,
+            self.source,
+            self.b_t,
             tidx,
-            n_heads_out,
-            n_heads_out * n_batch,
-            cu_seqlens,
-            staging,
-            work_count,
-            work_items,
-            scheduler,
+            a.n_heads_out,
+            a.n_heads_out * n_batch,
+            a.cu_seqlens,
+            a.staging,
+            a.work_count,
+            a.work_items,
+            a.scheduler,
             sKey,
             sIdx,
             sSpread,
-            num_ctas=num_ctas,
-            mStateIndices=state_indices,
-            mHasInitialState=has_initial_state,
+            num_ctas=self.num_ctas,
+            mStateIndices=a.state_indices,
+            mHasInitialState=a.has_initial_state,
         )
-    else:
-        if cutlass.const_expr(tail_rows is None):
-            if cutlass.const_expr(rows is not None):
-                if tidx < Int32(32):
-                    emit_chunk_rows(rows_b_t, cu_seqlens, rows, row_count, tidx)
-        else:
-            table_ctas = Int32(1 if cutlass.const_expr(rows is None) else 2)
-            tail_block = block - table_ctas
-            if tail_block >= Int32(0):
-                workers = Int32(cute.arch.grid_dim()[0]) - table_ctas
-                zero_inactive_rows(tail_rows, cu_seqlens, tokens, tail_block, workers, tidx)
-            else:
-                if cutlass.const_expr(rows is not None):
-                    if tidx < Int32(32):
-                        emit_chunk_rows(rows_b_t, cu_seqlens, rows, row_count, tidx)
 
 
 @cute.jit
@@ -1768,18 +1962,22 @@ def launch_work_table(
     row_count: cute.Tensor | None = None,
     rows_b_t: cutlass.Constexpr[int] = 0,
     tail_rows: cute.Tensor | None = None,
+    checked: cutlass.Constexpr[bool] = False,
+    plan: cutlass.Constexpr = None,
+    plan_heads: Int32 | None = None,
+    cond_handle: Uint64 | None = None,
 ) -> None:
     """The main kernels' table prologue: check ``cu_seqlens`` against the ``tokens`` packed
     tokens (:func:`check_packed_offsets`), order ``staging`` (the split rows; ``None`` for the
     uncut table from ``cu_seqlens``) into ``work_items`` / ``work_count`` for ``n_heads_out``
     tile heads, zero ``scheduler``, and optionally build a chunk row table. A backward binds its
     gate cotangent as ``tail_rows`` to have the inactive rows zeroed. Callable from a launch
-    bundle's ``@cute.jit`` host; the next launch waits on it through PDL."""
-    work_table_kernel(
-        "uncut" if cutlass.const_expr(staging is None) else "staged",
-        b_t,
-        num_ctas,
-        rows_b_t,
+    bundle's ``@cute.jit`` host; the next launch waits on it through PDL. ``checked`` builds the
+    kernel with index checks. A device plan (``plan``, a ``drivers.plan.PlanRule``, with the
+    ``plan_heads`` heads of the chain and the CUDA-graph conditional ``cond_handle``) first
+    decides between this uncut table and the chain (:class:`WorkTable`)."""
+    source = "uncut" if cutlass.const_expr(staging is None) else "staged"
+    args = WorkTableArgs(
         n_heads_out,
         tokens,
         cu_seqlens,
@@ -1792,12 +1990,10 @@ def launch_work_table(
         rows,
         row_count,
         tail_rows,
-    ).launch(
-        grid=(prologue_ctas(tokens, rows, tail_rows), 1, 1),
-        block=(ORDER_THREADS, 1, 1),
-        stream=stream,
-        use_pdl=True,
+        plan_heads,
+        cond_handle,
     )
+    WorkTable(source, b_t, num_ctas, rows_b_t, plan, checked=checked).launch(args, stream)
 
 
 @cute.jit
@@ -1829,17 +2025,47 @@ def _check_int32(name: str, tensor: torch.Tensor, rows: int, cols: int | None = 
         raise ValueError(f"{name} needs at least {rows} rows, got {tensor.shape[0]}")
 
 
-_GATE_DTYPES = {
-    torch.float32: cutlass.Float32,
-    torch.bfloat16: cutlass.BFloat16,
-    torch.float16: cutlass.Float16,
-}
-
-
 @jit_cache
-def compile_split_table(static: SplitStatic, gate_dtype_name: str, use_int64_offsets: bool):
+def compile_split_table(static: SplitStatic, gate_dtype_name: str, use_int64_offsets: bool, checked: bool = False):
     """Compile :func:`launch_split_table` for one :class:`SplitStatic`; every extent is
     symbolic (int64 with ``use_int64_offsets``)."""
+
+    @cute.jit
+    def entry(
+        n_heads_out,
+        n_tiles,
+        ideal_chunks,
+        batch_size,
+        log2_thresh,
+        n_scan_ctas,
+        n_scan_blocks,
+        n_walk_ctas,
+        gate,
+        cu,
+        scratch,
+        staging,
+        count,
+        stream,
+    ):
+        launch_split_table(
+            static,
+            n_heads_out,
+            n_tiles,
+            ideal_chunks,
+            batch_size,
+            log2_thresh,
+            n_scan_ctas,
+            n_scan_blocks,
+            n_walk_ctas,
+            gate,
+            cu,
+            scratch,
+            staging,
+            count,
+            stream,
+            checked=checked,
+        )
+
     gate_dtype = getattr(cutlass, gate_dtype_name)
     sym = cute.sym_int64 if use_int64_offsets else cute.sym_int
     if static.gate_channels:
@@ -1847,13 +2073,10 @@ def compile_split_table(static: SplitStatic, gate_dtype_name: str, use_int64_off
             gate_dtype, (sym(), sym(), sym()), assumed_align=8 if gate_dtype.width == 16 else 4
         )
     else:
-        gate = make_fake_strided_tensor(
-            gate_dtype, (sym(), sym()), contiguous_dim=None, assumed_align=4
-        )
+        gate = make_fake_strided_tensor(gate_dtype, (sym(), sym()), contiguous_dim=None, assumed_align=4)
     scratch = make_fake_strided_tensor(cutlass.Float32, (sym(), sym()), assumed_align=4)
     return compile_tvm_ffi(
-        launch_split_table,
-        static,
+        entry,
         *(Int32(0) for _ in range(4)),
         Float32(0.0),
         *(Int32(0) for _ in range(3)),
@@ -1865,7 +2088,8 @@ def compile_split_table(static: SplitStatic, gate_dtype_name: str, use_int64_off
         opt_level=OPT_LEVEL,
         name="wd_split_table_"
         + "_".join(str(v) for v in static)
-        + f"_{gate_dtype_name.lower()}_i64{int(use_int64_offsets)}",
+        + f"_{gate_dtype_name.lower()}_i64{int(use_int64_offsets)}"
+        + ("_checked" if checked else ""),
     )
 
 
@@ -1881,11 +2105,13 @@ def build_split_table(
     num_sms: int,
     b_t: int,
     use_int64_offsets: bool = False,
+    checked: bool = False,
 ) -> SplitTableFacts:
     """Run the split planner standalone: the staged rows of natural-log ``gate`` into
     ``staging`` (``(>= max_work_items, WORK_ITEM_FIELDS)`` int32) and their count into
-    ``work_count``; ``chunk_scratch`` is ``(>= chunk_scratch_rows, HO)`` fp32."""
-    if gate.ndim not in (2, 3) or gate.dtype not in _GATE_DTYPES:
+    ``work_count``; ``chunk_scratch`` is ``(>= chunk_scratch_rows, HO)`` fp32. ``checked``
+    runs the kernels' index-checked build."""
+    if gate.ndim not in (2, 3) or gate.dtype not in TORCH_NAMES:
         raise ValueError("gate must be a (T, HO) or (T, HO, DK) fp32/bf16/fp16 tensor")
     batch = cu_seqlens.numel() - 1
     _check_int32("cu_seqlens", cu_seqlens, 2)
@@ -1902,10 +2128,8 @@ def build_split_table(
     items = max_work_items(gate.shape[0], batch, gate.shape[1], ideal_chunks, b_t, num_sms)
     _check_int32("staging", staging, items, WORK_ITEM_FIELDS)
     _check_int32("work_count", work_count, 1)
-    facts = split_table_facts(
-        gate, cu_seqlens, n_tiles=n_tiles, ideal_chunks=ideal_chunks, num_sms=num_sms, b_t=b_t
-    )
-    fn = compile_split_table(facts.static, _GATE_DTYPES[gate.dtype].__name__, use_int64_offsets)
+    facts = split_table_facts(gate, cu_seqlens, n_tiles=n_tiles, ideal_chunks=ideal_chunks, num_sms=num_sms, b_t=b_t)
+    fn = compile_split_table(facts.static, CUTE_DTYPES[TORCH_NAMES[gate.dtype]].__name__, use_int64_offsets, checked)
     fn(*facts.scalars(), gate, cu_seqlens, chunk_scratch, staging, work_count)
     return facts
 
@@ -1919,9 +2143,12 @@ def compile_work_table(
     paged: bool,
     rows_b_t: int,
     use_int64_offsets: bool,
+    checked: bool = False,
+    plan=None,
 ):
     """Compile :func:`launch_work_table` for one static configuration; extents are symbolic
-    (int64 with ``use_int64_offsets``)."""
+    (int64 with ``use_int64_offsets``). ``plan`` (a ``drivers.plan.PlanRule``) builds the device
+    plan's table, whose chain head count and conditional handle are runtime arguments."""
 
     @cute.jit
     def entry(
@@ -1936,6 +2163,8 @@ def compile_work_table(
         seeds,
         rows,
         row_count,
+        plan_heads,
+        cond_handle,
         stream,
     ):
         launch_work_table(
@@ -1954,6 +2183,10 @@ def compile_work_table(
             rows=rows,
             row_count=row_count,
             rows_b_t=rows_b_t,
+            checked=checked,
+            plan=plan,
+            plan_heads=plan_heads,
+            cond_handle=cond_handle,
         )
 
     sym = cute.sym_int64 if use_int64_offsets else cute.sym_int
@@ -1969,13 +2202,13 @@ def compile_work_table(
         _int32_table(sym()) if scheduler else None,
         _int32_table(seqs) if paged else None,
         make_fake_compact_tensor(cutlass.Uint8, (seqs,), assumed_align=1) if paged else None,
-        make_fake_strided_tensor(cutlass.Int32, (sym(), 4), contiguous_dim=None)
-        if rows_b_t
-        else None,
+        make_fake_strided_tensor(cutlass.Int32, (sym(), 4), contiguous_dim=None) if rows_b_t else None,
         _int32_table(sym()) if rows_b_t else None,
+        Int32(0) if plan else None,
+        Uint64(0) if plan else None,
         opt_level=OPT_LEVEL,
         name=f"wd_work_table_{int(staged)}_{b_t}_{num_ctas}_{int(scheduler)}_{int(paged)}"
-        f"_{rows_b_t}_i64{int(use_int64_offsets)}",
+        f"_{rows_b_t}_i64{int(use_int64_offsets)}" + ("_plan" if plan else "") + ("_checked" if checked else ""),
     )
 
 
@@ -1996,10 +2229,19 @@ def build_work_table(
     rows_b_t: int = 0,
     tokens: int = INT32_MAX,
     use_int64_offsets: bool = False,
+    checked: bool = False,
+    plan=None,
+    plan_heads: int | None = None,
+    cond_handle: int = 0,
 ) -> None:
     """Run :func:`launch_work_table` standalone. With ``staging`` the split rows (``work_count``
     holds their count) are ordered; without it the uncut table is built from ``cu_seqlens``.
-    ``tokens`` bounds ``cu_seqlens[-1]``; the default bounds nothing."""
+    ``tokens`` bounds ``cu_seqlens[-1]``; the default bounds nothing. ``checked`` runs the
+    kernel's index-checked build. ``plan`` (a ``drivers.plan.PlanRule``) first decides the device
+    plan of a ``plan_heads``-head chain into the CUDA-graph conditional ``cond_handle``
+    (``cuda_graph_if.GraphIf.handle``; 0 sets none) (:class:`WorkTable`)."""
+    if (plan is None) != (plan_heads is None):
+        raise ValueError("a device plan needs plan and plan_heads together")
     if (state_indices is None) != (has_initial_state is None):
         raise ValueError("paged routing needs both state_indices and has_initial_state")
     if (rows is None) != (rows_b_t == 0) or (rows is None) != (row_count is None):
@@ -2007,9 +2249,7 @@ def build_work_table(
     _check_int32("cu_seqlens", cu_seqlens, 2)
     _check_int32("work_count", work_count, 1)
     if staging is None:
-        _check_int32(
-            "work_items", work_items, (cu_seqlens.numel() - 1) * n_heads_out, WORK_ITEM_FIELDS
-        )
+        _check_int32("work_items", work_items, (cu_seqlens.numel() - 1) * n_heads_out, WORK_ITEM_FIELDS)
     else:
         _check_int32("staging", staging, 0, WORK_ITEM_FIELDS)
         _check_int32("work_items", work_items, staging.shape[0], WORK_ITEM_FIELDS)
@@ -2021,6 +2261,8 @@ def build_work_table(
         state_indices is not None,
         rows_b_t,
         use_int64_offsets,
+        checked,
+        plan,
     )
     fn(
         n_heads_out,
@@ -2034,14 +2276,6 @@ def build_work_table(
         has_initial_state,
         rows,
         row_count,
+        plan_heads,
+        cond_handle if plan is not None else None,
     )
-
-
-for _kernel in (
-    split_plan_kernel,
-    split_scan_channel_kernel,
-    split_scan_scalar_kernel,
-    split_walk_kernel,
-    work_table_kernel,
-):
-    _kernel.set_name_prefix("wd", remove_cutlass_symbol=False)

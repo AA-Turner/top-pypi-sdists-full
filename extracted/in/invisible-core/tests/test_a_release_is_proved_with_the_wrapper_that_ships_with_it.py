@@ -44,11 +44,11 @@ SERIES_COMMIT = "063dde5e829e465bd3fccb2857b399d130c6b7d4"
 SERIES_RUN_71 = 46313359597
 SERIES_COMMIT_71 = "6f09ecfbd218413d0bae815aab37cdc3a57fce8e"
 PROOF = {"wrapper_commit": SHA_NEW, "series_run": SERIES_RUN}
-# What THIS tree's ci/wrapper-proof.json and _version.py hold: on the release branch, the wrapper release that pins this core and the final
-# candidate's run. Placeholders until the run is green: the proof file is refused (series_run 0) and this test is red, so the branch cannot ship.
-THIS_TREE_WRAPPER = "7791342bf9a8006fb813cf624dd8374c3c96ee14"
-THIS_TREE_RUN = 50908772307
-THIS_TREE_VERSION = "77.91.0"
+# What THIS tree's ci/wrapper-proof.json holds, and the core version it proves: on the release branch, the wrapper release that pins this core
+# and the final candidate's run. Placeholders until the run is green: the proof file is refused (series_run 0) and this test is red, so the branch cannot ship.
+THIS_TREE_WRAPPER = "fae71bb2c9e1b915b1e58473e89dbea787ea608c"
+THIS_TREE_RUN = 51523376831
+THIS_PROOF_VERSION = "77.92.0"
 
 # The `released` versions of PUBLISHED.json of the core at tag v70.83.0 (commit 8ebfd09 of oss-invisible/core), in file order.
 CORE_RELEASED_AT_70_83_0 = """
@@ -176,8 +176,16 @@ def test_the_proof_file_of_this_tree_is_well_formed_and_names_the_wrapper_that_p
     mod = _load_script()
     assert mod.read_wrapper_proof(ROOT / "ci" / "wrapper-proof.json") == THIS_TREE_WRAPPER
     assert mod.read_proof(ROOT / "ci" / "wrapper-proof.json") == {"wrapper_commit": THIS_TREE_WRAPPER, "series_run": THIS_TREE_RUN}
-    # this tree's _version.py is the number the wrapper release pins.
-    assert mod.tree_version(ROOT) == THIS_TREE_VERSION
+    # Two cases, and no third. THE PROOF IS OF THE VERSION OF THE TREE: _version.py is the number the wrapper release pins. THE VERSION OF THE TREE
+    # IS NOT PUBLISHED YET (a line is open, the release pull request has not rewritten the proof): the proof is of the last published version.
+    # A release itself takes neither on trust: `check-wrapper-proof` refuses a wrapper that does not pin the version of the tag.
+    tree = mod.tree_version(ROOT)
+    if tree != THIS_PROOF_VERSION:
+        published = json.loads((ROOT / "PUBLISHED.json").read_text(encoding="utf-8"))
+        assert tree not in [e["version"] for e in published["released"]], (
+            f"{tree} is published and the proof is still of {THIS_PROOF_VERSION}")
+        assert mod.previous_release(published, tree) == "v" + THIS_PROOF_VERSION, (
+            f"the tree is {tree}, not published: the proof is of the last published version, not of {THIS_PROOF_VERSION}")
 
 
 @pytest.mark.parametrize("content", [
@@ -391,6 +399,7 @@ def _core_repo(tmp_path: Path, at_tag: list, at_main: list) -> Path:
     _git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-am", "main")
     _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     shutil.copy(SCRIPT, script)
+    shutil.copy(SCRIPT.with_name("ci_git_network.py"), (script).with_name("ci_git_network.py"))
     (repo / "PUBLISHED.json").write_text(json.dumps(_published(CORE_RELEASED_AT_70_83_0)), encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "release branch")
@@ -534,6 +543,7 @@ def _wrapper_with_origin(tmp_path: Path, version: str, released: list, judge: st
     top = tmp_path / "core"
     (top / "scripts").mkdir(parents=True)
     shutil.copy(SCRIPT, top / "scripts" / "wrapper_on_this_core.py")
+    shutil.copy(SCRIPT.with_name("ci_git_network.py"), (top / "scripts" / "wrapper_on_this_core.py").with_name("ci_git_network.py"))
     wrapper = top / "wrapper"
     _git(top, "init", "-q")
     _git(top, "clone", "-q", "--no-tags", origin.as_posix(), "wrapper")
@@ -548,6 +558,11 @@ def _handed(tmp_path: Path, env: dict) -> dict:
     return {"MAIN_GIVEN": _git(tmp_path / "origin", "rev-parse", "main"), **env}
 
 
+def _pins(github_env: str) -> dict:
+    """The lines the chooser step appends to $GITHUB_ENV, as the runner hands them to the next steps."""
+    return dict(line.split("=", 1) for line in github_env.splitlines())
+
+
 def _judge_ref(tmp_path: Path, version: str, released: list, **env) -> tuple[subprocess.CompletedProcess, str]:
     wrapper = _wrapper_with_origin(tmp_path, version, released)
     run = _step_running("wrapper-unit-on-this-core.yml", "wrapper-unit-on-this-core", "previous-release")["run"]
@@ -559,16 +574,19 @@ def _judge_ref(tmp_path: Path, version: str, released: list, **env) -> tuple[sub
 def test_the_judge_of_the_unit_suite_on_a_tag_is_the_previous_release_of_the_wrapper(tmp_path):
     done, written = _judge_ref(tmp_path, "0.60.0", WRAPPER_RELEASED_AT_0_60_0, EVENT="push", REF_TYPE="tag")
     assert done.returncode == 0, done.stderr
-    assert written.strip() == "JUDGE_REF=refs/tags/v0.59.0"
+    main = _git(tmp_path / "origin", "rev-parse", "main")
+    assert _pins(written) == {"JUDGE_REF": "refs/tags/v0.59.0", "MAIN_PIN": main}
     done, written = _judge_ref(tmp_path / "d", "0.60.0", WRAPPER_RELEASED_AT_0_60_0, EVENT="workflow_dispatch", REF_TYPE="branch")
-    assert done.returncode == 0 and written.strip() == "JUDGE_REF=refs/tags/v0.59.0", done.stderr
+    main = _git(tmp_path / "d" / "origin", "rev-parse", "main")
+    assert done.returncode == 0 and _pins(written) == {"JUDGE_REF": "refs/tags/v0.59.0", "MAIN_PIN": main}, done.stderr
 
 
 def test_the_judge_of_the_unit_suite_on_a_pull_request_and_a_push_is_still_the_wrapper_main(tmp_path):
     for n, (event, ref_type) in enumerate([("pull_request", "branch"), ("push", "branch"), ("merge_group", "branch")]):
         done, written = _judge_ref(tmp_path / str(n), "0.60.0", WRAPPER_RELEASED_AT_0_60_0, EVENT=event, REF_TYPE=ref_type)
         assert done.returncode == 0, done.stderr
-        assert written.strip() == "JUDGE_REF=origin/main"
+        main = _git(tmp_path / str(n) / "origin", "rev-parse", "main")
+        assert _pins(written) == {"JUDGE_REF": main, "MAIN_PIN": main}
 
 
 def test_a_wrapper_with_no_release_below_it_has_no_judge_and_is_red(tmp_path):
@@ -576,16 +594,18 @@ def test_a_wrapper_with_no_release_below_it_has_no_judge_and_is_red(tmp_path):
     assert done.returncode == 1 and "JUDGE_REF" not in written
 
 
-def _read_for_the_judge(tmp_path: Path, wrapper: Path | None = None, **env) -> dict:
+def _read_for_the_judge(tmp_path: Path, wrapper: Path | None = None, during_the_suite=None, **env) -> dict:
     """Run the judge step up to the line that runs the judge, and say what it read: the judge script, the list, retired-tests."""
     wrapper = wrapper or _wrapper_with_origin(tmp_path, "0.60.0", WRAPPER_RELEASED_AT_0_60_0)
     chooser = _step_running("wrapper-unit-on-this-core.yml", "wrapper-unit-on-this-core", "previous-release")["run"]
     judge = _step_running("wrapper-unit-on-this-core.yml", "wrapper-unit-on-this-core", 'ci_verdict.py" judge')["run"]
     done = _run_step(chooser, wrapper, _handed(tmp_path, env))
     assert done.returncode == 0, done.stderr
-    ref = (wrapper / "_github_env").read_text(encoding="utf-8").strip().split("=", 1)[1]
+    pins = _pins((wrapper / "_github_env").read_text(encoding="utf-8"))
+    if during_the_suite:
+        during_the_suite(wrapper)   # between the two steps the workflow runs the wrapper's suite, inside this checkout
     lines = [line for line in judge.splitlines() if 'ci_verdict.py" judge' not in line]   # everything but the run of the judge itself
-    done = _run_step("\n".join(lines), wrapper, {**env, "JUDGE_REF": ref})
+    done = _run_step("\n".join(lines), wrapper, {**env, **pins})
     assert done.returncode == 0, done.stderr
     main = wrapper / "_runner_temp" / "main"
     return {name: (main / name).read_text(encoding="utf-8").strip() for name in ("ci_verdict.py", "required-suites.json", "retired-tests.json")}
@@ -634,6 +654,27 @@ def test_outside_a_release_the_judge_reads_the_main_it_was_handed_even_if_main_m
                         "retired-tests.json": '{"retired": "main"}'}, (event, read)
 
 
+@pytest.mark.parametrize("env", [
+    {"EVENT": "pull_request", "REF_TYPE": "branch"}, {"EVENT": "push", "REF_TYPE": "branch"}, {"EVENT": "push", "REF_TYPE": "tag"}])
+def test_a_main_fetched_while_the_suite_runs_is_not_the_one_the_judge_reads(tmp_path, env):
+    """The judge step runs minutes after the chooser, in the checkout the suite ran in: a fetch there moves origin/main to a main that has
+    merged more since (job 157501500053: two floors raised during the suite, red with 0 failed tests). The judge reads the main of the start."""
+    wrapper = _wrapper_with_origin(tmp_path, "0.60.0", WRAPPER_RELEASED_AT_0_60_0)
+
+    def main_moves_and_is_fetched(checkout):
+        origin = tmp_path / "origin"
+        (origin / "scripts" / "ci_verdict.py").write_text("# judge of main, after it moved\n", encoding="utf-8")
+        (origin / "ci" / "required-suites.json").write_text('{"list": "main, after it moved"}\n', encoding="utf-8")
+        (origin / "ci" / "retired-tests.json").write_text('{"retired": "main, after it moved"}\n', encoding="utf-8")
+        _git(origin, "-c", "commit.gpgsign=false", "commit", "-q", "-am", "main moved")
+        _git(checkout, "fetch", "-q", "--no-tags", "origin", "+main:refs/remotes/origin/main")
+
+    read = _read_for_the_judge(tmp_path, wrapper, main_moves_and_is_fetched, **env)
+    released = env["REF_TYPE"] == "tag"
+    assert read == {"ci_verdict.py": "# judge of main", "retired-tests.json": '{"retired": "main"}',
+                    "required-suites.json": '{"list": "the release"}' if released else '{"list": "main"}'}, read
+
+
 @pytest.mark.parametrize("event", ["pull_request", "push", "merge_group"])
 @pytest.mark.parametrize("handed", ["", "main", "1" * 39])
 def test_outside_a_release_a_judge_with_no_main_handed_is_red(tmp_path, event, handed):
@@ -650,8 +691,8 @@ def _run_the_judge_step(tmp_path: Path, judge: str, release_folder: bool, main_f
     step = _step_running("wrapper-unit-on-this-core.yml", "wrapper-unit-on-this-core", 'ci_verdict.py" judge')["run"]
     done = _run_step(chooser, wrapper, _handed(tmp_path, env))
     assert done.returncode == 0, done.stderr
-    ref = (wrapper / "_github_env").read_text(encoding="utf-8").strip().split("=", 1)[1]
-    done = _run_step(step, wrapper, {**env, "JUDGE_REF": ref, "SUITE_OS": "linux"})
+    pins = _pins((wrapper / "_github_env").read_text(encoding="utf-8"))
+    done = _run_step(step, wrapper, {**env, **pins, "SUITE_OS": "linux"})
     assert done.returncode == 0, done.stderr
     return json.loads((wrapper / "_runner_temp" / "judge-seen.json").read_text(encoding="utf-8")), wrapper
 
@@ -696,14 +737,18 @@ def test_the_fragments_are_copied_by_a_step_that_is_red_when_the_archive_or_the_
     assert "set +e" not in run and "set +o pipefail" not in run
 
 
-def test_the_unit_judge_script_is_always_origin_main_and_the_list_ref_cannot_be_unset():
+def test_the_unit_judge_script_is_always_mains_by_sha_and_the_list_ref_cannot_be_unset():
     steps = _load_workflow("wrapper-unit-on-this-core.yml")["jobs"]["wrapper-unit-on-this-core"]["steps"]
     run = next(s for s in steps if 'ci_verdict.py" judge' in str(s.get("run", "")))["run"]
-    assert "git show origin/main:scripts/ci_verdict.py" in run and "JUDGE_REF:scripts" not in run, "the judge script is not main's"
+    assert 'git show "$MAIN_PIN:scripts/ci_verdict.py"' in run and "JUDGE_REF:scripts" not in run, "the judge script is not main's"
+    assert "origin/main" not in "".join(line for line in run.splitlines() if not line.lstrip().startswith("#")), (
+        "the judge step reads main by name: the suite that ran before it can have moved it")
+    assert re.search(r':\s*"\$\{MAIN_PIN:\?', run), "an unset MAIN_PIN would read the index instead of failing"
     assert re.search(r':\s*"\$\{JUDGE_REF:\?', run), "an unset JUDGE_REF would read the index (`git show :path`) instead of failing"
     assert '"$JUDGE_REF:ci/required-suites.json"' in run, "the list is not the one of the ref the judge compares with"
-    assert "git show origin/main:ci/retired-tests.json" in run and "JUDGE_REF:ci/retired-tests.json" not in run, "the retired tests are not main's"
+    assert 'git show "$MAIN_PIN:ci/retired-tests.json"' in run and "JUDGE_REF:ci/retired-tests.json" not in run, "the retired tests are not main's"
     chooser = next(s for s in steps if "previous-release" in str(s.get("run", "")))["run"]
+    assert 'MAIN_PIN="$(git rev-parse --verify origin/main)"' in chooser, "main is not resolved to a sha before the suite runs"
     release, elsewhere = re.split(r"^[ \t]*else[ \t]*$", chooser, maxsplit=1, flags=re.MULTILINE)
     assert chooser.index("if [") < release.index("fetch --no-tags --depth=1 origin main:refs/remotes/origin/main"), (
         "on a release no job hands the leg the commit of main: origin/main is fetched by name, inside the branch of the release")
@@ -947,6 +992,7 @@ def _series_step(tmp_path: Path, proof: dict, run: dict, artifacts: dict, plan_z
     (core / "ci").mkdir()
     (core / "src" / "invisible_core").mkdir(parents=True)
     shutil.copy(SCRIPT, core / "scripts" / "wrapper_on_this_core.py")
+    shutil.copy(SCRIPT.with_name("ci_git_network.py"), (core / "scripts" / "wrapper_on_this_core.py").with_name("ci_git_network.py"))
     shutil.copy(VERIFY_SERIES_RUN, core / "scripts" / "verify_series_run.sh")
     (core / "ci" / "wrapper-proof.json").write_text(json.dumps(proof), encoding="utf-8")
     (core / "src" / "invisible_core" / "seal.json").write_text(json.dumps(seal), encoding="utf-8")

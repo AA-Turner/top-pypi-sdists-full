@@ -682,7 +682,9 @@ def patch_qwen4_exp_frozen_table(modeling=None, prefix="Qwen4Exp"):
     files right after the load. UNSLOTH_FROZEN_TABLE=gpu (or auto on a small table) keeps the upstream path."""
     if modeling is None:
         import transformers.models.qwen4_exp.modeling_qwen4_exp as modeling
-    from unsloth_zoo.frozen_table_store import UnslothFrozenTableEmbedding, install_frozen_table_load_hook
+    from unsloth_zoo.frozen_table_store import (
+        SCALED_TABLE_MARK, UnslothFrozenTableEmbedding, install_frozen_table_load_hook,
+    )
 
     ngram_cls = getattr(modeling, f"{prefix}TextNGramEmbedding", None)
     family = "qwen4_moe" if prefix == "Qwen4Moe" else "qwen4_exp"
@@ -698,9 +700,11 @@ def patch_qwen4_exp_frozen_table(modeling=None, prefix="Qwen4Exp"):
             original_init(self, *args, **kwargs)
             emb = getattr(self, "ngram_embedding", None)
             # Only a checkpoint load (meta init); from_config keeps a real, trainable-shaped table.
-            if type(emb) is torch.nn.Embedding and emb.weight.is_meta and _ngram_table_wanted(
-                emb.num_embeddings, emb.embedding_dim, emb.weight.dtype
-            ):
+            if type(emb) is not torch.nn.Embedding or not emb.weight.is_meta:
+                return
+            if not _ngram_table_wanted(emb.num_embeddings, emb.embedding_dim, emb.weight.dtype):
+                setattr(emb, SCALED_TABLE_MARK, True)  # the load hook applies an fp8 checkpoint's weight_scale
+            else:
                 self.ngram_embedding = UnslothFrozenTableEmbedding(
                     emb.num_embeddings, emb.embedding_dim, dtype=emb.weight.dtype,
                     table_name=f"{family} ple layer {getattr(self, 'layer_idx', '?')}",
@@ -750,12 +754,11 @@ def _qwen4_modeling():
 def _patch_qwen4_family(modeling, prefix):
     table_mode = os.environ.get("UNSLOTH_FROZEN_TABLE", "auto").strip().lower()
     table_error = None
-    if table_mode != "gpu":
-        try:
-            patch_qwen4_exp_frozen_table(modeling, prefix)
-        except Exception as e:
-            table_error = e
-            logger.warning(f"Unsloth: {prefix} frozen n-gram table patch failed ({e}); the table will load into RAM.")
+    try:  # "gpu" builds the ordinary embedding too, but an fp8 checkpoint's weight_scale has to be applied to it
+        patch_qwen4_exp_frozen_table(modeling, prefix)
+    except Exception as e:
+        table_error = e
+        logger.warning(f"Unsloth: {prefix} frozen n-gram table patch failed ({e}); the table will load into RAM.")
     try:
         _patch_qwen4_exp_rest(modeling, prefix)
     finally:
@@ -993,6 +996,7 @@ def patch_qwen4_qsa_dense_causal(modeling, prefix):
 # Kill switches UNSLOTH_QWEN4_QSA_CHUNKED=0 / UNSLOTH_QWEN4_QSA_TOPK_SPARSE=0.
 _TOPK_SCORE_BYTES = 256 << 20
 _TOPK_REFERENCE = {}
+_TOPK_MODELING = {}
 
 
 def _topk_reference(module, kind):
@@ -1001,6 +1005,14 @@ def _topk_reference(module, kind):
         if function is not None:
             return function
     raise RuntimeError(f"Unsloth: no stock {kind} forward recorded for {type(module).__name__}")
+
+
+def _topk_modeling(module):
+    """Modeling module, recorded at patch time: torch 2.15 gives a compiled forward its decorator's `__module__`."""
+    for cls in type(module).__mro__:
+        if cls.__name__ in _TOPK_MODELING:
+            return _TOPK_MODELING[cls.__name__]
+    return None
 
 
 QWEN4_QSA_TOPK_STATS = {"chunked": 0, "sparse": 0, "reference": 0}
@@ -1112,15 +1124,15 @@ def _topk_compiled_indexer(module, reference):
 
 def qwen4_topk_indexer_forward(self, hidden_states, position_embeddings, attention_mask, cache=None, **kwargs):
     # Compiler copies this source into its cache: use only `torch`, `self`, the arguments, the lazy imports.
-    import sys
     from unsloth_zoo.temporary_patches.qwen4_exp import (
-        _topk_reference, _qsa_topk_rows, _qsa_topk_select_rows, QWEN4_QSA_TOPK_STATS, _topk_compiled_indexer,
+        _topk_reference, _topk_modeling, _qsa_topk_rows, _qsa_topk_select_rows, QWEN4_QSA_TOPK_STATS,
+        _topk_compiled_indexer,
     )
     reference = _topk_reference(self, "indexer")
     batch_size, seq_length, _ = hidden_states.shape
     groups_total = -(-seq_length // self.compress_ratio)
     rows = 0 if cache is not None else _qsa_topk_rows(batch_size, seq_length, self.index_n_heads, groups_total)
-    modeling = sys.modules.get(reference.__module__)
+    modeling = _topk_modeling(self)
     if rows == 0 or modeling is None or not hasattr(modeling, "prepare_compression_groups"):
         reference = _topk_compiled_indexer(self, reference)
         return reference(self, hidden_states, position_embeddings, attention_mask, cache=cache, **kwargs)
@@ -1521,10 +1533,9 @@ def _qsa_doc_flex_attend(module, query, key, value, attention_mask, scaling, car
 def qwen4_topk_attention_forward(self, hidden_states, position_embeddings, attention_mask=None, cache=None, **kwargs):
     # Compiler copies this source into its cache: use only `torch`, `self`, the arguments, the lazy imports.
     from unsloth_zoo.temporary_patches.qwen4_exp import (
-        _topk_reference, _qsa_topk_sparse_ok, _qsa_topk_sparse_attend, QWEN4_QSA_TOPK_STATS,
+        _topk_reference, _topk_modeling, _qsa_topk_sparse_ok, _qsa_topk_sparse_attend, QWEN4_QSA_TOPK_STATS,
         _qsa_doc_flex_ok, _qsa_doc_flex_attend,
     )
-    import sys
     reference = _topk_reference(self, "attention")
     if cache is None:
         cache = kwargs.pop("past_key_values", None)
@@ -1542,7 +1553,7 @@ def qwen4_topk_attention_forward(self, hidden_states, position_embeddings, atten
         key_states = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)).transpose(1, 2)
         value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
         cos, sin = position_embeddings
-        rope = sys.modules[reference.__module__].apply_rotary_pos_emb
+        rope = _topk_modeling(self).apply_rotary_pos_emb
         query_states, key_states = rope(query_states, key_states, cos, sin)
         if query_states.dtype != value_states.dtype:
             query_states = query_states.to(value_states.dtype)
@@ -1569,7 +1580,7 @@ def qwen4_topk_attention_forward(self, hidden_states, position_embeddings, atten
     key_states = self.k_norm(self.k_proj(hidden_states).view(hidden_shape)).transpose(1, 2)
     value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
     cos, sin = position_embeddings
-    rope = sys.modules[reference.__module__].apply_rotary_pos_emb
+    rope = _topk_modeling(self).apply_rotary_pos_emb
     query_states, key_states = rope(query_states, key_states, cos, sin)
     if query_states.dtype != value_states.dtype:
         query_states = query_states.to(value_states.dtype)
@@ -1635,6 +1646,7 @@ def _patch_qwen4_topk_qsa(modeling, prefix):
             continue
         try:
             _TOPK_REFERENCE[(name, suffix)] = cls.forward
+            _TOPK_MODELING[name] = modeling
             cls.forward = wanted
         except Exception as e:
             if UNSLOTH_ENABLE_LOGGING:

@@ -2,4 +2,4 @@
 
 import typing
 
-SharePermissionType = typing.Union[typing.Literal["view", "edit"], typing.Any]
+SharePermissionType = typing.Union[typing.Literal["view", "view_drafts", "publish", "edit"], typing.Any]

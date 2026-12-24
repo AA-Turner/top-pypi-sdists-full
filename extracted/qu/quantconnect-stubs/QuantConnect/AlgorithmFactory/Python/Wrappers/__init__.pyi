@@ -162,7 +162,7 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
 
     @property
     def name_updated(self) -> _EventContainer[typing.Callable[[QuantConnect.Interfaces.IAlgorithm, str], typing.Any], typing.Any]:
-        """Event fired algorithm's name is changed"""
+        """Event fired when the algorithm's name is changed"""
         ...
 
     @name_updated.setter
@@ -277,7 +277,7 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
 
     @property
     def insights_generated(self) -> _EventContainer[typing.Callable[[QuantConnect.Interfaces.IAlgorithm, QuantConnect.Algorithm.Framework.Alphas.GeneratedInsightsCollection], typing.Any], typing.Any]:
-        """Event fired when an algorithm generates a insight"""
+        """Event fired when an algorithm generates an insight"""
         ...
 
     @insights_generated.setter
@@ -292,7 +292,7 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
     @property
     def subscription_manager(self) -> QuantConnect.Data.SubscriptionManager:
         """
-        Data subscription manager controls the information and subscriptions the algorithms receives.
+        Data subscription manager controls the information and subscriptions the algorithm receives.
         Subscription configurations can be added through the Subscription Manager.
         """
         ...
@@ -318,7 +318,7 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
 
     @property
     def transactions(self) -> QuantConnect.Securities.SecurityTransactionManager:
-        """Security transaction manager class controls the store and processing of orders."""
+        """Security transaction manager class controls the storage and processing of orders."""
         ...
 
     @property
@@ -354,8 +354,8 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
     @property
     def signal_export(self) -> QuantConnect.Algorithm.Framework.Portfolio.SignalExports.SignalExportManager:
         """
-        SignalExport - Allows sending export signals to different 3rd party API's. For example, it allows to send signals
-        to Collective2, CrunchDAO and Numerai API's
+        SignalExport - Allows sending export signals to different 3rd party APIs. For example, it allows sending signals
+        to Collective2, CrunchDAO and Numerai APIs
         """
         ...
 
@@ -497,7 +497,7 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
     @overload
     def get_last_known_prices(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security]) -> typing.Sequence[QuantConnect.Data.BaseData]:
         """
-        Yields data to warmup a security for all it's subscribed data types
+        Yields data to warmup a security for all its subscribed data types
         
         :param symbol: Symbol for which to retrieve historical data
         :returns: Securities historical data.
@@ -620,7 +620,7 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
 
     def on_delistings(self, delistings: QuantConnect.Data.Market.Delistings) -> None:
         """
-        Event handler to be called when there's been a delistings event
+        Event handler to be called when there's been a delisting event
         
         :param delistings: The current time slice delistings
         """
@@ -692,7 +692,7 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
 
     def on_securities_changed(self, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param changes: Security additions/removals for this time step
         """
@@ -721,7 +721,7 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
     def post_initialize(self) -> None:
         """
         Called by setup handlers after Initialize and allows the algorithm a chance to organize
-        the data gather in the Initialize method
+        the data gathered in the Initialize method
         """
         ...
 
@@ -943,7 +943,7 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
         """
         Set the runtime error
         
-        :param exception: Represents error that occur during execution
+        :param exception: Represents errors that occur during execution
         """
         ...
 
@@ -986,7 +986,7 @@ class AlgorithmPythonWrapper(QuantConnect.Python.BasePythonWrapper[QuantConnect.
         :param symbol: Symbol to check if shortable
         :param short_quantity: Order's quantity to check if it is currently shortable, taking into account current holdings and open orders
         :param update_order_id: Optionally the id of the order being updated. When updating an order
-        we want to ignore it's submitted short quantity and use the new provided quantity to determine if we
+        we want to ignore its submitted short quantity and use the newly provided quantity to determine if we
         can perform the update
         :returns: True if the symbol can be shorted by the requested quantity.
         """

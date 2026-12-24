@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkhome_assistant_frontend=self.rspackChunkhome_assistant_frontend||[]).push([[70642],{64841(s,t,a){a.a(s,async function(s,e){try{a.r(t);var n=a(96250),c=a(57775),r=a(9312),h=s([r]);r=(h.then?(await h)():h)[0];class i extends r.Y{constructor(...s){super(...s),this._systemDataKey="climate"}}i=n._([c.E("ha-panel-climate")],i),e()}catch(s){e(s)}})}}]);
+//# sourceMappingURL=70642.5d5ffd71a76429c4.js.map

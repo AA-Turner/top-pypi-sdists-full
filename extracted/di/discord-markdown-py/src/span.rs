@@ -3,7 +3,7 @@ use std::{
 	ops::{Deref, DerefMut},
 };
 
-use crate::lossless::TokenKind;
+use crate::{Input, error::PResult, lossless::TokenKind};
 
 /// A value `T` annotated with a span `S`.
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -145,6 +145,105 @@ impl Syntax for Vec<SyntaxToken> {
 
 	fn append(&mut self, other: Self) {
 		self.extend(other);
+	}
+}
+
+/// A `kind` token from `start` to `end`, or nothing if they are the same.
+#[must_use]
+pub fn token<S: Span>(kind: TokenKind, start: usize, end: usize) -> S::Syntax {
+	if end > start {
+		S::Syntax::token(kind, start, end)
+	} else {
+		S::Syntax::default()
+	}
+}
+
+/// Spans and tokens over what a parser consumes from an [`Input`].
+///
+/// The cursor itself knows nothing of spans, so parsers bring this into scope to record them.
+pub trait InputExt: Sized {
+	/// Create a new [`Span`] from `start` to where the input now begins.
+	#[must_use]
+	fn span<S: Span>(&self, start: usize) -> S;
+
+	/// Run `parser`, with a `kind` token covering what it consumed.
+	///
+	/// # Errors
+	/// If `parser` fails.
+	fn with_token<S: Span, T>(
+		&mut self,
+		kind: TokenKind,
+		parser: impl FnOnce(&mut Self) -> PResult<T>,
+	) -> PResult<(T, S::Syntax)>;
+
+	/// As [`Self::with_token`], dropping the output.
+	///
+	/// # Errors
+	/// If `parser` fails.
+	fn token<S: Span, T>(
+		&mut self,
+		kind: TokenKind,
+		parser: impl FnOnce(&mut Self) -> PResult<T>,
+	) -> PResult<S::Syntax> {
+		self.with_token::<S, T>(kind, parser)
+			.map(|(_, syntax)| syntax)
+	}
+
+	/// Run `parser`, spanning its output over what it consumed.
+	///
+	/// # Errors
+	/// If `parser` fails.
+	fn spanned<S: Span, T>(
+		&mut self,
+		parser: impl FnOnce(&mut Self) -> PResult<T>,
+	) -> PResult<Spanned<T, S>>;
+
+	/// As [`Self::spanned`] for a parser that also reports its syntax, which joins the span.
+	///
+	/// # Errors
+	/// If `parser` fails.
+	fn spanned_with_syntax<S: Span, T>(
+		&mut self,
+		parser: impl FnOnce(&mut Self) -> PResult<(T, S::Syntax)>,
+	) -> PResult<Spanned<T, S>>;
+}
+
+impl InputExt for Input<'_> {
+	fn span<S: Span>(&self, start: usize) -> S {
+		S::new(start, self.start)
+	}
+
+	fn with_token<S: Span, T>(
+		&mut self,
+		kind: TokenKind,
+		parser: impl FnOnce(&mut Self) -> PResult<T>,
+	) -> PResult<(T, S::Syntax)> {
+		let start = self.start;
+		let output = parser(self)?;
+		Ok((output, token::<S>(kind, start, self.start)))
+	}
+
+	fn spanned<S: Span, T>(
+		&mut self,
+		parser: impl FnOnce(&mut Self) -> PResult<T>,
+	) -> PResult<Spanned<T, S>> {
+		let start = self.start;
+		let value = parser(self)?;
+		Ok(Spanned {
+			value,
+			span: self.span(start),
+		})
+	}
+
+	fn spanned_with_syntax<S: Span, T>(
+		&mut self,
+		parser: impl FnOnce(&mut Self) -> PResult<(T, S::Syntax)>,
+	) -> PResult<Spanned<T, S>> {
+		let start = self.start;
+		let (value, syntax) = parser(self)?;
+		let mut span: S = self.span(start);
+		span.attach(syntax);
+		Ok(Spanned { value, span })
 	}
 }
 

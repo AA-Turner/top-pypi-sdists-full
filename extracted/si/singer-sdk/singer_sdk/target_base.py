@@ -2,9 +2,28 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "click",
+    "collections.abc",
+    "copy",
+    "joblib",
+    "pathlib",
+    "singer_sdk.configuration._dict_config",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers._batch",
+    "singer_sdk.helpers._compat",
+    "singer_sdk.mapper",
+    "singer_sdk.singerlib.encoding.base",
+    "singer_sdk.singerlib.json",
+    "singer_sdk.singerlib.types",
+    "singer_sdk.sinks",
+    "singer_sdk.sql",
+    "types",
+    "warnings",
+}
+
 import abc
 import copy
-import json
 import sys
 import time
 import typing as t
@@ -13,21 +32,23 @@ import warnings
 import click
 from joblib import Parallel, delayed, parallel_config
 
+from singer_sdk.configuration._dict_config import merge_missing_config_jsonschema
 from singer_sdk.exceptions import RecordsWithoutSchemaException
 from singer_sdk.helpers._batch import BaseBatchFileEncoding
 from singer_sdk.helpers._compat import SingerSDKDeprecationWarning
 from singer_sdk.helpers.capabilities import (
-    ACTIVATE_VERSION_CONFIG,
-    ADD_RECORD_METADATA_CONFIG,
-    BATCH_CONFIG,
-    TARGET_BATCH_SIZE_ROWS_CONFIG,
-    TARGET_LOAD_METHOD_CONFIG,
-    TARGET_VALIDATE_RECORDS_CONFIG,
     PluginCapabilities,
     TargetCapabilities,
+    target_config_for_capabilities,
 )
 from singer_sdk.io_base import SingerReader
 from singer_sdk.plugin_base import BaseSingerReader, _ConfigInput
+from singer_sdk.singerlib.json import deserialize_json, serialize_json
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 if t.TYPE_CHECKING:
     from collections.abc import Iterable
@@ -37,6 +58,7 @@ if t.TYPE_CHECKING:
     from singer_sdk.helpers.capabilities import CapabilitiesEnum
     from singer_sdk.mapper import PluginMapper
     from singer_sdk.singerlib.encoding.base import GenericSingerReader
+    from singer_sdk.singerlib.types import KeyProperties
     from singer_sdk.sinks import Sink
     from singer_sdk.sql import SQLTarget  # noqa: F401
 
@@ -63,7 +85,7 @@ class Target(BaseSingerReader, abc.ABC):
     """The message reader class to use for reading messages."""
 
     #: A list of plugin capabilities supported by this target.
-    capabilities: t.ClassVar[list[CapabilitiesEnum]] = [
+    capabilities: t.ClassVar[t.Sequence[CapabilitiesEnum]] = [
         PluginCapabilities.ABOUT,
         PluginCapabilities.STREAM_MAPS,
         PluginCapabilities.FLATTENING,
@@ -79,6 +101,8 @@ class Target(BaseSingerReader, abc.ABC):
         validate_config: bool = True,
         setup_mapper: bool = True,
         message_reader: GenericSingerReader | None = None,
+        state_id: str | None = None,
+        state_namespace: str | None = None,
     ) -> None:
         """Initialize the target.
 
@@ -91,6 +115,10 @@ class Target(BaseSingerReader, abc.ABC):
             validate_config: True to require validation of config settings.
             setup_mapper: True to setup the mapper. Set to False if you want to
             message_reader: The message reader to use for reading messages.
+            state_id: The ID of the state that the target writes to the destination
+                after each drain.
+            state_namespace: The namespace in the destination that holds the state,
+                such as a database schema.
         """
         super().__init__(
             config=config,
@@ -99,6 +127,8 @@ class Target(BaseSingerReader, abc.ABC):
             message_reader=message_reader,
         )
 
+        self.state_id = state_id
+        self.state_namespace = state_namespace
         self._latest_state: dict[str, dict] | None = None
         self._drained_state: dict[str, dict] = {}
         self._sinks_active: dict[str, Sink] = {}
@@ -115,12 +145,9 @@ class Target(BaseSingerReader, abc.ABC):
 
     @property
     def max_parallelism(self) -> int:
-        """Get max parallel sinks.
+        """Maximum number of sinks that can be drained in parallel.
 
         The default is 8 if not overridden.
-
-        Returns:
-            Max number of sinks that can be drained in parallel.
         """
         if self._max_parallelism is not None:
             return self._max_parallelism
@@ -144,7 +171,7 @@ class Target(BaseSingerReader, abc.ABC):
         *,
         record: dict | None = None,
         schema: dict | None = None,
-        key_properties: t.Sequence[str] | None = None,
+        key_properties: KeyProperties | None = None,
     ) -> Sink:
         """Return a sink for the given stream name.
 
@@ -228,12 +255,42 @@ class Target(BaseSingerReader, abc.ABC):
         """
         return stream_name in self._sinks_active
 
+    def create_sink(
+        self,
+        *,
+        stream_name: str,
+        schema: dict,
+        key_properties: KeyProperties | None = None,
+    ) -> Sink:
+        """Instantiate a new sink object for the given stream.
+
+        Override this method to customize how sinks are constructed — for example,
+        to inject a shared resource (a database connection, an auth token, a thread
+        pool) at construction time without requiring sinks to reach back into the
+        target at runtime.
+
+        Args:
+            stream_name: Name of the stream.
+            schema: Schema of the stream.
+            key_properties: Primary key of the stream.
+
+        Returns:
+            A new sink instance for the stream.
+        """
+        sink_class = self.get_sink_class(stream_name=stream_name)
+        return sink_class(
+            target=self,
+            stream_name=stream_name,
+            schema=schema,
+            key_properties=key_properties,
+        )
+
     @t.final
     def add_sink(
         self,
         stream_name: str,
         schema: dict,
-        key_properties: t.Sequence[str] | None = None,
+        key_properties: KeyProperties | None = None,
     ) -> Sink:
         """Create a sink and register it.
 
@@ -248,9 +305,7 @@ class Target(BaseSingerReader, abc.ABC):
             A new sink for the stream.
         """
         self.logger.debug("Initializing target sink '%s'...", self.name)
-        sink_class = self.get_sink_class(stream_name=stream_name)
-        sink = sink_class(
-            target=self,
+        sink = self.create_sink(
             stream_name=stream_name,
             schema=schema,
             key_properties=key_properties,
@@ -295,10 +350,12 @@ class Target(BaseSingerReader, abc.ABC):
             )
             self.drain_all()
 
+    @override
     def process_endofpipe(self) -> None:
         """Called after all input lines have been read."""
         self.drain_all(is_endofpipe=True)
 
+    @override
     def _process_record_message(self, message_dict: dict) -> None:
         """Process a RECORD message.
 
@@ -336,7 +393,6 @@ class Target(BaseSingerReader, abc.ABC):
 
             sink.tally_record_read()
             sink.process_record(transformed_record, context)
-            sink.record_counter_metric.increment()
             sink._after_process_record(context)  # noqa: SLF001
 
             if sink.is_full:
@@ -349,6 +405,7 @@ class Target(BaseSingerReader, abc.ABC):
 
         self._handle_max_record_age()
 
+    @override
     def _process_schema_message(self, message_dict: dict) -> None:
         """Process a SCHEMA messages.
 
@@ -407,6 +464,7 @@ class Target(BaseSingerReader, abc.ABC):
     def _reset_max_record_age(self) -> None:
         self._last_full_drain_at = time.time()
 
+    @override
     def _process_state_message(self, message_dict: dict) -> None:
         """Process a state message. drain sinks if needed.
 
@@ -421,6 +479,7 @@ class Target(BaseSingerReader, abc.ABC):
             return
         self._latest_state = state
 
+    @override
     def _process_activate_version_message(self, message_dict: dict) -> None:
         """Handle the optional ACTIVATE_VERSION message extension.
 
@@ -447,6 +506,7 @@ class Target(BaseSingerReader, abc.ABC):
                 )
             sink.activate_version(message_dict["version"])
 
+    @override
     def _process_batch_message(self, message_dict: dict) -> None:
         """Handle the optional BATCH message extension.
 
@@ -479,14 +539,16 @@ class Target(BaseSingerReader, abc.ABC):
         self._drain_all(self._sinks_to_clear, 1)
         if is_endofpipe:
             for sink in self._sinks_to_clear:
-                sink.clean_up()
+                sink._clean_up()  # ruff:ignore[private-member-access]
         self._sinks_to_clear = []
         self._drain_all(self._sinks_active.values(), self.max_parallelism)
         if is_endofpipe:
             for sink in self._sinks_active.values():
-                sink.clean_up()
+                sink._clean_up()  # ruff:ignore[private-member-access]
 
         if self._latest_state:
+            if self.state_id is not None:
+                self.write_state(self.state_id, copy.deepcopy(self._latest_state))
             self._write_state_message(copy.deepcopy(self._latest_state))
 
         self._reset_max_record_age()
@@ -520,19 +582,49 @@ class Target(BaseSingerReader, abc.ABC):
         with parallel_config(backend="threading", n_jobs=parallelism):
             Parallel()(delayed(_drain_sink)(sink=sink) for sink in sink_list)
 
+    def read_state(self) -> dict[str, dict]:  # noqa: PLR6301
+        """Read the states from the destination.
+
+        The default implementation stores no state, so it returns no states.
+        Override it in a target that declares
+        :attr:`~singer_sdk.helpers.capabilities.PluginCapabilities.STATE`.
+
+        Returns:
+            The state that :meth:`write_state` last wrote for each state ID, keyed
+            by the state ID.
+        """
+        return {}
+
+    def write_state(self, state_id: str, state: dict) -> None:
+        """Write the state to the destination.
+
+        When the target runs with ``--state-id``, it calls this method after all
+        sinks drain, and before it emits the state to stdout. A load skips an empty
+        state. With ``--write-state``, it calls this method once for each state in
+        the file, and an empty state deletes the state of the ID. The default
+        implementation does nothing. Override it in a target that declares
+        :attr:`~singer_sdk.helpers.capabilities.PluginCapabilities.STATE`.
+
+        Args:
+            state_id: The ID of the state.
+            state: The state to store. In a load, it is the latest state, which is
+                safe to persist because all records that it covers are drained.
+        """
+
     def _write_state_message(self, state: dict) -> None:
         """Emit the stream's latest state.
 
         Args:
             state: TODO
         """
-        state_json = json.dumps(state)
+        state_json = serialize_json(state)
         self.logger.debug("Emitting completed target state %s", state_json)
         sys.stdout.write(f"{state_json}\n")
         sys.stdout.flush()
 
     # CLI handler
 
+    @override
     def _handle_termination(  # pragma: no cover
         self,
         signum: int,
@@ -544,6 +636,12 @@ class Target(BaseSingerReader, abc.ABC):
             signum: Signal number.
             frame: Frame object.
         """
+        if self._is_terminating:
+            # Duplicate signal, e.g. delivered both directly by the OS and
+            # forwarded by an orchestrator such as Meltano. Let the in-flight
+            # drain finish.
+            return
+        self._is_terminating = True
         self.logger.info(
             "Received termination signal %d, draining all sinks...",
             signum,
@@ -551,9 +649,10 @@ class Target(BaseSingerReader, abc.ABC):
         try:
             self.drain_all(is_endofpipe=True)
         finally:
-            super()._handle_termination(signum, frame)
+            self._terminate()
 
     @classmethod
+    @override
     def invoke(  # type: ignore[override]
         cls,
         *,
@@ -561,7 +660,11 @@ class Target(BaseSingerReader, abc.ABC):
         about_format: str | None = None,
         config: _ConfigInput | None = None,
         file_input: t.IO[str] | None = None,
-    ) -> None:  # ty:ignore[invalid-method-override]
+        state_id: str | None = None,
+        state_namespace: str | None = None,
+        read_state: bool = False,
+        write_state: t.IO[str] | None = None,
+    ) -> None:  # ty:ignore[incompatible-method-override]
         """Invoke the target.
 
         Args:
@@ -570,7 +673,19 @@ class Target(BaseSingerReader, abc.ABC):
             config: Configuration file location or 'ENV' to use environment
                 variables. Accepts multiple inputs as a tuple.
             file_input: Optional file to read input from.
+            state_id: The ID of the state that a load writes to the destination.
+            state_namespace: The namespace in the destination that holds the state.
+            read_state: Print the states from the destination instead of a load.
+            write_state: A file that maps state IDs to the states to write to the
+                destination instead of a load.
+
+        Raises:
+            UsageError: If ``--read-state`` and ``--write-state`` are used together.
         """
+        if read_state and write_state is not None:
+            msg = "--read-state and --write-state cannot be used together."
+            raise click.UsageError(msg)
+
         super().invoke(about=about, about_format=about_format)
         cls.print_version(print_fn=cls.logger.info)
         config = config or _ConfigInput()
@@ -580,9 +695,21 @@ class Target(BaseSingerReader, abc.ABC):
             validate_config=True,
             parse_env_config=config.parse_env,
         )
-        target.listen(file_input)
+        target.state_id = state_id
+        target.state_namespace = state_namespace
+        if read_state:
+            click.echo(serialize_json(target.read_state()))
+            return
+
+        if write_state is None:
+            target.listen(file_input)
+            return
+
+        for written_state_id, state in deserialize_json(write_state.read()).items():
+            target.write_state(written_state_id, state)
 
     @classmethod
+    @override
     def get_singer_command(cls) -> click.Command:
         """Execute standard CLI handler for taps.
 
@@ -600,10 +727,46 @@ class Target(BaseSingerReader, abc.ABC):
                 ),
             ],
         )
+        if PluginCapabilities.STATE in cls.capabilities:
+            command.params.extend([
+                click.Option(
+                    ["--state-id"],
+                    help=(
+                        "The ID of the state in the destination. A load writes "
+                        "the latest state as the state of this ID after each "
+                        "drain."
+                    ),
+                ),
+                click.Option(
+                    ["--state-namespace"],
+                    help=(
+                        "The namespace in the destination that holds the state, "
+                        "such as a database schema."
+                    ),
+                ),
+                click.Option(
+                    ["--read-state"],
+                    is_flag=True,
+                    help=(
+                        "Print the stored states as a JSON object that maps each "
+                        "state ID to its state, then exit without a load."
+                    ),
+                ),
+                click.Option(
+                    ["--write-state"],
+                    type=click.File(),
+                    help=(
+                        "Write the states in this JSON file, which maps each "
+                        "state ID to its state, then exit without a load. An "
+                        "empty state deletes the state of its ID."
+                    ),
+                ),
+            ])
 
         return command
 
     @classmethod
+    @override
     def append_builtin_config(cls, config_jsonschema: dict) -> None:
         """Appends built-in config to `config_jsonschema` if not already set.
 
@@ -619,29 +782,10 @@ class Target(BaseSingerReader, abc.ABC):
         Args:
             config_jsonschema: [description]
         """
-
-        def _merge_missing(source_jsonschema: dict, target_jsonschema: dict) -> None:
-            # Append any missing properties in the target with those from source.
-            for k, v in source_jsonschema["properties"].items():
-                if k not in target_jsonschema["properties"]:
-                    target_jsonschema["properties"][k] = v
-
-        _merge_missing(ADD_RECORD_METADATA_CONFIG, config_jsonschema)
-        _merge_missing(TARGET_LOAD_METHOD_CONFIG, config_jsonschema)
-        _merge_missing(TARGET_BATCH_SIZE_ROWS_CONFIG, config_jsonschema)
-
-        capabilities = cls.capabilities
-
-        if PluginCapabilities.ACTIVATE_VERSION in capabilities:
-            _merge_missing(ACTIVATE_VERSION_CONFIG, config_jsonschema)
-
-        if PluginCapabilities.BATCH in capabilities:
-            _merge_missing(BATCH_CONFIG, config_jsonschema)
-
-        if TargetCapabilities.VALIDATE_RECORDS in capabilities:
-            _merge_missing(TARGET_VALIDATE_RECORDS_CONFIG, config_jsonschema)
-
-        super().append_builtin_config(config_jsonschema)
+        merge_missing_config_jsonschema(
+            target_config_for_capabilities(cls.capabilities),
+            config_jsonschema,
+        )
 
 
 def __getattr__(name: str) -> t.Any:  # noqa: ANN401

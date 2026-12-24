@@ -42,7 +42,7 @@ class FutureHistory(QuantConnect.Data.DataHistory[QuantConnect.Data.Slice]):
         warnings.warn("Please use the 'DataFrame' property", DeprecationWarning)
 
     def get_expiry_dates(self) -> typing.Any:
-        """Gets all expity dates in the future history"""
+        """Gets all expiry dates in the future history"""
         ...
 
 
@@ -106,7 +106,7 @@ class _QuantBook_UniverseHistory:
         :param func: Optionally the universe selection function
         :param date_rule: Date rule to apply for the history data
         :param flatten: Whether to flatten the resulting data frame.
-        For universe data, the each row represents a day of data, and the data is stored in a list in a cell of the data frame.
+        For universe data, each row represents a day of data, and the data is stored in a list in a cell of the data frame.
         If flatten is true, the resulting data frame will contain one row per universe constituent,
         and each property of the constituent will be a column in the data frame.
         :returns: Enumerable of universe selection data for each date, filtered if the func was provided.
@@ -287,7 +287,7 @@ class QuantBook(QuantConnect.Algorithm.QCAlgorithm):
         :param resolution: The resolution to request
         :param fill_forward: True to fill forward missing data, false otherwise
         :param extended_market_hours: True to include extended market hours data, false otherwise
-        :returns: A option_history object that contains historical option data.
+        :returns: An option_history object that contains historical option data.
         """
         ...
 
@@ -305,7 +305,7 @@ class QuantBook(QuantConnect.Algorithm.QCAlgorithm):
         :param resolution: The resolution to request
         :param fill_forward: True to fill forward missing data, false otherwise
         :param extended_market_hours: True to include extended market hours data, false otherwise
-        :returns: A option_history object that contains historical option data.
+        :returns: An option_history object that contains historical option data.
         """
         ...
 
@@ -489,7 +489,7 @@ class QuantBook(QuantConnect.Algorithm.QCAlgorithm):
         :param resolution: The resolution to request
         :param fill_forward: True to fill forward missing data, false otherwise
         :param extended_market_hours: True to include extended market hours data, false otherwise
-        :returns: A option_history object that contains historical option data.
+        :returns: An option_history object that contains historical option data.
         """
         ...
 
@@ -504,7 +504,7 @@ class QuantBook(QuantConnect.Algorithm.QCAlgorithm):
         :param resolution: The resolution to request
         :param fill_forward: True to fill forward missing data, false otherwise
         :param extended_market_hours: True to include extended market hours data, false otherwise
-        :returns: A option_history object that contains historical option data.
+        :returns: An option_history object that contains historical option data.
         """
         ...
 

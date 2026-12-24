@@ -1,8 +1,10 @@
 """Spec 166, M-2 and R-7: the grammar of the short texts `domain` reads, each a pattern matched
 whole: an item's reference, an owner/name, a goal's and a non-goal's id, a login, a commit's SHA,
-GitHub's time stamp, a marker key's whole number, time and date, a config upgrade's id. The one
-`domain` module besides the marker codec (`domain.codec`) and the claim message (`domain.claim`)
-that imports `re` (`tests/test_v2_imports.py`, RE_ALLOWED); `model.py` imports each back.
+GitHub's time stamp, a marker key's whole number, time and date, a config upgrade's id, and the
+label registry's color, config section and key, spec number and placeholder, the texts the gate's
+records key by, the eval suite's source, commit and case-file lines, and a goal plan's lines. The few other `domain`
+modules that import `re` each read one kind of text (`tests/test_v2_imports.py`, RE_ALLOWED);
+`model.py` imports each of the older ones back.
 """
 
 import datetime as dt
@@ -11,7 +13,12 @@ from dataclasses import dataclass
 
 from shipmill.domain.errors import ShipmillError
 
-REF = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>[1-9]\d*)")
+type Pattern = re.Pattern[str]
+
+# A number of a person's text, 18 digits at most, so it reads as an int (Python refuses one past
+# 4,300 digits) and fits SQLite's 64-bit INTEGER; a longer one is off the grammar
+NUMBER = r"[1-9]\d{0,17}"
+REF = re.compile(rf"(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>{NUMBER})")
 
 REPO = re.compile(r"[\w.-]+/[\w.-]+")  # S-153-1: an owner/name in REF's grammar
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]+")  # the characters GitHub allows in an owner or a repo name
@@ -29,12 +36,12 @@ def is_plain_repo(repo: str) -> bool:
     return bool(owner and slash and name) and "/" not in name and plain_part(owner) and plain_part(name)
 
 
-HOME_REF = re.compile(r"#(?P<number>[1-9]\d*)")
+HOME_REF = re.compile(rf"#(?P<number>{NUMBER})")
 # S-161-27: a goal of a repo's direction as an item, `owner/name G-n`, or with a home `G-n`
-GOAL_REF = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+) (?P<goal>G-[1-9]\d*)")
-HOME_GOAL = re.compile(r"G-[1-9]\d*")
-GOAL_ID = re.compile(r"G-[1-9]\d*")
-NON_GOAL_ID = re.compile(r"N-[1-9]\d*")  # #2924: a non-goal of the direction, as a Won't fix names it
+GOAL_REF = re.compile(rf"(?P<repo>[\w.-]+/[\w.-]+) (?P<goal>G-{NUMBER})")
+HOME_GOAL = re.compile(rf"G-{NUMBER}")
+GOAL_ID = re.compile(rf"G-{NUMBER}")
+NON_GOAL_ID = re.compile(rf"N-{NUMBER}")  # #2924: a non-goal of the direction, as a Won't fix names it
 # A login is GitHub's fact, so its shape is checked loosely: today's sign-up grammar refuses
 # what GitHub still serves (a legacy login's trailing hyphen or `--`, an Enterprise Managed
 # User's `<handle>_<shortcode>`, #2926). 1 to 39 characters, a Bot's with `[bot]`, and none
@@ -45,17 +52,169 @@ LOGIN = re.compile(PERSON.pattern + r"(?:\[bot\])?")
 # characters, a legacy login's trailing or doubled '-' and a managed user's '_' included (#2926),
 # since LOGIN's loose class would take the punctuation after it (#2934)
 MENTIONED = r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}"
+
+# The legacy relay's first line (needs-decision.md before spec 160), the login bare or in a code
+# span (D-61), its groups named `bare` and `span`: app_gh's write guard refuses a comment opening
+# with it, never a reader
+DECISION_BY_NAMED = re.compile(
+    r"Decision by (?:@(?P<bare>" + MENTIONED + r")(?=$|\s|[,;:)]|[.!?](?:\s|$))"
+    r"|`@(?P<span>" + LOGIN.pattern + r")`(?![\w`-]))"
+)
+
 SHA = re.compile(r"[0-9a-f]{40}")
 COMMIT_OID = re.compile(r"[0-9a-f]{4,40}")  # a commit's object id, abbreviated or whole
 UPGRADE_ID = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")  # a config upgrade's id (D-30)
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)")
-COMMENT_ID = re.compile(r"[1-9]\d*")  # a comment's databaseId
+COMMENT_ID = re.compile(NUMBER)  # a comment's databaseId
 # A marker key's whole number, time to the second in UTC, and date (spec 160, `domain.codec`)
-WHOLE = re.compile(r"0|[1-9]\d*")
+WHOLE = re.compile(rf"0|{NUMBER}")
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# The label registry's (spec 128, `domain.label_registry`): a label's color, the config section and
+# key that name a label, a spec's number, and the one placeholder of a prefix's description
+LABEL_COLOR = re.compile(r"[0-9a-f]{6}")
+CONFIG_SECTION = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
+CONFIG_KEY = re.compile(r"[a-z][a-z0-9_]*")
+SPEC_NUMBER = re.compile(r"[0-9]{3}")
+LABEL_PLACEHOLDER = re.compile(r"\{[^}]*\}")
+# The gate's records (spec 169, `domain.gate_records`): a subject's hand in handed.json, `<kind> #<N>`; a
+# waited item as its waits names it, stricter than REF (S-153-8: it keeps refusing what it refused, and
+# its owner/name is safe inside a query); a worktree's head, a SHA-1 or a SHA-256 in full; a refused
+# key as tick.json names it, `[agents] plugin_update`
+SUBJECT_KEY = re.compile(r"[A-Z][A-Z_]*(?: [A-Z][A-Z_]*)? #\d+")
+WAITED_REPO = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+"
+WAITED = re.compile(rf"({WAITED_REPO})#([1-9]\d*)")
+FULL_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+REFUSAL_KEY = re.compile(r"(\[[^\]\s]+\]) (\S+)")
+# A GitHub budget's bucket (spec 114, `domain.bucket`), and the reads of the gate's journals (specs 113
+# and 129): a span back from now, an origin on GitHub, a host's name (no space and no slash, so never a
+# path), and a row's name in `states`, a triage state or a tier 6 kind, never an item's text
+BUCKET = re.compile(r"host|app-[1-9][0-9]*-[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?")  # EMU owners carry `_`
+SPAN = re.compile(r"([1-9][0-9]*)([hd])")  # ASCII digits alone: \d takes `1\u0660d` as 10 days
+GITHUB_ORIGIN = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
+HOST_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
+KIND_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
+# The watch's row (spec 169, `domain.watch_row`): the triage state an ISSUES row's detail starts with
+TRIAGE_STATE = re.compile(r"[A-Z][A-Z_]*")
+# The triage read's (spec 169, `domain.triage_text` and `domain.triage_patch`): a spec file an
+# issue's body names (spec 053), a link to it too, a longer word around it not; a spec's title and
+# status lines, as specs.py reads them; and the notes of the read's own states, whose times and
+# numbers --patch keeps: a check that waits (spec 133), a veto window's end, an item's number, and
+# a held project's head
+SPEC_FILE = re.compile(r"(?<![\w.-])docs/specs/\d{3,}-[a-z0-9]+(?:-[a-z0-9]+)*\.md(?![\w-]|\.\w)")
+SPEC_TITLE = re.compile(r"^# S-\d{3,}: \S")
+SPEC_STATUS = re.compile(r"^status: (\S+)$")
+CHECK_WAITS_UNTIL = re.compile(r"check waits until (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)(?: |$)")
+WINDOW_UNTIL = re.compile(r"veto window of #\d+ until (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
+NAMED_NUMBER = re.compile(r"#(\d+)")
+HELD_HEAD = re.compile(r"\Aproject #(\d+) held\Z")
+# A start record (spec 130, `domain.start_record`): the item a hold is on, the pull request of a stack's
+# base, and the number of the issue the record is of
+HOLD_ITEM = re.compile(r"(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>[1-9]\d*)")
+HOLD_PULL = re.compile(r"#(?P<number>[1-9]\d*)")
+START_NUMBER = re.compile(r"[1-9]\d*")
 # owner/name, as github-ship-watch's fleet.py checks it: a name isn't only dots (R-7)
 OWNER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/(?!\.+$)[A-Za-z0-9._-]+$")
+# The eval suite's (spec 025, `domain.eval_suite`): a case's source issue, `owner/repo#N`, and its
+# commit, 7 to 40 digits, as cases.toml writes them; and the lines of the block YAML subset its case
+# files use: a `key: value` line, a block scalar's indicator, a comment after a plain scalar, and a
+# limit's whole number from 1
+EVAL_SOURCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+#[1-9][0-9]*")
+EVAL_COMMIT = re.compile(r"[0-9a-f]{7,40}")
+YAML_KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]+(.*))?")
+YAML_BLOCK_SCALAR = re.compile(r"[|>][-+]?")
+YAML_COMMENT = re.compile(r"\s#")
+YAML_LIMIT = re.compile(r"[1-9][0-9]*")
+# The weekly measures' texts (specs 078, 109 and 119): a stable release's tag, `shipmill operate`'s
+# comment on a restored incident, the marks of a pull request Claude Code made (its body's footer, a
+# commit's trailers), a co-author's email, one git trailer, and the blank lines between paragraphs
+STABLE_TAG = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+HEALTHY_AGAIN = re.compile(r"^\S+ is healthy again on ")
+CLAUDE_FOOTER = re.compile(r"Generated with \[Claude Code\]", re.IGNORECASE)
+CLAUDE_CO_AUTHOR = re.compile(r"^Co-Authored-By: Claude\b", re.IGNORECASE | re.MULTILINE)
+CLAUDE_SESSION = re.compile(r"^Claude-Session:", re.IGNORECASE | re.MULTILINE)
+CO_AUTHOR_EMAIL = re.compile(r"^co-authored-by:.*<([^<>\s]+)>\s*$", re.IGNORECASE | re.MULTILINE)
+TRAILER_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*(.*?)\s*$")
+PARAGRAPH_BREAK = re.compile(r"\n(?:[ \t]*\n)+")
+# A `Files:` line of a verdict (spec 085), and a path it or a plan names in backticks
+FILES_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?Files:(?P<paths>.*)$")
+BACKTICKED = re.compile(r"`([^`]+)`")
+# The leak check's (spec 081, `domain.leaks`): a dotenv line, a URL's password, each known token
+# format with the name a finding gives it, a run long enough to look random, and one of hex alone
+DOTENV_LINE = re.compile(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)")
+URL_PASSWORD = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@]*:([^\s/@]+)@")
+_NOT_TOKEN = r"(?<![A-Za-z0-9_])"
+TOKEN_FORMATS: tuple[tuple[str, Pattern], ...] = (
+    (
+        "a GitHub token",
+        re.compile(rf"{_NOT_TOKEN}(?:gh[pousr]_[A-Za-z0-9]{{36,}}|github_pat_[A-Za-z0-9_]{{22,}})"),
+    ),
+    ("an Anthropic key", re.compile(rf"{_NOT_TOKEN}sk-ant-[A-Za-z0-9_-]{{20,}}")),
+    ("an AWS access key id", re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])")),
+    ("a Slack token", re.compile(rf"{_NOT_TOKEN}xox[a-z]-[A-Za-z0-9-]{{10,}}")),
+    # a block: its BEGIN line, any headers, then key material, not a mention of the header alone
+    (
+        "a PEM private key",
+        re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----\s+(?:[A-Za-z-]+:[^\n]*\n\s*)*[A-Za-z0-9+/=]{20,}"),
+    ),
+)
+LONG_RUN = re.compile(r"[A-Za-z0-9+/=_-]{32,}")
+HEX = re.compile(r"[0-9A-Fa-f]+")
+# An owner/name reference (S-081-18): a GitHub login (letters, digits, single inner hyphens, 39
+# at most) and a repo name. In a github.com URL, https or ssh, the two parts after the host; else
+# a bare pair standing alone: no letter, digit, `.`, `_`, `-`, `/`, `@`, `:`, or `~` before it
+# (so no path's inner pair, other host's URL, npm scope, or `~/` path) and no `/` after it (so no
+# path's leading pair). LISTED_REPO is an entry of the private file's `repos`, `owner/*` for every
+# repo of the owner (S-081-20)
+_LOGIN = r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}"
+_REPO = r"[A-Za-z0-9._-]{1,100}"
+URL_REFERENCE = re.compile(rf"(?<![\w.-])(?:www\.)?github\.com[/:]({_LOGIN})/({_REPO})", re.IGNORECASE)
+BARE_REFERENCE = re.compile(rf"(?<![\w.@:/~-])({_LOGIN})/({_REPO})(?![\w.-])(?!/)")
+LISTED_REPO = re.compile(rf"({_LOGIN})/(\*|{_REPO})")
+# What `leaks check --field` calls its text: words of plain characters, one space apart (S-081-13)
+FIELD_WORDS = re.compile(r"[A-Za-z0-9_.-]+(?: [A-Za-z0-9_.-]+)*")
+_EDGE = r"[^\W_]"  # a letter or a digit, in any script
+
+
+def private_term(text: str) -> Pattern:
+    """A private term's pattern (S-081-2): it finds text case-insensitively at word boundaries, any
+    run of whitespace matching a space in it"""
+    body = r"\s+".join(re.escape(word) for word in text.split())
+    return re.compile(rf"(?<!{_EDGE}){body}(?!{_EDGE})", re.IGNORECASE)
+
+
+# A goal's horizon (spec 105, `domain.goal`): a date in ASCII digits, or a release with an optional `v`
+HORIZON_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+HORIZON_RELEASE = re.compile(r"v?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+# A goal plan's lines (specs 028 and 097, `domain.goal_plan`): a Work item, the earlier items it
+# names at its end, that end written another way, and the plan a goal's next plan follows
+_WORK_ID = rf"W-(?a:{NUMBER})"
+PLAN_ITEM = re.compile(rf"- (?P<id>{_WORK_ID}) (?P<kind>feature|fix|existing): (?P<text>\S.*)")
+PLAN_AFTER = re.compile(rf"\(after (?P<ids>{_WORK_ID}(?:, {_WORK_ID})*)\)$")
+PLAN_AFTER_LIKE = re.compile(r"\(after\b[^()]*\)$")
+PLAN_FOLLOWS = re.compile(rf"Follows: #(?P<number>(?a:{NUMBER}))")
+
+
+def path_glob(path: str) -> re.Pattern[str]:
+    """A path as spec 061 reads a ``Revisit on:`` path: ``**`` any run of characters, ``/``
+    included, ``*`` any run without ``/``, ``?`` one character other than ``/``, anything else
+    itself"""
+    parts = []
+    i = 0
+    while i < len(path):
+        if path.startswith("**", i):
+            parts.append(".*")
+            i += 2
+            continue
+        parts.append({"*": "[^/]*", "?": "[^/]"}.get(path[i]) or re.escape(path[i]))
+        i += 1
+    return re.compile("".join(parts), re.DOTALL)
+
+
+def names_number(branch: str, number: int) -> bool:
+    """Whether a branch names an item's number as a whole number, `#<n>` or `<n>` between its
+    separators (`-`, `/`, `_`, `.`) or its ends: `feat/2882-x` names 2882, never 28 (S-157-6)"""
+    return re.search(rf"(?:^|[#/_.\-]){number}(?:$|[/_.\-])", branch) is not None
 
 
 def moment(value: object, what: str) -> None:
@@ -81,3 +240,29 @@ class RepoName:
 
     def __str__(self) -> str:
         return self.value
+
+
+# An owner or a repo name: the characters GitHub allows, shipmill's model._SEGMENT
+SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def glob_regex(path: str) -> re.Pattern[str]:
+    """A ``Revisit on:`` path as a regex (S-061-18): ``**`` any run of characters, ``/``
+    included, ``*`` any run without ``/``, ``?`` one character other than ``/``, anything else
+    itself. fnmatch's ``*`` crosses ``/`` and its ``[...]`` is a class, so it isn't used"""
+    parts = []
+    i = 0
+    while i < len(path):
+        if path.startswith("**", i):
+            parts.append(".*")
+            i += 2
+        elif path[i] == "*":
+            parts.append("[^/]*")
+            i += 1
+        elif path[i] == "?":
+            parts.append("[^/]")
+            i += 1
+        else:
+            parts.append(re.escape(path[i]))
+            i += 1
+    return re.compile("".join(parts), re.DOTALL)

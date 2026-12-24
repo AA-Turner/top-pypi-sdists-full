@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: unref
-Version: 0.8.0
+Version: 0.9.1
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Topic :: Software Development :: Quality Assurance
@@ -48,8 +48,8 @@ An extremely fast Python dead code finder, written in Rust.
   configuration.
 - **Flexible**: works for applications and libraries alike, see
   [what counts as dead code](https://unref.readthedocs.io/en/latest/faq/#what-counts-as-dead-code).
-- **Modern**: follows the conventions of [Ruff](https://docs.astral.sh/ruff/) and [ty](https://docs.astral.sh/ty/).
-- **Fits your workflow**: runs with `uvx`, as a pre-commit or prek hook, and in GitHub Actions.
+- **Fits your workflow**: runs with `uvx`, as a pre-commit or prek hook, in GitHub Actions, and in
+  [VS Code](https://marketplace.visualstudio.com/items?itemName=Apakottur.unref).
 
 **Documentation**: [unref.readthedocs.io](https://unref.readthedocs.io/)
 
@@ -58,7 +58,7 @@ An extremely fast Python dead code finder, written in Rust.
 Run it with [`uvx`](https://docs.astral.sh/uv/):
 
 ```shell
-$ uvx unref
+$ uvx unref check
 src/project/models.py:12:7: unused-class 'Account'
 src/project/utils.py:40:5: unused-function 'parse_date'
 ```
@@ -74,7 +74,7 @@ repos:
       - id: ruff-check
       - id: ruff-format
   - repo: https://github.com/Apakottur/unref-pre-commit
-    rev: v0.8.0
+    rev: v0.9.1
     hooks:
       - id: unref
 ```

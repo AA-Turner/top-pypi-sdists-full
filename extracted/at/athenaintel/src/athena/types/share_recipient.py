@@ -19,7 +19,7 @@ class ShareRecipient(UniversalBaseModel):
 
     permission: typing.Optional[SharePermissionType] = pydantic.Field(default=None)
     """
-    Permission level to grant: 'view' or 'edit'
+    Permission level to grant: 'view' or 'edit'. On an asset type that publishes (documents, presentations, Word documents, spreadsheets, interfaces, agents, skills, object types and AOPs), also 'view_drafts' (reads the published asset's draft, nothing more) or 'publish' (reads the draft and publishes it, never edits it); any other type refuses those two with 422.
     """
 
     if IS_PYDANTIC_V2:

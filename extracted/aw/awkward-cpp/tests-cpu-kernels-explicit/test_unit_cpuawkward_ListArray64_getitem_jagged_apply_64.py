@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -662,5 +662,183 @@ def test_unit_cpuawkward_ListArray64_getitem_jagged_apply_64_25():
     assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
     pytest_tooffsets = [0, 5, 5, 6, 8, 10]
     assert tooffsets[:len(pytest_tooffsets)] == pytest.approx(pytest_tooffsets)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray64_getitem_jagged_apply_64_26():
+    tooffsets = [123, 123, 123, 123]
+    tooffsets = (ctypes.c_int64*len(tooffsets))(*tooffsets)
+    tocarry = [123, 123, 123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    sliceindex = [1, 2, 0]
+    sliceindex = (ctypes.c_int64*len(sliceindex))(*sliceindex)
+    fromstarts = [0, 2, 5]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [2, 5, 6]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    slicestarts = [0, 2, 2]
+    slicestarts = (ctypes.c_int64*len(slicestarts))(*slicestarts)
+    slicestops = [2, 2, 3]
+    slicestops = (ctypes.c_int64*len(slicestops))(*slicestops)
+    sliceouterlen = 3
+    sliceinnerlen = 3
+    contentlen = 6
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_jagged_apply_64')
+    assert funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_ListArray64_getitem_jagged_apply_64_27():
+    tooffsets = [123, 123]
+    tooffsets = (ctypes.c_int64*len(tooffsets))(*tooffsets)
+    tocarry = [123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    sliceindex = [0]
+    sliceindex = (ctypes.c_int64*len(sliceindex))(*sliceindex)
+    fromstarts = [0]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [0]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    slicestarts = [0]
+    slicestarts = (ctypes.c_int64*len(slicestarts))(*slicestarts)
+    slicestops = [1]
+    slicestops = (ctypes.c_int64*len(slicestops))(*slicestops)
+    sliceouterlen = 1
+    sliceinnerlen = 1
+    contentlen = 6
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_jagged_apply_64')
+    assert funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_ListArray64_getitem_jagged_apply_64_28():
+    tooffsets = [123, 123]
+    tooffsets = (ctypes.c_int64*len(tooffsets))(*tooffsets)
+    tocarry = [123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    sliceindex = [0]
+    sliceindex = (ctypes.c_int64*len(sliceindex))(*sliceindex)
+    fromstarts = [0]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [2]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    slicestarts = [0]
+    slicestarts = (ctypes.c_int64*len(slicestarts))(*slicestarts)
+    slicestops = [2]
+    slicestops = (ctypes.c_int64*len(slicestops))(*slicestops)
+    sliceouterlen = 1
+    sliceinnerlen = 1
+    contentlen = 6
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_jagged_apply_64')
+    assert funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen).str.decode('utf-8') == "jagged slice's offsets extend beyond its content"
+
+def test_unit_cpuawkward_ListArray64_getitem_jagged_apply_64_29():
+    tooffsets = [123, 123]
+    tooffsets = (ctypes.c_int64*len(tooffsets))(*tooffsets)
+    tocarry = []
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    sliceindex = []
+    sliceindex = (ctypes.c_int64*len(sliceindex))(*sliceindex)
+    fromstarts = [9]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [3]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    slicestarts = [-1]
+    slicestarts = (ctypes.c_int64*len(slicestarts))(*slicestarts)
+    slicestops = [-1]
+    slicestops = (ctypes.c_int64*len(slicestops))(*slicestops)
+    sliceouterlen = 1
+    sliceinnerlen = 0
+    contentlen = 6
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_jagged_apply_64')
+    ret_pass = funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen)
+    pytest_tooffsets = [0, 0]
+    assert tooffsets[:len(pytest_tooffsets)] == pytest.approx(pytest_tooffsets)
+    pytest_tocarry = []
+    assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray64_getitem_jagged_apply_64_30():
+    tooffsets = [123, 123, 123]
+    tooffsets = (ctypes.c_int64*len(tooffsets))(*tooffsets)
+    tocarry = [123, 123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    sliceindex = [0, 1]
+    sliceindex = (ctypes.c_int64*len(sliceindex))(*sliceindex)
+    fromstarts = [0, 2]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [2, 4]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    slicestarts = [0, 2]
+    slicestarts = (ctypes.c_int64*len(slicestarts))(*slicestarts)
+    slicestops = [1, 1]
+    slicestops = (ctypes.c_int64*len(slicestops))(*slicestops)
+    sliceouterlen = 2
+    sliceinnerlen = 2
+    contentlen = 6
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_jagged_apply_64')
+    assert funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen).str.decode('utf-8') == "jagged slice's stops[i] < starts[i]"
+
+def test_unit_cpuawkward_ListArray64_getitem_jagged_apply_64_31():
+    tooffsets = [123, 123]
+    tooffsets = (ctypes.c_int64*len(tooffsets))(*tooffsets)
+    tocarry = [123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    sliceindex = [0]
+    sliceindex = (ctypes.c_int64*len(sliceindex))(*sliceindex)
+    fromstarts = [2]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [1]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    slicestarts = [0]
+    slicestarts = (ctypes.c_int64*len(slicestarts))(*slicestarts)
+    slicestops = [1]
+    slicestops = (ctypes.c_int64*len(slicestops))(*slicestops)
+    sliceouterlen = 1
+    sliceinnerlen = 1
+    contentlen = 3
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_jagged_apply_64')
+    assert funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen).str.decode('utf-8') == "stops[i] < starts[i]"
+
+def test_unit_cpuawkward_ListArray64_getitem_jagged_apply_64_32():
+    tooffsets = [123, 123]
+    tooffsets = (ctypes.c_int64*len(tooffsets))(*tooffsets)
+    tocarry = [123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    sliceindex = [0]
+    sliceindex = (ctypes.c_int64*len(sliceindex))(*sliceindex)
+    fromstarts = [0]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [7]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    slicestarts = [0]
+    slicestarts = (ctypes.c_int64*len(slicestarts))(*slicestarts)
+    slicestops = [1]
+    slicestops = (ctypes.c_int64*len(slicestops))(*slicestops)
+    sliceouterlen = 1
+    sliceinnerlen = 1
+    contentlen = 3
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_jagged_apply_64')
+    assert funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen).str.decode('utf-8') == "stops[i] > len(content)"
+
+def test_unit_cpuawkward_ListArray64_getitem_jagged_apply_64_33():
+    tooffsets = [123, 123]
+    tooffsets = (ctypes.c_int64*len(tooffsets))(*tooffsets)
+    tocarry = [123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    sliceindex = [-1]
+    sliceindex = (ctypes.c_int64*len(sliceindex))(*sliceindex)
+    fromstarts = [0]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [3]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    slicestarts = [0]
+    slicestarts = (ctypes.c_int64*len(slicestarts))(*slicestarts)
+    slicestops = [1]
+    slicestops = (ctypes.c_int64*len(slicestops))(*slicestops)
+    sliceouterlen = 1
+    sliceinnerlen = 1
+    contentlen = 3
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_jagged_apply_64')
+    ret_pass = funcC(tooffsets, tocarry, slicestarts, slicestops, sliceouterlen, sliceindex, sliceinnerlen, fromstarts, fromstops, contentlen)
+    pytest_tooffsets = [0, 1]
+    assert tooffsets[:len(pytest_tooffsets)] == pytest.approx(pytest_tooffsets)
+    pytest_tocarry = [2]
+    assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
     assert not ret_pass.str
 

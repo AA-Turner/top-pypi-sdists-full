@@ -1,5 +1,6 @@
 import base64
 import binascii
+import dataclasses
 import os
 import subprocess
 import sys
@@ -24,6 +25,24 @@ from tensor_grep.cli.subprocess_policy import decode_diagnostic_output, decode_p
 from tensor_grep.cli.subprocess_policy import run_subprocess as run_subprocess
 from tensor_grep.core.config import SearchConfig, validate_max_count
 from tensor_grep.core.result import MatchLine, SearchResult
+
+
+def _path_identity(path: str) -> str:
+    """Resolve parent directory while preserving the leaf name (matches _candidate_file_identity)."""
+    seps = os.sep + (os.altsep or "")
+    trimmed = path.rstrip(seps)
+    parent, name = os.path.split(trimmed or path)
+    if not name or name in (".", ".."):
+        return os.path.normcase(os.path.realpath(path))
+    return os.path.normcase(os.path.join(os.path.realpath(parent or "."), name))
+
+
+def _has_stdin_operand(file_path: str | list[str], config: SearchConfig | None = None) -> bool:
+    if config is not None and "-" in (config.file_patterns or ()):
+        return True
+    if isinstance(file_path, str):
+        return file_path == "-"
+    return any(path == "-" for path in file_path)
 
 
 def _decode_rg_field(field: dict[str, object] | None) -> str:
@@ -256,6 +275,7 @@ class RipgrepBackend(ComputeBackend):
                 capture_output=True,
                 text=False,
                 check=False,
+                stdin=None if _has_stdin_operand(file_path, config) else subprocess.DEVNULL,
                 timeout_seconds=configured_ripgrep_timeout_seconds(),
             )
             stdout = decode_protocol_output(result.stdout)
@@ -454,6 +474,11 @@ class RipgrepBackend(ComputeBackend):
         match_counts_by_file: dict[str, int] = {}
         total_matches = 0
 
+        # Track seen NDJSON records by file identity when multiple search operands may overlap
+        # (e.g. dir + dir/file) so duplicates are dropped while distinct hardlink names stay intact.
+        dedup_overlapping = isinstance(file_path, (list, tuple)) and len(file_path) > 1
+        seen_records: set[tuple[Any, ...]] = set()
+
         # split on rg's NDJSON record delimiter (\n) — NOT str.splitlines(), which also
         # breaks on U+2028/U+2029/U+0085 that rg emits UNESCAPED inside a match's line text,
         # fracturing the JSON record so it fails json.loads and is silently dropped.
@@ -477,6 +502,18 @@ class RipgrepBackend(ComputeBackend):
                     _path_obj = data_match.get("path", {})
                     decoded_path = _decode_rg_path_field(_path_obj)
                     path_str = decoded_path or (file_path if isinstance(file_path, str) else "")
+
+                    if dedup_overlapping:
+                        record_key = (
+                            _path_identity(path_str) if path_str else "",
+                            "match",
+                            line_number,
+                            data_match.get("absolute_offset"),
+                            text,
+                        )
+                        if record_key in seen_records:
+                            continue
+                        seen_records.add(record_key)
 
                     # Stash rg's per-occurrence byte offsets (submatches[]) for --vimgrep/
                     # --column output shaping. Counting stays one-per-matching-line (below) so
@@ -522,6 +559,17 @@ class RipgrepBackend(ComputeBackend):
                     _path_obj = data_match.get("path", {})
                     decoded_path = _decode_rg_path_field(_path_obj)
                     path_str = decoded_path or (file_path if isinstance(file_path, str) else "")
+                    if dedup_overlapping:
+                        record_key = (
+                            _path_identity(path_str) if path_str else "",
+                            "context",
+                            line_number,
+                            data_match.get("absolute_offset"),
+                            text,
+                        )
+                        if record_key in seen_records:
+                            continue
+                        seen_records.add(record_key)
                     if render is not None:
                         matches.extend(
                             render_json_record(
@@ -581,25 +629,40 @@ class RipgrepBackend(ComputeBackend):
         routing_reason = (
             "rg_files_without_match" if config.files_without_match else "rg_files_with_matches"
         )
-        cmd = self._build_cmd(file_path=file_path, pattern=pattern, config=config, json_mode=False)
+        list_config = dataclasses.replace(
+            config,
+            color="never",
+            path_separator=None,
+            null=True,
+            stats=False,
+        )
+        cmd = self._build_cmd(
+            file_path=file_path, pattern=pattern, config=list_config, json_mode=False
+        )
         try:
             result = run_subprocess(
                 cmd,
                 capture_output=True,
                 text=False,
                 check=False,
+                stdin=None if _has_stdin_operand(file_path, config) else subprocess.DEVNULL,
                 timeout_seconds=configured_ripgrep_timeout_seconds(),
             )
-            separator = b"\0" if config.null else b"\n"
+            separator = b"\0"
             stdout = result.stdout
             if isinstance(stdout, bytes):
-                matched_file_paths = [os.fsdecode(path) for path in stdout.split(separator) if path]
+                raw_paths = [os.fsdecode(path) for path in stdout.split(separator) if path]
             else:
                 # Keep compatibility with existing patched-run tests. The real child stays in
                 # bytes mode so path records retain filesystem identity and CR/LF bytes.
-                matched_file_paths = [
-                    path for path in stdout.split(separator.decode("ascii")) if path
-                ]
+                raw_paths = [path for path in stdout.split(separator.decode("ascii")) if path]
+            matched_file_paths: list[str] = []
+            seen_identities: set[str] = set()
+            for matched in raw_paths:
+                identity = _path_identity(matched)
+                if identity not in seen_identities:
+                    seen_identities.add(identity)
+                    matched_file_paths.append(matched)
             # rg exit 2 with some matched files = soft partial error: keep them, flag incomplete.
             partial = self._classify_rg_returncode(
                 result, has_partial_output=bool(matched_file_paths)
@@ -623,19 +686,26 @@ class RipgrepBackend(ComputeBackend):
             # hard-erroring, mirroring search()'s TimeoutExpired handling. Fail-graceful, not
             # fail-crash: a `tg search -l` on a huge tree returns partial + result_incomplete.
             partial_stdout = e.stdout or b""
-            separator = b"\0" if config.null else b"\n"
+            separator = b"\0"
             if isinstance(partial_stdout, bytes):
                 # Only complete delimiter-terminated names are usable after timeout. The
                 # trailing fragment may be a truncated path, not a complete rg record.
                 complete = partial_stdout.split(separator)
                 if not partial_stdout.endswith(separator):
                     complete = complete[:-1]
-                matched_file_paths = [os.fsdecode(path) for path in complete if path]
+                raw_paths = [os.fsdecode(path) for path in complete if path]
             else:
                 complete = partial_stdout.split(separator.decode("ascii"))
                 if not partial_stdout.endswith(separator.decode("ascii")):
                     complete = complete[:-1]
-                matched_file_paths = [path for path in complete if path]
+                raw_paths = [path for path in complete if path]
+            matched_file_paths = []
+            seen_identities = set()
+            for matched in raw_paths:
+                identity = _path_identity(matched)
+                if identity not in seen_identities:
+                    seen_identities.add(identity)
+                    matched_file_paths.append(matched)
             mode = "files-without-match" if config.files_without_match else "files-with-matches"
             reason = (
                 f"rg {mode} search timed out; returning the partial file list. Scope "
@@ -673,6 +743,7 @@ class RipgrepBackend(ComputeBackend):
         path so a timed-out count still tallies whatever rg had flushed."""
         raw_stdout = os.fsencode(stdout)
         newline, nul, colon = b"\n", b"\0", b":"
+        record_delim = nul if config.null_data else newline
         multi_file = (
             (isinstance(file_path, (list, tuple)) and len(file_path) > 1)
             or (isinstance(file_path, str) and Path(file_path).is_dir())
@@ -684,8 +755,9 @@ class RipgrepBackend(ComputeBackend):
         )
         path_prefixed = (multi_file or config.with_filename) and not config.no_filename
         if config.null and path_prefixed:
-            # In --null mode rg emits `path NUL count LF`; filenames may contain
-            # whitespace and CR/LF, so only the count field may be stripped/split.
+            # In --null mode rg emits `path NUL count LF` (or `path NUL count NUL` under
+            # --null-data); filenames may contain whitespace and CR/LF, so only the count field
+            # may be stripped/split.
             lines: list[bytes] = []
             remaining = raw_stdout
             while remaining:
@@ -694,7 +766,7 @@ class RipgrepBackend(ComputeBackend):
                     break
                 path_record = remaining[:separator]
                 count_start = separator + 1
-                record_end = remaining.find(newline, count_start)
+                record_end = remaining.find(record_delim, count_start)
                 if record_end < 0:
                     if complete_records_only:
                         break
@@ -706,12 +778,12 @@ class RipgrepBackend(ComputeBackend):
                 if count_record.strip():
                     lines.append(path_record + nul + count_record.strip())
         else:
-            # Without --null, newline is rg's path/count framing and a filename
+            # Without --null, record_delim is rg's path/count framing and a filename
             # containing LF cannot be represented unambiguously by this format.
             if complete_records_only:
-                final_delimiter = raw_stdout.rfind(newline)
+                final_delimiter = raw_stdout.rfind(record_delim)
                 raw_stdout = raw_stdout[:final_delimiter] if final_delimiter >= 0 else b""
-            lines = [line for line in raw_stdout.split(newline) if line.strip()]
+            lines = [line for line in raw_stdout.split(record_delim) if line.strip()]
         single_file_target: str | None = None
         if isinstance(file_path, str) and not Path(file_path).is_dir():
             single_file_target = file_path
@@ -725,6 +797,7 @@ class RipgrepBackend(ComputeBackend):
         total_files = 0
         matched_file_paths: list[str] = []
         match_counts_by_file: dict[str, int] = {}
+        seen_file_identities: set[str] = set()
         # Audit HIGH: rg emits `path:count` whenever it prints the filename, which is driven by
         # -H/--no-filename (config.with_filename/no_filename), NOT only by the multi-file heuristic.
         for line in lines:
@@ -741,6 +814,12 @@ class RipgrepBackend(ComputeBackend):
                 count_value = int(count_text.strip().decode("ascii"))
             except ValueError:
                 continue
+            target_path = matched_path or single_file_target
+            if target_path is not None:
+                identity = _path_identity(target_path)
+                if identity in seen_file_identities:
+                    continue
+                seen_file_identities.add(identity)
             total_matches += count_value
             if count_value > 0:
                 total_files += 1
@@ -756,17 +835,31 @@ class RipgrepBackend(ComputeBackend):
         self, file_path: str | list[str], pattern: str, config: SearchConfig
     ) -> SearchResult:
         validate_max_count(config)
-        cmd = self._build_cmd(file_path=file_path, pattern=pattern, config=config, json_mode=False)
+        # Force machine-readable, filename-bearing, uncolored count output internally so
+        # count parsing and --files-without-match always get unambiguous file identities.
+        count_config = dataclasses.replace(
+            config,
+            with_filename=True,
+            no_filename=False,
+            color="never",
+            path_separator=None,
+            null=True,
+            stats=False,
+        )
+        cmd = self._build_cmd(
+            file_path=file_path, pattern=pattern, config=count_config, json_mode=False
+        )
         try:
             result = run_subprocess(
                 cmd,
                 capture_output=True,
                 text=False,
                 check=False,
+                stdin=None if _has_stdin_operand(file_path, config) else subprocess.DEVNULL,
                 timeout_seconds=configured_ripgrep_timeout_seconds(),
             )
             total_matches, total_files, matched_file_paths, match_counts_by_file = (
-                self._parse_count_stdout(result.stdout, config, file_path)
+                self._parse_count_stdout(result.stdout, count_config, file_path)
             )
 
             partial = self._classify_rg_returncode(result, has_partial_output=total_matches > 0)
@@ -791,7 +884,7 @@ class RipgrepBackend(ComputeBackend):
             partial_stdout = e.stdout or b""
             total_matches, total_files, matched_file_paths, match_counts_by_file = (
                 self._parse_count_stdout(
-                    partial_stdout, config, file_path, complete_records_only=True
+                    partial_stdout, count_config, file_path, complete_records_only=True
                 )
             )
             routing_reason = "rg_count_matches" if config.count_matches else "rg_count"
@@ -863,6 +956,7 @@ class RipgrepBackend(ComputeBackend):
                 cmd,
                 check=False,
                 timeout_seconds=configured_ripgrep_timeout_seconds(),
+                stdin=None if _has_stdin_operand(file_path, config) else subprocess.DEVNULL,
             )
         except subprocess.TimeoutExpired:
             # ripgrep never self-terminates a search; this timeout is tg-imposed. Exit
@@ -1009,6 +1103,8 @@ class RipgrepBackend(ComputeBackend):
                 cmd.append("--follow")
             if config.no_follow:
                 cmd.append("--no-follow")
+            if config.pretty and not json_mode:
+                cmd.append("--pretty")
             if config.line_number is not None and not json_mode:
                 if config.line_number:
                     cmd.append("-n")
@@ -1024,7 +1120,9 @@ class RipgrepBackend(ComputeBackend):
                 cmd.append("--vimgrep")
             if config.null and not json_mode:
                 cmd.append("-0")
-            if config.color:
+            if config.color and (
+                not config.pretty or config.color_explicit or config.color != "auto"
+            ):
                 cmd.extend(["--color", config.color])
             if config.glob_case_insensitive:
                 cmd.append("--glob-case-insensitive")
@@ -1048,13 +1146,15 @@ class RipgrepBackend(ComputeBackend):
             if config.type_clear:
                 cmd.extend(["--type-clear", config.type_clear])
 
-            if config.context is not None:
-                cmd.extend(["-C", str(config.context)])
+            before = config.before_context if config.before_context is not None else config.context
+            after = config.after_context if config.after_context is not None else config.context
+            if config.context is not None and before == after:
+                cmd.extend(["-C", str(before)])
             else:
-                if config.before_context is not None:
-                    cmd.extend(["-B", str(config.before_context)])
-                if config.after_context is not None:
-                    cmd.extend(["-A", str(config.after_context)])
+                if before is not None:
+                    cmd.extend(["-B", str(before)])
+                if after is not None:
+                    cmd.extend(["-A", str(after)])
 
             if config.max_count is not None:
                 cmd.extend(["-m", str(config.max_count)])
@@ -1121,6 +1221,10 @@ class RipgrepBackend(ComputeBackend):
                 cmd.append("--trim")
             if config.no_trim and not json_mode:
                 cmd.append("--no-trim")
+            if config.hyperlink_format is not None and not json_mode:
+                cmd.extend(["--hyperlink-format", config.hyperlink_format])
+            if config.hostname_bin is not None and not json_mode:
+                cmd.extend(["--hostname-bin", config.hostname_bin])
             if config.with_filename and not json_mode:
                 cmd.append("--with-filename")
             if config.no_filename and not json_mode:
@@ -1154,7 +1258,7 @@ class RipgrepBackend(ComputeBackend):
                 cmd.append("--search-zip")
             if config.no_search_zip:
                 cmd.append("--no-search-zip")
-            if config.no_json:
+            if config.no_json and not json_mode:
                 cmd.append("--no-json")
             if config.max_filesize is not None:
                 cmd.extend(["--max-filesize", config.max_filesize])

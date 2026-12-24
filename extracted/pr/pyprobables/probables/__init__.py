@@ -17,14 +17,15 @@ from probables.exceptions import (
     RotatingBloomFilterError,
     SimilarityError,
 )
-from probables.quotientfilter import QuotientFilter
+from probables.hyperloglog import HyperLogLog, HyperLogLogPlusPlus
+from probables.quotientfilter import CountingQuotientFilter, QuotientFilter
 from probables.utilities import Bitarray
 
 __author__ = "Tyler Barrus"
 __maintainer__ = "Tyler Barrus"
 __email__ = "barrust@gmail.com"
 __license__ = "MIT"
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 __credits__: list[str] = []
 __url__ = "https://github.com/barrust/pyprobables"
 __bugtrack_url__ = "https://github.com/barrust/pyprobables/issues"
@@ -40,6 +41,8 @@ __all__ = [
     "StreamThreshold",
     "CuckooFilter",
     "CountingCuckooFilter",
+    "HyperLogLog",
+    "HyperLogLogPlusPlus",
     "InitializationError",
     "NotSupportedError",
     "ProbablesBaseException",
@@ -48,6 +51,7 @@ __all__ = [
     "RotatingBloomFilter",
     "RotatingBloomFilterError",
     "QuotientFilter",
+    "CountingQuotientFilter",
     "Bitarray",
     "SimilarityError",
 ]

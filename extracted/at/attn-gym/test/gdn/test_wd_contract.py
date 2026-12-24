@@ -4,6 +4,8 @@ Runs on the ``[linear]`` CuTeDSL floor."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 import torch
 
@@ -12,9 +14,9 @@ pytest.importorskip("cutlass.cute", reason="the warpdrive backend requires CuTeD
 import cutlass
 
 from attn_gym.linear._delta_rule.warpdrive import (
+    common,
     contract,
     gdn_bprop,
-    gdn_bprop_summary,
     gdn_recompute,
     gdn_summary,
     gdn_tinv,
@@ -34,9 +36,8 @@ def reached_compiler(*args, **kwargs):
     raise RuntimeError("reached the compiler")
 
 
-# The builders select warm launches through these jit_cache lookups before compiling.
+# The builders select warm launches through jit_cache.by_args before compiling.
 reached_compiler.by_args = reached_compiler
-reached_compiler.by_static_key = reached_compiler
 
 
 def test_dtype_names_are_exact():
@@ -49,6 +50,19 @@ def test_dtype_names_are_exact():
     assert contract.dtype_name(torch.int64) == "int64"
     assert contract.dtype_name(cutlass.Float32) == "float32"
     assert contract.op_dtype_name(cutlass.BFloat16) == "bf16"
+
+
+@pytest.mark.parametrize(("chunk", "route_dstate"), [(common.GDN_B_T, False), (common.KDA_B_T, True)])
+def test_standalone_work_oracle_routes_tiled_heads(chunk, route_dstate):
+    offsets = torch.tensor([0, 1, 1, chunk + 2], dtype=torch.int32)
+    items, count = common.uncut_work_items(offsets, 1, 2, b_t=chunk, dstate_dst=route_dstate)
+    assert count.tolist() == [4]
+    # Sequence 2 spans two chunks, sequence 1 is empty, and each sequence owns two tile heads.
+    assert items.tolist() == [
+        [seq, head, 0, chunks, 0, chunks, start, end, seq, seq if route_dstate else -1]
+        for seq, chunks, start, end in [(2, 2, 1, chunk + 2), (0, 1, 0, 1)]
+        for head in (0, 1)
+    ]
 
 
 @needs_cuda
@@ -81,25 +95,17 @@ def test_split_table_rejects_invalid_launch_geometry(monkeypatch, invalid):
     "build",
     [
         lambda: gdn_recompute.bundle_hook(cutlass.BFloat16, 96, 96, False, 148),
-        lambda: gdn_summary.bundle_hook(cutlass.BFloat16, cutlass.Float32, 96, 128, True),
-        lambda: gdn_summary.bundle_hook(cutlass.BFloat16, cutlass.Float32, 128, 128, False),
-        lambda: gdn_bprop_summary.bundle_hook(cutlass.BFloat16, 128, 128, False),
-        lambda: gdn_tinv.bundle_hook(cutlass.BFloat16, 96, 148, True),
-        lambda: gdn_tinv.bundle_hook(cutlass.BFloat16, 128, 148, False),
-        lambda: gdn_bprop.bundle_hook(cutlass.BFloat16, 64, 128, True, True, True, True, 148),
-        lambda: gdn_bprop.bundle_hook(cutlass.BFloat16, 96, 96, True, True, True, True, 148),
-        lambda: gdn_bprop.bundle_hook(cutlass.BFloat16, 128, 128, True, True, True, False, 148),
+        lambda: gdn_summary.bundle_hook(cutlass.BFloat16, cutlass.Float32, 96, 128),
+        lambda: gdn_tinv.bundle_hook(cutlass.BFloat16, 96, 148),
+        lambda: gdn_bprop.bundle_hook(cutlass.BFloat16, 64, 128, True, True, True, 148),
+        lambda: gdn_bprop.bundle_hook(cutlass.BFloat16, 96, 96, True, True, True, 148),
     ],
     ids=[
         "recompute-d_k",
         "summary-d_k",
-        "summary-linear-gate",
-        "bprop_summary-linear-gate",
         "tinv-d_k",
-        "tinv-linear-gate",
         "bprop-unequal-dims",
         "bprop-d_k",
-        "bprop-linear-gate",
     ],
 )
 def test_gdn_ops_reject_unsupported_geometry(build):
@@ -117,21 +123,24 @@ def misaligned(tensor):
     return storage[1 : 1 + tensor.numel()].view_as(tensor)
 
 
-def run_gdn_backward(tokens):
+def run_gdn_backward(tokens, beta_dtype=torch.float32):
     q, k, v, do = (packed(tokens, HEADS, DIM) for _ in range(4))
     gate = packed(tokens, HEADS, dtype=torch.float32)
-    beta = packed(tokens, HEADS, dtype=torch.float32)
+    beta = packed(tokens, HEADS, dtype=beta_dtype)
     cu = torch.tensor([0, tokens], dtype=torch.int32, device="cuda")
     gdn.gdn_backward(q, k, v, gate, beta, do, cu, scale=DIM**-0.5)
 
 
 @needs_cuda
-@pytest.mark.parametrize("invalid", [None, "n_tiles", "checkpoint_rows", "work_fields", "dq"])
+@pytest.mark.parametrize(
+    "invalid", [None, "n_tiles", "checkpoint_rows", "tinv_rows", "work_fields", "slot_width", "dq", "dstate_in"]
+)
 def test_gdn_warmup_backward_rejects_invalid_plan_buffers(monkeypatch, invalid):
     """The real uncut plan reaches the compiler; corrupting one of its buffers fails before
     compiling."""
     monkeypatch.setattr(gdn_warmup_backward, "_compile_warmup_backward", reached_compiler)
-    monkeypatch.setattr(gdn.BackwardPlan, "chain", property(lambda self: False))
+    build_plan = gdn.BackwardPlan.build
+    monkeypatch.setattr(gdn.BackwardPlan, "build", lambda *a, **kw: replace(build_plan(*a, **kw), chain=None))
     build = gdn.build_warmup_backward
 
     def corrupt(**kwargs):
@@ -139,8 +148,15 @@ def test_gdn_warmup_backward_rejects_invalid_plan_buffers(monkeypatch, invalid):
             kwargs["n_tiles"] += 1
         elif invalid == "checkpoint_rows":
             kwargs["checkpoints"] = kwargs["checkpoints"][:1]
+        elif invalid == "tinv_rows":
+            kwargs["tinv"] = kwargs["tinv"][:1]
+        elif invalid == "dstate_in":
+            kwargs["dstate_in"] = packed(1, HEADS, DIM, DIM // 2)
         elif invalid == "work_fields":
             kwargs["work_items"] = kwargs["work_items"][:, :8]
+        elif invalid == "slot_width":
+            slots = kwargs["tma_slots"]
+            kwargs["tma_slots"] = slots.reshape(-1, slots.shape[1] // 2)
         elif invalid == "dq":
             kwargs["dq"] = misaligned(kwargs["dq"])
         return build(**kwargs)
@@ -148,6 +164,15 @@ def test_gdn_warmup_backward_rejects_invalid_plan_buffers(monkeypatch, invalid):
     monkeypatch.setattr(gdn, "build_warmup_backward", corrupt)
     with pytest.raises(RuntimeError if invalid is None else ValueError):
         run_gdn_backward(TOKENS)
+
+
+@needs_cuda
+def test_gdn_warmup_backward_rejects_low_precision_beta_before_compiling(monkeypatch):
+    monkeypatch.setattr(gdn_warmup_backward, "_compile_warmup_backward", reached_compiler)
+    build_plan = gdn.BackwardPlan.build
+    monkeypatch.setattr(gdn.BackwardPlan, "build", lambda *a, **kw: replace(build_plan(*a, **kw), chain=None))
+    with pytest.raises(TypeError, match="beta, dgate and dbeta must be fp32"):
+        run_gdn_backward(TOKENS, beta_dtype=torch.bfloat16)
 
 
 @needs_cuda
@@ -161,7 +186,7 @@ def test_gdn_chain_backward_rejects_invalid_plan_buffers(monkeypatch, invalid):
     build = gdn.build_chain_backward
 
     def corrupt(**kwargs):
-        assert kwargs["pieces"] > 1
+        assert kwargs["piece_slots"] > 1
         if invalid == "chain_rows":
             kwargs["chain_rows"] = 3
         elif invalid == "summary_items":

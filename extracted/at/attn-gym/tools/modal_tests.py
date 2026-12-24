@@ -27,14 +27,22 @@ NIGHTLY_CACHE_DATE = datetime.now(UTC).date().isoformat()
 CACHE_VOLUME = modal.Volume.from_name("attention-gym-compile-cache", create_if_missing=True)
 CACHE_VOLUME_PATH = Path("/compile-cache-volume")
 COMPILE_CACHE_PATH = Path("/tmp/compile-cache")
-# Every cache is content-keyed, so pruning costs only recompiles. Keep entries last read or
-# written within this window; older ones belong to earlier nightlies or source revisions.
+# Pruning costs only recompiles. Keep entries last read or written within this window; older ones
+# belong to earlier nightlies or source revisions. Inductor does not key its entries on a custom
+# operator's output layouts, so a run that reuses them also catches a layout changed under the
+# same operator name, which would break a user's warm cache on upgrade.
 CACHE_MAX_AGE_SECONDS = 24 * 60 * 60
 # The first run after the daily nightly rebuild recompiles every kernel; compilation is
 # CPU-bound per pytest worker, so give each worker its own core. Keep the timeout well above a
 # cold run: a timed-out container never saves its compile cache, so the next run is cold again.
 PYTEST_WORKERS = 12
 SUITE_TIMEOUT_SECONDS = 45 * 60
+# The warpdrive suite runs these and the main suite the rest, about half of a cold run each.
+WARPDRIVE_TESTS = [
+    "test/gdn",
+    "test/kda",
+    *sorted(str(path.relative_to(ROOT_PATH)) for path in ROOT_PATH.glob("test/test_wd_*.py")),
+]
 CACHE_ENV = {
     "WARPDRIVE_CACHE_DIR": f"{COMPILE_CACHE_PATH}/attn_gym_cute",
     "FLASH_ATTENTION_CUTE_DSL_CACHE_DIR": f"{COMPILE_CACHE_PATH}/flash_attn_cute",
@@ -52,9 +60,7 @@ image = base_image
 warpdrive_image = base_image
 
 
-def configure_local_image(
-    source_image: modal.Image, optional_dependencies: list[str]
-) -> modal.Image:
+def configure_local_image(source_image: modal.Image, optional_dependencies: list[str]) -> modal.Image:
     """Install one compatible dependency set and attach the local test sources."""
     configured = source_image.pip_install_from_pyproject(
         str(ROOT_PATH / "pyproject.toml"), optional_dependencies=optional_dependencies, pre=True
@@ -89,9 +95,7 @@ def configure_local_image(
 
 if modal.is_local():
     image = configure_local_image(image, ["tests"])
-    warpdrive_image = configure_local_image(
-        warpdrive_image.pip_install("pytest-xdist"), ["linear", "dev"]
-    )
+    warpdrive_image = configure_local_image(warpdrive_image.pip_install("pytest-xdist"), ["linear", "dev"])
 
 app = modal.App("attention-gym-modal-tests", image=image)
 
@@ -112,10 +116,7 @@ def format_pytest_summary(report_path: Path, title: str = "B200 pytest summary")
     lines = [
         f"## {title}",
         "",
-        (
-            f"**{passed} passed, {failures} failed, {errors} errors, {skipped} skipped** "
-            f"in {duration:.2f}s."
-        ),
+        (f"**{passed} passed, {failures} failed, {errors} errors, {skipped} skipped** in {duration:.2f}s."),
     ]
 
     failed_tests = []
@@ -172,7 +173,7 @@ def execute_pytest(
             "-vra",
             "--tb=short",
             "--instafail",
-            "--maxfail=5",
+            "--maxfail=50",
             "--durations=60",
             f"--junitxml={report_path}",
         ],
@@ -277,7 +278,7 @@ def persistent_compile_cache(suite: str) -> Iterator[None]:
     volumes={CACHE_VOLUME_PATH: CACHE_VOLUME},
 )
 def run_pytest() -> tuple[int, str]:
-    """Check FA4 sink support before running the ordinary repository suite."""
+    """Check FA4 sink support, then run every test the warpdrive suite does not."""
     with persistent_compile_cache("main"):
         return_code, preflight_summary = execute_pytest(
             ["test/test_gather_attn_cute.py::test_cute_dependency_smoke[forced-sink]"],
@@ -289,7 +290,9 @@ def run_pytest() -> tuple[int, str]:
         if return_code:
             return return_code, preflight_summary
         return_code, summary = execute_pytest(
-            ["test"], Path("/tmp/pytest-report.xml"), "B200 pytest summary"
+            ["test", *(f"--ignore={path}" for path in WARPDRIVE_TESTS)],
+            Path("/tmp/pytest-report.xml"),
+            "B200 pytest summary",
         )
     return return_code, f"{preflight_summary}\n{summary}"
 
@@ -306,7 +309,7 @@ def run_warpdrive_pytest() -> tuple[int, str]:
     # The [linear] image resolves its own CuTeDSL, not FA4's, so it keeps a separate archive.
     with persistent_compile_cache("warpdrive"):
         return execute_pytest(
-            ["test/gdn/wd", "test/kda/wd"],
+            WARPDRIVE_TESTS,
             Path("/tmp/warpdrive-pytest-report.xml"),
             "B200 warpdrive pytest summary",
         )

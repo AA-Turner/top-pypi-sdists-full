@@ -35,9 +35,15 @@ class ContainerBuild:
         failure_code (ContainerBuildFailureCode | Unset): A failed build's cause in a form the dashboard explains in the
             customer's language: `web_page` (the link fetched a web page, not a repository), `no_dockerfile` (no Dockerfile
             at the given path), `not_in_context` (a COPY/ADD source is not in the repository), `syntax_frontend` (the
-            Dockerfile's `# syntax=` frontend failed to start in our builder: our fault, fixed, build again). Empty when the
+            Dockerfile's `# syntax=` frontend failed to start in our builder: our fault, fixed, build again),
+            `missing_library` (a program the Dockerfile runs needs a system library the base image lacks; `failure_file`
+            names it, for example `libatomic.so.1`), `branch_not_found` (the branch, tag or commit is not in the repository;
+            `failure_file` names it), `secrets_found` (the secret guard stopped the build before anything was built or
+            deployed because keys were pasted into the code; `failure_file` lists them as `path:line rule` joined by `, `,
+            never the key itself; a `.zinn-secret-allow` file at the repository root lists paths to skip). Empty when the
             cause is not one of these.
-        failure_file (str | Unset): The Dockerfile path or COPY/ADD source the failure names, or empty.
+        failure_file (str | Unset): The Dockerfile path, COPY/ADD source, missing library or missing branch the failure
+            names, or empty.
         log_tail (str | Unset): The last lines of the build log; only on `getContainerBuild`.
     """
 

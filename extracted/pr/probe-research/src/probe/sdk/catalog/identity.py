@@ -300,22 +300,26 @@ def registration_body(
     display_name: str | None = None,
     composition: list[dict] | None = None,
     step: Mapping[str, Any] | None = None,
+    client: Any = None,
+    run: object = None,
 ) -> dict:
     """The `POST /v1/catalog/datasets` body: exactly one of ``run_file``,
     ``reference`` or ``hosted``. ``step`` (`{name, project_id, inputs}`) records
     a data step on a project as the version's maker: never with a run. Every body
     carries `event_at` (`set_event_at`): the version's `made_at`, and when a moving
-    dataset part of ``composition`` is read."""
+    dataset part of ``composition`` is read. A credential in the uri is taken out and said (``client``, ``run``:
+    `drop_credential`'s)."""
     given = [k for k, v in (("run_file", run_file), ("reference", reference), ("hosted", hosted)) if v]
     if len(given) != 1:
         raise CatalogRefused("a registration names exactly one of run_file, reference or hosted")
-    body: dict[str, Any] = {"name": check_name(name), given[0]: run_file or reference or hosted}
+    named = dict(run_file or reference or hosted or {})
+    if "uri" in named:
+        from probe.sdk.catalog.pointers import drop_credential
+
+        named["uri"] = drop_credential(named.get("uri"), client=client, run=run)
+    body: dict[str, Any] = {"name": check_name(name), given[0]: named}
     if display_name is not None:
         body["display_name"] = display_name
-    if reference:
-        from probe.sdk.catalog.catalog import _refuse_credential  # call time: catalog imports this module
-
-        _refuse_credential(reference.get("uri"))
     change: dict[str, Any] = {}
     if note is not None:
         change["note"] = str(note)

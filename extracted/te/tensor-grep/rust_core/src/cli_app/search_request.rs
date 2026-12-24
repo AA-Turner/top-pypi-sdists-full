@@ -219,8 +219,8 @@ pub(crate) fn index_flag_violations(
 
     let SearchArgs {
         ignore_case: _,      // Honor: threaded into TrigramIndex::search.
-        fixed_strings: _,    // Honor: threaded into TrigramIndex::search.
-        no_fixed_strings: _, // PassthroughSafe: restates the `fixed_strings` default (false).
+        fixed_strings: _,    // Honor: threaded as `fixed_strings && !no_fixed_strings`.
+        no_fixed_strings: _, // Honor: see fixed_strings.
         invert_match,
         no_invert_match,
         count: _, // Honor: aggregate len(unique_line_matches).
@@ -633,50 +633,41 @@ pub(crate) fn count_search_corpus_bytes(
         return Ok(total_bytes);
     }
 
-    let mut builder = WalkBuilder::new(&roots[0]);
-    for root in roots.iter().skip(1) {
-        builder.add(root);
-    }
+    for root in &roots {
+        let mut builder = WalkBuilder::new(root);
 
-    if no_ignore {
-        builder.ignore(false);
-        builder.git_ignore(false);
-        builder.git_global(false);
-        builder.git_exclude(false);
-        builder.parents(false);
-    } else {
-        for root in &roots {
-            for ignore_name in [".ignore", ".gitignore", ".rgignore"] {
-                let ignore_path = root.join(ignore_name);
-                if ignore_path.is_file() {
-                    builder.add_ignore(ignore_path);
-                }
+        let overrides = tensor_grep_rs::root_ignore::build_glob_overrides(globs)?;
+
+        if no_ignore {
+            builder.ignore(false);
+            builder.git_ignore(false);
+            builder.git_global(false);
+            builder.git_exclude(false);
+            builder.parents(false);
+        } else {
+            tensor_grep_rs::root_ignore::attach_root_ignore_filter(
+                &mut builder,
+                root,
+                no_ignore,
+                false,
+                false,
+                false,
+            );
+        }
+
+        if let Some(ov) = overrides {
+            builder.overrides(ov);
+        }
+
+        for entry in builder.build() {
+            let entry = entry?;
+            if entry
+                .file_type()
+                .map(|kind| kind.is_file())
+                .unwrap_or(false)
+            {
+                total_bytes = total_bytes.saturating_add(entry.metadata()?.len());
             }
-        }
-    }
-
-    if !globs.is_empty() {
-        let mut overrides = OverrideBuilder::new(&roots[0]);
-        for glob in globs {
-            overrides
-                .add(glob)
-                .with_context(|| format!("failed to add glob override '{glob}'"))?;
-        }
-        builder.overrides(
-            overrides
-                .build()
-                .context("failed to build glob override matcher")?,
-        );
-    }
-
-    for entry in builder.build() {
-        let entry = entry?;
-        if entry
-            .file_type()
-            .map(|kind| kind.is_file())
-            .unwrap_or(false)
-        {
-            total_bytes = total_bytes.saturating_add(entry.metadata()?.len());
         }
     }
 
@@ -823,10 +814,10 @@ pub(crate) fn command_ripgrep_args(
         files: false,
         json: args.json && args.format.as_deref() == Some("rg"),
         ignore_case: args.ignore_case,
-        fixed_strings: args.fixed_strings,
-        no_fixed_strings: false,
-        invert_match: args.invert_match,
-        no_invert_match: false,
+        fixed_strings: args.fixed_strings && !args.no_fixed_strings,
+        no_fixed_strings: args.no_fixed_strings,
+        invert_match: args.invert_match && !args.no_invert_match,
+        no_invert_match: args.no_invert_match,
         count: args.count,
         count_matches: args.count_matches,
         line_number: args.line_number && !args.no_line_number,
@@ -849,7 +840,7 @@ pub(crate) fn command_ripgrep_args(
         no_ignore_parent: args.no_ignore_parent,
         no_ignore_vcs: args.no_ignore_vcs,
         require_git: args.require_git,
-        hidden: args.hidden,
+        hidden: args.hidden && !args.no_hidden,
         no_hidden: args.no_hidden,
         follow: args.follow,
         text: args.text,
@@ -934,7 +925,6 @@ pub(crate) fn search_requires_ripgrep_passthrough(args: &SearchArgs) -> bool {
                 || args.no_config
                 || args.auto_hybrid_regex
                 || args.pcre2_unicode
-                || args.ignore
                 || args.messages
                 || args.require_git
                 || args.no_hidden
@@ -951,11 +941,13 @@ pub(crate) fn search_requires_ripgrep_passthrough(args: &SearchArgs) -> bool {
                 || args.sort_reverse.is_some()
                 || args.sort_files
                 || args.max_depth.is_some()
+                || args.max_filesize.is_some()
                 || args.null
                 || args.null_data
                 || args.multiline
                 || args.multiline_dotall
-                || !args.file_type.is_empty()))
+                || !args.file_type.is_empty()
+                || gpu_color_is_unhonorable(args.color.as_deref())))
 }
 
 /// P5·H2 (Backend Fail-Closed Contract): `search_requires_ripgrep_passthrough`'s whole hard-flag
@@ -997,6 +989,24 @@ pub(crate) fn native_structured_dropped_search_flags(args: &SearchArgs) -> Vec<&
     }
     if args.max_filesize.is_some() {
         dropped.push("--max-filesize");
+    }
+    if args.column && !args.no_column {
+        dropped.push("--column");
+    }
+    if args.path_separator.is_some() {
+        dropped.push("--path-separator");
+    }
+    if args.vimgrep {
+        dropped.push("--vimgrep");
+    }
+    if args.sort.as_deref().is_some_and(|v| v != "path") {
+        dropped.push("--sort");
+    }
+    if args.sort_reverse.is_some() {
+        dropped.push("--sortr");
+    }
+    if gpu_color_is_unhonorable(args.color.as_deref()) {
+        dropped.push("--color");
     }
     dropped
 }
@@ -1159,7 +1169,17 @@ pub(crate) fn search_prefers_ripgrep_passthrough(
     request: &ResolvedSearchRequest,
     rg_available: bool,
 ) -> bool {
-    if args.index || !args.gpu_device_ids.is_empty() {
+    if args.index
+        || !args.gpu_device_ids.is_empty()
+        || tensor_grep_rs::root_ignore::needs_per_root_gitignore_scoping(
+            &request.paths,
+            args.no_ignore,
+            args.no_ignore_files,
+            args.no_ignore_vcs,
+            args.require_git,
+            std::env::current_dir().ok().as_deref(),
+        )
+    {
         return false;
     }
     if search_requires_ripgrep_passthrough(args) {
@@ -1258,15 +1278,16 @@ pub(crate) fn native_search_config_for_command(
         requested_gpu_device_ids: Vec::new(),
         ignore_case: args.ignore_case,
         smart_case: args.smart_case,
-        fixed_strings: args.fixed_strings,
+        fixed_strings: args.fixed_strings && !args.no_fixed_strings,
         word_boundary: args.word_regexp,
-        invert_match: args.invert_match,
+        invert_match: args.invert_match && !args.no_invert_match,
         before_context: search_before_context(args),
         after_context: search_after_context(args),
         max_count: args.max_count.map(|value| value as u64),
         glob: args.globs.clone(),
-        hidden: args.hidden,
+        hidden: args.hidden && !args.no_hidden,
         max_depth: args.max_depth,
+        sort_by_path: args.sort.as_deref() == Some("path") || args.sort_files,
         count: args.count,
         no_ignore: args.no_ignore,
         // Task #267: without this, `--json`/`--ndjson` (this function's `structured_output`
@@ -1348,5 +1369,118 @@ pub(crate) fn native_search_config_for_gpu_params(
         // have no way to know whether the PATH was implicit at all).
         path_was_implicit: params.path_was_implicit,
         ..NativeSearchConfig::default()
+    }
+}
+
+#[cfg(test)]
+mod c15_tests {
+    use super::*;
+    use clap::Parser;
+    use std::fs;
+    use tempfile::tempdir;
+
+    fn parse_search(tokens: &[&str]) -> SearchArgs {
+        match CommandCli::try_parse_from(tokens).unwrap().command {
+            Commands::Search(args) => args,
+            _ => panic!("expected search command"),
+        }
+    }
+
+    #[test]
+    fn f02_native_structured_refuses_path_separator_vimgrep_sortr_and_non_path_sort() {
+        for (tokens, expected) in [
+            (
+                ["tg", "search", "--json", "--path-separator", "/", "n", "."].as_slice(),
+                vec!["--path-separator"],
+            ),
+            (
+                ["tg", "search", "--ndjson", "--vimgrep", "n", "."].as_slice(),
+                vec!["--vimgrep"],
+            ),
+            (
+                ["tg", "search", "--json", "--sort", "modified", "n", "."].as_slice(),
+                vec!["--sort"],
+            ),
+            (
+                ["tg", "search", "--ndjson", "--sortr", "path", "n", "."].as_slice(),
+                vec!["--sortr"],
+            ),
+        ] {
+            assert_eq!(
+                native_structured_dropped_search_flags(&parse_search(tokens)),
+                expected,
+                "expected refusal for {tokens:?}"
+            );
+        }
+        assert!(native_structured_dropped_search_flags(&parse_search(&[
+            "tg", "search", "--json", "--sort", "path", "n", "."
+        ]))
+        .is_empty());
+        assert!(native_structured_dropped_search_flags(&parse_search(&[
+            "tg",
+            "search",
+            "--json",
+            "--sort-files",
+            "n",
+            "."
+        ]))
+        .is_empty());
+    }
+
+    #[test]
+    fn f09_ast_match_to_search_json_rejects_empty_file_via_bounded_loader() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("sample.py");
+        fs::write(&file, "").unwrap();
+        let matched = AstMatch {
+            file: file.clone(),
+            line: 1,
+            matched_text: "foo".to_string(),
+            candidate: tensor_grep_rs::backend_ast::EditCandidate {
+                file,
+                byte_range: 0..3,
+                metavar_env: Default::default(),
+            },
+            meta_variables: Default::default(),
+        };
+        let mut contexts = BTreeMap::new();
+        assert!(ast_match_to_search_json(&matched, &mut contexts).is_err());
+    }
+
+    #[test]
+    fn f03_color_always_and_ansi_route_to_rg_or_refuse_on_native() {
+        for mode in ["always", "ansi"] {
+            let cpu_args = parse_search(&["tg", "search", "--cpu", "--color", mode, "n", "."]);
+            let cpu_req = resolve_search_request(&cpu_args).unwrap();
+            assert!(search_requires_ripgrep_passthrough(&cpu_args));
+            assert!(search_prefers_ripgrep_passthrough(
+                &cpu_args, &cpu_req, true
+            ));
+
+            let json_args = parse_search(&["tg", "search", "--json", "--color", mode, "n", "."]);
+            assert_eq!(
+                native_structured_dropped_search_flags(&json_args),
+                vec!["--color"]
+            );
+
+            let ndjson_args =
+                parse_search(&["tg", "search", "--ndjson", "--color", mode, "n", "."]);
+            assert_eq!(
+                native_structured_dropped_search_flags(&ndjson_args),
+                vec!["--color"]
+            );
+
+            let rg_json_args = parse_search(&[
+                "tg", "search", "--format", "rg", "--json", "--color", mode, "n", ".",
+            ]);
+            assert!(search_requires_ripgrep_passthrough(&rg_json_args));
+            assert!(native_structured_dropped_search_flags(&rg_json_args).is_empty());
+        }
+        for mode in ["never", "auto"] {
+            let cpu_args = parse_search(&["tg", "search", "--cpu", "--color", mode, "n", "."]);
+            assert!(!search_requires_ripgrep_passthrough(&cpu_args));
+            let json_args = parse_search(&["tg", "search", "--json", "--color", mode, "n", "."]);
+            assert!(native_structured_dropped_search_flags(&json_args).is_empty());
+        }
     }
 }

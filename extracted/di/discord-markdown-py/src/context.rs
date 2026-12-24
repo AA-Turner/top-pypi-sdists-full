@@ -1,102 +1,46 @@
-use std::{
-	cell::RefCell,
-	collections::{HashMap, HashSet},
-	fmt::Debug,
-	rc::Rc,
-};
+use std::{cell::RefCell, fmt::Debug, rc::Rc};
 
 use enumset::enum_set;
+use rustc_hash::FxHashSet;
 
-use memchr::memchr2_iter;
+use discord_markdown_input::SourceIndex;
 
 use crate::{
+	bytes::balanced_span,
 	context::fuel::Fuel,
 	error::{Fail, PResult},
+	node::inline::{
+		emoji,
+		link::{MaskedDestinations, masked},
+	},
 	range::delim::Offset,
 	scope::Scope,
-	util::balanced_span,
 };
 
 use super::{
 	Input,
-	node::Element,
+	node::{Element, Events},
 	scope::ScopeSet,
 	span::Span,
-	syntax::{Syntax, SyntaxHints, SyntaxSet},
+	syntax::{Syntax, SyntaxSet},
 };
 
-pub mod fuel;
 mod syntax;
+
+/// The budget of work a parse may do; see [`Options::fuel`].
+#[doc(inline)]
+pub use discord_markdown_input::fuel;
 
 /// The scopes whose content is a balanced bracket pair, which [`Context::matched_pairs`] skips
 /// over whole.
 pub const MATCHED_PAIR_SCOPES: ScopeSet = enum_set!(Scope::MaskedLinkText);
-
-/// What one inline loop has learned about the destinations of the masked links in its input.
-///
-/// Destinations nest, since every `](` inside one opens another, so the masked links a loop tries
-/// read the same text again and again. Everything here is keyed by offset, so it holds for one
-/// input and one enclosing grammar: [`crate::node::inline::inline`] starts each loop with its own.
-#[derive(Debug, Default)]
-pub(crate) struct MaskedDestinations {
-	/// Where the run of link characters that starts at an offset ends, for the offsets just inside
-	/// a `](`. Kept by the scan itself, in [`mod@crate::node::inline::link`].
-	pub(crate) run_ends: HashMap<usize, usize>,
-	/// Whether a link closes at an offset where its destination's run ended: with a `)`, or with
-	/// a title and then one. Every destination left unclosed inside a run ends where that run
-	/// does, so they all ask this of the same offset.
-	pub(crate) closes: HashMap<usize, bool>,
-}
-
-/// Where every bracket pair in one source string closes, for [`Context::matched_pairs`].
-///
-/// A pair is skipped from inside the scope it could end, and those scopes are tried from every
-/// opener: each `[` in a run of them begins a masked link whose text starts by skipping the pair
-/// the next `[` opens. Read on its own each skip runs to its close, or to the end of the source
-/// when there is none, so a run of openers reads the source once apiece. Pairing the whole source
-/// in one pass answers all of them.
-///
-/// Where an opener's pair closes depends only on the source: counting depth from the opener, the
-/// close is the first to bring it back to zero, which is the close a stack of every opener in the
-/// source gives it, whatever precedes it.
-#[derive(Debug, Default)]
-pub(crate) struct BracketPairs {
-	/// What [`Self::ends`] was read from: the source's address and length, and the pair's bytes.
-	/// The source outlives the parse that holds this, so its address is its identity.
-	key: Option<(usize, usize, u8, u8)>,
-	/// The offset just past the close of each closed pair, by its opener's offset.
-	ends: HashMap<usize, usize>,
-}
-
-impl BracketPairs {
-	/// The length of the balanced `open`..`close` span that begins `input`, as
-	/// [`balanced_span`] finds it.
-	fn span(&mut self, input: &Input, open: u8, close: u8) -> Option<usize> {
-		let (source, at) = input.position();
-		let key = (source.as_ptr() as usize, source.len(), open, close);
-		if self.key != Some(key) {
-			self.key = Some(key);
-			self.ends.clear();
-			let bytes = source.as_bytes();
-			let mut openers = Vec::new();
-			for pos in memchr2_iter(open, close, bytes) {
-				if bytes[pos] == open {
-					openers.push(pos);
-				} else if let Some(opener) = openers.pop() {
-					self.ends.insert(opener, pos + 1);
-				}
-			}
-		}
-		self.ends.get(&at).map(|end| end - at)
-	}
-}
 
 /// The amount of fuel [`Options::default`] gives a parse.
 ///
 /// Sized so that content a user can plausibly send finishes with a wide margin, while a
 /// pathological input still terminates. Two measurements set it, taken against a release build:
 ///
-/// - Real messages are far below it. The announcement posts in `test_content` need 13–84 fuel.
+/// - Real messages are far below it. The announcement posts in `test_content` need 11–82 fuel.
 ///   What costs is lines, at 1–2 fuel each, since a run of plain text is a single inline parse no
 ///   matter how long it is and a link costs a unit or two more to scan. The most a plausible
 ///   4000-character message needs is about 4k, for one that is nothing but one-character or blank
@@ -247,8 +191,9 @@ pub struct Context {
 	pub syntaxes: SyntaxSet,
 	/// See [`Options::dev_links`].
 	pub dev_links: bool,
-	// This struct is huge so we reference count it to keep it off the stack and reduce allocations
-	pub hints: Rc<SyntaxHints>,
+	/// The allowed syntaxes that cannot match anywhere in the rest of the input, or [`None`]
+	/// before an inline loop has looked. See [`Context::with_hints`].
+	ruled_out: Option<SyntaxSet>,
 	/// The depth of the innermost enclosing list, used to implement a cap to list depth. This is
 	/// 1-indexed for lists — an unnested list is at depth 1 — and is 0 when not inside a list at
 	/// all.
@@ -260,16 +205,20 @@ pub struct Context {
 	/// the budget covers the parse as a whole rather than resetting per scope. See
 	/// [`Context::remaining_fuel`].
 	fuel: Fuel,
-	/// See [`Context::matched_nothing`].
-	unmatched_delims: Rc<HashSet<Offset>>,
+	/// See [`Context::matched_nothing`]. [`None`] while there are none, as in nearly every parse.
+	unmatched_delims: Option<Rc<FxHashSet<Offset>>>,
 	/// See [`MaskedDestinations`]. Installed for one inline loop, and handed on only to the
 	/// destination that loop's masked links scan, so its offsets refer to one input and one
 	/// enclosing grammar.
-	pub(crate) masked_destinations: Option<Rc<RefCell<MaskedDestinations>>>,
-	/// See [`BracketPairs`]. Installed by the outermost parser a context is handed to, with
-	/// [`Context::with_bracket_pairs`], and shared by every context derived inside it, so it lives
+	///
+	/// [`crate::node::inline::inline`] installs its own, so only a caller that runs the masked
+	/// link parsers without it has any reason to. Whatever is installed must be read against the
+	/// one input it was installed for: its offsets mean nothing in another.
+	pub masked_destinations: Option<Rc<RefCell<MaskedDestinations>>>,
+	/// See [`SourceIndex`]. Installed by the outermost parser a context is handed to, with
+	/// [`Context::with_source_index`], and shared by every context derived inside it, so it lives
 	/// for one call on one source.
-	bracket_pairs: Option<Rc<RefCell<BracketPairs>>>,
+	source_index: Option<Rc<RefCell<SourceIndex>>>,
 }
 
 impl Context {
@@ -280,35 +229,45 @@ impl Context {
 			scope: Scope::None,
 			syntaxes: options.syntaxes,
 			dev_links: options.dev_links,
-			hints: Rc::new(SyntaxHints::default()),
+			ruled_out: None,
 			list_depth: 0,
 			parents: ScopeSet::new(),
 			fuel: Fuel::new(options.fuel),
-			unmatched_delims: Rc::new(HashSet::new()),
+			unmatched_delims: None,
 			masked_destinations: None,
-			bracket_pairs: None,
+			source_index: None,
 		}
 	}
 
-	/// This context, sharing one [`BracketPairs`] with every context derived from the result. A
-	/// context that already shares one is returned as it is, so only the outermost parser of a
-	/// call starts one.
+	/// This context, sharing what the parse reads off its source string with every context derived
+	/// from the result: where each bracket pair closes, for [`Self::matched_pairs`], and what
+	/// [`Self::with_hints`] looks for. A context that already shares that is returned as it is, so
+	/// only the outermost parser of a call starts it.
+	///
+	/// [`crate::node::block::block`] and [`crate::node::inline::inline`] both do this for whatever
+	/// they are handed. Doing it first is for a caller that runs several parsers over pieces of one
+	/// string, so that they share one reading of it instead of each making its own.
 	#[must_use]
-	pub(crate) fn with_bracket_pairs(&self) -> Self {
+	pub fn with_source_index(&self) -> Self {
 		Self {
-			bracket_pairs: Some(self.bracket_pairs.clone().unwrap_or_default()),
+			source_index: Some(self.source_index.clone().unwrap_or_default()),
 			..self.clone()
 		}
 	}
 
 	#[must_use]
-	pub fn with_unmatched_delims(self, unmatched: &HashSet<Offset>) -> Self {
-		let unmatched_delims = Rc::new(self.unmatched_delims.union(unmatched).copied().collect());
+	pub fn with_unmatched_delims(self, unmatched: &FxHashSet<Offset>) -> Self {
+		let unmatched_delims = if unmatched.is_empty() {
+			self.unmatched_delims
+		} else {
+			let known = self.unmatched_delims.iter().flat_map(|known| known.iter());
+			Some(Rc::new(known.chain(unmatched).copied().collect()))
+		};
 
 		Self {
 			unmatched_delims,
 			masked_destinations: None,
-			bracket_pairs: None,
+			source_index: None,
 			..self
 		}
 	}
@@ -323,7 +282,9 @@ impl Context {
 	///   that URL; see [`crate::node::inline::link`].
 	#[must_use]
 	pub fn matched_nothing(&self, offset: Offset) -> bool {
-		self.unmatched_delims.contains(&offset)
+		self.unmatched_delims
+			.as_ref()
+			.is_some_and(|unmatched| unmatched.contains(&offset))
 	}
 
 	/// This parse's fuel tank, started at [`Options::fuel`]. The inline parser spends a unit per
@@ -337,12 +298,13 @@ impl Context {
 	/// when it finishes:
 	///
 	/// ```
-	/// # use discord_markdown::{Input, context::{Context, Options}, node::block};
+	/// # use discord_markdown::{Input, context::{Context, Options}, node::{Events, block}};
 	/// let options = Options::default();
 	/// let context = Context::new(options);
 	///
 	/// let mut input = Input::from("**hello** world");
-	/// let result = block::block::<()>(&mut input, &context);
+	/// let mut events = Events::default();
+	/// let result = block::block::<()>(&mut input, &context, &mut events);
 	///
 	/// assert!(result.is_ok() && input.is_empty());
 	/// println!("used {} fuel", options.fuel - context.remaining_fuel().get());
@@ -378,18 +340,42 @@ impl Context {
 		}
 	}
 
+	/// This context, readied for an inline loop over `input`: sharing what the parse has read
+	/// off its source with every context derived from the result, and knowing which of its
+	/// syntaxes the rest of `input` rules out.
+	///
+	/// A syntax is ruled out when its parser would read on for something that is not there: the
+	/// `>` that closes whatever opens with `<`, or the `](` and `)` of a masked link. That is
+	/// looked for once, by the outermost loop, and holds for every loop inside it, which read the
+	/// same input from further in.
 	#[must_use]
 	pub fn with_hints(&self, input: &Input) -> Self {
-		if !self.hints.any_unknown() {
-			return self.clone();
+		let mut context = self.with_source_index();
+		if context.ruled_out.is_none()
+			&& let Some(index) = &context.source_index
+		{
+			let [terminal, opener] = *masked::TEXT_LINK_DIVIDER else {
+				unreachable!("the divider is two bytes");
+			};
+			let mut index = index.borrow_mut();
+			let mut absent = SyntaxSet::empty();
+			if !index.has_byte(input, b'>') {
+				absent |= Syntax::ANGLE_BRACKETED;
+			}
+			if !index.has_pair_then(input, [terminal, opener], masked::LINK_TERMINAL) {
+				absent |= Syntax::MaskedLink;
+			}
+			context.ruled_out = Some(absent & context.syntaxes);
 		}
+		context
+	}
 
-		let hints = self.hints.for_syntaxes(self.syntaxes, input);
-
-		Self {
-			hints: Rc::new(hints),
-			..self.clone()
-		}
+	/// Whether `syntax` is known not to match anywhere in the rest of the input; see
+	/// [`Self::with_hints`].
+	#[must_use]
+	pub fn rules_out(&self, syntax: Syntax) -> bool {
+		self.ruled_out
+			.is_some_and(|ruled_out| ruled_out.contains(syntax))
 	}
 
 	/// Create a fresh context with the same allowed syntax but reset all scope state. It still
@@ -400,14 +386,14 @@ impl Context {
 			scope: Scope::None,
 			syntaxes: self.syntaxes,
 			dev_links: self.dev_links,
-			hints: Rc::new(SyntaxHints::default()),
+			ruled_out: None,
 			list_depth: 0,
 			parents: ScopeSet::new(),
 			fuel: self.fuel.clone(),
-			unmatched_delims: Rc::clone(&self.unmatched_delims),
+			unmatched_delims: self.unmatched_delims.clone(),
 			masked_destinations: None,
 			// what a fresh context reads is often a string built for it, not this parse's source
-			bracket_pairs: None,
+			source_index: None,
 		}
 	}
 
@@ -421,36 +407,19 @@ impl Context {
 		&self,
 		input: &mut Input<'data>,
 	) -> PResult<(Element<'data, S>, S::Syntax)> {
-		self.first_syntax(input, self.syntaxes & Syntax::INLINE)
-	}
-
-	/// Parse any allowed block syntax in the current context, as [`Self::allowed_inline_syntax`].
-	///
-	/// # Errors
-	/// If no allowed block syntax begins the input.
-	pub fn allowed_block_syntax<'data, S: Span>(
-		&self,
-		input: &mut Input<'data>,
-	) -> PResult<(Element<'data, S>, S::Syntax)> {
-		self.first_syntax(input, self.syntaxes & Syntax::BLOCK)
-	}
-
-	/// The first of `syntaxes`, in [`Syntax::PARSE_ORDER`], that parses here.
-	fn first_syntax<'data, S: Span>(
-		&self,
-		input: &mut Input<'data>,
-		syntaxes: SyntaxSet,
-	) -> PResult<(Element<'data, S>, S::Syntax)> {
-		let syntaxes = match input.as_bytes().first() {
-			Some(&first) => syntaxes & Syntax::may_parse_at(first),
-			None => syntaxes,
-		};
-		if syntaxes.is_empty() {
-			return Err(Fail::NoMatch);
-		}
-
+		let mut syntaxes = self.syntaxes_at(input, Syntax::INLINE);
 		for syntax in Syntax::PARSE_ORDER {
-			if !syntaxes.contains(syntax) || self.hints.rules_out(syntax) {
+			if syntaxes.is_empty() {
+				break;
+			}
+			if !syntaxes.contains(syntax) {
+				continue;
+			}
+			syntaxes -= syntax;
+			// A parser with an opener begins by consuming it, so one whose opener is not here is
+			// not run to find that out: of everything `<` could begin, the byte after it leaves a
+			// parser or two.
+			if Syntax::OPENED.contains(syntax) && !syntax.starts_at(input) {
 				continue;
 			}
 			if let Some(parsed) = input.attempt(|input| syntax::parse(syntax, self, input))? {
@@ -458,6 +427,51 @@ impl Context {
 			}
 		}
 		Err(Fail::NoMatch)
+	}
+
+	/// Parse any allowed block syntax in the current context, writing the block to `events`.
+	///
+	/// # Errors
+	/// If no allowed block syntax begins the input.
+	pub fn allowed_block_syntax<'data, S: Span>(
+		&self,
+		input: &mut Input<'data>,
+		events: &mut Events<'data, S>,
+	) -> PResult<()> {
+		let mut syntaxes = self.syntaxes_at(input, Syntax::BLOCK);
+		for syntax in Syntax::PARSE_ORDER {
+			if syntaxes.is_empty() {
+				break;
+			}
+			if !syntaxes.contains(syntax) {
+				continue;
+			}
+			syntaxes -= syntax;
+			if events
+				.attempt(input, |input, events| {
+					syntax::block(syntax, self, input, events)
+				})?
+				.is_some()
+			{
+				return Ok(());
+			}
+		}
+		Err(Fail::NoMatch)
+	}
+
+	/// Those of `syntaxes` that are allowed and could parse at `input`, going by how it begins
+	/// and what the rest of it rules out.
+	fn syntaxes_at(&self, input: &Input, syntaxes: SyntaxSet) -> SyntaxSet {
+		let syntaxes = self.syntaxes & syntaxes;
+		let mut syntaxes = match input.as_bytes().first() {
+			Some(&first) => syntaxes & Syntax::may_parse_at(first),
+			None => syntaxes,
+		};
+		// its second byte turns away nearly every `*`, `#` and digit
+		if !emoji::unicode::may_begin(input.as_bytes()) {
+			syntaxes -= Syntax::UnicodeEmoji;
+		}
+		syntaxes - self.ruled_out.unwrap_or_default()
 	}
 
 	/// Whether any allowed syntax could begin at `input`; see [`Syntax::starts_at`].
@@ -478,26 +492,19 @@ impl Context {
 	/// a child consuming its opening token.
 	#[must_use]
 	pub fn at_terminal(&self, input: &Input) -> bool {
-		// every terminal and pair opener begins with a boundary byte, but for the end of the input
-		if input
-			.as_bytes()
-			.first()
-			.is_some_and(|&byte| !Scope::is_boundary_byte(byte))
+		let bytes = input.as_bytes();
+		// a byte that ends this scope or one around it, or that opens a matched pair
+		if let Some(&first) = bytes.first()
+			&& !Scope::stopped_at(first).is_disjoint(self.scopes())
 		{
-			return false;
+			return true;
 		}
 
-		let opens_pair = (self.scopes() & MATCHED_PAIR_SCOPES)
-			.iter()
-			.filter_map(|scope| scope.bracket_delimiters())
-			.any(|(open, _)| input.as_bytes().first() == Some(&open));
-
-		opens_pair
-			|| self.scope.ends_at(input)
-			|| self
-				.parents
-				.iter()
-				.any(|scope| scope.ends_everything_at(input))
+		// A line ending, or the end of the input, ends this scope if it is one that ends there,
+		// and everything if a scope around it is. A paragraph around it only ends itself.
+		matches!(bytes, [] | [b'\n', ..] | [b'\r', b'\n', ..])
+			&& (Scope::ended_by_line().contains(self.scope)
+				|| !(Scope::ended_by_line() - Scope::InlineBlock).is_disjoint(self.parents))
 	}
 
 	/// Consume a balanced bracket pair of an enclosing [`MATCHED_PAIR_SCOPES`] scope whole, as
@@ -513,8 +520,8 @@ impl Context {
 			if input.as_bytes().first() != Some(&open) {
 				continue;
 			}
-			let len = match &self.bracket_pairs {
-				Some(pairs) => pairs.borrow_mut().span(input, open, close),
+			let len = match &self.source_index {
+				Some(index) => index.borrow_mut().balanced_span(input, open, close),
 				None => balanced_span(input.as_bytes(), open, close),
 			};
 			if let Some(len) = len {
@@ -582,76 +589,72 @@ mod test {
 		}
 	}
 
-	/// The pairs matched for a whole source are the ones [`balanced_span`] finds from each offset
-	/// of it, for every string of brackets up to a length and a few longer ones.
+	/// Whether a context is at a terminal is what asking each of its scopes comes to: its own
+	/// whether it ends there, the ones around it whether everything does, and the ones that skip a
+	/// matched pair whether one opens there. Every scope inside every two others, before every
+	/// ASCII character and each way a line can end.
 	#[test]
-	fn bracket_pairs_agree_with_balanced_span() {
-		use super::{BracketPairs, balanced_span};
-		use crate::Input;
+	fn terminals_are_those_of_the_scopes() {
+		use super::MATCHED_PAIR_SCOPES;
+		use crate::{Input, scope::ScopeSet};
 
-		let mut sources = vec![
-			"a [b [c] d] e] f [g".to_owned(),
-			"[é[\n]]é[".to_owned(),
-			"]]][[[]".to_owned(),
-		];
-		for len in 0..=10u32 {
-			for bits in 0..1u32 << len {
-				sources.push(
-					(0..len)
-						.map(|bit| if bits >> bit & 1 == 0 { '[' } else { ']' })
-						.collect(),
-				);
-			}
-		}
+		let asked_of_each = |context: &Context, input: &Input| {
+			let opens_pair = (context.scopes() & MATCHED_PAIR_SCOPES)
+				.iter()
+				.filter_map(|scope| scope.bracket_delimiters())
+				.any(|(open, _)| input.as_bytes().first() == Some(&open));
+			opens_pair
+				|| context.scope.ends_at(input)
+				|| context
+					.parents
+					.iter()
+					.any(|scope| scope.ends_everything_at(input))
+		};
 
-		for source in &sources {
-			let mut pairs = BracketPairs::default();
-			let mut input = Input::from(source.as_str());
-			while !input.is_empty() {
-				assert_eq!(
-					pairs.span(&input, b'[', b']'),
-					balanced_span(input.as_bytes(), b'[', b']'),
-					"{source:?} at {}",
-					input.start
-				);
-				input.any_char().expect("the input is not empty");
+		let inputs = (0..0x80)
+			.map(|byte| format!("{}x", char::from(byte)))
+			.chain(["", "\n", "\r\n", "\r", "\r\r\n", "é", "]"].map(String::from))
+			.collect::<Vec<_>>();
+		for outer in ScopeSet::all() {
+			for middle in ScopeSet::all() {
+				for inner in ScopeSet::all() {
+					let context = Context::default()
+						.with_scope(outer)
+						.with_scope(middle)
+						.with_scope(inner);
+					for s in &inputs {
+						let input = Input::from(s.as_str());
+						assert_eq!(
+							context.at_terminal(&input),
+							asked_of_each(&context, &input),
+							"{s:?} in {inner:?} in {middle:?} in {outer:?}"
+						);
+					}
+				}
 			}
 		}
 	}
 
-	/// One [`BracketPairs`] read against a second source matches that source's pairs, not the
-	/// first's.
+	/// The contexts of one parse share one reading of the source, and a context that reads other
+	/// text does not.
 	#[test]
-	fn bracket_pairs_follow_the_source() {
-		use super::BracketPairs;
-		use crate::Input;
-
-		let mut pairs = BracketPairs::default();
-		assert_eq!(pairs.span(&Input::from("[a]"), b'[', b']'), Some(3));
-		assert_eq!(pairs.span(&Input::from("[ab"), b'[', b']'), None);
-		assert_eq!(pairs.span(&Input::from("[[]]"), b'[', b']'), Some(4));
-	}
-
-	/// The contexts of one parse share one reading of the source's bracket pairs, and a context
-	/// that reads other text does not.
-	#[test]
-	fn bracket_pairs_are_shared_within_a_parse() {
+	fn source_index_is_shared_within_a_parse() {
 		use std::rc::Rc;
 
 		let context = Context::default();
-		assert!(context.bracket_pairs.is_none());
+		assert!(context.source_index.is_none());
 
-		let outer = context.with_bracket_pairs();
+		let outer = context.with_source_index();
 		let inner = outer
 			.clone()
 			.with_scope(Scope::MaskedLinkText)
-			.with_bracket_pairs();
-		let (Some(outer_pairs), Some(inner_pairs)) = (&outer.bracket_pairs, &inner.bracket_pairs)
+			.with_source_index();
+		let (Some(outer_index), Some(inner_index)) = (&outer.source_index, &inner.source_index)
 		else {
-			panic!("no pairs to share");
+			panic!("no index to share");
 		};
-		assert!(Rc::ptr_eq(outer_pairs, inner_pairs));
-		assert!(outer.fresh().bracket_pairs.is_none());
+		assert!(Rc::ptr_eq(outer_index, inner_index));
+		assert!(outer.fresh().source_index.is_none());
 	}
 
 	/// Fuel is one tank for the whole parse: every context derived from the same [`Context::new`]

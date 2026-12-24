@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -99,6 +99,58 @@ def test_unit_cpuawkward_ListOffsetArray32_rpad_axis1_64_7():
     fromoffsets = (ctypes.c_int32*len(fromoffsets))(*fromoffsets)
     fromlength = 4
     target = 0
+    funcC = getattr(lib, 'awkward_ListOffsetArray32_rpad_axis1_64')
+    ret_pass = funcC(toindex, fromoffsets, fromlength, target)
+    pytest_toindex = [0, 1, 2, 3]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArray32_rpad_axis1_64_8():
+    toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    fromoffsets = [3, 3, 5, 8]
+    fromoffsets = (ctypes.c_int32*len(fromoffsets))(*fromoffsets)
+    fromlength = 3
+    target = 4
+    funcC = getattr(lib, 'awkward_ListOffsetArray32_rpad_axis1_64')
+    ret_pass = funcC(toindex, fromoffsets, fromlength, target)
+    pytest_toindex = [-1, -1, -1, -1, 3, 4, -1, -1, 5, 6, 7, -1]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArray32_rpad_axis1_64_9():
+    toindex = [123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    fromoffsets = [2, 5, 5]
+    fromoffsets = (ctypes.c_int32*len(fromoffsets))(*fromoffsets)
+    fromlength = 2
+    target = 0
+    funcC = getattr(lib, 'awkward_ListOffsetArray32_rpad_axis1_64')
+    ret_pass = funcC(toindex, fromoffsets, fromlength, target)
+    pytest_toindex = [2, 3, 4]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArray32_rpad_axis1_64_10():
+    toindex = []
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    fromoffsets = [2, 2, 2]
+    fromoffsets = (ctypes.c_int32*len(fromoffsets))(*fromoffsets)
+    fromlength = 2
+    target = 0
+    funcC = getattr(lib, 'awkward_ListOffsetArray32_rpad_axis1_64')
+    ret_pass = funcC(toindex, fromoffsets, fromlength, target)
+    pytest_toindex = []
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArray32_rpad_axis1_64_11():
+    toindex = [123, 123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    fromoffsets = [0, 1, 4]
+    fromoffsets = (ctypes.c_int32*len(fromoffsets))(*fromoffsets)
+    fromlength = 2
+    target = -1
     funcC = getattr(lib, 'awkward_ListOffsetArray32_rpad_axis1_64')
     ret_pass = funcC(toindex, fromoffsets, fromlength, target)
     pytest_toindex = [0, 1, 2, 3]

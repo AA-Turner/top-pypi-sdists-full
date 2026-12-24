@@ -32,6 +32,7 @@ from probe.sdk.artifact.anchors import Anchor
 from probe.sdk.delivery.journal.artifact_names.artifact_names import refuse_unsendable_name
 from probe.sdk.delivery.journal.contract import is_plain_name
 from probe.sdk.delivery.ops.ops import TYPED_REF_KEY
+from probe.sdk.keep_secrets import stamp_queued_op, use_keep_reason
 # At module load, not in the drain: a module first imported while a script exits clears its
 # pending KeyboardInterrupt (tests/test_ctrlc_exit_code.py).
 from probe.sdk.values import unstorable
@@ -287,9 +288,9 @@ class AppendMixin:
         event_at = queued_event_at()
         if event_at:
             op["event_at"] = event_at
-        origin = run_write_origin(session)
-        if origin:
+        if origin := run_write_origin(session):
             op["write_origin"] = origin
+        stamp_queued_op(op, run_ref, anchor_run, path_run)
         typed = _typed_ref.get()
         if typed is not None and typed != run_ref:
             op[TYPED_REF_KEY] = typed
@@ -938,13 +939,11 @@ class AppendMixin:
             # writes to a different tenant than the one that captured them).
             from ...settings.settings import current_context_name, resolve
 
-            self.context = {
-                "name": current_context_name() or None,
-                "base_url": resolve().base_url,
-            }
+            self.context = {"name": current_context_name() or None, "base_url": resolve().base_url}
         reset = _importing_spool.set(True)
         try:
-            return self._import_spool_records(spool)
+            with use_keep_reason(None):  # writes of an earlier command: this one's `--keep-secrets` is not theirs
+                return self._import_spool_records(spool)
         finally:
             _importing_spool.reset(reset)
 

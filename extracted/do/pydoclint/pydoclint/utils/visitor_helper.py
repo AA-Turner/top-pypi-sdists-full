@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import ast
-import re
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from pydoclint.utils.return_anno import ReturnAnnotation
     from pydoclint.utils.return_arg import ReturnArg
     from pydoclint.utils.yield_arg import YieldArg
 
@@ -21,10 +19,12 @@ from pydoclint.utils.generic import (
     getDocstring,
     isPlaceholderDefault,
     specialEqual,
-    stripBacktickWrapper,
+    splitOuterDefault,
     stripQuotes,
+    unparseAnnotationWithoutQuotes,
 )
 from pydoclint.utils.parse_docstring import parseDocstringInGivenStyle
+from pydoclint.utils.return_anno import ReturnAnnotation
 from pydoclint.utils.return_yield_raise import GeneratorAnnotationKind
 from pydoclint.utils.special_methods import checkIsPropertyMethod
 from pydoclint.utils.unparser_custom import unparseName
@@ -38,6 +38,18 @@ SPHINX_MSG_POSTFIX: str = (
 GENERATOR_RETURN_TYPE_ARG_INDEX: int = 2
 GENERATOR_MAX_ARG_COUNT: int = GENERATOR_RETURN_TYPE_ARG_INDEX + 1
 ASYNC_GENERATOR_MAX_ARG_COUNT: int = 2
+
+# What the helpers that take a generator or iterator annotation apart raise
+# when the annotation doesn't have the shape that they expect. SyntaxError is
+# for text that can't be parsed, such as an annotation that has lost its quotes
+# around a `#` or a `]`.
+_UNINTERPRETABLE_ANNOTATION_ERRORS: tuple[type[Exception], ...] = (
+    AttributeError,
+    TypeError,
+    IndexError,
+    ValueError,
+    SyntaxError,
+)
 
 
 def checkClassAttributesAgainstClassDocstring(
@@ -122,7 +134,7 @@ def checkClassAttributesAgainstClassDocstring(
         else frozenset()
     )
 
-    docuemntedAndClassArgs = getDocumentedAndActualClassArgLists(
+    documentedAndCodeArgs = getDocumentedAndCodeClassArgLists(
         node=node,
         style=style,
         ignorePrivateClassAttributes=ignorePrivateClassAttributes,
@@ -144,18 +156,18 @@ def checkClassAttributesAgainstClassDocstring(
         placeholderDefaultNames=placeholderDefaultNames,
     )
 
-    if docuemntedAndClassArgs is None:
+    if documentedAndCodeArgs is None:
         return
 
-    docArgs, actualArgs = docuemntedAndClassArgs
+    docArgs, codeArgs = documentedAndCodeArgs
     docArgs = removeDocstringDefaults(
         docArgs=docArgs,
         argNames=placeholderDefaultNames,
     )
 
-    checkDocArgsLengthAgainstActualArgs(
+    checkDocArgsLengthAgainstCodeArgs(
         docArgs=docArgs,
-        actualArgs=actualArgs,
+        codeArgs=codeArgs,
         violations=violations,
         violationForDocArgsLengthShorter=Violation(
             code=601,
@@ -171,11 +183,11 @@ def checkClassAttributesAgainstClassDocstring(
         ),
     )
 
-    checkNameOrderAndTypeHintsOfDocArgsAgainstActualArgs(
+    checkNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs(
         docArgs=docArgs,
-        actualArgs=actualArgs,
+        codeArgs=codeArgs,
         violations=violations,
-        actualArgsAreClassAttributes=True,
+        codeArgsAreClassAttributes=True,
         violationForOrderMismatch=Violation(
             code=604,
             line=lineNum,
@@ -191,13 +203,18 @@ def checkClassAttributesAgainstClassDocstring(
         shouldCheckArgOrder=shouldCheckArgOrder,
         argTypeHintsInSignature=argTypeHintsInSignature,
         argTypeHintsInDocstring=argTypeHintsInDocstring,
+        # Class attribute defaults are only compared together with the types.
+        # (An inline attribute docstring can't give a default when
+        # `argTypeHintsInDocstring` is False.)
+        compareDefaultsWithoutTypes=False,
+        placeholderDefaultNames=placeholderDefaultNames,
         requireInlineClassVarDocs=requireInlineClassVarDocs,
         lineNum=lineNum,
         msgPrefix=msgPrefix,
     )
 
 
-def getDocumentedAndActualClassArgLists(
+def getDocumentedAndCodeClassArgLists(
         *,
         node: ast.ClassDef,
         style: str,
@@ -214,7 +231,7 @@ def getDocumentedAndActualClassArgLists(
         placeholderDefaultNames: frozenset[str] = frozenset(),
 ) -> tuple[ArgList, ArgList] | None:
     """
-    Get documented and actual class attribute lists.
+    Get the class attribute lists from the docstring and from the code.
 
     Parameters
     ----------
@@ -255,10 +272,11 @@ def getDocumentedAndActualClassArgLists(
     Returns
     -------
     tuple[ArgList, ArgList] | None
-        A tuple containing the documented and actual class attribute lists, or
-        None if the class has no docstring or should be skipped.
+        A tuple containing the class attribute lists from the docstring and
+        from the code, or None if the class has no docstring or should be
+        skipped.
     """
-    actualArgs: ArgList = extractClassAttributesFromNode(
+    codeArgs: ArgList = extractClassAttributesFromNode(
         node=node,
         ignorePrivateClassAttributes=ignorePrivateClassAttributes,
         ignoreUnderscoreOnlyClassAttributes=(
@@ -319,20 +337,20 @@ def getDocumentedAndActualClassArgLists(
     updateDocumentedArgListWithInlineDocstrings(
         node=node,
         docArgs=docArgs,
-        actualArgs=actualArgs,
+        codeArgs=codeArgs,
         argTypeHintsInDocstring=argTypeHintsInDocstring,
         requireInlineClassVarDocs=requireInlineClassVarDocs,
         violations=violations,
     )
 
-    return docArgs, actualArgs
+    return docArgs, codeArgs
 
 
 def updateDocumentedArgListWithInlineDocstrings(
         *,
         node: ast.ClassDef,
         docArgs: ArgList,
-        actualArgs: ArgList,
+        codeArgs: ArgList,
         argTypeHintsInDocstring: bool,
         requireInlineClassVarDocs: bool,
         violations: list[Violation],
@@ -350,8 +368,8 @@ def updateDocumentedArgListWithInlineDocstrings(
         The class definition node.
     docArgs : ArgList
         The argument list parsed from the class docstring.
-    actualArgs : ArgList
-        The actual class attributes extracted from the class definition and
+    codeArgs : ArgList
+        The class attributes extracted from the class definition (the code) and
         already filtered according to the class-attribute name options.
     argTypeHintsInDocstring : bool
         Whether argument type hints are expected to be in the docstring.
@@ -393,9 +411,9 @@ def updateDocumentedArgListWithInlineDocstrings(
                 if len(args.infoList) == 1:
                     arg = args.infoList[0]
 
-            # only add if the var is in the actualArgs and
+            # only add if the var is in the codeArgs and
             # not already in docArgs, otherwise, it is a violation
-            if arg is not None and actualArgs.contains(arg):
+            if arg is not None and codeArgs.contains(arg):
                 if not requireInlineClassVarDocs:
                     violations.append(
                         Violation(
@@ -627,82 +645,103 @@ def extractClassAttributesFromNode(
     ])
 
 
-def checkDocArgsLengthAgainstActualArgs(
+def checkDocArgsLengthAgainstCodeArgs(
         *,
         docArgs: ArgList,
-        actualArgs: ArgList,
+        codeArgs: ArgList,
         violations: list[Violation],
         violationForDocArgsLengthShorter: Violation,  # such as V101, V601
         violationForDocArgsLengthLonger: Violation,  # such as V102, V602
 ) -> None:
-    """Check lengths of doc arg list against actual arg list"""
-    if docArgs.length < actualArgs.length:
+    """Check lengths of doc arg list against code arg list"""
+    if docArgs.length < codeArgs.length:
         violations.append(violationForDocArgsLengthShorter)
 
-    if docArgs.length > actualArgs.length:
+    if docArgs.length > codeArgs.length:
         violations.append(violationForDocArgsLengthLonger)
 
 
-def checkNameOrderAndTypeHintsOfDocArgsAgainstActualArgs(
+def checkNameOrderAndTypeHintsOfDocArgsAgainstCodeArgs(
         *,
         docArgs: ArgList,
-        actualArgs: ArgList,
+        codeArgs: ArgList,
         violations: list[Violation],
-        actualArgsAreClassAttributes: bool,
+        codeArgsAreClassAttributes: bool,
         violationForOrderMismatch: Violation,  # such as V104, V604
         violationForTypeHintMismatch: Violation,  # such as V105, V605
         shouldCheckArgOrder: bool,
         argTypeHintsInSignature: bool,
         argTypeHintsInDocstring: bool,
+        compareDefaultsWithoutTypes: bool,
+        placeholderDefaultNames: frozenset[str],
         requireInlineClassVarDocs: bool,
         lineNum: int,
         msgPrefix: str,
 ) -> None:
     """
-    Check the arg/attr list in the docstring against the actual arg/attr list
-    (either the function arguments or class attributes).
+    Check the arg/attr list in the docstring against the arg/attr list in the
+    code (either the function arguments or class attributes).
+
+    When the arg names match, type hints are only compared when both
+    ``argTypeHintsInSignature`` and ``argTypeHintsInDocstring`` are True.
+    Otherwise, if ``compareDefaultsWithoutTypes`` is True, the default values
+    (such as ``3`` in ``int, default=3``) are still compared, except for the
+    args in ``placeholderDefaultNames``, whose documented default can be
+    anything. This is the same whether or not the args are in the same order.
+    (A different order is reported on its own, if ``shouldCheckArgOrder`` is
+    True.)
     """
     if not docArgs.equals(
-        actualArgs,
+        codeArgs,
         checkTypeHint=True,
         orderMatters=shouldCheckArgOrder,
     ):
         if docArgs.equals(
-            actualArgs,
+            codeArgs,
             checkTypeHint=True,
             orderMatters=False,
         ):
             violations.append(violationForOrderMismatch)
         elif docArgs.equals(
-            actualArgs,
-            checkTypeHint=False,
-            orderMatters=shouldCheckArgOrder,
-        ):
-            if argTypeHintsInSignature and argTypeHintsInDocstring:
-                v105new = appendArgsToCheckToV105(
-                    original_v105=violationForTypeHintMismatch,
-                    funcArgs=actualArgs,
-                    docArgs=docArgs,
-                )
-                violations.append(v105new)
-        elif docArgs.equals(
-            actualArgs,
+            codeArgs,
             checkTypeHint=False,
             orderMatters=False,
         ):
-            v105new = appendArgsToCheckToV105(
-                original_v105=violationForTypeHintMismatch,
-                funcArgs=actualArgs,
-                docArgs=docArgs,
-            )
-            violations.extend([violationForOrderMismatch, v105new])
+            # The arg names match, but the type hints don't (and the order
+            # may not either)
+            if shouldCheckArgOrder and not docArgs.equals(
+                codeArgs,
+                checkTypeHint=False,
+                orderMatters=True,
+            ):
+                violations.append(violationForOrderMismatch)
+
+            if argTypeHintsInSignature and argTypeHintsInDocstring:
+                v105new = appendArgsToCheckToV105(
+                    original_v105=violationForTypeHintMismatch,
+                    codeArgs=codeArgs,
+                    docArgs=docArgs,
+                )
+                violations.append(v105new)
+            elif compareDefaultsWithoutTypes:
+                argNames: str = ', '.join(
+                    _.name
+                    for _ in codeArgs.findArgsWithDifferentDefaults(docArgs)
+                    if _.name not in placeholderDefaultNames
+                )
+                if argNames:
+                    violations.append(
+                        violationForTypeHintMismatch.appendMoreMsg(
+                            moreMsg=argNames,
+                        )
+                    )
         else:
-            argsInFuncNotInDoc: set[Arg] = actualArgs.subtract(
+            argsInCodeNotInDoc: set[Arg] = codeArgs.subtract(
                 docArgs,
                 checkTypeHint=False,
             )
-            argsInDocNotInFunc: set[Arg] = docArgs.subtract(
-                actualArgs,
+            argsInDocNotInCode: set[Arg] = docArgs.subtract(
+                codeArgs,
                 checkTypeHint=False,
             )
 
@@ -710,41 +749,41 @@ def checkNameOrderAndTypeHintsOfDocArgsAgainstActualArgs(
 
             string0 = (
                 'Attributes in the class definition but not '
-                if actualArgsAreClassAttributes
+                if codeArgsAreClassAttributes
                 else 'Arguments in the function signature but not '
             )
 
-            if argsInFuncNotInDoc:
-                if requireInlineClassVarDocs and actualArgsAreClassAttributes:
+            if argsInCodeNotInDoc:
+                if requireInlineClassVarDocs and codeArgsAreClassAttributes:
                     string0 += 'documented inline:'
                 else:
                     string0 += 'in the docstring:'
 
                 msgPostfixParts.append(
-                    string0 + f' {sorted(argsInFuncNotInDoc)}.'
+                    string0 + f' {sorted(argsInCodeNotInDoc)}.'
                 )
 
             string1 = (
                 ' actual class attributes:'
-                if actualArgsAreClassAttributes
+                if codeArgsAreClassAttributes
                 else ' function signature:'
             )
 
-            if argsInDocNotInFunc:
+            if argsInDocNotInCode:
                 msgPostfixParts.append(
                     'Arguments in the docstring but not in the'
                     + string1
-                    + f' {sorted(argsInDocNotInFunc)}.'
+                    + f' {sorted(argsInDocNotInCode)}.'
                 )
 
             msgPostfixTemp: str = ' '.join(msgPostfixParts)
 
-            if actualArgsAreClassAttributes:
+            if codeArgsAreClassAttributes:
                 msgPostfixTemp += SPHINX_MSG_POSTFIX
 
             violations.append(
                 Violation(
-                    code=603 if actualArgsAreClassAttributes else 103,
+                    code=603 if codeArgsAreClassAttributes else 103,
                     line=lineNum,
                     msgPrefix=msgPrefix,
                     msgPostfix=msgPostfixTemp,
@@ -820,32 +859,13 @@ def addStarsToDocstringArgsWhenApplicable(
     return ArgList(normalizedDocArgs)
 
 
-DOCSTRING_DEFAULT_PREFIX_PATTERN = re.compile(r',\s*default\s*=')
-
-
 def _removeDocstringDefault(typeHint: str) -> str:
     """Remove an outer default suffix while preserving annotation text."""
-    # Backticks can wrap the type and the default together, such as in
-    # ``int, default=3``, so remove them first (just as type comparison does)
-    unwrapped = stripBacktickWrapper(typeHint)
+    split = splitOuterDefault(typeHint)
 
-    # A `, default=` can also appear inside the type itself, such as in
-    # `Annotated[int, 'units, default=3']`. There, the text before it is not a
-    # complete expression (it has an unclosed string or bracket). So the outer
-    # default starts at the first match whose preceding text parses.
-    for match in DOCSTRING_DEFAULT_PREFIX_PATTERN.finditer(unwrapped):
-        annotation = unwrapped[: match.start()].rstrip()
-        if not annotation:  # an untyped arg, such as `value (, default=3)`
-            return ''
-
-        try:
-            ast.parse(annotation.strip(), mode='eval')
-        except SyntaxError:
-            continue
-
-        return annotation
-
-    return typeHint
+    # A docstring type that isn't valid Python before `, default=` is left
+    # unchanged, so that the type comparison reports it later
+    return typeHint if split is None else split[0]
 
 
 def removeDocstringDefaults(
@@ -1046,7 +1066,7 @@ def checkYieldTypesForViolations(
 
     extract = extractYieldTypeFromGeneratorOrIteratorAnnotation
     yieldType: str | None = extract(
-        returnAnnoText=originalReturnAnnoText,
+        returnAnnoText=originalReturnAnnotation.rawAnnotation,
         generatorAnnotationKind=generatorAnnotationKind,
         hasIteratorOrIterableAsReturnAnnotation=(
             hasIteratorOrIterableAsReturnAnnotation
@@ -1096,6 +1116,10 @@ def extractYieldTypeFromGeneratorOrIteratorAnnotation(
     The caller supplies the generator kind so this helper only chooses arity
     rules; supported annotation spellings stay owned by the AST annotation
     detectors.
+
+    ``returnAnnoText`` should be the annotation with its quotes still in place
+    (``ReturnAnnotation.rawAnnotation``), so that a ``#`` or a ``]`` inside a
+    string doesn't change how it's parsed. The extracted type has no quotes.
     """
     #
     # "Yield type" is the 0th element in a Generator
@@ -1115,21 +1139,21 @@ def extractYieldTypeFromGeneratorOrIteratorAnnotation(
                     generatorAnnotationKind=generatorAnnotationKind,
                 )
             )
-            yieldType = unparseName(annotationArgs[0])
-        except (AttributeError, TypeError, IndexError, ValueError):
-            yieldType = returnAnnoText
+            yieldType = unparseAnnotationWithoutQuotes(annotationArgs[0])
+        except _UNINTERPRETABLE_ANNOTATION_ERRORS:
+            yieldType = stripQuotes(returnAnnoText)
     elif hasIteratorOrIterableAsReturnAnnotation:
         try:
             annotationSlice: ast.expr = _extractAnnotationSubscriptSlice(
                 returnAnnoText
             )
-            yieldType = unparseName(annotationSlice)
-        except (AttributeError, TypeError, IndexError, ValueError):
-            yieldType = returnAnnoText
+            yieldType = unparseAnnotationWithoutQuotes(annotationSlice)
+        except _UNINTERPRETABLE_ANNOTATION_ERRORS:
+            yieldType = stripQuotes(returnAnnoText)
     else:
-        yieldType = returnAnnoText
+        yieldType = stripQuotes(returnAnnoText)
 
-    return stripQuotes(yieldType)
+    return yieldType
 
 
 def getReturnTypeToDocument(
@@ -1144,26 +1168,58 @@ def getReturnTypeToDocument(
     Iterator and Iterable annotations keep the original annotation because they
     do not have Generator's omitted return-type slot.
     """
-    if generatorAnnotationKind is None:
-        return returnAnnotation.annotation
-
-    return extractReturnTypeFromGeneratorAnnotation(
-        returnAnnoText=returnAnnotation.annotation,
+    return getReturnAnnotationToDocument(
+        returnAnnotation,
         generatorAnnotationKind=generatorAnnotationKind,
+    ).annotation
+
+
+def getReturnAnnotationToDocument(
+        returnAnnotation: ReturnAnnotation,
+        *,
+        generatorAnnotationKind: GeneratorAnnotationKind | None,
+) -> ReturnAnnotation:
+    """
+    Return the annotation that a Returns section should document, as a
+    ``ReturnAnnotation``: see ``getReturnTypeToDocument()``.
+
+    For generator-like annotations, the result keeps the generator return type
+    with its quotes still in place too, so that a tuple (such as the last
+    argument of ``Generator[int, None, tuple[Annotated[int, "#x"], str]]``) can
+    still be decomposed for numpy style.
+    """
+    if generatorAnnotationKind is None:
+        return returnAnnotation
+
+    try:
+        returnTypeNode: ast.expr | None = _extractGeneratorReturnTypeNode(
+            returnAnnotation.rawAnnotation,
+            generatorAnnotationKind=generatorAnnotationKind,
+        )
+    except _UNINTERPRETABLE_ANNOTATION_ERRORS:
+        return returnAnnotation
+
+    if returnTypeNode is None:
+        return ReturnAnnotation('None')
+
+    return ReturnAnnotation(
+        unparseAnnotationWithoutQuotes(returnTypeNode),
+        rawAnnotation=unparseName(returnTypeNode),
     )
 
 
-def extractReturnTypeFromGeneratorAnnotation(
+def _extractGeneratorReturnTypeNode(
         returnAnnoText: str | None,
         *,
         generatorAnnotationKind: GeneratorAnnotationKind,
-) -> str | None:
+) -> ast.expr | None:
     """
-    Extract return type from Generator and AsyncGenerator annotations.
+    Extract the return type from a Generator or AsyncGenerator annotation, as
+    an AST node. ``None`` means that the return type is ``None`` without being
+    written in the annotation.
 
-    The caller supplies the generator kind so this helper does not re-detect
-    annotation kind from raw text. That keeps spelling support centralized in
-    the AST annotation detectors.
+    An annotation whose arguments can't be interpreted raises one of the
+    ``_UNINTERPRETABLE_ANNOTATION_ERRORS``.
     """
     #
     # "Return type" is the 2nd element in a Generator type annotation
@@ -1172,35 +1228,20 @@ def extractReturnTypeFromGeneratorAnnotation(
     # AsyncGenerator has no return type argument, so its return type is always
     # None when its arity can be interpreted.
     # https://docs.python.org/3/library/typing.html#typing.Generator
-    returnType: str | None
-
-    # AsyncGenerator has no ReturnType slot; successful arity validation means
-    # the documented return type is None.
+    generatorArgs: list[ast.expr] = (
+        _extractGeneratorOrAsyncGeneratorAnnotationArgs(
+            returnAnnoText,
+            generatorAnnotationKind=generatorAnnotationKind,
+        )
+    )
     if generatorAnnotationKind is GeneratorAnnotationKind.ASYNC_GENERATOR:
-        try:
-            _extractAsyncGeneratorAnnotationSubscriptArgs(returnAnnoText)
-        except (AttributeError, TypeError, IndexError, ValueError):
-            returnType = returnAnnoText
-        else:
-            returnType = 'None'
+        return None
 
-        return stripQuotes(returnType)
+    # Abbreviated Generator annotations default ReturnType to None.
+    if len(generatorArgs) <= GENERATOR_RETURN_TYPE_ARG_INDEX:
+        return None
 
-    try:
-        generatorArgs: list[ast.expr]
-        generatorArgs = _extractGeneratorAnnotationSubscriptArgs(
-            returnAnnoText
-        )
-        # Abbreviated Generator annotations default ReturnType to None.
-        returnType = (
-            'None'
-            if len(generatorArgs) <= GENERATOR_RETURN_TYPE_ARG_INDEX
-            else unparseName(generatorArgs[GENERATOR_RETURN_TYPE_ARG_INDEX])
-        )
-    except (AttributeError, TypeError, IndexError, ValueError):
-        returnType = returnAnnoText
-
-    return stripQuotes(returnType)
+    return generatorArgs[GENERATOR_RETURN_TYPE_ARG_INDEX]
 
 
 def _extractGeneratorOrAsyncGeneratorAnnotationArgs(
@@ -1262,7 +1303,12 @@ def _extractAnnotationSubscriptArgs(
 
 
 def _extractAnnotationSubscriptSlice(returnAnnoText: str | None) -> ast.expr:
-    """Return the slice inside a subscript annotation."""
+    """
+    Return the slice inside a subscript annotation.
+
+    An annotation without a slice raises one of the
+    ``_UNINTERPRETABLE_ANNOTATION_ERRORS``.
+    """
     if returnAnnoText is None:
         raise TypeError('Return annotation cannot be None')
 

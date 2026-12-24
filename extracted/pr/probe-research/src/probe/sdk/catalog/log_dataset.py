@@ -172,7 +172,7 @@ def _log_dataset(
         inputs.charge_run_hash(run.id, before - budget[0])
     out.content_hash, out.identity = prepared.content_hash, prepared.identity
     common = dict(note=note, stats=stats, sources=sources, publish=publish, description=description,
-                  composition=parts, display_name=display_name)
+                  composition=parts, display_name=display_name, client=client, run=run.id)
     if upload:
         # The run produced this version: the server records it as the step.
         body = registration_body(

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from cayu.connections.slots import (
     MAX_CONNECTION_SLOTS,
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
     from cayu.applications import CayuApp
     from cayu.connections import ModelSlot
+    from cayu.tasks.worker import TaskHandler
     from cayu.tools.base import Tool
 
 
@@ -34,6 +35,8 @@ class ConnectionSlotEntrances:
     # The application's own declarations (require_connection), and those its agents' tools make.
     _connection_slot_declarations: Mapping[str, ConnectionSlot] = MappingProxyType({})
     _toolkit_connection_slots: Mapping[str, ConnectionSlot] = MappingProxyType({})
+    # Handlers of the task types the library runs itself (cayu.tasks._own_tasks).
+    _own_task_handlers: Mapping[str, TaskHandler] = MappingProxyType({})
 
     def require_connection(
         self: CayuApp,
@@ -42,6 +45,7 @@ class ConnectionSlotEntrances:
         connectors: Iterable[str] = (),
         scopes: Iterable[str] = (),
         description: str | None = None,
+        settings: Mapping[str, Any] | None = None,
     ) -> ConnectionSlot:
         """Declare a connection slot: an outside system the application calls through, by name.
 
@@ -54,6 +58,10 @@ class ConnectionSlotEntrances:
         and description given here win and the scopes are both's. Cayu Cloud shows the
         declaration when an admin binds the Agent's slots; the binding, not the declaration,
         decides what calls through the slot may do.
+
+        ``settings`` are a JSON object for the slot's connector, on a slot whose
+        ``connectors`` name exactly one. Cayu sends them with the declaration as given, for
+        the connector to read; they hold no secret.
         """
 
         if isinstance(connectors, str) or isinstance(scopes, str):
@@ -63,6 +71,7 @@ class ConnectionSlotEntrances:
             connectors=tuple(connectors),
             scopes=tuple(scopes),
             description=description,
+            settings=settings,
         )
         if declared.name in self._connection_slot_declarations:
             raise ValueError(f"The connection slot {declared.name} is declared more than once.")
@@ -139,6 +148,11 @@ class ConnectionSlotEntrances:
                     raise TypeError(
                         f"Tool {tool.name!r} declares a connection slot that isn't one."
                     )
+                if slot.settings is not None:
+                    raise ValueError(
+                        f"Tool {tool.name!r} declares settings on the connection slot "
+                        f"{slot.name}; give them with require_connection."
+                    )
                 kept = toolkit.get(slot.name)
                 toolkit[slot.name] = slot if kept is None else merged_slot(kept, slot)
         self._checked_connection_slots(self._connection_slot_declarations, toolkit)
@@ -149,13 +163,18 @@ class ConnectionSlotEntrances:
         agent_name: str,
         model_slot: ModelSlot | None,
         toolkit: Mapping[str, ConnectionSlot],
+        tools: Iterable[Tool] | None = None,
     ) -> None:
         """Keep a registered agent's slots: the model slot its model_setting() declares, if any,
-        and the connection slots its tools declare."""
+        and the connection slots its tools declare. Then let each of its ``tools`` that wants to
+        set the application up for itself do so."""
 
         self._toolkit_connection_slots = toolkit
         if model_slot is not None:
             self._add_setting_model_slot(agent_name, model_slot)
+        for tool in tools or ():
+            if tool.on_registered is not None:
+                tool.on_registered(self)
 
 
 def _with_events(slot: ConnectionSlot, events: tuple[str, ...]) -> ConnectionSlot:

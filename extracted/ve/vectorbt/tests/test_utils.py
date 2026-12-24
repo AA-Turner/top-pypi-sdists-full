@@ -430,6 +430,20 @@ class TestConfig:
         assert cfg == config.Config(dict(const=0, lst=[1, 2, 3], dct=config.Config(dict(const=1, lst=[4, 5, 6]))))
         assert cfg.reset_dct_ == dict(const=0, lst=[1, 2, 3], dct=config.Config(dict(const=1, lst=[4, 5, 6])))
 
+    @pytest.mark.parametrize("reset_kwargs", [{}, {"copy_mode": "deep"}])
+    def test_config_copy_reset_checkpoint(self, reset_kwargs):
+        source = config.Config(dict(weights=[[0.4, 0.6]]))
+        # Request deep reset state either with the current values or as a reset-only override.
+        copy_mode = "shallow" if reset_kwargs else "deep"
+        copied = source.copy(copy_mode=copy_mode, reset_dct_copy_kwargs=reset_kwargs)
+        source["weights"][0][0] = 0.9
+
+        # The source keeps its original hybrid checkpoint, which shares the inner list.
+        source.reset()
+        copied.reset()
+        assert source["weights"] == [[0.9, 0.6]]
+        assert copied["weights"] == [[0.4, 0.6]]
+
     def test_config_convert_dicts(self):
         cfg = config.Config(dict(dct=dict(dct=config.Config(dict()))), nested=True, convert_dicts=True)
         assert cfg.nested_
@@ -1449,6 +1463,48 @@ class TestDecorators:
 
 
 class TestAttr:
+    def test_resolve_attr_arguments(self):
+        class Resolver(attr_.AttrResolver):
+            calls = 0
+
+            def get_value(self, value=None):
+                self.calls += 1
+                return value
+
+        resolver = Resolver()
+        cache = {}
+        # Explicit calls before and after the default must neither populate nor read its cache entry.
+        passed = {}
+        assert resolver.resolve_attr(
+            "value", args=(1,), cond_kwargs=dict(value=0), cache_dct=cache, passed_kwargs_out=passed
+        ) == 1
+        assert passed == {"value": 1}
+        assert resolver.resolve_attr("value", cache_dct=cache) is None
+        assert resolver.resolve_attr("value", kwargs=dict(value=[2]), cache_dct=cache) == [2]
+        assert resolver.resolve_attr("value", cache_dct=cache) is None
+        assert resolver.calls == 3
+        with pytest.raises(TypeError, match="multiple values"):
+            resolver.resolve_attr("value", args=(1,), kwargs=dict(value=2), cache_dct=cache)
+
+    def test_resolve_attr_redirected_property(self):
+        class Resolver(attr_.AttrResolver):
+            left = 1
+
+            @property
+            def right(self):
+                return 2
+
+            def pre_resolve_attr(self, attr, final_kwargs):
+                return final_kwargs["side"]
+
+            def post_resolve_attr(self, attr, out, final_kwargs):
+                return attr, out
+
+        resolver = Resolver()
+        cache = {}
+        for side, value in [("left", 1), ("right", 2), ("left", 1)]:
+            assert resolver.resolve_attr("value", cond_kwargs=dict(side=side), cache_dct=cache) == ("value", value)
+
     def test_deep_getattr(self):
         class A:
             def a(self, x, y=None):
@@ -2372,6 +2428,21 @@ class TestParams:
 class TestDatetime:
     def test_to_timedelta(self):
         assert datetime_.freq_to_timedelta("d") == pd.to_timedelta("1d")
+        assert datetime_.freq_to_timedelta("2D") == pd.Timedelta("2D")
+        assert datetime_.freq_to_timedelta(pd.offsets.Day(2)) == pd.Timedelta("2D")
+        assert datetime_.freq_to_timedelta(pd.offsets.Hour(3)) == pd.Timedelta("3h")
+        for bad_freq in [
+            "",
+            "bad",
+            "B",
+            "W-SUN",
+            "ME",
+            pd.offsets.BusinessDay(),
+            pd.offsets.Week(),
+            pd.offsets.MonthEnd(),
+        ]:
+            with pytest.raises(ValueError):
+                datetime_.freq_to_timedelta(bad_freq)
 
     def test_get_utc_tz(self):
         assert datetime_.get_utc_tz().utcoffset(_datetime.now()) == _timedelta(0)
@@ -2430,6 +2501,15 @@ class TestDatetime:
         )
         assert datetime_.to_tzaware_datetime(-0.5) == _datetime(
             1969, 12, 31, 23, 59, 59, 500000, tzinfo=datetime_.get_utc_tz()
+        )
+        assert datetime_.to_tzaware_datetime(-1500000000) == _datetime(
+            1922, 6, 20, 21, 20, 0, 0, tzinfo=datetime_.get_utc_tz()
+        )
+        assert datetime_.to_tzaware_datetime(-1500000000123) == _datetime(
+            1922, 6, 20, 21, 19, 59, 877000, tzinfo=datetime_.get_utc_tz()
+        )
+        assert datetime_.to_tzaware_datetime(pd.Timestamp("1922-06-20 21:20").value) == _datetime(
+            1922, 6, 20, 21, 20, 0, 0, tzinfo=datetime_.get_utc_tz()
         )
         assert datetime_.to_tzaware_datetime(pd.Timestamp("2020-01-01").value) == _datetime(2020, 1, 1).replace(
             tzinfo=datetime_.get_utc_tz()

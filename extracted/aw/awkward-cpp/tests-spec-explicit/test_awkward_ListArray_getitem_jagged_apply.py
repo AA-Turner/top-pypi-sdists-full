@@ -477,3 +477,137 @@ def test_awkward_ListArray_getitem_jagged_apply_25():
 	assert tooffsets == pytest_tooffsets
 
 
+def test_awkward_ListArray_getitem_jagged_apply_26():
+	tooffsets = [123, 123, 123, 123]
+	tocarry = [123, 123, 123]
+	sliceindex = [1, 2, 0]
+	fromstarts = [0, 2, 5]
+	fromstops = [2, 5, 6]
+	slicestarts = [0, 2, 2]
+	slicestops = [2, 2, 3]
+	sliceouterlen = 3
+	sliceinnerlen = 3
+	contentlen = 6
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_apply')
+	with pytest.raises(Exception):
+		funcPy(tooffsets = tooffsets,tocarry = tocarry,sliceindex = sliceindex,fromstarts = fromstarts,fromstops = fromstops,slicestarts = slicestarts,slicestops = slicestops,sliceouterlen = sliceouterlen,sliceinnerlen = sliceinnerlen,contentlen = contentlen)
+
+
+def test_awkward_ListArray_getitem_jagged_apply_27():
+	tooffsets = [123, 123]
+	tocarry = [123]
+	sliceindex = [0]
+	fromstarts = [0]
+	fromstops = [0]
+	slicestarts = [0]
+	slicestops = [1]
+	sliceouterlen = 1
+	sliceinnerlen = 1
+	contentlen = 6
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_apply')
+	with pytest.raises(Exception):
+		funcPy(tooffsets = tooffsets,tocarry = tocarry,sliceindex = sliceindex,fromstarts = fromstarts,fromstops = fromstops,slicestarts = slicestarts,slicestops = slicestops,sliceouterlen = sliceouterlen,sliceinnerlen = sliceinnerlen,contentlen = contentlen)
+
+
+def test_awkward_ListArray_getitem_jagged_apply_28():
+	tooffsets = [123, 123]
+	tocarry = [123]
+	sliceindex = [0]
+	fromstarts = [0]
+	fromstops = [2]
+	slicestarts = [0]
+	slicestops = [2]
+	sliceouterlen = 1
+	sliceinnerlen = 1
+	contentlen = 6
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_apply')
+	with pytest.raises(Exception):
+		funcPy(tooffsets = tooffsets,tocarry = tocarry,sliceindex = sliceindex,fromstarts = fromstarts,fromstops = fromstops,slicestarts = slicestarts,slicestops = slicestops,sliceouterlen = sliceouterlen,sliceinnerlen = sliceinnerlen,contentlen = contentlen)
+
+
+def test_awkward_ListArray_getitem_jagged_apply_29():
+	tooffsets = [123, 123]
+	tocarry = []
+	sliceindex = []
+	fromstarts = [9]
+	fromstops = [3]
+	slicestarts = [-1]
+	slicestops = [-1]
+	sliceouterlen = 1
+	sliceinnerlen = 0
+	contentlen = 6
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_apply')
+	funcPy(tooffsets = tooffsets,tocarry = tocarry,sliceindex = sliceindex,fromstarts = fromstarts,fromstops = fromstops,slicestarts = slicestarts,slicestops = slicestops,sliceouterlen = sliceouterlen,sliceinnerlen = sliceinnerlen,contentlen = contentlen)
+	pytest_tooffsets = [0, 0]
+	pytest_tocarry = []
+	assert tooffsets == pytest_tooffsets
+	assert tocarry == pytest_tocarry
+
+
+def test_awkward_ListArray_getitem_jagged_apply_30():
+	tooffsets = [123, 123, 123]
+	tocarry = [123, 123]
+	sliceindex = [0, 1]
+	fromstarts = [0, 2]
+	fromstops = [2, 4]
+	slicestarts = [0, 2]
+	slicestops = [1, 1]
+	sliceouterlen = 2
+	sliceinnerlen = 2
+	contentlen = 6
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_apply')
+	with pytest.raises(Exception):
+		funcPy(tooffsets = tooffsets,tocarry = tocarry,sliceindex = sliceindex,fromstarts = fromstarts,fromstops = fromstops,slicestarts = slicestarts,slicestops = slicestops,sliceouterlen = sliceouterlen,sliceinnerlen = sliceinnerlen,contentlen = contentlen)
+
+
+def test_awkward_ListArray_getitem_jagged_apply_31():
+	tooffsets = [123, 123]
+	tocarry = [123]
+	sliceindex = [0]
+	fromstarts = [2]
+	fromstops = [1]
+	slicestarts = [0]
+	slicestops = [1]
+	sliceouterlen = 1
+	sliceinnerlen = 1
+	contentlen = 3
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_apply')
+	with pytest.raises(Exception):
+		funcPy(tooffsets = tooffsets,tocarry = tocarry,sliceindex = sliceindex,fromstarts = fromstarts,fromstops = fromstops,slicestarts = slicestarts,slicestops = slicestops,sliceouterlen = sliceouterlen,sliceinnerlen = sliceinnerlen,contentlen = contentlen)
+
+
+def test_awkward_ListArray_getitem_jagged_apply_32():
+	tooffsets = [123, 123]
+	tocarry = [123]
+	sliceindex = [0]
+	fromstarts = [0]
+	fromstops = [7]
+	slicestarts = [0]
+	slicestops = [1]
+	sliceouterlen = 1
+	sliceinnerlen = 1
+	contentlen = 3
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_apply')
+	with pytest.raises(Exception):
+		funcPy(tooffsets = tooffsets,tocarry = tocarry,sliceindex = sliceindex,fromstarts = fromstarts,fromstops = fromstops,slicestarts = slicestarts,slicestops = slicestops,sliceouterlen = sliceouterlen,sliceinnerlen = sliceinnerlen,contentlen = contentlen)
+
+
+def test_awkward_ListArray_getitem_jagged_apply_33():
+	tooffsets = [123, 123]
+	tocarry = [123]
+	sliceindex = [-1]
+	fromstarts = [0]
+	fromstops = [3]
+	slicestarts = [0]
+	slicestops = [1]
+	sliceouterlen = 1
+	sliceinnerlen = 1
+	contentlen = 3
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_apply')
+	funcPy(tooffsets = tooffsets,tocarry = tocarry,sliceindex = sliceindex,fromstarts = fromstarts,fromstops = fromstops,slicestarts = slicestarts,slicestops = slicestops,sliceouterlen = sliceouterlen,sliceinnerlen = sliceinnerlen,contentlen = contentlen)
+	pytest_tooffsets = [0, 1]
+	pytest_tocarry = [2]
+	assert tooffsets == pytest_tooffsets
+	assert tocarry == pytest_tocarry
+
+

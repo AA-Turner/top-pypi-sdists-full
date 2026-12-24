@@ -25,7 +25,11 @@ from trajectory.lib.benchmark_progress import (
   _BenchmarkProgressDisplay,
   _SubmissionProgress,
 )
-from trajectory.lib.benchmark_submission import DEFAULT_UPLOAD_MAX_RETRIES, SubmissionUpload
+from trajectory.lib.benchmark_submission import (
+  DEFAULT_UPLOAD_MAX_RETRIES,
+  RUNTIME_STRING_MAX_LENGTH,
+  SubmissionUpload,
+)
 from trajectory.lib.files import DEFAULT_UPLOAD_TIMEOUT, UploadFile
 from trajectory.types import BatchItemFailure
 from trajectory.types.benchmark_images_page import BenchmarkImage
@@ -43,7 +47,6 @@ _RESERVED_TASK_ENV_NAMES = frozenset(
 )
 _TASK_NAME_MAX_LENGTH = 256
 _RUNTIME_ID_MAX_LENGTH = 64
-_RUNTIME_STRING_MAX_LENGTH = 8192
 _TAG_MAX_COUNT = 20
 _TAG_MAX_LENGTH = 64
 _MCP_SERVER_NAME_MAX_LENGTH = 64
@@ -221,18 +224,13 @@ class _BenchmarkPackage:
         task.runtime = default_runtime.model_copy(deep=True)
       if task.runtime is None:
         raise ValueError(f"Task {task.name!r} has no resolved runtime")
-      if not isinstance(task.run_command, str) or not task.run_command.strip():
-        raise ValueError(f"Task {task.name!r} must have a non-empty run_command")
+      SubmissionUpload.validate_run_command(task.name, task.run_command)
       self._validate_task_fields(task)
       self._collect_runtime(task.name, task.runtime)
       task_names.add(task.name)
 
   @staticmethod
   def _validate_task_fields(task: TaskSpec) -> None:
-    if len(task.run_command) > _RUNTIME_STRING_MAX_LENGTH:
-      raise ValueError(
-        f"Task {task.name!r} run_command must be at most {_RUNTIME_STRING_MAX_LENGTH} characters"
-      )
     tags = task.tags or []
     if len(tags) > _TAG_MAX_COUNT:
       raise ValueError(f"Task {task.name!r} may have at most {_TAG_MAX_COUNT} tags")
@@ -268,9 +266,9 @@ class _BenchmarkPackage:
         ("dockerfile_path", runtime.source.dockerfile_path),
         ("image_ref", runtime.source.image_ref),
       ):
-        if value is not None and len(value) > _RUNTIME_STRING_MAX_LENGTH:
+        if value is not None and len(value) > RUNTIME_STRING_MAX_LENGTH:
           raise ValueError(
-            f"{where} runtime source {field} must be at most {_RUNTIME_STRING_MAX_LENGTH} characters"
+            f"{where} runtime source {field} must be at most {RUNTIME_STRING_MAX_LENGTH} characters"
           )
 
   def _collect_runtime(self, task_name: str, runtime: RuntimeSpec) -> None:

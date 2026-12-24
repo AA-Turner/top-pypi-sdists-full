@@ -45,9 +45,7 @@ def test_image_ships_runner_with_requested_dependencies(runner: ModuleType, extr
 
     # tools/ ships the runner itself.
     image.add_local_dir.assert_any_call(runner.ROOT_PATH / "tools", remote_path="/root/tools")
-    image.add_local_dir.assert_any_call(
-        runner.ROOT_PATH / "attn_gym", remote_path="/root/attn_gym"
-    )
+    image.add_local_dir.assert_any_call(runner.ROOT_PATH / "attn_gym", remote_path="/root/attn_gym")
     image.pip_install_from_pyproject.assert_called_once_with(
         str(runner.ROOT_PATH / "pyproject.toml"), optional_dependencies=extras, pre=True
     )
@@ -68,9 +66,7 @@ def test_remote_pytest_keeps_fuzz_opt_in(runner: ModuleType, tmp_path: Path):
     tests = tmp_path / "test"
     tests.mkdir()
     (tests / "test_selection.py").write_text(
-        "import pytest\n"
-        "def test_default():\n    pass\n"
-        "@pytest.mark.fuzz\ndef test_campaign():\n    pass\n"
+        "import pytest\ndef test_default():\n    pass\n@pytest.mark.fuzz\ndef test_campaign():\n    pass\n"
     )
     for options, selected in (([], "test_default"), (["-m", "fuzz"], "test_campaign")):
         result = subprocess.run(
@@ -103,9 +99,7 @@ def test_failure_report_includes_assertions_and_errors(runner: ModuleType, tmp_p
     assert "setup failed" in summary
 
 
-def test_pytest_failure_budget_and_missing_report(
-    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
+def test_pytest_failure_budget_and_missing_report(runner: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Remove stale reports and expose signal termination without hiding the pytest command."""
     report = tmp_path / "report.xml"
     report.write_text("stale report")
@@ -118,7 +112,7 @@ def test_pytest_failure_budget_and_missing_report(
     assert "exited with code -9 before writing a report" in summary
     assert not report.exists()
     command = run.call_args.args[0]
-    assert "--maxfail=5" in command
+    assert "--maxfail=50" in command
     assert "--instafail" in command
     assert "-vra" in command
     assert not any(option.startswith("--dist") for option in command)
@@ -139,13 +133,26 @@ def test_dependency_preflight_gates_full_suite(
     assert return_code == preflight_code
     assert "preflight" in summary
     first_call = execute.call_args_list[0]
-    assert first_call.args[0] == [
-        "test/test_gather_attn_cute.py::test_cute_dependency_smoke[forced-sink]"
-    ]
+    assert first_call.args[0] == ["test/test_gather_attn_cute.py::test_cute_dependency_smoke[forced-sink]"]
     assert first_call.kwargs == {"workers": 0, "require_pass": True}
     assert execute.call_count == (1 if preflight_code else 2)
     if not preflight_code:
         assert "suite" in summary
+
+
+def test_suites_split_the_tests_without_overlap(runner: ModuleType, monkeypatch: pytest.MonkeyPatch):
+    """The main suite ignores exactly the paths that the warpdrive suite runs."""
+    execute = Mock(return_value=(0, "suite"))
+    monkeypatch.setattr(runner, "execute_pytest", execute)
+    monkeypatch.setattr(runner, "persistent_compile_cache", lambda suite: contextlib.nullcontext())
+
+    runner.run_warpdrive_pytest.local()
+    runner.run_pytest.local()
+
+    warpdrive, _, main = (call.args[0] for call in execute.call_args_list)
+    assert main == ["test", *(f"--ignore={path}" for path in warpdrive)]
+    assert {"test/gdn", "test/kda", "test/test_wd_sync.py"} <= set(warpdrive)
+    assert all((runner.ROOT_PATH / path).exists() for path in warpdrive)
 
 
 @pytest.mark.parametrize("testcase", ["<testcase/>", "<testcase><skipped/></testcase>", ""])
@@ -160,9 +167,7 @@ def test_dependency_preflight_requires_a_passed_testcase(
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(runner.subprocess, "run", run)
-    return_code, summary = runner.execute_pytest(
-        ["smoke"], report, "Preflight", workers=0, require_pass=True
-    )
+    return_code, summary = runner.execute_pytest(["smoke"], report, "Preflight", workers=0, require_pass=True)
     assert return_code == (0 if testcase == "<testcase/>" else 1)
     if return_code:
         assert "no passed testcase" in summary
@@ -287,9 +292,7 @@ def test_main_publishes_finished_suite_when_the_other_times_out(
 
     for name in ("run_pytest", "run_warpdrive_pytest"):
         get = timed_out if name == timed_out_suite else lambda: (0, "finished summary\n")
-        monkeypatch.setattr(
-            runner, name, SimpleNamespace(spawn=lambda get=get: SimpleNamespace(get=get))
-        )
+        monkeypatch.setattr(runner, name, SimpleNamespace(spawn=lambda get=get: SimpleNamespace(get=get)))
 
     with pytest.raises(TimeoutError):
         runner.main()

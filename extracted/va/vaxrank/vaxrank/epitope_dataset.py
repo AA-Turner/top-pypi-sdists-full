@@ -203,6 +203,7 @@ class EpitopeDataset:
     policy_evaluations: list = field(default_factory=list)
     native_references: Any = field(default=None, repr=False, compare=False)
     host_reference: Any = field(default=None, repr=False, compare=False)
+    assembly_references: Any = field(default=None, repr=False, compare=False)
     _mutation_buffer: list[CandidateEpitope] | None = field(
         init=False, repr=False, compare=False, default=None
     )
@@ -224,6 +225,8 @@ class EpitopeDataset:
 
     def add_mutation(self, fragment, epitopes):
         """Capture direct predictions before vaccine windows discard context."""
+        if not epitopes:
+            return []
         import hashlib
         provenance = self.provenance[0]
         context_id = hashlib.sha256((provenance.input_id + to_native_json(fragment)).encode()).hexdigest()

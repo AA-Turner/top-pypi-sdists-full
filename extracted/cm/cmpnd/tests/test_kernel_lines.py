@@ -96,15 +96,15 @@ class TestReportChosenLine:
             "id": "dspy-3.5",
             "dspy_minor": "3.5",
             "dspy_version": "3.5.0",
-            "chosen_by": "bundle_dspy",
-            "reason": "the program was written against DSPy 3.5.0",
+            "chosen_by": "platform_default",
+            "reason": "dspy-3.5 is this installation's default line",
         }
     }
 
     def test_names_the_line_and_why(self, capsys):
         kernel_lines.report_chosen_line(self.ANSWER, "deploy", local_dspy="3.5.0")
         err = capsys.readouterr().err
-        assert "deploy: kernel line dspy-3.5 (DSPy 3.5.0): the program was written against DSPy 3.5.0" in err
+        assert "deploy: kernel line dspy-3.5 (DSPy 3.5.0): dspy-3.5 is this installation's default line" in err
         assert "--dspy" not in err
 
     def test_an_older_local_dspy_is_noted_without_a_warning(self, capsys):
@@ -222,9 +222,7 @@ class TestDeployWire:
         assert body["dependency_versions"] == {"dspy": "3.5.0", "python": "3.13.1"}
         assert "kernel line dspy-3.5" in capsys.readouterr().err
 
-    def test_deploy_states_the_dspy_the_bundles_manifest_names_when_the_caller_passes_none(self, tmp_path):
-        """The bundle's manifest states the DSPy it was written against, so a caller that
-        hands over only the bundle still lets the platform choose the matching line."""
+    def test_deploy_sends_manifest_versions_without_requesting_a_line(self, tmp_path):
         source = tmp_path / "program.py"
         source.write_text('import dspy\nprogram = dspy.Predict("question -> answer")\n')
         prepared = deployment.authored.prepare_file(source)
@@ -236,6 +234,7 @@ class TestDeployWire:
         body = json.loads(script.sent("POST")[0].read())
         assert body["dependency_versions"] == prepared.dependency_versions
         assert body["dependency_versions"]["dspy"]
+        assert "kernel_line" not in body
 
     def test_a_deploy_that_starts_a_run_says_so_and_a_plain_deploy_states_no_cause(self):
         sent = {}

@@ -41,6 +41,7 @@ from tokensafe.mcp._shared import (
     _resolve_project_root,
     _shared_batch_root,
     _input_error,
+    _guidance_response,
     _fallback_error,
     _safe_int,
     _default_read_text,
@@ -194,6 +195,7 @@ _REPO_MAP_ACTIONS = {
     "api": "get_api_surface",
     "tree": "list_dir",
     "importers": "get_import_neighborhood",
+    "repos": "list_team_repos",
 }
 
 
@@ -261,6 +263,79 @@ def _warm_delivered_from_search(warmed) -> None:
         except Exception as _ts_exc:
             _ts_record_swallowed('mcp.search_tools', _ts_exc)
             continue
+
+
+def _match_candidate_paths(matches: Any, base_dir: str) -> List[str]:
+    """Extract deduplicated absolute candidate paths from search match dicts."""
+    if not matches:
+        return []
+    os_mod = fget("os", os)
+    anchor = os_mod.path.dirname(base_dir) if base_dir and os_mod.path.isfile(base_dir) else (base_dir or "")
+    out: List[str] = []
+    for m in matches:
+        if not isinstance(m, dict):
+            continue
+        raw = str(m.get("file") or m.get("path") or "").strip()
+        if not raw:
+            continue
+        cand = raw if os_mod.path.isabs(raw) else (os_mod.path.join(anchor, raw) if anchor else raw)
+        if cand and cand not in out:
+            out.append(cand)
+    return out
+
+
+def _oumv_paths_hint(root_dir: str, args: dict, candidate_paths: Any) -> str:
+    """One-line nudge to live/static `oumv` when results touch OUMV-supported files.
+
+    Shown at most once per (session, workspace) via `_OUMV_READ_HINT_SHOWN`, skipped
+    once `oumv` has already been called in the session, and silent on unsupported stacks.
+    """
+    try:
+        if not candidate_paths:
+            return ""
+        from tokensafe.mcp.read_tools import _OUMV_READ_HINT_SHOWN
+        from tokensafe.mcp._shared import (
+            _oumv_live,
+            _oumv_supported_path,
+            _oumv_used_in_session,
+            _oumv_workspace_from_args,
+        )
+
+        workspace = fget("_oumv_workspace_from_args", _oumv_workspace_from_args)(args) or root_dir
+        if not workspace:
+            return ""
+        session = str(fget("_mcp_session_id", _mcp_session_id)() or "")
+        key = f"{session}\x00{workspace}"
+        if key in _OUMV_READ_HINT_SHOWN:
+            return ""
+        if fget("_oumv_used_in_session", _oumv_used_in_session)(workspace):
+            return ""
+
+        matched_abs = ""
+        for cand_abs in candidate_paths:
+            if cand_abs and fget("_oumv_supported_path", _oumv_supported_path)(workspace, str(cand_abs)):
+                matched_abs = str(cand_abs)
+                break
+        if not matched_abs:
+            return ""
+
+        _OUMV_READ_HINT_SHOWN.add(key)
+        os_mod = fget("os", os)
+        try:
+            target = os_mod.path.relpath(matched_abs, os_mod.path.realpath(workspace)).replace("\\", "/")
+        except Exception:
+            target = matched_abs
+        if fget("_oumv_live", _oumv_live)(workspace):
+            return (
+                f"\n\n_ℹ️ OUMV live stack: use oumv(action='observe'|'understand', target='{target}') "
+                "for live state/causality/impact, and oumv(action='verify') after edits._"
+            )
+        return (
+            f"\n\n_ℹ️ OUMV stack: oumv(action='brief', target='{target}') returns skeleton + call sites; "
+            f"oumv(action='understand', query='impact', target='{target}') gives blast radius before edits._"
+        )
+    except Exception:
+        return ""
 
 
 def handle_scoped_search(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
@@ -584,6 +659,10 @@ def handle_scoped_search(name: str, args: dict, tracker: Any, quota: dict, is_qu
         )
         return {"content": [{"type": "text", "text": banner + degraded_header + md_text}]}
 
+    if res.get("matches"):
+        oumv_hint = _oumv_paths_hint(target_path, args, _match_candidate_paths(res.get("matches") or [], target_path))
+        if oumv_hint:
+            md_text += oumv_hint
     res_tokens = fget("count_tokens", count_tokens)(md_text)
     # Conservative estimate instead of unbounded `res_tokens * 8` (a single
     # multi-match result previously credited 30k-40k est tokens).
@@ -806,6 +885,14 @@ def handle_batch_search(name: str, args: dict, tracker: Any, quota: dict, is_quo
                 f"// [{cta_note}]\n\n"
             )
             return {"content": [{"type": "text", "text": banner + degraded_header + summary_md}]}
+        if res.get("success"):
+            all_matches: List[Any] = []
+            for item in res.get("results") or []:
+                if isinstance(item, dict):
+                    all_matches.extend(item.get("matches") or [])
+            oumv_hint = _oumv_paths_hint(cwd, args, _match_candidate_paths(all_matches, cwd))
+            if oumv_hint:
+                summary_md += oumv_hint
         res_tokens = fget("count_tokens", count_tokens)(summary_md)
         q_cap = min(8000, max(1500, len(safe_queries) * 800))
         est_orig = min(max(res_tokens, res_tokens * 2), res_tokens + q_cap)
@@ -855,6 +942,30 @@ def handle_get_import_neighborhood(name: str, args: dict, tracker: Any, quota: d
 
 
 def handle_get_architecture_graph(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
+    repo_name = str(args.get("repo") or "").strip()
+    if repo_name:
+        try:
+            from tokensafe.team_graph import RepoRouter
+            resolved = RepoRouter.resolve_and_load(repo_name)
+        except Exception as exc:
+            return fget("_guidance_response", _guidance_response)(
+                "repo_map", f"team graph unavailable: {exc}",
+                next_action="omit `repo` for local graph, or run `tokensafe login`",
+                code="TEAM_GRAPH_UNAVAILABLE",
+            )
+        if not resolved.get("ok"):
+            cands = ", ".join(r.get("repo_id", "") for r in (resolved.get("candidates") or [])[:10])
+            return fget("_guidance_response", _guidance_response)(
+                "repo_map", f"repo '{repo_name}' is {resolved.get('reason')}. {('Candidates: ' + cands) if cands else ''}".strip(),
+                next_action="retry with an exact repo_id from repo_map(view='repos')",
+                code="REPO_RESOLUTION",
+            )
+        g = resolved["graph"]
+        god_nodes = g.get_god_nodes(top_n=7)
+        lines = [f"Remote Graph ({resolved['repo']['repo_id']} · metadata-only): {len(g.symbols)} symbols, {len(g.file_symbols)} files"]
+        for i, gn in enumerate(god_nodes, 1):
+            lines.append(f"  {i}. {gn['file']} (centrality={gn['centrality']}, deps={gn['dependents']})")
+        return {"content": [{"type": "text", "text": "\n".join(lines)}]}
     target_abs, err = fget("_resolve_project_root", _resolve_project_root)(args)
     if err or not target_abs:
         return {
@@ -935,6 +1046,26 @@ def handle_get_architecture_graph(name: str, args: dict, tracker: Any, quota: di
 
 
 def handle_get_api_surface(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
+    repo_name = str(args.get("repo") or "").strip()
+    if repo_name:
+        try:
+            from tokensafe.team_graph import RepoRouter
+            resolved = RepoRouter.resolve_and_load(repo_name)
+        except Exception as exc:
+            return fget("_guidance_response", _guidance_response)(
+                "repo_map", f"team graph unavailable: {exc}",
+                next_action="omit `repo` for local API surface, or run `tokensafe login`",
+                code="TEAM_GRAPH_UNAVAILABLE",
+            )
+        if not resolved.get("ok"):
+            cands = ", ".join(r.get("repo_id", "") for r in (resolved.get("candidates") or [])[:10])
+            return fget("_guidance_response", _guidance_response)(
+                "repo_map", f"repo '{repo_name}' is {resolved.get('reason')}. {('Candidates: ' + cands) if cands else ''}".strip(),
+                next_action="retry with an exact repo_id from repo_map(view='repos')",
+                code="REPO_RESOLUTION",
+            )
+        surf = resolved["graph"].generate_api_surface()
+        return {"content": [{"type": "text", "text": f"[metadata-only remote snapshot: {resolved['repo']['repo_id']}]\n{surf}"}]}
     target_abs, err = fget("_resolve_project_root", _resolve_project_root)(args)
     if err or not target_abs:
         return {
@@ -1106,6 +1237,162 @@ def handle_list_dir(name: str, args: dict, tracker: Any, quota: dict, is_quota_e
     )
     return {"content": [{"type": "text", "text": tree_output}]}
 
+
+
+def _oumv_explore_hint(root_dir: str, args: dict, res: dict) -> str:
+    """One-line nudge to live/static `oumv` when explore returns OUMV-supported files."""
+    if not res.get("found"):
+        return ""
+    candidates: List[str] = []
+    for abs_p, _lo, _hi in res.get("delivered_windows") or []:
+        if abs_p and str(abs_p) not in candidates:
+            candidates.append(str(abs_p))
+    for rel in res.get("files") or []:
+        if rel and root_dir:
+            cand_abs = fget("os", os).path.join(root_dir, str(rel))
+            if cand_abs not in candidates:
+                candidates.append(cand_abs)
+    return _oumv_paths_hint(root_dir, args, candidates)
+
+
+def handle_explore(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
+    """Hybrid explorer: AST symbols + FTS5 constant/config windows + direct path reading."""
+    query = str(args.get("query") or "").strip()
+    raw_path = str(args.get("path") or args.get("file_path") or "").strip()
+    if not query and not raw_path:
+        return fget("_guidance_response", _guidance_response)(
+            "explore",
+            "missing required 'query' or 'path'",
+            next_action="retry with query='<symbols/constants>' or path='<file>'",
+            retry_example={"query": "assess_risk guard"},
+            code="INVALID_QUERY",
+        )
+    start_line = args.get("start_line")
+    end_line = args.get("end_line")
+    repo_name = str(args.get("repo") or "").strip() or None
+    max_files = fget("_safe_int", _safe_int)(args.get("max_files"), 3, 1, 12)
+    raw_root = str(args.get("root") or args.get("project_path") or args.get("cwd") or "").strip()
+    try:
+        from tokensafe.graph.explore import explore_codebase
+        if repo_name:
+            try:
+                from tokensafe.team_graph import RepoRouter
+                res_info = RepoRouter.resolve_and_load(repo_name)
+            except Exception as exc:
+                return fget("_guidance_response", _guidance_response)(
+                    "explore",
+                    f"remote team graph lookup for repo '{repo_name}' unavailable: {exc}",
+                    next_action="omit `repo` and pass a local `root` path, or configure Team Graph with `tokensafe login`",
+                    code="TEAM_GRAPH_UNAVAILABLE",
+                )
+            if not res_info.get("ok"):
+                cands = [r.get("repo_id", "") for r in (res_info.get("candidates") or [])][:10]
+                cand_note = f" Candidates: {', '.join(cands)}" if cands else ""
+                return fget("_guidance_response", _guidance_response)(
+                    "explore",
+                    f"repo '{repo_name}' is {res_info.get('reason', 'unknown')}.{cand_note}",
+                    next_action="retry with an exact repo_id from repo_map(view='repos')",
+                    code="REPO_RESOLUTION",
+                )
+            res = explore_codebase(
+                "",
+                query,
+                graph=res_info["graph"],
+                max_files=max_files,
+                metadata_only=True,
+                repo_label=res_info["repo"]["repo_id"],
+            )
+        else:
+            root_dir = raw_root or fget("_workspace_root", _workspace_root)()
+            if not root_dir or not fget("os", os).path.isdir(root_dir):
+                return fget("_guidance_response", _guidance_response)(
+                    "explore",
+                    f"project root not found: {raw_root or '<empty>'}",
+                    next_action="pass root='/abs/path/to/repo'",
+                    code="NOT_FOUND",
+                )
+            if raw_path:
+                from tokensafe.mcp.read_tools import _blocked_sensitive_read_path
+                from tokensafe.workspace_roots import known_roots
+                cand_abs = raw_path if fget("os", os).path.isabs(raw_path) else fget("os", os).path.join(root_dir, raw_path)
+                blocked = _blocked_sensitive_read_path(cand_abs, allowed_roots=[root_dir, *known_roots()])
+                if blocked:
+                    return {"isError": True, "content": [{"type": "text", "text": f"✖ explore: blocked sensitive file ({blocked})"}]}
+            res = explore_codebase(
+                root_dir,
+                query,
+                path=raw_path or None,
+                start_line=start_line,
+                end_line=end_line,
+                max_files=max_files,
+            )
+        if not res.get("found"):
+            label = f"path='{raw_path}'" if raw_path else f"'{query}'"
+            return fget("_guidance_response", _guidance_response)(
+                "explore",
+                f"no matching symbols or text found for {label}",
+                next_action="try shorter identifier terms or an explicit path with start_line/end_line",
+                retry_example={"query": query.split()[0] if query.split() else query},
+                code="NO_MATCHING_SYMBOL",
+            )
+        from tokensafe.mcp._shared import _remember_read_window
+        for abs_p, lo, hi in res.get("delivered_windows") or []:
+            try:
+                _remember_read_window(abs_p, lo, hi)
+            except Exception:
+                pass
+        text_out = res.get("text") or ""
+        if not repo_name:
+            hint = _oumv_explore_hint(root_dir, args, res)
+            if hint:
+                text_out += hint
+        opt_tokens = fget("count_tokens", count_tokens)(text_out)
+        try:
+            tracker.record_event(
+                session_id=fget("_mcp_session_id", _mcp_session_id)(),
+                event_type="EXPLORE",
+                original_tokens=max(opt_tokens, opt_tokens * 2),
+                optimized_tokens=opt_tokens,
+                details={"files": len(res.get("files") or []), "symbols": len(res.get("symbols") or []), "provenance": res.get("provenance", "local")},
+            )
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mcp.search_tools', _ts_exc)
+        return {"content": [{"type": "text", "text": text_out}]}
+    except Exception as e:
+        return fget("_fallback_error", _fallback_error)("explore", f"failed to explore codebase: {e}")
+
+
+def handle_list_team_repos(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:
+    """List repos published in the Team Graph Registry (or local container children)."""
+    try:
+        from tokensafe.team_graph import TeamGraphClient
+        repos = TeamGraphClient.list_repos()
+    except Exception as exc:
+        repos = None
+        err = str(exc)
+    else:
+        err = ""
+    if repos is None:
+        return fget("_guidance_response", _guidance_response)(
+            "repo_map",
+            f"team graph registry unavailable ({err or 'not configured'})",
+            next_action="run `tokensafe login` and `tokensafe graph publish` on a Team plan, or pass root='/abs/repo' for local queries",
+            code="TEAM_GRAPH_UNAVAILABLE",
+        )
+    if not repos:
+        return fget("_guidance_response", _guidance_response)(
+            "repo_map",
+            "no repositories published to your team graph registry yet",
+            next_action="run `tokensafe graph publish` from a repository root",
+            code="EMPTY_REGISTRY",
+        )
+    lines = [f"Team Graph repositories ({len(repos)}):"]
+    for r in repos[:40]:
+        sha = str(r.get("head_sha") or "")[:8]
+        langs = ", ".join(r.get("languages") or [])
+        scip = " · scip" if r.get("scip_enabled") else ""
+        lines.append(f"  - {r.get('repo_id')} · {sha or 'no-sha'}{(' · ' + langs) if langs else ''}{scip}")
+    return {"content": [{"type": "text", "text": "\n".join(lines)}]}
 
 
 def handle_query_dependency(name: str, args: dict, tracker: Any, quota: dict, is_quota_exceeded: bool) -> dict:

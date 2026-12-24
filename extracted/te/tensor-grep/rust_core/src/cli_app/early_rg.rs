@@ -182,6 +182,9 @@ pub(crate) fn try_early_ripgrep_passthrough(raw_args: &[OsString]) -> anyhow::Re
     if !should_use_early_ripgrep_fast_path(&rg_args) {
         return Ok(None);
     }
+    if tensor_grep_rs::root_ignore::needs_per_root_gitignore_scoping_for_rg(&rg_args) {
+        return Ok(None);
+    }
     refuse_structured_pcre2(rg_args.pcre2, rg_args.json, false, explicit_rg_format);
     let generated_dirs = if ripgrep_args_need_broad_generated_guard(&rg_args) {
         generated_scan_dir_names(&rg_args.paths, rg_args.files)
@@ -224,6 +227,16 @@ pub(crate) fn try_default_search_frontdoor_passthrough(
             Some(parsed) => parsed,
             None => return Ok(None),
         };
+    if tensor_grep_rs::root_ignore::needs_per_root_gitignore_scoping(
+        &rg_args.paths,
+        rg_args.no_ignore,
+        rg_args.no_ignore_files,
+        rg_args.no_ignore_vcs,
+        rg_args.require_git,
+        std::env::current_dir().ok().as_deref(),
+    ) {
+        return Ok(None);
+    }
     refuse_structured_pcre2(rg_args.pcre2, rg_args.json, false, explicit_rg_format);
 
     let exit_code = match execute_ripgrep_search(&rg_args) {
@@ -254,6 +267,16 @@ pub(crate) fn try_early_positional_ripgrep_passthrough(
         Some(args) => args,
         None => return Ok(None),
     };
+    if tensor_grep_rs::root_ignore::needs_per_root_gitignore_scoping(
+        &rg_args.paths,
+        rg_args.no_ignore,
+        rg_args.no_ignore_files,
+        rg_args.no_ignore_vcs,
+        rg_args.require_git,
+        std::env::current_dir().ok().as_deref(),
+    ) {
+        return Ok(None);
+    }
     let positional = PositionalCli::try_parse_from(raw_args).ok();
     let json = positional.as_ref().is_some_and(|cli| cli.json);
     let ndjson = positional.as_ref().is_some_and(|cli| cli.ndjson);
@@ -349,15 +372,11 @@ pub(crate) fn search_format_python_passthrough_args(raw_args: &[OsString]) -> Op
     {
         return Some(args);
     }
-    for (token, value) in &option_tokens {
-        if *token == "--format" && *value != Some("rg") {
-            return Some(args);
-        }
-        if let Some(inline_value) = token.strip_prefix("--format=") {
-            if inline_value != "rg" {
-                return Some(args);
-            }
-        }
+    let has_format = option_tokens
+        .iter()
+        .any(|(tok, _)| *tok == "--format" || tok.starts_with("--format="));
+    if has_format && !crate::search_citations_routing::explicit_rg_format_requested(&args) {
+        return Some(args);
     }
     None
 }
@@ -393,14 +412,10 @@ pub(crate) fn json_aggregate_render_flag_conflicts(raw_args: &[OsString]) -> Vec
     if !option_tokens.iter().any(|(tok, _)| *tok == "--json") {
         return Vec::new();
     }
-    // `--format rg` emits ripgrep JSON Lines, which carry render metadata — allowed.
-    // `collect_search_option_tokens` stops at the real `--` end-of-options token and skips
-    // option values, so literal `--json` / `--format rg` patterns never spoof or suppress a
-    // conflict.
-    if option_tokens
-        .iter()
-        .any(|(tok, val)| (*tok == "--format" && *val == Some("rg")) || *tok == "--format=rg")
-    {
+    // `--format rg` (last-wins) emits ripgrep JSON Lines, which carry render metadata — allowed.
+    // `explicit_rg_format_requested` stops at `--` and skips option values, matching the
+    // citations guard so repeated `--format` flags cannot bypass this refusal.
+    if crate::search_citations_routing::explicit_rg_format_requested(&args) {
         return Vec::new();
     }
     let mut flagged: Vec<String> = Vec::new();

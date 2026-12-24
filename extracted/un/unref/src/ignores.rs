@@ -37,6 +37,8 @@ pub(crate) struct IgnoreComment {
     pub line: u32,
     /// The column of the `#` of the comment, starting at 1.
     pub column: u32,
+    /// The column just after the closing bracket of the comment, starting at 1.
+    pub end_column: u32,
     /// The comment from `unref:` to its closing bracket.
     pub text: String,
     /// The codes that the comment names.
@@ -50,8 +52,7 @@ struct InvalidComment {
     message: &'static str,
 }
 
-/// Find the `# unref: ignore[...]` comments of a Python module, as ty finds its `# ty: ignore[...]`
-/// comments.
+/// Find the `# unref: ignore[...]` comments of a Python module.
 ///
 /// A comment names its codes in brackets, separated by commas, with optional spaces and trailing
 /// comma: `# unref: ignore[unused-function, unused-class]`. It can follow another comment on its line,
@@ -115,12 +116,14 @@ pub(crate) fn find_ignore_comments(
                                     Rule::UnknownCode,
                                     code.code.clone(),
                                 )
+                                .spanning(code.code.chars().count())
                             }),
                     );
                     let text: String = characters[match_start + 1..end].iter().collect();
                     comments.push(IgnoreComment {
                         line,
                         column: start + to_u32(match_start) + 1,
+                        end_column: start + to_u32(end) + 1,
                         text: text.trim_start().to_string(),
                         codes: ignored,
                     });
@@ -222,7 +225,7 @@ pub(crate) fn ignored_codes(comments: &[IgnoreComment]) -> FxHashSet<(u32, &str)
 }
 
 /// Apply the ignore comments of a file to its findings about ignore comments, and find the codes of
-/// the comments that ignore nothing, as ty does.
+/// the comments that ignore nothing.
 ///
 /// A comment that ignores nothing is a finding at its `#`. A code of a comment that ignores other
 /// findings is a finding at the code. A comment can ignore the findings about the comments of its line,
@@ -316,13 +319,16 @@ pub(crate) fn apply_ignore_comments(
             .collect();
         indexes.sort_unstable();
         if !indexes.is_empty() && indexes.len() == comment.codes.len() {
-            left.push(Finding::new(
-                path.to_path_buf(),
-                comment.line,
-                comment.column,
-                Rule::UnusedIgnoreComment,
-                comment.text.clone(),
-            ));
+            left.push(
+                Finding::new(
+                    path.to_path_buf(),
+                    comment.line,
+                    comment.column,
+                    Rule::UnusedIgnoreComment,
+                    comment.text.clone(),
+                )
+                .ending_at(comment.line, comment.end_column),
+            );
         } else {
             left.extend(indexes.into_iter().map(|index| {
                 Finding::new(
@@ -332,6 +338,7 @@ pub(crate) fn apply_ignore_comments(
                     Rule::UnusedIgnoreComment,
                     comment.codes[index].code.clone(),
                 )
+                .spanning(comment.codes[index].code.chars().count())
             }));
         }
     }

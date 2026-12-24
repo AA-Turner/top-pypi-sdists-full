@@ -55,8 +55,17 @@ def _announcements() -> tuple[RegisteredCommand, ...]:
         # The roundup issues: read from the announcement records, so every site has them; the test send is the site's own mailer, asked as the person signed in (PPY-e490d0).
         _cmd("announcements", "issues-list", "newsletter_issues_list", {}, {"listId": STRING, "status": STRING, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}),
         _cmd("announcements", "issues-show", "newsletter_issue_show", {"delivery": STRING}),
-        _cmd("announcements", "deliveries-test-send", "newsletter_test_send", {"delivery": STRING}, {"dryRun": {"type": "boolean"}}, writes="writes"),
+        _cmd("announcements", "deliveries-test-send", "newsletter_test_send", {"delivery": STRING}, {"dryRun": {"type": "boolean"}, "to": STRING}, writes="writes"),
+        _cmd("announcements", "deliveries-render", "newsletter_email_show", {"delivery": STRING}),
+        _cmd("announcements", "copies-show", "newsletter_test_status", {"message": STRING}),
+        _cmd("announcements", "testers-list", "newsletter_testers_list"),
+        _cmd("announcements", "testers-create", "newsletter_testers_add", {"address": STRING}, writes="writes"),
+        _cmd("announcements", "testers-delete", "newsletter_testers_remove", {"address": STRING}, writes="writes"),
         op("lists-update", "announcements_lists_update", extra=ENTRY), op("lists-delete", "announcements_lists_delete"), op("connection-show", "announcements_account_connect"),
+        op("learned-show", "announcements_learned_rules_show"), op("learned-propose", "announcements_learned_rules_propose"), op("learned-learn", "announcements_learned_rules_learn"), op("learned-list", "announcements_learned_list"), op("examples-stop", "announcements_example_stop"),
+        op("learned-accept", "announcements_learned_rules_accept"), op("learned-reject", "announcements_learned_rules_reject"), op("learned-retire", "announcements_learned_rules_retire"),
+        op("linkedin-show", "announcements_linkedin_status"), op("linkedin-author", "announcements_linkedin_set_author"), op("linkedin-mode", "announcements_linkedin_set_mode"), op("linkedin-connect", "announcements_linkedin_connect"),
+        op("linkedin-complete", "announcements_linkedin_complete"), op("linkedin-disconnect", "announcements_linkedin_disconnect"),
     )
 
 

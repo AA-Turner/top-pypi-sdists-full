@@ -1,0 +1,2 @@
+export const __rspack_esm_ids=[2863];export const __webpack_modules__={49138(i,o,s){var c=s(76460);s.d(o,{},{loadAscii:async function(i,o,s,n){if(!i.ascii&&!o.loadAscii)return;const t=i[c.j];t&&!n.has(i)&&n.set(i,await t());const a=i.ascii?.bind(i)??s.hook;if(a||!o.loadAscii)return a;const r=await o.loadAscii();if("function"!=typeof r)throw new TypeError(`The ascii entry of "${o.id}" has no ascii function`);return s.hook=r,r}})}};
+//# sourceMappingURL=2863.07e4b6df16b7426b.js.map

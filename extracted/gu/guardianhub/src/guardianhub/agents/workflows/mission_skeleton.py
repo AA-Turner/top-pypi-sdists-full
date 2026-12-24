@@ -31,7 +31,7 @@ from . import budget_gate
 from guardianhub.agents import eval_selection
 from guardianhub.agents import governance
 from .constants import get_activity_options
-from .utils import failure_reason, with_unfinished_steps
+from .utils import end_if_cancelled, failure_reason, with_unfinished_steps
 from guardianhub.config.settings import settings
 from guardianhub.models.template.agent_plan import MacroPlan, MissionRequest
 from guardianhub import get_logger
@@ -402,7 +402,8 @@ class SpecialistMissionWorkflow:
             X_USER_ID.set(str(user_id))
         try:
             result = await self._run_mission(input_payload)
-        except Exception as e:  # CancelledError is a BaseException: cancellations pass straight through
+        except Exception as e:
+            end_if_cancelled(e)
             await self._ledger_close("FAILED", f"{type(e).__name__}: {e}")
             raise
         status = str((result or {}).get("status") or "COMPLETED").upper()
@@ -429,6 +430,7 @@ class SpecialistMissionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
         except Exception as e:
+            end_if_cancelled(e)
             workflow.logger.warning(f"⚠️ [RISK_REVIEW] timeline card not posted: {type(e).__name__}: {e}")
 
     async def _check_budget(self, request: Optional[MissionRequest], checkpoint: str,
@@ -448,6 +450,7 @@ class SpecialistMissionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=2),
             )
         except Exception as e:
+            end_if_cancelled(e)
             workflow.logger.warning(f"⚠️ [BUDGET] check at {checkpoint} failed: {type(e).__name__}: {e}")
             return None
         band = (check or {}).get("band")
@@ -491,6 +494,7 @@ class SpecialistMissionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=2),
             )
         except Exception as e:
+            end_if_cancelled(e)
             workflow.logger.warning(f"⚠️ [SCORES] gate scores not recorded: {type(e).__name__}: {e}")
 
     async def _tactical_audit(self, request: MissionRequest, activity_name: Any, bundle: TacticalBundle) -> Any:
@@ -587,6 +591,7 @@ class SpecialistMissionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=2),
             )
         except Exception as e:
+            end_if_cancelled(e)
             workflow.logger.warning(f"⚠️ [EVAL] collection failed: {e}")
             return None
 
@@ -599,6 +604,7 @@ class SpecialistMissionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
         except Exception as e:
+            end_if_cancelled(e)
             workflow.logger.warning(f"⚠️ [LEDGER] {activity_name} failed: {e}")
 
     async def _ledger_open(self, request: MissionRequest) -> None:
@@ -775,6 +781,7 @@ class SpecialistMissionWorkflow:
                     retry_policy=RetryPolicy(maximum_attempts=2),
                 ) or []
             except Exception as e:
+                end_if_cancelled(e)
                 workflow.logger.warning(f"⚠️ [CONSTRAINTS] load failed: {e}")
                 constraints = []
             request.metadata["constraints"] = constraints
@@ -794,6 +801,7 @@ class SpecialistMissionWorkflow:
                     retry_policy=RetryPolicy(maximum_attempts=2),
                 ) or []
             except Exception as e:
+                end_if_cancelled(e)
                 workflow.logger.warning(f"⚠️ [LESSONS] load failed: {e}")
                 lessons = []
             request.metadata["lessons"] = lessons
@@ -1004,6 +1012,7 @@ class SpecialistMissionWorkflow:
                 parent_close_policy=workflow.ParentClosePolicy.TERMINATE
             )
         except Exception as e:
+            end_if_cancelled(e)
             workflow.logger.error(f"❌ Child Workflow '{request.effective_intervention_workflow}' failed: {str(e)}")
             mission_outcome = {"status": "FAILED", "error": failure_reason(e), "step_reports": []}
         else:
@@ -1011,6 +1020,7 @@ class SpecialistMissionWorkflow:
                 f"✅ [INTERVENTION] Child workflow completed | Status: {getattr(mission_outcome, 'status', mission_outcome.get('status', 'Unknown') if isinstance(mission_outcome, dict) else 'Unknown')}"
             )
 
+        end_if_cancelled()                  # the intervention may have caught its cancellation and reported a failure
         if isinstance(mission_outcome, dict):
             execution_results = mission_outcome.get("step_reports", [])
         else:
@@ -1178,6 +1188,7 @@ class SpecialistMissionWorkflow:
                     retry_policy=RetryPolicy(maximum_attempts=2),
                 )
             except Exception as e:
+                end_if_cancelled(e)
                 workflow.logger.warning(f"⚠️ [CONSTRAINTS] commit failed: {e}")
 
         # Lessons: what this run proved about the fault (FOUND diagnosis; an approved change's checked outcome)
@@ -1192,6 +1203,7 @@ class SpecialistMissionWorkflow:
                     retry_policy=RetryPolicy(maximum_attempts=2),
                 )
             except Exception as e:
+                end_if_cancelled(e)
                 workflow.logger.warning(f"⚠️ [LESSONS] commit failed: {e}")
 
         try:

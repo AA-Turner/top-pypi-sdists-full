@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import operator
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
-from functools import cache, lru_cache
-from typing import Any, NamedTuple
+from functools import cache
+from typing import NamedTuple
 
 import torch
 
@@ -17,6 +16,10 @@ _CUTE_DTYPES = {
     torch.float32: ("Float32", "fp32"),
 }
 
+_DTYPE_NAMES = {
+    spelling: dtype for dtype, (type_name, tag) in _CUTE_DTYPES.items() for spelling in (type_name.lower(), tag)
+}
+
 
 class CuteDType(NamedTuple):
     """A Torch storage dtype's CuTeDSL scalar type and kernel-name tag."""
@@ -24,14 +27,21 @@ class CuteDType(NamedTuple):
     cute_type: type
     name: str
 
+    def __cute_runtime_key__(self) -> tuple[str, str, str]:
+        return (self.cute_type.__module__, self.cute_type.__qualname__, self.name)
+
 
 @cache
-def cute_dtype(dtype: torch.dtype | type) -> CuteDType:
-    """Describe an fp16, bf16, or fp32 Torch or CuTeDSL dtype for kernel compilation."""
+def cute_dtype(dtype: str | torch.dtype | type) -> CuteDType:
+    """Describe an fp16, bf16, or fp32 name, Torch dtype or CuTeDSL scalar type."""
     import cutlass
     import cutlass.torch
 
-    if not isinstance(dtype, torch.dtype):
+    if isinstance(dtype, str):
+        if dtype not in _DTYPE_NAMES:
+            raise TypeError(f"no CuTeDSL storage type for {dtype}")
+        dtype = _DTYPE_NAMES[dtype]
+    elif not isinstance(dtype, torch.dtype):
         dtype = cutlass.torch.dtype(dtype)
     if dtype not in _CUTE_DTYPES:
         raise TypeError(f"no CuTeDSL storage type for {dtype}")
@@ -39,59 +49,29 @@ def cute_dtype(dtype: torch.dtype | type) -> CuteDType:
     return CuteDType(getattr(cutlass, type_name), name)
 
 
-@lru_cache(maxsize=8)
-def get_device_properties(device: torch.device | int) -> Any:
-    """Return cached CUDA properties for a device or device ordinal."""
-    return torch.cuda.get_device_properties(device)
-
-
-@contextmanager
-def initialized_cuda_device(tensor: torch.Tensor) -> Iterator[None]:
-    """Make ``tensor``'s device current for a TVM-FFI launch and restore the caller's device."""
-    previous_device = torch.cuda.current_device()
-    torch.cuda.set_device(tensor.device)
-    try:
-        yield
-    finally:
-        torch.cuda.set_device(previous_device)
-
-
 def requires_int64_abi(*tensors: torch.Tensor | None) -> bool:
     """Check both reachable cosize and every stride exposed through the CuTe ABI.
 
-    Unlike cosize, TVM-FFI must represent a size-1 mode's unreachable stride.
-    Bounded int32 routing arrays may be omitted by callers.
+    Unlike cosize, TVM-FFI must represent a size-1 mode's unreachable stride. Torch strides are
+    nonnegative, so the largest stride and the largest reachable offset bound them all. Callers
+    may omit int32 routing arrays, counters and work tables that are bounded by construction.
     """
     # Builtin reductions instead of generator expressions: this runs on every launch.
     for tensor in tensors:
-        if tensor is None or not tensor.ndim:
+        if tensor is None:
             continue
         strides = tensor.stride()
-        if max(strides) > 2**31 - 1 or min(strides) < 1 - 2**31:
+        if not strides:
+            continue
+        largest = max(strides)
+        if largest > 2**31 - 1:
             return True
-        cosize = 1 + sum(map(operator.mul, tensor.shape, strides)) - sum(strides)
-        if tensor.numel() and cosize > 2**31:
+        # Every reachable offset is below largest * numel, which settles ordinary tensors.
+        if largest * tensor.numel() < 2**31:
+            continue
+        # The cosize is one past the largest reachable offset.
+        if sum(map(operator.mul, tensor.shape, strides)) - sum(strides) >= 2**31 and tensor.numel():
             return True
-    return False
-
-
-def layout_overlaps(shape: Sequence[int], strides: Sequence[int]) -> bool:
-    """Whether two indices of a nonnegative-strided layout address one element.
-
-    Ordered by stride, a layout is injective when each dimension of size > 1 steps past the
-    ``storage_cosize`` of the dimensions inside it. This is sufficient, not necessary: an
-    interleaving such as strides ``(2, 3)`` over sizes ``(3, 2)`` is injective but reported as
-    overlapping. Writes through views of one buffer need no more than this.
-    """
-    from attn_gym._backends.triton.utils import storage_cosize
-
-    inner_shape: list[int] = []
-    inner_strides: list[int] = []
-    for stride, size in sorted(zip(strides, shape)):
-        if size > 1 and stride < storage_cosize(inner_shape, inner_strides):
-            return True
-        inner_shape.append(size)
-        inner_strides.append(stride)
     return False
 
 
@@ -108,36 +88,32 @@ def tensor_supports_contiguous_dim(
     alignment for the general scalar/gather path and a vector width such as 16 for a
     vectorized specialization.
     """
-    if tensor.ndim == 0 or not -tensor.ndim <= dim < tensor.ndim or not 1 <= alignment_bytes:
+    strides = tensor.stride()
+    if not -len(strides) <= dim < len(strides) or not 1 <= alignment_bytes:
         return False
-    dim %= tensor.ndim
-    element_size = tensor.element_size()
+    dim %= len(strides)
+    # Each other byte stride is a multiple of the alignment exactly when their gcd is.
+    others = math.gcd(*strides[:dim], *strides[dim + 1 :])
     return (
-        tensor.stride(dim) == 1
+        strides[dim] == 1
         and tensor.data_ptr() % alignment_bytes == 0
-        and all(
-            index == dim or stride * element_size % alignment_bytes == 0
-            for index, stride in enumerate(tensor.stride())
-        )
+        and others * tensor.element_size() % alignment_bytes == 0
     )
 
 
-def validate_tma_tensor(
-    name: str, tensor: torch.Tensor, *, alignment: int = TMA_ALIGNMENT_BYTES
-) -> None:
+def validate_tma_tensor(name: str, tensor: torch.Tensor, *, alignment: int = TMA_ALIGNMENT_BYTES) -> None:
     """Reject layouts that cannot satisfy the aligned TMA tensor contract."""
     if tensor.data_ptr() % alignment:
         raise ValueError(f"{name} data pointer must be {alignment}-byte aligned")
-    if tensor.stride(-1) != 1:
+    *outer_strides, inner_stride = tensor.stride()
+    if inner_stride != 1:
         raise ValueError(f"{name} innermost stride must be one")
     element_bytes = tensor.element_size()
-    for stride in tensor.stride()[:-1]:
+    for stride in outer_strides:
         if stride < 0:
             raise ValueError(f"{name} outer strides must be nonnegative")
         if stride * element_bytes % TMA_ALIGNMENT_BYTES:
-            raise ValueError(
-                f"{name} outer byte strides must be multiples of {TMA_ALIGNMENT_BYTES}"
-            )
+            raise ValueError(f"{name} outer byte strides must be multiples of {TMA_ALIGNMENT_BYTES}")
 
 
 def tensor_supports_tma(tensor: torch.Tensor) -> bool:
@@ -150,9 +126,17 @@ def tensor_supports_tma(tensor: torch.Tensor) -> bool:
 
 def tensor_supports_tma_rows(tensor: torch.Tensor) -> bool:
     """Return whether the last two modes form aligned, compact rows for TMA kernels."""
-    return (
-        tensor.ndim >= 2 and tensor.stride(-2) == tensor.shape[-1] and tensor_supports_tma(tensor)
-    )
+    return tensor.ndim >= 2 and tensor.stride(-2) == tensor.shape[-1] and tensor_supports_tma(tensor)
+
+
+def untracked(tensor: torch.Tensor | None) -> torch.Tensor | None:
+    """``tensor`` detached from autograd, without the alias a ``detach`` of an untracked one costs."""
+    return tensor.detach() if tensor is not None and tensor.requires_grad else tensor
+
+
+def align_tensor_base(tensor: torch.Tensor) -> torch.Tensor:
+    """Copy only when the base misses the 16-byte alignment promised by the kernel ABI."""
+    return tensor if tensor.data_ptr() % 16 == 0 else tensor.clone()
 
 
 def normalize_tma_tensor(tensor: torch.Tensor) -> torch.Tensor:
@@ -178,23 +162,43 @@ def normalize_compact_tensor(
     *,
     alignment_bytes: int = 128,
 ) -> torch.Tensor:
-    """Copy unless the full tensor is compact with aligned slice origins."""
-    if tensor.is_contiguous() and tensor_supports_contiguous_dim(
-        tensor,
-        alignment_bytes=alignment_bytes,
+    """Copy unless the full tensor is compact with aligned slice origins or already has the copy's layout.
+
+    The copy has the dense strides of the shape and a base from the caching allocator, aligned
+    far past any ``alignment_bytes`` used here. It cannot realign slice origins that the shape
+    itself misaligns, such as FP32 rows of four heads (16 bytes), so a dense tensor with an
+    aligned base is returned as is.
+    """
+    if tensor.is_contiguous() and (
+        tensor_supports_contiguous_dim(tensor, alignment_bytes=alignment_bytes)
+        or (tensor.data_ptr() % alignment_bytes == 0 and _has_dense_strides(tensor))
     ):
         return tensor
     return tensor.clone(memory_format=torch.contiguous_format)
 
 
+def _has_dense_strides(tensor: torch.Tensor) -> bool:
+    """Whether every stride, size-one modes included, equals that of a new contiguous tensor."""
+    expected = 1
+    for size, stride in zip(reversed(tensor.shape), reversed(tensor.stride()), strict=True):
+        if stride != expected:
+            return False
+        expected *= max(size, 1)
+    return True
+
+
 __all__ = [
     "TMA_ALIGNMENT_BYTES",
-    "get_device_properties",
-    "initialized_cuda_device",
+    "CuteDType",
+    "align_tensor_base",
+    "cute_dtype",
     "normalize_compact_tensor",
     "normalize_tma_rows",
+    "normalize_tma_tensor",
+    "requires_int64_abi",
     "tensor_supports_contiguous_dim",
     "tensor_supports_tma",
     "tensor_supports_tma_rows",
+    "untracked",
     "validate_tma_tensor",
 ]

@@ -5441,6 +5441,9 @@ namespace sogen
                 }
             }
 
+            // The desktop and the shell windows have no window procedure in the guest.
+            const bool parent_takes_messages = parent_win && parent_win->wnd_proc != 0;
+
             const auto class_obj_addr = cls_it->second.guest_obj_addr;
             const auto* wnd_class = &cls_it->second.wnd_class;
 
@@ -5703,7 +5706,7 @@ namespace sogen
                 {.message = WM_NCCALCSIZE, .wParam = 0, .lParam = state.window_rect_alloc.address()},
                 {.message = WM_NCCREATE, .wParam = 0, .lParam = state.create_struct_alloc.address()},
             };
-            const bool notify_parent = has_child_parent && (ex_style & WS_EX_NOPARENTNOTIFY) == 0;
+            const bool notify_parent = has_child_parent && parent_takes_messages && (ex_style & WS_EX_NOPARENTNOTIFY) == 0;
             const auto parent_notify_wparam = static_cast<uint64_t>(WM_CREATE) | (static_cast<uint64_t>(menu & 0xFFFF) << 16);
             if (!has_child_parent || has_min_track_size(win))
             {
@@ -11390,6 +11393,24 @@ namespace sogen
 
         BOOL handle_NtUserRegisterTouchHitTestingWindow()
         {
+            return TRUE;
+        }
+
+        BOOL handle_NtUserRegisterPointerDeviceNotifications(const syscall_context& c, const hwnd window, const BOOL /*notify_range*/)
+        {
+            auto* win = c.proc.windows.get(window);
+            if (!win)
+            {
+                set_guest_last_error(c, 1400); // ERROR_INVALID_WINDOW_HANDLE
+                return FALSE;
+            }
+
+            if (win->pointer_device_notifications_registered)
+            {
+                return FALSE;
+            }
+
+            win->pointer_device_notifications_registered = true;
             return TRUE;
         }
 

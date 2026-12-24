@@ -3,9 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import net from "node:net";
 import dns from "node:dns/promises";
+import { on } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import memory from "./memory.cjs";
+import { VERIFIER_KEYS } from "./web/verify.mjs";
 const MiB = 1024 * 1024;
 const sessionHeadroom = Number(process.env.TLSNOTARY_MIN_AVAILABLE_MEMORY_MB || 1024) * MiB;
 if (!Number.isSafeInteger(sessionHeadroom) || sessionHeadroom < 512 * MiB)
@@ -25,9 +29,17 @@ const upstream = process.env.VERIFIER_URL || "ws://verifier:7047";
 const sessions = new Map(),
   byId = new Map(),
   receipts = new Map();
-const lifetime = 180000,
-  maxRecv = 262144,
-  maxSent = 16384;
+const lifetime = 180000;
+// The beta.1 verifier has a 120 s deadline. Leave margin below the
+// 436 KB proofs that took up to 81 s locally, including the response headers.
+const maxRecv = Number(process.env.TLSNOTARY_MAX_RECV_BYTES || 294912);
+// The browser sometimes failed to open a mux stream before reveal.
+// Leave room below the failures seen with a 2,500-byte query plus headers.
+const maxSent = Number(process.env.TLSNOTARY_MAX_SENT_BYTES || 2560);
+if (!Number.isInteger(maxRecv) || maxRecv < 1024 || maxRecv > 294912)
+  throw new Error("TLSNOTARY_MAX_RECV_BYTES must be an integer from 1024 to 294912");
+if (!Number.isInteger(maxSent) || maxSent < 512 || maxSent > 16384)
+  throw new Error("TLSNOTARY_MAX_SENT_BYTES must be an integer from 512 to 16384");
 function proofMemoryAvailable(required) {
   try {
     // The MPC verifier is a sibling container. The gateway's own 256 MiB
@@ -82,8 +94,11 @@ const app = http.createServer((req, res) => {
     // Browser WebSocket APIs hide rejected-upgrade response bodies. This
     // read-only preflight reports a reason; the upgrade repeats admission.
     const error = admissionError();
-    return error ? json(res, 503, { error }) : json(res, 200, { ok: true });
+    return error ? json(res, 503, { error }) :
+      json(res, 200, { ok: true, maxRecvData: maxRecv, maxSentData: maxSent });
   }
+  if (u.pathname === "/keys")
+    return json(res, 200, { algorithm: "Ed25519", keys: VERIFIER_KEYS });
   if (u.pathname === "/key")
     return json(res, 200, { algorithm: "Ed25519", publicKey });
   if (u.pathname.startsWith("/receipts/")) {
@@ -138,7 +153,9 @@ function wire(client, backend, session, channel) {
     [backend, client],
   ]) {
     const peer = from === client ? "client" : "backend";
-    from.on("message", (data, binary) => {
+    const sendProof = channel === "verifier" && from === client
+      ? promisify(to.send.bind(to)) : null;
+    const forward = (data, binary) => {
       bytes[peer] += data.length;
       if (bytes.client + bytes.backend > 512 * 1024 * 1024) {
         console.error("relay byte cap", session.logId, channel, bytes);
@@ -169,10 +186,15 @@ function wire(client, backend, session, channel) {
               if (
                 r.handler.part !== "ALL" ||
                 r.handler.action.algorithm !== "SHA256" ||
-                r.start !== 0 ||
-                r.end > maxRecv
+                r.start !== 0
               )
                 throw Error();
+              // The SDK allows some record overhead beyond the configured
+              // limit. Enforce the exact HTTP size before accepting the hash.
+              if (r.end > session.maxRecvData) {
+                session.failure(413, "TLSNotary response limit exceeded.");
+                return session.close("response limit");
+              }
               hashes++;
             } else if (
               r.handler.action?.kind !== "REVEAL" ||
@@ -183,25 +205,57 @@ function wire(client, backend, session, channel) {
               throw Error();
           }
           if (hashes !== 1) throw Error();
+          session.revealing = true;
         } catch {
           return session.close("invalid reveal config");
         }
       }
       if (to.readyState !== WebSocket.OPEN)
         return session.close(`${channel} ${peer} destination not open`);
+      if (sendProof) return sendProof(data, { binary });
       to.send(data, { binary }, (error) => {
         if (error) return session.close(`${channel} ${peer} forwarding error`);
         if (to.bufferedAmount < 1024 * 1024) from.resume();
       });
       if (to.bufferedAmount >= 1024 * 1024) from.pause();
-    });
+    };
+    if (sendProof) {
+      // During reveal, thousands of short-lived mux streams can reach the
+      // verifier faster than it retires them. At 512 it sends GOAWAY(2).
+      // Pace only the prover, keeping verifier replies and setup unblocked.
+      const drain = async () => {
+        let batch = 0, start = 0;
+        // Bound queued messages while waiting for writes, including when
+        // many WebSocket messages arrive together in a single TCP read.
+        for await (const [data, binary] of on(from, "message", {
+          highWaterMark: 8, lowWaterMark: 1, close: ["close"],
+        })) {
+          if (session.revealing) {
+            // This burst size cleared the public route without exhausting
+            // the peer's streams. Count time spent writing toward the interval.
+            if (batch === 64) {
+              const remaining = 12 - (performance.now() - start);
+              if (remaining > 0) await delay(remaining);
+              batch = 0;
+            }
+            if (batch++ === 0) start = performance.now();
+          }
+          if (session.closed) return;
+          await forward(data, binary);
+        }
+        to.close();
+      };
+      drain().catch(() => session.close("verifier client forwarding error"));
+    } else {
+      from.on("message", forward);
+    }
     from.on("error", (error) => {
       console.error("relay error", session.logId, channel, peer, error.code);
       session.close(`${channel} ${peer} socket error`);
     });
     from.on("close", (code) => {
       console.error("relay closed", session.logId, channel, peer, code, bytes);
-      to.close();
+      if (!sendProof) to.close();
     });
   }
 }
@@ -219,25 +273,23 @@ app.on("upgrade", async (req, socket, head) => {
           id: null,
           receiptId: null,
           closed: false,
+          failure(status, error) {
+            // A socket close can leave execCode pending, and verifier webhooks
+            // can arrive after that close. Keep the first terminal result at
+            // the receipt URL, with bounded storage and no timer per failure.
+            const id = this.receiptId;
+            if (!id || receipts.has(id)) return;
+            if (receipts.size >= 1000) receipts.delete(receipts.keys().next().value);
+            receipts.set(id, { error, status, expiresAt: Date.now() + 3600000 });
+          },
           close(reason = "unspecified") {
             if (this.closed) return;
             this.closed = true;
             console.error("session closed", this.logId, reason);
-            const error = reason === "insufficient available memory"
-              ? "TLSNotary verifier stopped this proof because its server is low on memory."
-              : reason === "control backend error"
-              ? "TLSNotary could not connect to the verifier."
-              : null;
-            if (error && this.receiptId && !receipts.has(this.receiptId)) {
-              // The SDK may leave execCode pending after a socket is closed.
-              // Retain a bounded terminal error at the existing receipt URL so
-              // clients can stop promptly, even after memory has recovered.
-              const id = this.receiptId;
-              if (receipts.size >= 1000) receipts.delete(receipts.keys().next().value);
-              // Failed connections can churn faster than completed proofs;
-              // expire on lookup instead of retaining a timer per failure.
-              receipts.set(id, { error, expiresAt: Date.now() + 3600000 });
-            }
+            if (reason === "insufficient available memory")
+              this.failure(503, "TLSNotary verifier stopped this proof because its server is low on memory.");
+            if (reason === "control backend error")
+              this.failure(503, "TLSNotary could not connect to the verifier.");
             for (const s of this.sockets) s.terminate?.();
             clearTimeout(this.timer);
             clearTimeout(this.registrationTimer);
@@ -269,15 +321,24 @@ app.on("upgrade", async (req, socket, head) => {
               registration.type !== "register" ||
               !Number.isInteger(registration.maxRecvData) ||
               registration.maxRecvData < 1 ||
-              registration.maxRecvData > maxRecv ||
               !Number.isInteger(registration.maxSentData) ||
               registration.maxSentData < 1 ||
-              registration.maxSentData > maxSent ||
               d?.mode !== "Mpc" ||
               !/^[a-f0-9]{64}$/.test(d.receiptId)
             )
               throw Error();
+            // Changing a registered limit behind the prover's back makes the
+            // two peers disagree during setup. Refuse old clients explicitly.
+            if (registration.maxRecvData > maxRecv || registration.maxSentData > maxSent) {
+              client.send(JSON.stringify({
+                type: "error",
+                message: `TLSNotary requires maxRecvData <= ${maxRecv} and maxSentData <= ${maxSent}.`,
+              }), () => session.close("transcript limit"));
+              return;
+            }
             session.receiptId = d.receiptId;
+            session.maxRecvData = registration.maxRecvData;
+            session.maxSentData = registration.maxSentData;
             if (
               receipts.has(d.receiptId) ||
               [...sessions.values()].some(
@@ -314,16 +375,10 @@ app.on("upgrade", async (req, socket, head) => {
               if (m.type === "session_registered") {
                 session.id = m.sessionId;
                 byId.set(m.sessionId, session);
-              } else if (m.type === "error" && typeof m.message === "string" &&
-                session.receiptId && !receipts.has(session.receiptId)) {
-                // The SDK can remain pending after a typed upstream rejection.
-                // Preserve that failure, not ordinary successful socket closure.
-                if (receipts.size >= 1000) receipts.delete(receipts.keys().next().value);
-                receipts.set(session.receiptId, {
-                  error: "TLSNotary verifier rejected this proof.",
-                  status: 502,
-                  expiresAt: Date.now() + 3600000,
-                });
+              } else if (m.type === "error" && typeof m.message === "string") {
+                // Reverse proxies can replace a 502 body with HTML, leaving
+                // the prover polling for a terminal rejection until timeout.
+                session.failure(422, "TLSNotary verifier rejected this proof.");
               }
             } catch {
               session.close("invalid control response");
@@ -407,8 +462,14 @@ app.on("upgrade", async (req, socket, head) => {
         tcp.on("drain", () => client.resume());
         tcp.on("data", (bytes) => {
           received += bytes.length;
-          if (received > maxRecv + 65536)
+          if (received > maxRecv + 65536) {
+            // A fast origin can reach the encrypted transport cap before
+            // the SDK reports its transcript limit. Preserve the reason
+            // before terminating any sockets so the client can distinguish
+            // a size refusal from an unrelated disconnect.
+            session.failure(413, "TLSNotary response limit exceeded.");
             return session.close("proxy receive cap");
+          }
           client.send(bytes, (error) => {
             if (error) return session.close("proxy forwarding error");
             if (client.bufferedAmount < 1024 * 1024) tcp.resume();
@@ -481,7 +542,9 @@ http
         r.start !== 0 ||
         r.end !== p.transcript.recv_length ||
         r.end < 1 ||
-        r.end > maxRecv ||
+        r.end > session.maxRecvData ||
+        !Number.isSafeInteger(p.transcript.sent_length) ||
+        p.transcript.sent_length !== p.transcript.sent.length ||
         r.handler.type !== "RECV" ||
         r.handler.part !== "ALL" ||
         r.handler.action.algorithm !== "SHA256" ||
@@ -512,6 +575,12 @@ http
         throw Error("Unexpected plaintext");
       if (typeof p.server_name !== "string" || !p.server_name.length)
         throw Error("webhook check 7");
+      // The request is redacted. Its authenticated length only arrives in
+      // the verifier webhook, so check it here before issuing any receipt.
+      if (p.transcript.sent_length > session.maxSentData) {
+        session.failure(413, "TLSNotary request limit exceeded.");
+        return json(res, 413, { error: "TLSNotary request limit exceeded." });
+      }
       const signed = {
         format: "abx-tlsnotary-receipt-v1",
         server_name: p.server_name,

@@ -3,8 +3,6 @@ Picked once by scan depth; moves to sdk/redaction/ with redaction.py (a sync sou
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
 from typing import Protocol
 
 from ....foundation.compat.compat import StrEnum
@@ -58,8 +56,3 @@ def is_token_shaped(value: str) -> bool:
 def decode_escapes(text: str) -> str:
     """``text`` with the escapes the shared rules decode (`\\x3d`, `\\u002b`, `%2B`) read as their characters."""
     return _decode_escapes(text)
-
-
-def get_rules_folder() -> Path:
-    """The shared rules' source folder: what a scan verdict depends on (`scanners.verdicts`)."""
-    return Path(sys.modules[Finding.__module__].__file__).parent

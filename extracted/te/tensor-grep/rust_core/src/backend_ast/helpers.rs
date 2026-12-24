@@ -35,15 +35,28 @@ pub(super) fn compile_ast_pattern(
         Ok(compiled_pattern) => {
             build_js_ts_method_contextual_pattern(pattern, language).unwrap_or(compiled_pattern)
         }
-        Err(err) => build_js_ts_method_contextual_pattern(pattern, language)
-            .ok_or_else(|| anyhow::anyhow!("Invalid pattern: {err}"))?,
+        Err(err) => match build_js_ts_method_contextual_pattern(pattern, language) {
+            Some(ctx) => ctx,
+            None => match compile_tsx_fallback_only(pattern, language) {
+                Some(tsx) => return Ok(tsx_only_compiled_pattern(tsx)),
+                None => return Err(anyhow::anyhow!("Invalid pattern: {err}")),
+            },
+        },
     };
     let fallback = build_rust_function_signature_fallback(pattern, language);
-    if compiled_pattern.has_error() && fallback.is_none() {
-        anyhow::bail!("Invalid pattern: parse error");
+    if compiled_pattern.has_error() {
+        if let Some(tsx) = compile_tsx_fallback_only(pattern, language) {
+            return Ok(tsx_only_compiled_pattern(tsx));
+        }
+        if fallback.is_none() {
+            anyhow::bail!("Invalid pattern: parse error");
+        }
     }
+    let tsx_pattern = compile_tsx_pattern_if_applicable(pattern, language);
     Ok(CompiledAstPattern {
         pattern: compiled_pattern,
+        tsx_pattern,
+        tsx_only: false,
         rust_function_signature_fallback: fallback,
     })
 }
@@ -483,45 +496,40 @@ pub(super) fn build_ast_search_walk_builder(path: &Path, lang: SupportLang) -> R
     builder.threads(ast_search_walk_threads());
     builder.types(build_ast_search_types(lang)?);
 
-    for ignore_name in [".ignore", ".gitignore", ".rgignore"] {
-        let ignore_path = path.join(ignore_name);
-        if ignore_path.is_file() {
-            builder.add_ignore(ignore_path);
-        }
-    }
+    crate::root_ignore::attach_root_ignore_filter(&mut builder, path, false, false, false, false);
 
     Ok(builder)
 }
 
+fn ast_language_type_spec(lang: SupportLang) -> Result<(&'static str, &'static [&'static str])> {
+    match lang {
+        SupportLang::Python => Ok(("tgpythonast", &["py", "py3", "pyi", "pyw", "bzl"])),
+        SupportLang::JavaScript => Ok(("tgjavascriptast", &["js", "jsx", "cjs", "mjs"])),
+        SupportLang::TypeScript => Ok(("tgtypescriptast", &["ts", "tsx", "cts", "mts"])),
+        SupportLang::Tsx => Ok(("tgtsxast", &["tsx"])),
+        SupportLang::Rust => Ok(("tgrustast", &["rs"])),
+        _ => anyhow::bail!("Unsupported language type filter"),
+    }
+}
+
 pub(super) fn build_ast_search_types(lang: SupportLang) -> Result<Types> {
     let mut builder = TypesBuilder::new();
-    let (type_name, globs): (&str, &[&str]) = match lang {
-        SupportLang::Python => (
-            "tgpythonast",
-            &[
-                "*.py", "*.PY", "*.py3", "*.PY3", "*.pyi", "*.PYI", "*.pyw", "*.PYW", "*.bzl",
-                "*.BZL",
-            ],
-        ),
-        SupportLang::JavaScript => (
-            "tgjavascriptast",
-            &[
-                "*.js", "*.JS", "*.jsx", "*.JSX", "*.cjs", "*.CJS", "*.mjs", "*.MJS",
-            ],
-        ),
-        SupportLang::TypeScript => (
-            "tgtypescriptast",
-            &[
-                "*.ts", "*.TS", "*.tsx", "*.TSX", "*.cts", "*.CTS", "*.mts", "*.MTS",
-            ],
-        ),
-        SupportLang::Rust => ("tgrustast", &["*.rs", "*.RS"]),
-        _ => anyhow::bail!("Unsupported language type filter"),
-    };
+    let (type_name, extensions) = ast_language_type_spec(lang)?;
 
-    for glob in globs {
+    for ext in extensions {
+        let mut glob = String::from("*.");
+        for ch in ext.chars() {
+            if ch.is_ascii_alphabetic() {
+                glob.push('[');
+                glob.push(ch.to_ascii_lowercase());
+                glob.push(ch.to_ascii_uppercase());
+                glob.push(']');
+            } else {
+                glob.push(ch);
+            }
+        }
         builder
-            .add(type_name, glob)
+            .add(type_name, &glob)
             .with_context(|| format!("failed to register AST file type glob '{glob}'"))?;
     }
     builder.select(type_name);
@@ -608,6 +616,7 @@ pub fn resolve_language(lang: &str) -> Result<SupportLang> {
         SupportLang::Python
         | SupportLang::JavaScript
         | SupportLang::TypeScript
+        | SupportLang::Tsx
         | SupportLang::Rust => Ok(language),
         _ => anyhow::bail!("Unsupported language: {lang}"),
     }
@@ -627,7 +636,7 @@ pub(super) fn collect_source_files(path: &Path, lang: SupportLang) -> Result<Vec
         return Ok(vec![path.to_path_buf()]);
     }
 
-    let walker = WalkBuilder::new(path).hidden(true).git_ignore(true).build();
+    let walker = build_ast_search_walk_builder(path, lang)?.build();
     collect_source_files_from_iter(walker, lang)
 }
 
@@ -665,15 +674,17 @@ pub(super) fn collect_batch_source_files(path: &Path, lang: SupportLang) -> Resu
     collect_source_files(path, lang)
 }
 
-pub(super) fn file_matches_language(path: &Path, lang: SupportLang) -> bool {
-    let extension = path.extension().and_then(|ext| ext.to_str());
-    matches!(
-        (lang, extension),
-        (SupportLang::Python, Some("py" | "py3" | "pyi" | "bzl"))
-            | (SupportLang::JavaScript, Some("js" | "jsx" | "cjs" | "mjs"))
-            | (SupportLang::TypeScript, Some("ts" | "cts" | "mts"))
-            | (SupportLang::Rust, Some("rs"))
-    )
+pub(crate) fn file_matches_language(path: &Path, lang: SupportLang) -> bool {
+    let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    ast_language_type_spec(lang)
+        .map(|(_, extensions)| {
+            extensions
+                .iter()
+                .any(|ext| extension.eq_ignore_ascii_case(ext))
+        })
+        .unwrap_or(false)
 }
 
 pub(super) fn build_line_starts(source: &str) -> Vec<usize> {

@@ -30,9 +30,8 @@ COMMAND_HOME = "dreamscale robots so101 home"
 COMMAND_RELEASE = "dreamscale robots so101 release"
 INSTALL_SIM = f'uv pip install "dreamscale[sim]=={__version__}"'
 INSTALL_SO101 = f'uv pip install "dreamscale[so101]=={__version__}"'
-# The one place that says how to get credits. There is no self-serve top-up today; when a
-# page exists, only this constant changes.
-CREDITS_FIX = "Email team@dreamscalelabs.com to add credits"
+# The one place that says how to get credits: self-serve top-up on the dashboard Usage page.
+CREDITS_FIX = "Top up your balance at https://app.dreamscalelabs.com/dashboard/usage"
 # The server's 426 carries a generic pip hint; the SDK renders the command for how it was
 # installed instead (uv tool, a project venv, or pip).
 SDK_UPGRADE_REQUIRED = "sdk_upgrade_required"

@@ -11,6 +11,10 @@ prompt_args = ["--prompt={prompt}"]
 transcript = "opencode-db"
 # Started again (an archived or interrupted session): its conversation, by the `ses_…` its link said it showed.
 resume = ["--session"]
+option_values = ["-m", "--model", "--session", "--prompt", "--port", "--hostname"]
+model_args = ["--model", "{model}"]
+model_options = ["-m", "--model"]
+# No effort to pick: `--variant` is `opencode run`'s; its TUI refuses an option it does not know (1.18.30).
 # Its slash commands (/compact, /new, /sessions…) are its TUI's: typed into its terminal, not sent over the link.
 slash_via_terminal = true
 # "Type ! at the start of an empty prompt to enter shell mode" (opencode.ai/docs/tui, Shell): refused from anyone

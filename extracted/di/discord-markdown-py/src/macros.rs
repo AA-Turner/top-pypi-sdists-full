@@ -285,7 +285,7 @@ macro_rules! link {
     };
 
     (__private $kind: ident, $target: literal, $title: expr, $children: expr) => {
-        $crate::node::Inline::Link($crate::node::inline::link::Link {
+        $crate::node::Inline::Link(Box::new($crate::node::inline::link::Link {
             kind: $crate::node::inline::link::LinkKind::$kind,
             bracketed: matches!(
                 $crate::node::inline::link::LinkKind::$kind,
@@ -294,6 +294,6 @@ macro_rules! link {
             url: $target.parse().unwrap(),
             text: $children,
             title: $title
-        })
+        }))
     };
 }

@@ -23,9 +23,26 @@ class Pick:
     task: str | int  # ... and as task_id ("all" or "random": MolmoSpaces picks the episodes)
 
 
-def selector_error(benchmark: str) -> str:
-    return (f"choose one: {SELECTORS}. `dreamscale sim {benchmark} --list` lists the suites "
-            "and tasks.")
+def selector_error(benchmark: str, *, every: bool = False, suite: str | None = None,
+                   task_id: str | None = None, random_task: bool = False) -> str:
+    """Why these selectors aren't exactly one. A suite with a task in it gets the --task-id
+    that names that task."""
+    given = [flag for flag, on in (("--all", every), ("--task-suite", suite is not None),
+                                   ("--task-id", task_id is not None),
+                                   ("--random", random_task)) if on]
+    choose = (f"choose one: {SELECTORS}. `dreamscale sim {benchmark} --list` lists the suites "
+              "and tasks.")
+    if len(given) < 2:
+        return choose
+    clash = f"{', '.join(given[:-1])} and {given[-1]} can't be combined"
+    if given == ["--task-suite", "--task-id"]:
+        for candidate in (str(task_id), f"{suite}/{task_id}"):
+            try:
+                task = pick(benchmark, candidate)
+            except ValueError:
+                continue
+            return f"{clash}. For that one task, use only --task-id {task.id}."
+    return f"{clash}; {choose}"
 
 
 def _unknown(benchmark: str, task_id: str, form: str = "") -> ValueError:
@@ -87,7 +104,8 @@ def select(benchmark: str, *, every: bool = False, suite: str | None = None,
     """The run's tasks, in order. ValueError for no selector, two, or an unknown name."""
     chosen = sum((every, suite is not None, task_id is not None, random_task))
     if chosen != 1:
-        raise ValueError(selector_error(benchmark))
+        raise ValueError(selector_error(benchmark, every=every, suite=suite, task_id=task_id,
+                                        random_task=random_task))
     rng = rng or _random.Random()
     if task_id is not None:
         return [pick(benchmark, task_id)]

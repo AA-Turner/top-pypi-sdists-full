@@ -42,6 +42,7 @@
 #include "async_dsss_receiver_common.h"
 #include "doppler/async_dsss_receiver/async_dsss_receiver_core.h"
 #include "doppler/ber/ber_core.h"
+#include "doppler/dp_complex.h"
 #include "doppler/dp_tlm/dp_tlm_core.h"
 #include "doppler/dp_tlm_capture/dp_tlm_capture_core.h"
 #include "doppler/loop_filter/loop_filter_core.h"
@@ -51,7 +52,6 @@
 #include "dp_dsss_test.h"
 #include "dp_s415_test.h"
 #include "dp_test.h"
-#include <complex.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -409,12 +409,16 @@ main (int argc, char **argv)
                        "(an unstamped row is not citable)\n");
       return 2;
     }
-  /* The box is named by the caller (LT_HOST): gethostname() is POSIX and the
-     Windows build compiles this file too. */
+  /* The caller says what the machine is (LT_HOST): its type, such as its CPU
+     model, never its hostname, since the rows are tracked (#3776).  Not
+     derived here: gethostname() is POSIX, the Windows build compiles this
+     file too, and a CPU model alone does not say WSL2 or native. */
   const char *host = getenv ("LT_HOST");
   if (!host)
     {
-      fprintf (stderr, "refused: set LT_HOST (a row must name its box)\n");
+      fprintf (stderr, "refused: set LT_HOST to the machine's type, "
+                       "such as its CPU model, not its hostname "
+                       "(a row must say what ran it)\n");
       return 2;
     }
   /* The plan's carriers are the two FC points, nothing between (plan §1).

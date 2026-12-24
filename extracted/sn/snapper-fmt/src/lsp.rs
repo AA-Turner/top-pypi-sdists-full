@@ -1,6 +1,7 @@
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tower::Service;
 use tower_lsp::jsonrpc::Result;
@@ -10,13 +11,31 @@ use tower_lsp::{Client, LanguageServer, LspService, Server};
 use crate::check::{DiagnosticKind, collect_diagnostics, resolve_long_threshold};
 use crate::config::ProjectConfig;
 use crate::format::Format;
-use crate::{FormatConfig, build_splitter, format_text};
+use crate::{FormatConfig, build_splitter, format_line_ranges, format_text, split_keep_endings};
 
 pub struct SnapperLsp {
     client: Client,
     documents: Mutex<HashMap<Url, (String, Format)>>,
     project_config: Mutex<ProjectConfig>,
     root_path: Mutex<Option<PathBuf>>,
+}
+
+/// A panic elsewhere does not spoil what a lock holds here: every value is
+/// replaced as a whole.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Run `work` on the text of one request. A panic in it is `None`.
+///
+/// The requests of all documents share one task. A panic that gets through
+/// ends the server, and with it formatting for every open file.
+fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(AssertUnwindSafe(work)).ok()
+}
+
+fn format_guarded(text: &str, config: &FormatConfig) -> Option<String> {
+    guarded(|| format_text(text, config).ok()).flatten()
 }
 
 impl SnapperLsp {
@@ -31,13 +50,13 @@ impl SnapperLsp {
 
     /// Returns the load error, if any. Defaults apply in that case.
     fn reload_config(&self) -> Option<String> {
-        let root = self.root_path.lock().expect("root_path lock poisoned");
+        let root = lock(&self.root_path);
         let (config, error) = match root.as_deref().map(ProjectConfig::find_and_load) {
             Some(Ok(config)) => (config, None),
             Some(Err(err)) => (ProjectConfig::default(), Some(format!("{err:#}"))),
             None => (ProjectConfig::default(), None),
         };
-        *self.project_config.lock().expect("config lock poisoned") = config;
+        *lock(&self.project_config) = config;
         error
     }
 
@@ -53,7 +72,7 @@ impl SnapperLsp {
     }
 
     fn make_config(&self, format: Format, uri: &Url) -> FormatConfig {
-        let project = self.project_config.lock().expect("config lock poisoned");
+        let project = lock(&self.project_config);
         let path = uri.to_file_path().ok();
         let path_ref = path.as_deref();
         let format_str = format.config_key();
@@ -80,28 +99,31 @@ impl SnapperLsp {
         if self.path_is_ignored(uri) {
             return None;
         }
-        // Returns None if lock is poisoned (graceful degradation)
-        let docs = self.documents.lock().ok()?;
-        let (text, format) = docs.get(uri)?;
-        let config = self.make_config(*format, uri);
-        let formatted = format_text(text, &config).ok()?;
-        whole_document_edit(text, formatted)
+        let (text, format) = self.document(uri)?;
+        let config = self.make_config(format, uri);
+        let formatted = format_guarded(&text, &config)?;
+        whole_document_edit(&text, formatted)
+    }
+
+    /// A copy of the open document. No lock is held while it is formatted, so
+    /// a long file does not hold up the other requests.
+    fn document(&self, uri: &Url) -> Option<(String, Format)> {
+        lock(&self.documents).get(uri).cloned()
     }
 
     fn compute_diagnostics(&self, uri: &Url) -> Vec<Diagnostic> {
         if self.path_is_ignored(uri) {
             return vec![];
         }
-        let docs = self.documents.lock().expect("document store poisoned");
-        let Some((text, format)) = docs.get(uri) else {
+        let Some((text, format)) = self.document(uri) else {
             return vec![];
         };
-        let config = self.make_config(*format, uri);
+        let config = self.make_config(format, uri);
         let Ok(splitter) = build_splitter(&config) else {
             return vec![];
         };
         let threshold = {
-            let project = self.project_config.lock().expect("config lock poisoned");
+            let project = lock(&self.project_config);
             let path = uri.to_file_path().ok();
             resolve_long_threshold(
                 config.max_width,
@@ -110,7 +132,11 @@ impl SnapperLsp {
         };
 
         let source_lines: Vec<&str> = text.lines().collect();
-        collect_diagnostics(text, *format, splitter.as_ref(), threshold, Some(&config))
+        let found = guarded(|| {
+            collect_diagnostics(&text, format, splitter.as_ref(), threshold, Some(&config))
+        });
+        found
+            .unwrap_or_default()
             .into_iter()
             .map(|d| {
                 let line = d.line.saturating_sub(1) as u32;
@@ -144,7 +170,7 @@ impl SnapperLsp {
         let Ok(path) = uri.to_file_path() else {
             return false;
         };
-        let project = self.project_config.lock().expect("config lock poisoned");
+        let project = lock(&self.project_config);
         project.file_skipped(&path)
     }
 }
@@ -163,7 +189,7 @@ impl LanguageServer for SnapperLsp {
             });
 
         if let Some(ref root) = root {
-            *self.root_path.lock().expect("root_path lock poisoned") = Some(root.clone());
+            *lock(&self.root_path) = Some(root.clone());
         }
         let config_error = self.reload_config();
         self.report_config_error(config_error).await;
@@ -201,7 +227,7 @@ impl LanguageServer for SnapperLsp {
 
     async fn initialized(&self, _: InitializedParams) {
         let msg = {
-            let config = self.project_config.lock().expect("config lock poisoned");
+            let config = lock(&self.project_config);
             format!(
                 "snapper LSP initialized ({} extra abbreviations, max_width={})",
                 config.extra_abbreviations.len(),
@@ -219,18 +245,12 @@ impl LanguageServer for SnapperLsp {
         let uri = params.text_document.uri.clone();
         let text = params.text_document.text.clone();
         let Some(format) = detect_format_from_uri(&uri, &params.text_document.language_id) else {
-            self.documents
-                .lock()
-                .expect("document store poisoned")
-                .remove(&uri);
+            lock(&self.documents).remove(&uri);
             self.client.publish_diagnostics(uri, vec![], None).await;
             return;
         };
 
-        self.documents
-            .lock()
-            .expect("document store poisoned")
-            .insert(uri.clone(), (text, format));
+        lock(&self.documents).insert(uri.clone(), (text, format));
 
         let diagnostics = self.compute_diagnostics(&uri);
         self.client
@@ -242,16 +262,13 @@ impl LanguageServer for SnapperLsp {
         let uri = params.text_document.uri.clone();
         if let Some(change) = params.content_changes.into_iter().last() {
             let format = {
-                let docs = self.documents.lock().expect("document store poisoned");
+                let docs = lock(&self.documents);
                 let Some((_, format)) = docs.get(&uri) else {
                     return;
                 };
                 *format
             };
-            self.documents
-                .lock()
-                .expect("document store poisoned")
-                .insert(uri.clone(), (change.text, format));
+            lock(&self.documents).insert(uri.clone(), (change.text, format));
 
             let diagnostics = self.compute_diagnostics(&uri);
             self.client
@@ -261,10 +278,7 @@ impl LanguageServer for SnapperLsp {
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
-        self.documents
-            .lock()
-            .expect("document store poisoned")
-            .remove(&params.text_document.uri);
+        lock(&self.documents).remove(&params.text_document.uri);
     }
 
     async fn did_change_watched_files(&self, _params: DidChangeWatchedFilesParams) {
@@ -275,7 +289,7 @@ impl LanguageServer for SnapperLsp {
             .await;
 
         let uris: Vec<Url> = {
-            let docs = self.documents.lock().expect("document store poisoned");
+            let docs = lock(&self.documents);
             docs.keys().cloned().collect()
         };
         for uri in uris {
@@ -300,34 +314,32 @@ impl LanguageServer for SnapperLsp {
         }
         let range = params.range;
 
-        let docs = self.documents.lock().expect("document store poisoned");
-        let Some((text, format)) = docs.get(uri) else {
+        let Some((text, format)) = self.document(uri) else {
             return Ok(None);
         };
 
-        let config = self.make_config(*format, uri);
+        let config = self.make_config(format, uri);
         // A range that already covers the whole buffer, final break
         // included, is the same edit as format document. Slicing through
         // `lines` drops that break and the replacement can put it back.
-        if range_covers_document(text, range) {
-            let formatted = match format_text(text, &config) {
-                Ok(formatted) => formatted,
-                Err(_) => return Ok(None),
-            };
-            return Ok(whole_document_edit(text, formatted));
+        if range_covers_document(&text, range) {
+            return Ok(format_guarded(&text, &config)
+                .and_then(|formatted| whole_document_edit(&text, formatted)));
         }
 
         // The end position is exclusive. A range that stops at column 0
         // selects nothing on that line, so a whole-line selection must
         // not touch the line after it. A range that covers the document
         // is handled above, before this adjustment.
-        let start_line = range.start.line as usize;
-        let mut end_line = range.end.line as usize;
+        let start_line = range.start.line;
+        let mut end_line = range.end.line;
         if range.end.character == 0 && end_line > start_line {
             end_line -= 1;
         }
 
-        Ok(format_line_slice(text, start_line, end_line, &config).map(|edit| vec![edit]))
+        let lines = lines_between(start_line, end_line);
+        let edit = line_edits(&text, vec![lines], &config).pop();
+        Ok(edit.map(|(_, edit)| vec![edit]))
     }
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
@@ -363,8 +375,7 @@ impl LanguageServer for SnapperLsp {
             .filter(|d| d.source.as_deref() == Some("snapper"))
             .collect();
 
-        let docs = self.documents.lock().expect("document store poisoned");
-        let Some((text, format)) = docs.get(uri) else {
+        let Some((text, format)) = self.document(uri) else {
             return Ok(if actions.is_empty() {
                 None
             } else {
@@ -372,20 +383,23 @@ impl LanguageServer for SnapperLsp {
             });
         };
 
-        let config = self.make_config(*format, uri);
+        let config = self.make_config(format, uri);
+
+        let named = snapper_diags
+            .iter()
+            .map(|diag| lines_between(diag.range.start.line, diag.range.end.line))
+            .collect();
+        let edits = line_edits(&text, named, &config);
 
         for diag in &snapper_diags {
-            let Some(edit) = format_line_slice(
-                text,
-                diag.range.start.line as usize,
-                diag.range.end.line as usize,
-                &config,
-            ) else {
+            let line = diag.range.start.line as usize;
+            let at = edits.partition_point(|(lines, _)| lines.end <= line);
+            let Some((_, edit)) = edits.get(at).filter(|(lines, _)| lines.start <= line) else {
                 continue;
             };
 
             let mut changes = HashMap::new();
-            changes.insert(uri.clone(), vec![edit]);
+            changes.insert(uri.clone(), vec![edit.clone()]);
 
             actions.push(CodeActionOrCommand::CodeAction(CodeAction {
                 title: "Apply semantic line break".to_string(),
@@ -409,12 +423,12 @@ impl LanguageServer for SnapperLsp {
 
     async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
         let uri = &params.text_document.uri;
-        let docs = self.documents.lock().expect("document store poisoned");
-        let Some((_, format)) = docs.get(uri) else {
+        let format = lock(&self.documents).get(uri).map(|(_, format)| *format);
+        let Some(format) = format else {
             return Ok(None);
         };
 
-        let config = self.make_config(*format, uri);
+        let config = self.make_config(format, uri);
         let width_display = if config.max_width == 0 {
             "unlimited".to_string()
         } else {
@@ -461,7 +475,7 @@ impl LanguageServer for SnapperLsp {
         // Formatting trims trailing blanks, which would eat the space the
         // user just typed.
         let (line, trailing) = {
-            let docs = self.documents.lock().expect("document store poisoned");
+            let docs = lock(&self.documents);
             let line = docs
                 .get(&uri)
                 .and_then(|(text, _)| text.lines().nth(position.line as usize))
@@ -486,30 +500,25 @@ impl LanguageServer for SnapperLsp {
         }
         let pos = params.text_document_position_params.position;
 
-        let docs = self.documents.lock().expect("document store poisoned");
-        let Some((text, format)) = docs.get(uri) else {
+        let Some((text, format)) = self.document(uri) else {
             return Ok(None);
         };
 
-        let line = split_lines_with_endings(text)
-            .get(pos.line as usize)
-            .map(|(line, _)| *line)
-            .unwrap_or("");
-        let config = self.make_config(*format, uri);
-        let formatted = format_text(line, &config).unwrap_or_default();
+        let config = self.make_config(format, uri);
+        let line = lines_between(pos.line, pos.line);
+        let edit = line_edits(&text, vec![line], &config).pop();
 
         // Show hover preview only if the line actually needs formatting
-        if formatted.trim() != line.trim() && formatted.lines().count() > 1 {
-            return Ok(Some(Hover {
+        Ok(edit
+            .map(|(_, edit)| edit.new_text)
+            .filter(|formatted| formatted.lines().count() > 1)
+            .map(|formatted| Hover {
                 contents: HoverContents::Markup(MarkupContent {
                     kind: MarkupKind::Markdown,
                     value: format!("**snapper preview:**\n```text\n{}\n```", formatted.trim()),
                 }),
                 range: None,
-            }));
-        }
-
-        Ok(None)
+            }))
     }
 
     async fn execute_command(
@@ -538,17 +547,16 @@ fn document_end(text: &str) -> Position {
     let mut line = 0u32;
     let mut character = 0u32;
     let mut rest = text;
-    while !rest.is_empty() {
+    while let Some(ch) = rest.chars().next() {
         if rest.starts_with("\r\n") {
             rest = &rest[2..];
             line += 1;
             character = 0;
-        } else if rest.starts_with(['\n', '\r']) {
+        } else if matches!(ch, '\n' | '\r') {
             rest = &rest[1..];
             line += 1;
             character = 0;
         } else {
-            let ch = rest.chars().next().expect("non-empty text has a char");
             character += ch.len_utf16() as u32;
             rest = &rest[ch.len_utf8()..];
         }
@@ -575,83 +583,63 @@ fn range_covers_document(text: &str, range: Range) -> bool {
             || (range.end.line == end.line && range.end.character >= end.character))
 }
 
-/// Split `text` into `(line_content, ending)` pairs, recognizing `\r\n`, `\n`,
-/// and lone `\r`. Matches LSP line numbering and preserves CRLF line endings
-/// when formatting partial ranges or quickfixes.
-fn split_lines_with_endings(text: &str) -> Vec<(&str, &str)> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'\n' {
-            out.push((&text[start..i], "\n"));
-            i += 1;
-            start = i;
-        } else if bytes[i] == b'\r' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
-                out.push((&text[start..i], "\r\n"));
-                i += 2;
-            } else {
-                out.push((&text[start..i], "\r"));
-                i += 1;
-            }
-            start = i;
-        } else {
-            i += 1;
-        }
-    }
-    if start < text.len() {
-        out.push((&text[start..], ""));
-    }
-    out
+/// Lines of a document, counted from 0.
+type Lines = std::ops::Range<usize>;
+
+/// Lines `start` to `end`, both included, as a client names them.
+fn lines_between(start: u32, end: u32) -> Lines {
+    start as usize..(end as usize).saturating_add(1)
 }
 
-fn format_line_slice(
-    text: &str,
-    start: usize,
-    end: usize,
-    config: &FormatConfig,
-) -> Option<TextEdit> {
-    let lines = split_lines_with_endings(text);
-    if start >= lines.len() {
-        return None;
+/// The edits that format `ranges`, each with the lines it replaces. Ranges
+/// that overlap get one edit, and lines that stay as they are get none.
+///
+/// The document is read once, however many ranges there are.
+fn line_edits(text: &str, mut ranges: Vec<Lines>, config: &FormatConfig) -> Vec<(Lines, TextEdit)> {
+    let before = split_keep_endings(text);
+    for lines in &mut ranges {
+        lines.end = lines.end.min(before.len());
     }
-    let end = end.min(lines.len().saturating_sub(1));
-    if start > end {
-        return None;
-    }
+    ranges.retain(|lines| !lines.is_empty());
+    ranges.sort_by_key(|lines| lines.start);
+    ranges.dedup_by(|next, lines| {
+        let overlap = next.start < lines.end;
+        if overlap {
+            lines.end = lines.end.max(next.end);
+        }
+        overlap
+    });
 
-    let range_text = lines[start..=end]
-        .iter()
-        .map(|(line, _)| *line)
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    let formatted = format_text(&range_text, config).ok()?;
-    if formatted == range_text {
-        return None;
-    }
-
-    let eol = lines[start..=end]
-        .iter()
-        .map(|(_, ending)| *ending)
-        .find(|ending| !ending.is_empty())
-        .unwrap_or_else(|| if text.contains("\r\n") { "\r\n" } else { "\n" });
-    let new_text = if eol == "\n" {
-        formatted
-    } else {
-        formatted.replace('\n', eol)
+    let mut moved = ranges.clone();
+    let formatted = guarded(|| format_line_ranges(text, config, &mut moved).ok()).flatten();
+    let Some(formatted) = formatted else {
+        return Vec::new();
     };
+    let after = split_keep_endings(&formatted);
+    ranges
+        .into_iter()
+        .zip(moved)
+        .filter_map(|(lines, now)| {
+            let new_text = without_last_ending(&after[now]);
+            if new_text == without_last_ending(&before[lines.clone()]) {
+                return None;
+            }
+            let last = lines.end - 1;
+            let range = Range {
+                start: Position::new(lines.start as u32, 0),
+                end: Position::new(last as u32, line_end_column(before[last].0)),
+            };
+            Some((lines, TextEdit { range, new_text }))
+        })
+        .collect()
+}
 
-    let last_col = line_end_column(lines[end].0);
-    Some(TextEdit {
-        range: Range {
-            start: Position::new(start as u32, 0),
-            end: Position::new(end as u32, last_col),
-        },
-        new_text,
-    })
+/// The text of `lines` up to the ending of the last one.
+fn without_last_ending(lines: &[(&str, &str)]) -> String {
+    let mut text: String = lines.iter().flat_map(|line| [line.0, line.1]).collect();
+    let ending = lines.last().map_or(0, |line| line.1.len());
+    text.truncate(text.len() - ending);
+    text
 }
 
 fn whole_document_edit(text: &str, formatted: String) -> Option<Vec<TextEdit>> {
@@ -946,6 +934,28 @@ mod edit_cover {
                 .expect("range formatting")
         }
 
+        /// The preview for `line`, without the lines around it.
+        async fn preview(&self, line: u32) -> Option<String> {
+            let hover = self
+                .server()
+                .hover(HoverParams {
+                    text_document_position_params: TextDocumentPositionParams {
+                        text_document: TextDocumentIdentifier {
+                            uri: self.uri.clone(),
+                        },
+                        position: Position::new(line, 0),
+                    },
+                    work_done_progress_params: WorkDoneProgressParams::default(),
+                })
+                .await
+                .expect("hover")?;
+            let HoverContents::Markup(markup) = hover.contents else {
+                panic!("the preview is Markdown");
+            };
+            let (_, text) = markup.value.split_once("```text\n")?;
+            Some(text.strip_suffix("\n```")?.to_string())
+        }
+
         async fn source_action(&self, text: &str) -> Option<Vec<TextEdit>> {
             let actions = self
                 .server()
@@ -1077,6 +1087,20 @@ mod edit_cover {
         }
     }
 
+    /// A diagnostic for `line`, as a client sends it back.
+    fn fused_on(line: u32) -> Diagnostic {
+        Diagnostic {
+            range: Range {
+                start: Position::new(line, 0),
+                end: Position::new(line, 0),
+            },
+            severity: Some(DiagnosticSeverity::WARNING),
+            source: Some("snapper".to_string()),
+            message: "fused: One. Two.".to_string(),
+            ..Default::default()
+        }
+    }
+
     async fn assert_document(text: &str) {
         let cli = format_text(text, &markdown_config()).expect("cli format");
         let session = Session::open(text).await;
@@ -1205,7 +1229,7 @@ mod edit_cover {
     /// The cover check reads the whole buffer, final break included, so a
     /// range that stops inside the last line is not the whole buffer. A
     /// file with no final break keeps its end column on that line, and a
-    /// range that ends before that column has to take the line slice.
+    /// range that ends before that column has to take the line edits.
     /// Accepting any range that ends on the last row would send those
     /// ranges down the whole-document path instead.
     #[test]
@@ -1249,8 +1273,7 @@ mod edit_cover {
 
     /// A last line with multi-byte text, and no final break to end it.
     /// The edit column is a UTF-16 code unit, so a byte count overshoots
-    /// it, and the whole-buffer range then misses the cover check and
-    /// falls back to the line slice, which drops the carriage returns.
+    /// it, and the whole-buffer range then misses the cover check.
     #[test]
     fn edit_columns_are_utf16_code_units_on_the_last_line() {
         let cases = [
@@ -1318,23 +1341,77 @@ mod edit_cover {
         });
     }
 
+    /// The rest of the document says what a line is: a line of code stays,
+    /// and a later line of an item or a quote keeps its prefix.
+    #[test]
+    fn a_line_is_read_in_its_document() {
+        let code = "Text.\n\n```\na. Two b. Three\n```\n";
+        let cases = [
+            (code, 3, None, code),
+            (
+                "- One a. Two\n  three b. Four.\n  Five c. Six.\n",
+                1,
+                Some("three b.\n  Four."),
+                "- One a. Two\n  three b.\n  Four.\n  Five c. Six.\n",
+            ),
+            (
+                "> One a. Two\r\n> three b. Four.\r\n",
+                1,
+                Some("> three b.\r\n> Four."),
+                "> One a. Two\r\n> three b.\r\n> Four.\r\n",
+            ),
+        ];
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        rt.block_on(async {
+            for (text, line, preview, expected) in cases {
+                let session = Session::open(text).await;
+                let range = Range {
+                    start: Position::new(line, 0),
+                    end: Position::new(line, 5),
+                };
+                let edits = session.range_formatting_over(range).await;
+                assert_eq!(apply_optional(text, &edits), expected, "range");
+                let edits = session.quickfix_edits_for(text, vec![fused_on(line)]).await;
+                assert_eq!(apply_edits(text, &edits), expected, "quickfix");
+                assert_eq!(session.preview(line).await.as_deref(), preview);
+                drop(session.socket);
+            }
+        });
+    }
+
+    /// One request can carry many diagnostics, also two for one line and one
+    /// for a line that has nothing to fix.
+    #[test]
+    fn each_diagnostic_gets_the_edit_of_its_own_line() {
+        let text = "One a. Two.\n\nThree b. Four.\n\nFive.\n";
+        let rt = tokio::runtime::Runtime::new().expect("runtime");
+        rt.block_on(async {
+            let session = Session::open(text).await;
+            let diagnostics = [2, 0, 4, 2].map(fused_on).to_vec();
+            let edits = session.quickfix_edits_for(text, diagnostics).await;
+            let edits: Vec<(u32, &str)> = edits
+                .iter()
+                .map(|edit| (edit.range.start.line, edit.new_text.as_str()))
+                .collect();
+            assert_eq!(
+                edits,
+                [
+                    (2, "Three b.\nFour."),
+                    (0, "One a.\nTwo."),
+                    (2, "Three b.\nFour."),
+                ]
+            );
+            drop(session.socket);
+        });
+    }
+
     /// Ranges a whole-buffer request never sends: an inverted one, one
     /// over part of the buffer, one whose end runs past the last line,
     /// and one that ends on the first line past its last column.
-    /// An inverted range returns no edit.
-    /// When the start is one line past the end, the slice is empty and
-    /// formatting it is already no edit.
-    /// `lines[start..=end]` panics once `start` is more than one row past
-    /// `end`, so `start > end` decides that case alone.
-    /// Without that arm, the `(2, 0)` to `(0, 0)` case of
-    /// `partial_range_formats_only_its_lines` panics at the slice with
-    /// `slice index starts at 2 but ends at 1`.
-    /// A start past the last line is `start >= lines.len()`.
-    /// `empty_document_range_inside_its_line_returns_no_edit` panics when
-    /// that check is removed.
+    /// A range that names no line of the buffer returns no edit.
     /// An end past the last row is the cover check, not the bounds guard.
     #[test]
-    fn partial_ranges_pick_the_slice_path_and_stay_in_bounds() {
+    fn partial_ranges_stay_in_bounds() {
         // Three prose lines, each holding two sentences, and a final
         // break. The document end is the start of the fourth row.
         let text = "alpha. Beta.\ngamma. Delta.\nepsilon. Zeta.\n";
@@ -1347,7 +1424,7 @@ mod edit_cover {
             let session = Session::open(text).await;
 
             // An inverted range names no lines, so there is nothing to
-            // format and nothing to slice.
+            // format.
             let inverted = Range {
                 start: Position::new(1, 0),
                 end: Position::new(0, 0),
@@ -1445,10 +1522,7 @@ mod edit_cover {
         });
     }
 
-    /// A range from `(1, 0)` to `(2, 0)` on an empty document.
-    /// The end clamps to row 0, and `start >= lines.len()` returns no edit.
-    /// With that check removed, `start > end` still returns no edit, so
-    /// this test fails only when both checks are removed.
+    /// A range from `(1, 0)` to `(2, 0)` on an empty document names no line.
     #[test]
     fn empty_document_past_the_end_returns_no_edit() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
@@ -1467,10 +1541,8 @@ mod edit_cover {
     }
 
     /// A range that starts inside the only line of an empty document is
-    /// not the whole buffer, so it reaches the slice path, which has no
+    /// not the whole buffer, so it reaches the line edits, which have no
     /// line to format.
-    /// `start >= lines.len()` returns no edit.
-    /// Removing that check panics on the empty line list.
     #[test]
     fn empty_document_range_inside_its_line_returns_no_edit() {
         let rt = tokio::runtime::Runtime::new().expect("runtime");
@@ -1490,9 +1562,7 @@ mod edit_cover {
 
     /// With no final break, the document ends inside its last line.
     /// A range from the buffer start that stops one column short of that
-    /// end does not cover the document, so it takes the line slice.
-    /// On `\r\n` text the two paths return different text: the slice
-    /// joins its lines with `\n`, and the whole-document edit keeps `\r\n`.
+    /// end does not cover the document, so it takes the line edits.
     #[test]
     fn range_short_of_an_open_last_line_does_not_cover_the_document() {
         let from_start = |end: Position| Range {
@@ -1527,12 +1597,12 @@ mod edit_cover {
         assert_eq!(line_end_column("\u{1F600} One."), 7);
     }
 
-    /// A range that stops short of the whole buffer takes the line slice,
+    /// A range that stops short of the whole buffer takes the line edits,
     /// whose end column counted bytes. On a line with multi-byte text
     /// that column runs past the line, and a client that reads the range
     /// instead of clamping it edits text the server never named.
     #[test]
-    fn slice_edit_columns_are_utf16_code_units() {
+    fn line_edit_columns_are_utf16_code_units() {
         let range = |a: (u32, u32), b: (u32, u32)| Range {
             start: Position::new(a.0, a.1),
             end: Position::new(b.0, b.1),
@@ -1562,10 +1632,10 @@ mod edit_cover {
                 let edits = session
                     .range_formatting_over(range)
                     .await
-                    .expect("the slice needs an edit");
+                    .expect("the lines need an edit");
                 assert_eq!(
                     edits[0].range.end, expected,
-                    "the slice edit end must be a UTF-16 column for {text:?}"
+                    "the edit end must be a UTF-16 column for {text:?}"
                 );
                 drop(session.socket);
             }
@@ -1596,8 +1666,8 @@ mod edit_cover {
         });
     }
 
-    /// The quickfix action builds its edit from the same line slice, so
-    /// its end column is a UTF-16 code unit too.
+    /// The quickfix action takes the same line edits, so its end column is a
+    /// UTF-16 code unit too.
     #[test]
     fn quickfix_edit_columns_are_utf16_code_units() {
         // The column the test expects, counted here rather than through
@@ -1651,27 +1721,16 @@ mod edit_cover {
     }
 
     /// A client sends diagnostics back in the request context, and those
-    /// can name a line an edit has since removed. The quickfix loop slices
-    /// the buffer by those line numbers, so it has to drop a start that
-    /// the buffer no longer holds before it builds the slice.
+    /// can name a line an edit has since removed. The buffer no longer holds
+    /// that line, so there is nothing to fix.
     #[test]
     fn a_quickfix_diagnostic_past_the_last_line_returns_no_edit() {
         let text = "One. Two.";
-        let stale = |line: u32| Diagnostic {
-            range: Range {
-                start: Position::new(line, 0),
-                end: Position::new(line, 0),
-            },
-            severity: Some(DiagnosticSeverity::WARNING),
-            source: Some("snapper".to_string()),
-            message: "fused: One. Two.".to_string(),
-            ..Default::default()
-        };
         let rt = tokio::runtime::Runtime::new().expect("runtime");
         rt.block_on(async {
             let session = Session::open(text).await;
             for line in [1u32, 5] {
-                let edits = session.quickfix_edits_for(text, vec![stale(line)]).await;
+                let edits = session.quickfix_edits_for(text, vec![fused_on(line)]).await;
                 assert!(
                     edits.is_empty(),
                     "a diagnostic on row {line} of a one-row buffer has no quickfix: {edits:?}"
@@ -1680,7 +1739,7 @@ mod edit_cover {
 
             // A diagnostic the buffer still holds keeps its quickfix, so
             // the drop above is the length check and not a blanket refusal.
-            let edits = session.quickfix_edits_for(text, vec![stale(0)]).await;
+            let edits = session.quickfix_edits_for(text, vec![fused_on(0)]).await;
             assert_eq!(edits.len(), 1, "row 0 is in the buffer and still fixable");
             assert_eq!(edits[0].range.end, Position::new(0, 9));
             drop(session.socket);
@@ -1897,6 +1956,66 @@ mod tests {
         assert_eq!(reproduced, "One.\nTwo.\n");
         assert_eq!(reproduced_again, "One.\nTwo.\n");
         assert_eq!(trailing_newlines(&reproduced_again), 1);
+    }
+
+    /// One panic with a lock held must not be the end of all later requests.
+    #[tokio::test]
+    async fn a_panic_does_not_stop_later_requests() {
+        fn poison<T: Send>(mutex: &std::sync::Mutex<T>) {
+            std::thread::scope(|scope| {
+                let holder = scope.spawn(|| {
+                    let _held = mutex.lock();
+                    panic!("a request that went wrong");
+                });
+                assert!(holder.join().is_err());
+            });
+            assert!(mutex.is_poisoned());
+        }
+        let (service, _socket) = LspService::new(SnapperLsp::new);
+        let server = service.inner();
+        poison(&server.documents);
+        poison(&server.project_config);
+        poison(&server.root_path);
+
+        let uri = Url::parse("file:///tmp/note.md").expect("uri");
+        let document = TextDocumentIdentifier::new(uri.clone());
+        server.reload_config();
+        server
+            .did_open(DidOpenTextDocumentParams {
+                text_document: TextDocumentItem::new(
+                    uri.clone(),
+                    "markdown".into(),
+                    1,
+                    "One. Two.\n".into(),
+                ),
+            })
+            .await;
+        assert_eq!(server.compute_diagnostics(&uri).len(), 1);
+        let edits = server
+            .formatting(DocumentFormattingParams {
+                text_document: document.clone(),
+                options: FormattingOptions::default(),
+                work_done_progress_params: WorkDoneProgressParams::default(),
+            })
+            .await
+            .expect("formatting")
+            .expect("one edit");
+        assert_eq!(edits[0].new_text, "One.\nTwo.\n");
+        server
+            .did_close(DidCloseTextDocumentParams {
+                text_document: document,
+            })
+            .await;
+        assert!(server.format_document(&uri).is_none());
+    }
+
+    #[test]
+    fn a_panic_in_the_formatter_costs_one_answer() {
+        assert_eq!(
+            guarded(|| -> u8 { panic!("a parser that went wrong") }),
+            None
+        );
+        assert_eq!(guarded(|| 1), Some(1));
     }
 
     #[tokio::test]

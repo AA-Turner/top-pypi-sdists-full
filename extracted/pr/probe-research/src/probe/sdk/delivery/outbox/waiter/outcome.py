@@ -87,6 +87,8 @@ class WaitResult:
     outbox: str | None = None
     #: For `KEY_NOT_HANDED`: the run's server when not the default (the recovery's drain must name it).
     server: str | None = None
+    #: What sends the rest by hand (`render_drain_command`), None when the waiter is not a run's close.
+    drain_command: str | None = None
     #: For `DATA_REFUSED`: the run read's `ingest.refusals` of this attempt, each with its kind,
     #: counts and the server's sentence (`message.text`).
     refusals: list = field(default_factory=list)

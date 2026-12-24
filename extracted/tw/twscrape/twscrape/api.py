@@ -15,8 +15,10 @@ from .models import (
     parse_trends,
     parse_tweet,
     parse_tweets,
+    parse_tweets_by_ids,
     parse_user,
     parse_users,
+    parse_users_by_ids,
 )
 from .queue_client import QueueClient
 from .utils import encode_params, find_obj, get_by_path
@@ -28,24 +30,26 @@ from .utils import encode_params, find_obj, get_by_path
 
 # GQL_OPS_CODEGEN
 OP_AboutAccountQuery = "TzOG2twZEfhr9KmClvVVqA/AboutAccountQuery"
-OP_BlueVerifiedFollowers = "HP_mH6gi0qyrYpnRxVovew/BlueVerifiedFollowers"
-OP_Bookmarks = "fjf5b5Lu82lYMSBRhppK2g/Bookmarks"
+OP_BlueVerifiedFollowers = "7lX_7P3z4p559FWOIeCwmg/BlueVerifiedFollowers"
+OP_Bookmarks = "-o3LMml9J5Q8INq3-2dxlw/Bookmarks"
 OP_CommunityQuery = "-ElI1vg3dYbttVMhBhGdLw/CommunityQuery"
-OP_CommunityTweetsTimeline = "bKYFeT4aNUQDMHx4gyXIoQ/CommunityTweetsTimeline"
-OP_Followers = "Xe3y9_ndZ9-RtWz8zd_wpg/Followers"
-OP_Following = "eDqlbOS46zda8jDT8dEQ_Q/Following"
-OP_GenericTimelineById = "UToImY30uYcerTaw8gu21w/GenericTimelineById"
-OP_ListLatestTweetsTimeline = "UMc_lPEeKz_WiKSY8ZT7yw/ListLatestTweetsTimeline"
-OP_ListMembers = "vgA6FHTOKJQ1rJ7iiHc0xw/ListMembers"
-OP_Retweeters = "VzgCyBwfqzAvPjK2E4U2vA/Retweeters"
-OP_SearchTimeline = "vLHjqbDv7TPFMBkIIO1nOA/SearchTimeline"
-OP_TweetDetail = "dQDdKtt882nl-Km98FJGSQ/TweetDetail"
+OP_CommunityTweetsTimeline = "vg996pAgb55qJhjvxOu18g/CommunityTweetsTimeline"
+OP_Followers = "RE3xM4v1QcKYtlhEEcEuig/Followers"
+OP_Following = "28TzLNUpOoduwH1w8n3vlw/Following"
+OP_GenericTimelineById = "3A6uOxKFLhyNZs8oLZYlWA/GenericTimelineById"
+OP_ListLatestTweetsTimeline = "7yT614JXCjkdG42WhigQ6A/ListLatestTweetsTimeline"
+OP_ListMembers = "OIEG37iplCmNuZ89h_jMeg/ListMembers"
+OP_Retweeters = "7jk5HUlv3Xm8zqRCWo8S_Q/Retweeters"
+OP_SearchTimeline = "sWZ1gDRWJeyq091NSuyu8A/SearchTimeline"
+OP_TweetDetail = "lAupyVZsL-_LtGuRfwzAaQ/TweetDetail"
+OP_TweetResultsByRestIds = "yW_CmYWEKwaOpAEHpNSReg/TweetResultsByRestIds"
 OP_UserByRestId = "mxaYWwt52eAb6OAzYHMVzg/UserByRestId"
 OP_UserByScreenName = "AMIBMjtxEEATh4z8V9GtRg/UserByScreenName"
-OP_UserCreatorSubscriptions = "mdZ9ngiV6niOd2neFHNDSA/UserCreatorSubscriptions"
-OP_UserMedia = "iTSlWbsmD00dAE7Sk9xvIw/UserMedia"
-OP_UserTweets = "D6z-FJI2pKuwEeYYxVIGbg/UserTweets"
-OP_UserTweetsAndReplies = "FmuxExUC21Xn_C2NwtX5sQ/UserTweetsAndReplies"
+OP_UserCreatorSubscriptions = "M7HdNXrSwQTqtlVJ74ur5g/UserCreatorSubscriptions"
+OP_UserMedia = "o3AFZstutfMe1EMu7T_Rqg/UserMedia"
+OP_UserTweets = "mN2hRhHZqFTDnh7vOo1O7A/UserTweets"
+OP_UserTweetsAndReplies = "JttRpZ1SFc67ffAiIdivOw/UserTweetsAndReplies"
+OP_UsersByRestIds = "ubfbnAM4qTlMTOYleYhXSg/UsersByRestIds"
 OP_membersSliceTimeline_Query = "woAp_YdzAdqnWDrqLTNpAw/membersSliceTimeline_Query"
 OP_moderatorsSliceTimeline_Query = "0oYT9GRiWUhrz5xoqFE9uw/moderatorsSliceTimeline_Query"
 # GQL_OPS_CODEGEN
@@ -147,21 +151,26 @@ class API:
         raise_when_no_account=False,
         wait_timeout: float | None = None,
         wait_interval: float = 5.0,
+        deactivate_on_403=True,
     ):
         if isinstance(pool, AccountsPool):
             self.pool = pool
+            if not deactivate_on_403:
+                self.pool.deactivate_on_403 = False
         elif isinstance(pool, str):
             self.pool = AccountsPool(
                 db_file=pool,
                 raise_when_no_account=raise_when_no_account,
                 wait_timeout=wait_timeout,
                 wait_interval=wait_interval,
+                deactivate_on_403=deactivate_on_403,
             )
         else:
             self.pool = AccountsPool(
                 raise_when_no_account=raise_when_no_account,
                 wait_timeout=wait_timeout,
                 wait_interval=wait_interval,
+                deactivate_on_403=deactivate_on_403,
             )
 
         self.proxy = proxy
@@ -335,6 +344,24 @@ class API:
         rep = await self.user_by_id_raw(uid, kv=kv)
         return parse_user(rep) if rep else None
 
+    # users_by_ids
+
+    async def users_by_ids_raw(self, uids: list[int], kv: KV = None):
+        op = OP_UsersByRestIds
+        kv = {"userIds": [str(x) for x in uids], **(kv or {})}
+        ft = {  # as the web client sends them
+            "profile_label_improvements_pcf_label_in_post_enabled": True,
+            "responsive_web_profile_redirect_enabled": True,
+            "rweb_tipjar_consumption_enabled": False,
+            "verified_phone_label_enabled": False,
+            "responsive_web_graphql_timeline_navigation_enabled": True,
+        }
+        return await self._gql_item(op, kv, ft)
+
+    async def users_by_ids(self, uids: list[int], kv: KV = None) -> list[User | None] | None:
+        rep = await self.users_by_ids_raw(uids, kv=kv)
+        return parse_users_by_ids(rep) if rep else None
+
     # user_by_login
 
     async def user_by_login_raw(self, login: str, kv: KV = None):
@@ -387,6 +414,24 @@ class API:
     async def tweet_details(self, twid: int, kv: KV = None) -> Tweet | None:
         rep = await self.tweet_details_raw(twid, kv=kv)
         return parse_tweet(rep, twid) if rep else None
+
+    # tweets_by_ids
+
+    async def tweets_by_ids_raw(self, twids: list[int], kv: KV = None):
+        op = OP_TweetResultsByRestIds
+        kv = {
+            "tweetIds": [str(x) for x in twids],
+            "includePromotedContent": True,
+            "withBirdwatchNotes": True,
+            "withVoice": True,
+            "withCommunity": True,
+            **(kv or {}),
+        }
+        return await self._gql_item(op, kv, toggles=ARTICLE_FIELD_TOGGLES)
+
+    async def tweets_by_ids(self, twids: list[int], kv: KV = None) -> list[Tweet | None] | None:
+        rep = await self.tweets_by_ids_raw(twids, kv=kv)
+        return parse_tweets_by_ids(rep, twids) if rep else None
 
     # tweet_replies
     # note: uses same op as tweet_details, see: https://github.com/vladkens/twscrape/issues/104

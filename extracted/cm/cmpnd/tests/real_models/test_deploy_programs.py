@@ -19,6 +19,7 @@ import requests
 
 import cmpnd
 from cmpnd.exporter import get_exporter, shutdown_exporter
+from cmpnd_ingest.endpoints import Endpoints
 from cmpnd_ingest.exporter_http import BatchExporter
 from tests.e2e.helpers import named_program, platform_client
 from tests.real_models import _provider
@@ -42,7 +43,7 @@ pytestmark = [
     # What it costs to keep running here: the wasm worker reaches Wikipedia only where its
     # own WORKER_WASM_FETCH_ALLOW ceiling and the `egress` list serve injects intersect. In
     # staging and prod both default to `en.wikipedia.org` (worker-wasm-template.yaml and
-    # serve-platform-template.yaml), so the lane needs no manual step — and if either is
+    # serve-api-template.yaml), so the lane needs no manual step — and if either is
     # narrowed, the failure is a `requests.exceptions.ConnectionError` naming the rule set
     # rather than a mystery.
 ]
@@ -166,7 +167,7 @@ class TestDeployReActWikipedia:
 
     def test_deploy_succeeds(self, deployment):
         resp = requests.get(
-            f"{PLATFORM_ENDPOINT}/api/v1/deployments/{deployment}",
+            Endpoints(PLATFORM_ENDPOINT, PLATFORM_API_KEY).url("GET", f"/api/v1/deployments/{deployment}"),
             headers={"X-API-Key": PLATFORM_API_KEY or ""},
             timeout=30,
         )

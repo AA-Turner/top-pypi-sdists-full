@@ -25,8 +25,10 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 from .. import errors
 from ..capture import outputs as _outputs
+from ..capture.code.hand_set import init_code
 from ...foundation.compose.compose import compose
 from ..guard import get_keywords, guard_methods, mark_forwarder
+from ..keep_secrets import adopt_run, use_run_reason
 from .context.context import FailureContext
 
 if TYPE_CHECKING:
@@ -44,8 +46,6 @@ from probe.sdk.run.commands.commands import CommandBox, RunCommandsMixin
 from probe.sdk.run.resume.resume import ResumeMixin
 from probe.sdk.run.config import ConfigMixin
 from probe.sdk.run.files.capture import CaptureMixin
-from probe.sdk.run.files.code_files import CodeFilesMixin
-from probe.sdk.run.files.code_upload import CodeUploadMixin
 from probe.sdk.run.files.files import FilesMixin
 from probe.sdk.run.files.registry import ArtifactRegistryMixin
 from probe.sdk.run.files.snapshot import SnapshotMixin
@@ -78,8 +78,6 @@ class Run(
     FilesMixin,
     ArtifactRegistryMixin,
     UploadsMixin,
-    CodeUploadMixin,
-    CodeFilesMixin,
     SnapshotMixin,
     CaptureMixin,
     ClosingMixin,
@@ -97,6 +95,9 @@ class Run(
     def __init__(self, client: "Client", data: dict):
         self._client = client
         self._data = data
+        adopt_run((data or {}).get("id"), client)  # its writes keep their text when this job asked for it
+        #: The commit `probe.init(repo=, commit=, path=)` named for this run: what its snapshots go by.
+        self._named_code = init_code.get()
         self._hb_stop: threading.Event | None = None
         self._hb_thread: threading.Thread | None = None
         self._hb_finalizer: weakref.finalize | None = None
@@ -338,9 +339,8 @@ class Run(
         server row this handle last read. Not proof the server stored it --
         under async writes that PATCH may still be queued, or may yet fail;
         `probe run check` reads the server's answer. None when nothing is
-        pinned -- including right after `probe.init()` under async writes,
-        until the open's record answers on its own thread (at most ~7.5 s;
-        `_wait_for_open_record` waits for it).
+        pinned, and for a run whose start's record went through the outbox
+        (async writes): the server names the hash, so `refresh()` reads it.
 
         The hardware rail reads it to never mint an inventory record over a
         real snapshot's: its env_ref PATCH would queue FIFO behind the
@@ -375,8 +375,9 @@ class Run(
 
     # -- spine --------------------------------------------------------------
     @mark_forwarder(lambda run, *_args, **_kwargs: _get_child_keywords(run))
-    def child(self, name: str | None = None, *, relation: str, **kw) -> "Run":
-        """Open a run descended from this one. ``relation`` is REQUIRED.
+    def child(self, name: str | None = None, *, relation: str, keep_secrets: str | None = None, **kw) -> "Run":
+        """Open a run descended from this one. ``relation`` is REQUIRED. ``keep_secrets``: as `probe.init`'s, for
+        this child only; this run's own switch never reaches it.
 
         ``name`` is not: omitted, the server mints a petname and titles the run
         from its own content once it finishes, exactly like any other run. A
@@ -399,23 +400,24 @@ class Run(
         ``/v1/experiments/None/runs`` for every project-direct run. An unfiled
         parent (an older CLI made it) has no home to inherit: ``ProjectRequired``.
         """
-        if self.experiment_id is not None:
-            return self._client.create_run(
-                self.experiment_id,
-                name,
-                parent_run_id=self.id,
-                parent_relation=relation,
-                project_id=self.project_id,
-                **kw,
-            )
-        if self.project_id is not None:
-            return self._client.create_project_run(
-                self.project_id,
-                name,
-                parent_run_id=self.id,
-                parent_relation=relation,
-                **kw,
-            )
+        with use_run_reason(keep_secrets, surface=self._client.transport.surface):
+            if self.experiment_id is not None:
+                return self._client.create_run(
+                    self.experiment_id,
+                    name,
+                    parent_run_id=self.id,
+                    parent_relation=relation,
+                    project_id=self.project_id,
+                    **kw,
+                )
+            if self.project_id is not None:
+                return self._client.create_project_run(
+                    self.project_id,
+                    name,
+                    parent_run_id=self.id,
+                    parent_relation=relation,
+                    **kw,
+                )
         if "project_id" in self._data:
             # Unfiled: the key is there and null, which a pre-0054 row never is.
             raise errors.build_unfiled_parent_error(self.id)

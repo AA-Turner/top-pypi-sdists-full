@@ -336,11 +336,14 @@ class RunListingMixin:
         name: str | None = None,
         scope: str | None = None,
         prefix: str | None = None,
+        is_kept: bool | None = None,
     ) -> list[dict]:
         """List a run's artifacts, optionally server-filtered by kind and/or an
         inclusive step window — e.g. sandbox states around a collapse:
         ``list_run_artifacts(run_id, kind="sandbox_state", step_from=599, step_to=601)``.
-        ``prefix`` keeps one folder of names and everything under it.
+        ``prefix`` keeps one folder of names and everything under it. ``is_kept=True``: only files a secret check
+        held and somebody sent anyway, code diffs too: `meta.kept` says why, ``kept_by`` who (a server that
+        declares `run_kept_files`; an older one ignores it).
 
         ``scope`` controls inheritance (default ``own`` = this run only): ``all`` also
         returns the run's experiment- and project-level artifacts, ``inherited`` only
@@ -355,6 +358,7 @@ class RunListingMixin:
                 "name": name,
                 "scope": scope,
                 "prefix": prefix,
+                "kept": is_kept,
             }.items()
             if value is not None
         }

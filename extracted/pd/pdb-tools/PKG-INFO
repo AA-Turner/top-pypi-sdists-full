@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pdb-tools
-Version: 2.7.1
+Version: 2.7.3
 Summary: A swiss army knife for PDB files.
 Home-page: http://bonvinlab.org/pdb-tools
 Author: Joao Rodrigues
@@ -14,7 +14,6 @@ Classifier: Intended Audience :: Science/Research
 Classifier: Topic :: Scientific/Engineering
 Classifier: Topic :: Scientific/Engineering :: Chemistry
 Classifier: Topic :: Scientific/Engineering :: Bio-Informatics
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12

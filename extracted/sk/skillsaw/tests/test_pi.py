@@ -634,10 +634,10 @@ def test_deterministic_compile_failure_is_cached(monkeypatch):
     pi_patterns.reset_pattern_state()
 
 
-# wcmatch 11.2+ wraps the span between two plain stars in an atomic group,
-# which makes "*a*a...*b" linear; an extglob group in each span opts out of
-# that, so this stays catastrophic on every supported wcmatch.
-_CATASTROPHIC = "*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*@(a)*b"
+# wcmatch makes the span between two stars atomic, and so linear, unless it holds
+# an extglob group whose alternatives differ in length. Each span here does, so
+# this stays catastrophic on every supported wcmatch.
+_CATASTROPHIC = "*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*@(a|aa)*b"
 _FILLER = "a" * 41
 
 
@@ -922,7 +922,7 @@ def test_settings_schema_reports_once_and_leaves_resources_to_config_valid(tmp_p
     assert schema["line"] is None
     assert schema["severity"] == "warning"
     message = schema["message"]
-    assert "Pi 1.5.0 schema" in message
+    assert "Pi 1.11.0 schema" in message
     assert "$.compaction.enabled: must be of type boolean" in message
     assert "$.compaction.reserveTokens: must be at least 0" in message
     assert '$.defaultThinkingLevel: must be one of "off", "minimal"' in message

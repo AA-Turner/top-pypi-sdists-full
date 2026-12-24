@@ -796,12 +796,13 @@ def _say_own_exit(argv: list[str] | None, status: int, message: str) -> int:
 
 
 #: Copies of `json_errors.ROOT_VALUE_OPTIONS` and `json_errors.PASS_THROUGH_COMMANDS` (stdlib only).
-ROOT_VALUE_OPTIONS = frozenset({"--base-url", "--spool-dir"})
+ROOT_VALUE_OPTIONS = frozenset({"--base-url", "--spool-dir", "--keep-secrets"})
 PASS_THROUGH_COMMANDS: dict[tuple[str, ...], tuple[int, frozenset[str]]] = {
     ("exec",): (0, frozenset({
-        "--authored-by", "--config", "--config-file", "--config-input", "--cwd", "--description", "--experiment",
-        "--external-id", "--input", "--intent", "--launcher", "--name", "--output", "--outputs", "--parent",
-        "--project", "--relation", "--slug", "--stage", "--tag", "--token-ttl", "--venv",
+        "--authored-by", "--commit", "--config", "--config-file", "--config-input", "--cwd", "--description",
+        "--experiment", "--external-id", "--git", "--input", "--intent", "--launcher", "--name", "--output",
+        "--outputs", "--parent", "--path", "--project", "--relation", "--repo", "--slug", "--stage", "--tag",
+        "--token-ttl", "--venv",
     })),
     ("run", "resume"): (1, frozenset({"--checkpoint", "--config", "--download-to", "--rewind-to", "--token-ttl"})),
 }
@@ -820,7 +821,8 @@ def _has_own_json(argv: list[str] | None) -> bool:
             continue
         if token.startswith("-"):
             command = PASS_THROUGH_COMMANDS.get(tuple(words))
-            is_value = token in (command[1] if command else () if words else ROOT_VALUE_OPTIONS)
+            is_value = token == "--keep-secrets" or (  # Probe's own, anywhere (`command_rules/keep_option.py`)
+                token in (command[1] if command else () if words else ROOT_VALUE_OPTIONS))
             continue
         command = PASS_THROUGH_COMMANDS.get(tuple(words))
         if command is not None and leading == command[0]:

@@ -31,21 +31,31 @@
 
 export const CHANNEL = "exuvia-view/1";
 
-/** The npm modules a view imports, as the page sends them (exuvia/npm.py `Npm.modules`). */
-export interface PackageModules {
-  /** The packages the project's package.json lists. */
-  declared: string[];
-  /** Bare import (`recharts`, `lodash-es/debounce`) → the id of its module. */
-  entries: Record<string, string>;
-  /** Module id (its path on the CDN) → source. */
-  modules: Record<string, string>;
-  /** Bare import → why its modules could not be fetched. */
-  errors: Record<string, string>;
-  /** Why none could be fetched (the request failed). */
-  error?: string;
+/** One extracted stylesheet in a compiled view bundle (`exuvia/view_bundle.py`). */
+export interface CompiledCss {
+  path: string;
+  source: string;
 }
 
-export const NO_PACKAGES: PackageModules = { declared: [], entries: {}, modules: {}, errors: {} };
+/** Structured compile error returned by Python-side Rolldown. */
+export interface CompiledError {
+  message: string;
+  file?: string | null;
+  line?: number | null;
+}
+
+/** A view compiled on the server with Rolldown (`GET /api/views/{name}/bundle`). */
+export interface CompiledBundle {
+  ok: boolean;
+  code: string;
+  css: CompiledCss[];
+  css_warnings?: string[];
+  /** 1-based bundle line -> [view source file, 1-based original line]. */
+  line_map: Record<string, [string, number]>;
+  /** Bare npm specifier -> Tier-1 pre-compiled CJS source. */
+  npm: Record<string, string>;
+  error?: CompiledError | null;
+}
 
 /** Run-parameter values by name, as `GET /api/project` resolves them. */
 export type Params = Record<string, unknown>;
@@ -59,7 +69,7 @@ export interface ParamSpec {
   value: unknown;
 }
 
-/** What the iframe gets to run: the view's own files and the npm modules it imports, nothing else. */
+/** What the iframe gets to run: the server-compiled bundle and view metadata, nothing else. */
 export interface ViewBundle {
   name: string;
   title: string;
@@ -69,13 +79,24 @@ export interface ViewBundle {
   docs?: string[];
   /** What it may ask the page to do (`actions` in view.json); absent: nothing. */
   actions?: ActionKind[];
-  /** Relative path (inside the view folder) → source text. */
-  files: Record<string, string>;
-  /** The project's npm packages the view imports (loader.ts). */
-  packages?: PackageModules;
+  /** Pre-compiled CJS bundle, CSS, line map and Tier-1 npm modules. */
+  bundle: CompiledBundle;
 }
 
-export type Method = "table" | "json" | "query" | "params" | "setParams" | "download" | "doc" | "open" | ActionKind;
+export type Method =
+  | "table"
+  | "json"
+  | "query"
+  | "params"
+  | "setParams"
+  | "download"
+  | "doc"
+  | "open"
+  | "fileMeta"
+  | "filePreview"
+  | "fileBytes"
+  | "fileDownload"
+  | ActionKind;
 
 /**
  * What a view may ask the page to do, when its view.json lists it in
@@ -83,8 +104,8 @@ export type Method = "table" | "json" | "query" | "params" | "setParams" | "down
  * confirms, the clipboard), only after a click in the view, and only for
  * someone allowed to: the view itself changes nothing.
  */
-export type ActionKind = "copyLink" | "share" | "run";
-export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run"];
+export type ActionKind = "copyLink" | "share" | "run" | "openExternal";
+export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run", "openExternal"];
 
 /** Where a view is shown: Views mode, as an app (`?app=`), pinned on the canvas or in the notebook, or in a timeline post. */
 export type Surface = "workbench" | "app" | "canvas" | "timeline";
@@ -112,7 +133,7 @@ export interface ViewSession {
   actions: Record<ActionKind, boolean>;
 }
 
-export const NO_ACTIONS: Record<ActionKind, boolean> = { copyLink: false, share: false, run: false };
+export const NO_ACTIONS: Record<ActionKind, boolean> = { copyLink: false, share: false, run: false, openExternal: false };
 
 /** What a view can link to: what `[[node:…]]`, `[[view:…]]` and `[[doc:…]]` name in a document. */
 export type OpenKind = "node" | "view" | "doc";
@@ -217,6 +238,84 @@ export interface RunRequest {
   finishedAt: number | null;
 }
 
+export interface ExternalLinkRef {
+  url: string;
+  /** Preferred: name of a declared read node containing this URL. */
+  node?: string;
+  /** Optional column name within `node` containing this URL. */
+  column?: string;
+}
+
+export interface ExternalLinkResult {
+  outcome: "opened" | "cancelled";
+  url: string;
+  origin: string;
+  verified_from_output: boolean;
+}
+
+export interface SourceFileMeta {
+  $exuvia_file?: string;
+  id: string;
+  node?: string;
+  run_id?: string;
+  source_key?: string | null;
+  filename: string;
+  media_type: string;
+  size: number;
+  sha256?: string;
+  created_at?: number;
+}
+
+export interface SourceFileAttachmentMeta {
+  id: string;
+  filename: string;
+  media_type: string;
+  size: number;
+  sha256?: string;
+}
+
+export type SourceFileRef = string | { id?: string; $exuvia_file?: string };
+
+export type SourceFilePreview =
+  | { kind: "pdf"; page_count: number; pages: { page: number; text: string }[] }
+  | { kind: "word"; blocks: { id: string; type: "heading" | "paragraph" | "table"; level?: number; text?: string; rows?: string[][] }[]; headings: { id: string; level: number; text: string }[] }
+  | { kind: "spreadsheet"; format: string; sheets: { name: string; columns: string[]; rows: string[][]; row_count: number; col_count: number; truncated?: boolean }[] }
+  | { kind: "presentation"; slide_count: number; slides: { slide: number; title: string; blocks: string[] }[] }
+  | { kind: "email"; format: string; headers: { from: string; to: string; cc?: string; date: string; subject: string }; body: string; attachments: SourceFileAttachmentMeta[] }
+  | { kind: "image"; media_type: string; width: number | null; height: number | null }
+  | { kind: "text"; format: string; encoding?: string; text: string; lines: string[]; line_count: number; headings: { line: number; level: number; text: string }[]; truncated?: boolean }
+  | { kind: "fallback"; reason?: string | null };
+
+export interface SourceFilePreviewResponse {
+  file?: SourceFileMeta;
+  attachment?: SourceFileAttachmentMeta;
+  preview: SourceFilePreview;
+}
+
+export interface DocumentLocation {
+  page?: number;
+  sheet?: string;
+  cell?: string;
+  range?: string;
+  slide?: number;
+  line?: number;
+  section?: string;
+  highlight?: string;
+  query?: string;
+  attachment?: string;
+}
+
+export interface DocumentRenderer {
+  name: string;
+  matches: (file: { id: string; filename: string; media_type: string; size: number }, preview: SourceFilePreview) => boolean;
+  render: (ctx: {
+    file: { id: string; filename: string; media_type: string; size: number };
+    preview: SourceFilePreview;
+    location?: DocumentLocation;
+    download: () => Promise<void>;
+  }) => unknown;
+}
+
 export interface RequestArgs {
   table: { node: string };
   json: { node: string };
@@ -229,12 +328,22 @@ export interface RequestArgs {
   doc: { name: string };
   /** Ask the page to open a node, a view or a document, as a link in a document would. */
   open: { kind: OpenKind; target: string };
+  /** Metadata of a versioned source file produced by a read node (#737). */
+  fileMeta: { id: string };
+  /** Safe structured preview of a versioned source file or one of its nested attachments (#737). */
+  filePreview: { id: string; attachment?: string };
+  /** Raw bytes (transferred ArrayBuffer) of an authorized file/attachment (e.g. images, #737). */
+  fileBytes: { id: string; attachment?: string };
+  /** Trigger an authorized download of the original untouched file bytes via the host (#737). */
+  fileDownload: { id: string; attachment?: string };
   /** Copy the view's address as an app (with its parameters) to the clipboard. */
   copyLink: Record<string, never>;
   /** Open the project's Share dialog. */
   share: Record<string, never>;
   /** Run read nodes, after the person confirms: these, or (none given) those missing or stale for the parameters shown; with `refresh`, re-run fresh targets and required upstream sources too. */
   run: { nodes?: string[]; refresh?: boolean };
+  /** Ask the host to open an approved external HTTPS citation in a new tab after trusted confirmation (#738). */
+  openExternal: ExternalLinkRef;
 }
 
 export interface ParamsState {
@@ -254,11 +363,16 @@ export interface ResultOf {
   download: null;
   doc: DocText;
   open: null;
+  fileMeta: SourceFileMeta;
+  filePreview: SourceFilePreviewResponse;
+  fileBytes: { bytes: ArrayBuffer; media_type: string };
+  fileDownload: null;
   /** The address copied. */
   copyLink: string;
   share: null;
   /** What became of the run request: distinct outcome, started nodes (kept for compatibility), requestId when work started, and bound params. */
   run: RunResult;
+  openExternal: ExternalLinkResult;
 }
 
 /** Where a view failed: compiling its files, or while running. */
@@ -348,7 +462,21 @@ type Bare<T> = T extends unknown ? Omit<T, "channel"> : never;
 export type ToHostBody = Bare<ToHost>;
 export type ToFrameBody = Bare<ToFrame>;
 
-const METHODS: ReadonlySet<string> = new Set<Method>(["table", "json", "query", "params", "setParams", "download", "doc", "open", ...ACTION_KINDS]);
+const METHODS: ReadonlySet<string> = new Set<Method>([
+  "table",
+  "json",
+  "query",
+  "params",
+  "setParams",
+  "download",
+  "doc",
+  "open",
+  "fileMeta",
+  "filePreview",
+  "fileBytes",
+  "fileDownload",
+  ...ACTION_KINDS,
+]);
 
 function tagged(data: unknown): data is { channel: string; type: string } {
   return typeof data === "object" && data !== null && (data as { channel?: unknown }).channel === CHANNEL;
@@ -377,6 +505,16 @@ export function isToHost(data: unknown): data is ToHost {
       if (d.method === "query") return typeof a.sql === "string";
       if (d.method === "doc") return typeof a.name === "string";
       if (d.method === "open") return (OPEN_KINDS as readonly unknown[]).includes(a.kind) && typeof a.target === "string";
+      if (d.method === "openExternal")
+        return (
+          typeof a.url === "string" &&
+          a.url.trim().length > 0 &&
+          (a.node === undefined || typeof a.node === "string") &&
+          (a.column === undefined || typeof a.column === "string")
+        );
+      if (d.method === "fileMeta") return typeof a.id === "string" && a.id.trim().length > 0;
+      if (d.method === "filePreview" || d.method === "fileBytes" || d.method === "fileDownload")
+        return typeof a.id === "string" && a.id.trim().length > 0 && (a.attachment === undefined || typeof a.attachment === "string");
       if (d.method === "run")
         return (
           (a.nodes === undefined || (Array.isArray(a.nodes) && a.nodes.every((n) => typeof n === "string"))) &&

@@ -29,6 +29,71 @@
  *  the same rows. */
 #define DP_FFT_MANY_GATHER 16
 
+/** Bytes of CF64 columns gathered at once above which
+ *  dp_fft_execute_many_cf64() gathers half as many, 4 and not 8.
+ *
+ *  `make bench-fft-gather64-sweep` prints FFT2D's time at 2, 4 and 8
+ *  columns over one at a time.  On aarch64 (Snapdragon X2 Elite, 96 KB of
+ *  L1 data cache) 8 is the fastest at 512 x 512, 0.68 against 0.85 for 4,
+ *  where eight columns are 64 KB.  From 800 points on 4 is ahead by up to
+ *  9% and never behind by more than 3%, and 8 was confirmed slower than one
+ *  at a time at 1024 x 1024 with every thread.  On x86-64 8 is within 2% of
+ *  the fastest at every length to 16384, so there is no limit there, nor on
+ *  a target not measured.
+ *
+ *  Only that one aarch64 part was measured.  With a 64 KB L1 data cache eight
+ *  512-point columns fill it, and with 32 KB they pass it from 257 points, so
+ *  there 8 may not be the fastest width up to 512 points.  The width changes
+ *  speed and never a byte; the sweep above is how to retune it. */
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define DP_FFT_MANY_GATHER64_BYTES (64 * 1024)
+#else
+#define DP_FFT_MANY_GATHER64_BYTES SIZE_MAX
+#endif
+
+/** Pairs of CF64 sequences of length @p n dp_fft_execute_many_cf64()
+ *  gathers side by side: 1, 2 or 4.  Contiguous ones (strides @p is and
+ *  @p os both 1) share no cache line, so they go a pair at a time.
+ *  @p limit is DP_FFT_MANY_GATHER64_BYTES, an argument so that a test
+ *  reaches both sides of it on every target.  It applies to the shipped
+ *  DP_FFT_MANY_GATHER only: a test or a bench that sets @p many_gather
+ *  gets the width it set. */
+static inline size_t
+dp__fft_many_pairs_cf64 (size_t n, ptrdiff_t is, ptrdiff_t os,
+                         size_t many_gather, size_t limit)
+{
+  size_t columns = many_gather / 2;
+  if (is == 1 && os == 1)
+    return 1;
+  if (many_gather == DP_FFT_MANY_GATHER
+      && columns > limit / (n * sizeof (double _Complex)))
+    columns /= 2;
+  return columns >= 8 ? 4 : columns >= 4 ? 2 : 1;
+}
+
+/** CF32 sequences a batch may hold and still run one at a time, when
+ *  they are the packed columns of a grid (in_dist 1, in_stride equal to
+ *  the count): each is a batch of one, copied in, transformed and copied
+ *  out as a caller's loop would, with no gather of several and no float
+ *  lanes.
+ *
+ *  The criterion, on every x86-64 CPU it was measured on: one at a time
+ *  is never SLOWER than the batch on a `bench_fft_core` `many_cols[Nx3]`
+ *  row, N from 16 to 4096, and FASTER from N = 64 (`make bench-ab`,
+ *  K-pass, confirmed); at 4 columns it is not.
+ *  `make bench-fft-alone-sweep` prints the ratio for every count, length
+ *  and row stride.  "Packed" is the bound because of its rows: at a row
+ *  stride of 8 elements one at a time already lost at 1024 and 4096
+ *  points, and at 16 from 256 points.  aarch64 is 0: one at a time was
+ *  never faster there, at any count, length or stride.  A target not
+ *  measured is 0.  CF64 always gathers: one at a time gained it under
+ *  10%, and not at every length (docs/design/fft-many.md). */
+#if defined(__x86_64__) || defined(_M_X64)
+#define DP_FFT_MANY_ALONE 3
+#else
+#define DP_FFT_MANY_ALONE 0
+#endif
+
 /** CF32 sequences one group of float lanes transforms together. */
 #define DP_FFT_MANY_LANES 4
 

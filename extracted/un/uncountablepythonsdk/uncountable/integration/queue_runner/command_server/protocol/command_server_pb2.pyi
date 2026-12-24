@@ -63,6 +63,56 @@ class RetryJobResult(_message.Message):
         self, successfully_queued: bool = ..., queued_job_uuid: _Optional[str] = ...
     ) -> None: ...
 
+class GetQueuedJobRequest(_message.Message):
+    __slots__ = ("uuid",)
+    UUID_FIELD_NUMBER: _ClassVar[int]
+    uuid: str
+    def __init__(self, uuid: _Optional[str] = ...) -> None: ...
+
+class GetQueuedJobResult(_message.Message):
+    __slots__ = ("queued_job",)
+    class GetQueuedJobResultItem(_message.Message):
+        __slots__ = (
+            "uuid",
+            "job_ref_name",
+            "status",
+            "serialized_payload",
+            "num_attempts",
+            "submitted_at",
+        )
+        UUID_FIELD_NUMBER: _ClassVar[int]
+        JOB_REF_NAME_FIELD_NUMBER: _ClassVar[int]
+        STATUS_FIELD_NUMBER: _ClassVar[int]
+        SERIALIZED_PAYLOAD_FIELD_NUMBER: _ClassVar[int]
+        NUM_ATTEMPTS_FIELD_NUMBER: _ClassVar[int]
+        SUBMITTED_AT_FIELD_NUMBER: _ClassVar[int]
+        uuid: str
+        job_ref_name: str
+        status: str
+        serialized_payload: str
+        num_attempts: int
+        submitted_at: _timestamp_pb2.Timestamp
+        def __init__(
+            self,
+            uuid: _Optional[str] = ...,
+            job_ref_name: _Optional[str] = ...,
+            status: _Optional[str] = ...,
+            serialized_payload: _Optional[str] = ...,
+            num_attempts: _Optional[int] = ...,
+            submitted_at: _Optional[
+                _Union[dt.datetime, _timestamp_pb2.Timestamp, _Mapping]
+            ] = ...,
+        ) -> None: ...
+
+    QUEUED_JOB_FIELD_NUMBER: _ClassVar[int]
+    queued_job: GetQueuedJobResult.GetQueuedJobResultItem
+    def __init__(
+        self,
+        queued_job: _Optional[
+            _Union[GetQueuedJobResult.GetQueuedJobResultItem, _Mapping]
+        ] = ...,
+    ) -> None: ...
+
 class VaccuumQueuedJobsRequest(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...

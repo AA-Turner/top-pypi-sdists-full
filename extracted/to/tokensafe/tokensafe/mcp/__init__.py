@@ -72,6 +72,8 @@ from tokensafe.mcp._shared import (  # noqa: F401
     MCP_GRAPH_TIMEOUT,
     _GRAPH_TOOLS,
     _input_error,
+    _guidance_response,
+    _is_guidance_result,
     _apply_edit_miss_kind,
     _dict_error,
     _fallback_error,
@@ -208,11 +210,13 @@ from tokensafe.mcp.search_tools import (  # noqa: F401
     _search_skeleton_block,
     _warm_delivered_from_search,
     handle_scoped_search,
+    handle_explore,
     handle_batch_search,
     handle_get_import_neighborhood,
     handle_get_architecture_graph,
     handle_get_api_surface,
     handle_list_dir,
+    handle_list_team_repos,
     handle_query_dependency,
 )
 from tokensafe.mcp.edit_tools import (  # noqa: F401

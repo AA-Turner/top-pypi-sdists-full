@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: botorch
-Version: 0.18.1
+Version: 0.19.0
 Summary: Bayesian Optimization in PyTorch
 Author: Meta Platforms, Inc.
 License-Expression: MIT
@@ -19,7 +19,7 @@ License-File: LICENSE
 Requires-Dist: typing_extensions
 Requires-Dist: pyre_extensions
 Requires-Dist: gpytorch>=1.15.2
-Requires-Dist: linear_operator>=0.6.1
+Requires-Dist: linear_operator>=0.6.2
 Requires-Dist: torch>=2.4
 Requires-Dist: scipy
 Requires-Dist: multipledispatch
@@ -28,16 +28,22 @@ Requires-Dist: ninja
 Provides-Extra: pymoo
 Requires-Dist: pymoo; extra == "pymoo"
 Provides-Extra: fully-bayesian
-Requires-Dist: jax<0.10,>=0.4.35; extra == "fully-bayesian"
-Requires-Dist: jaxlib<0.10,>=0.4.35; extra == "fully-bayesian"
-Requires-Dist: numpyro>=0.18.0; extra == "fully-bayesian"
+Requires-Dist: jax>=0.7.0; extra == "fully-bayesian"
+Requires-Dist: jaxlib>=0.7.0; extra == "fully-bayesian"
+Requires-Dist: numpyro>=0.22.0; extra == "fully-bayesian"
+Provides-Extra: lcbench
+Requires-Dist: pandas; extra == "lcbench"
+Requires-Dist: pyarrow; extra == "lcbench"
+Provides-Extra: pfns
+Requires-Dist: pfns; extra == "pfns"
+Requires-Dist: requests; extra == "pfns"
 Provides-Extra: test
 Requires-Dist: botorch[fully_bayesian]; extra == "test"
+Requires-Dist: botorch[lcbench]; extra == "test"
 Requires-Dist: pytest; extra == "test"
 Requires-Dist: pytest-cov; extra == "test"
 Requires-Dist: requests; extra == "test"
 Requires-Dist: pymoo; extra == "test"
-Requires-Dist: pfns; extra == "test"
 Provides-Extra: dev
 Requires-Dist: botorch[test]; extra == "dev"
 Requires-Dist: flake8; extra == "dev"
@@ -47,12 +53,14 @@ Requires-Dist: sphinx; extra == "dev"
 Requires-Dist: sphinx-rtd-theme; extra == "dev"
 Provides-Extra: tutorials
 Requires-Dist: botorch[fully_bayesian]; extra == "tutorials"
+Requires-Dist: botorch[lcbench]; extra == "tutorials"
 Requires-Dist: cma; extra == "tutorials"
 Requires-Dist: jupyter; extra == "tutorials"
 Requires-Dist: matplotlib; extra == "tutorials"
 Requires-Dist: memory_profiler; extra == "tutorials"
 Requires-Dist: papermill; extra == "tutorials"
 Requires-Dist: pykeops; extra == "tutorials"
+Requires-Dist: requests; extra == "tutorials"
 Requires-Dist: torchvision; extra == "tutorials"
 Requires-Dist: mdformat; extra == "tutorials"
 Requires-Dist: pandas; extra == "tutorials"
@@ -119,7 +127,7 @@ Optimization simply use Ax.
 - Python >= 3.11
 - PyTorch >= 2.0.1
 - gpytorch >= 1.14
-- linear_operator >= 0.6
+- linear_operator >= 0.6.2
 - pyro-ppl >= 1.8.4
 - scipy
 - multiple-dispatch
@@ -184,6 +192,14 @@ pip install -e ".[dev, tutorials]"
   (testing, linting, docs building; see [Contributing](#contributing) below).
 * `tutorials`: Also installs all packages necessary for running the tutorial notebooks.
 * You can also install either the dev or tutorials dependencies without installing both, e.g. by changing the last command to `pip install -e ".[dev]"`.
+
+### Optional: PFN training checkpoints
+
+Install `botorch[pfns]` to load checkpoints created by the `pfns` training code
+with `PFNModel(..., load_training_checkpoint=True)`. Passing a preloaded
+PyTorch module to `PFNModel(..., model=...)` does not require `pfns`. The legacy
+pretrained downloads are separate: they require `requests` to fetch the file and
+`pfns4bo` to load those models. Only load checkpoints from trusted sources.
 
 ## Getting Started
 

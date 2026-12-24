@@ -388,6 +388,12 @@ class TestS7util(unittest.TestCase):
         byte_ = get_time(test_array, 43)
         self.assertEqual(byte_, "3:7:32:11.153")
 
+    def test_set_time_round_trips_24_days(self) -> None:
+        data = bytearray(4)
+        for value in ["24:8:35:40.634", "24:0:45:0.000", "24:0:0:40.000", "-24:14:46:1.357", "-24:20:31:23.647"]:
+            set_time(data, 0, value)
+            self.assertEqual(get_time(data, 0), value)
+
     def test_get_string(self) -> None:
         """
         Text extraction from string from bytearray
@@ -869,6 +875,25 @@ class TestNewSetters(unittest.TestCase):
         self.assertEqual(result.minute, dt.minute)
         self.assertEqual(result.second, dt.second)
 
+    def test_dtl_last_second(self) -> None:
+        from snap7.util import set_dtl
+
+        from snap7.util.getters import get_dtl
+
+        data = bytearray(12)
+        # DTL#2554-12-31-23:59:59.999999999 is the largest DTL
+        dt = datetime.datetime(2554, 12, 31, 23, 59, 59, 999999)
+        set_dtl(data, 0, dt)
+        self.assertEqual(get_dtl(data, 0), dt)
+        struct.pack_into(">I", data, 8, 999_999_999)
+        self.assertEqual(get_dtl(data, 0), dt)
+        with self.assertRaises(ValueError):
+            set_dtl(data, 0, datetime.datetime(2555, 1, 1))
+        struct.pack_into(">H", data, 0, 2555)
+        struct.pack_into(">BB", data, 2, 1, 1)
+        with self.assertRaises(ValueError):
+            get_dtl(data, 0)
+
     def test_set_dt_roundtrip(self) -> None:
         from snap7.util import set_dt
 
@@ -1258,9 +1283,18 @@ class TestDBDictInterface:
         row = self.db["999"]
         assert row is None
 
+    def test_getitem_int(self) -> None:
+        assert self.db[2] is self.db["2"]
+        assert self.db[2] is not None
+        assert self.db[999] is None
+
     def test_contains(self) -> None:
         assert "0" in self.db
         assert "999" not in self.db
+
+    def test_contains_int(self) -> None:
+        assert 0 in self.db
+        assert 999 not in self.db
 
     def test_keys(self) -> None:
         keys = list(self.db.keys())
@@ -1293,6 +1327,18 @@ class TestDBWithIdField:
         db = DB(1, test_array, _db_test_spec, row_size=len(_db_bytearray), size=2, id_field="ID", layout_offset=4, db_offset=0)
         assert "10" in db
         assert "20" in db
+        assert db[10] is db["10"]
+        assert db[20] is db["20"]
+        assert 20 in db
+        assert 30 not in db
+
+    def test_duplicate_int_id_is_logged(self, caplog: pytest.LogCaptureFixture) -> None:
+        test_array = bytearray(_db_bytearray * 2)
+        struct.pack_into(">h", test_array, 0, 10)
+        struct.pack_into(">h", test_array, len(_db_bytearray), 10)
+        with caplog.at_level(logging.ERROR, logger="snap7.util.db"):
+            DB(1, test_array, _db_test_spec, row_size=len(_db_bytearray), size=2, id_field="ID", layout_offset=4, db_offset=0)
+        assert "10 not unique!" in caplog.text
 
 
 class TestDBSetData:
@@ -1705,6 +1751,28 @@ def test_row_set_value_refuses_a_short_buffer() -> None:
     assert len(row.get_bytearray()) == 1
 
 
+@pytest.mark.util
+def test_row_set_value_ignores_type_case() -> None:
+    row = Row(bytearray(3), "0 value Int\n2.3 flag Bool")
+    row["value"] = 513
+    row["flag"] = True
+    assert row.get_bytearray() == bytearray([0x02, 0x01, 0x08])
+    assert row["value"] == 513
+    assert row["flag"] is True
+
+
+@pytest.mark.util
+def test_row_offset_of_a_long_index_is_exact() -> None:
+    # 12345678901234567 is not a float: int(float(...)) read it as 12345678901234568.
+    start = 12345678901234566
+    row = Row(bytearray([0, 0, 0x12, 0x34]), "12345678901234568 value INT", layout_offset=start)
+    assert row.get_offset("12345678901234568") == 2
+    assert row.get_offset("12345678901234567.0") == 1
+    assert row["value"] == 0x1234
+    assert row.get_offset(4) == 4 - start
+    assert row.get_offset("4.0") == 4 - start
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -1720,3 +1788,8 @@ if __name__ == "__main__":
 def test_get_string_short_buffer_raises(func, data) -> None:  # type: ignore[no-untyped-def]
     with pytest.raises(ValueError):
         func(data, 0)
+
+
+def test_get_string_oversized_length_message() -> None:
+    with pytest.raises(TypeError, match=r"String contains 5 chars, but max\. 3 chars are expected"):
+        get_string(bytearray([3, 5, 65, 66, 67, 68, 69]), 0)

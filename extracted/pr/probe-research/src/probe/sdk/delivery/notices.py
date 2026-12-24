@@ -16,6 +16,7 @@ from ...foundation.safe_warn import safe_warn as _diagnostics
 from .. import errors
 from .journal.journal import Journal, take_folder_rebuilds
 from ..artifact.kept_coordinates import warn_recorded_kept
+from ..keep_secrets import warn_recorded_hidden
 from .ops.ignored_points import warn_recorded_ignored
 from .status_fields import StatusField, get_oldest_awaited
 from .journal.failures.dead_letters import cap_causes, count_cause, get_refusal_reason, make_dead_letter
@@ -452,6 +453,8 @@ class DeliveryNoticesMixin:
             warn_recorded_ignored(self.journal.dir, self._my_runs)
             # Files the drain recorded as keeping their first coordinate over the one logged, once per file.
             warn_recorded_kept(self.journal.dir, self._my_runs)
+            # Text the drain recorded as hidden for looking like a key, once per field.
+            warn_recorded_hidden(self.journal.dir, self._my_runs)
             if not force and now - self._reported_at >= self.DELIVERY_REPORT_SECONDS:
                 self._report_delivery()
         except Exception:  # noqa: BLE001 -- a notice may never break a write

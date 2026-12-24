@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...keep_secrets import get_keep_reason, scrub_unless_kept
 from .formats import ConfigFormat, ConfigParseError, get_format, parse_config_text, write_config_text
 
 #: Largest config file read: a config, not a dataset.
@@ -68,10 +69,9 @@ def load_config_file(path: Any) -> ConfigFile:
 
 
 def scrub_values(values: dict[str, Any]) -> dict[str, Any]:
-    """The values with the SDK redaction applied (credential keys and credential-shaped strings)."""
-    from ...redaction import default_scrub
-
-    clean = default_scrub(values)
+    """The values with the SDK redaction applied (credential keys and credential-shaped strings), unless the run being
+    opened keeps its text."""
+    clean = scrub_unless_kept(values, "the config file")
     return clean if isinstance(clean, dict) else {}
 
 
@@ -96,10 +96,12 @@ def scrub_config_text(text: str, form: ConfigFormat | None) -> str:
     return "".join(out)
 
 
-def keep_config_text(found: ConfigFile) -> str:
-    """The text kept on the run: `scrub_config_text`, unless that copy still holds a value the value scrub
-    hid (a multi-line private key, a list under a credential key: the line scrub cannot see either). Then
-    the scrubbed values themselves, written in the file's format (its comments and layout lost)."""
+def keep_config_text(found: ConfigFile, *, run: object = None) -> str:
+    """The text kept on the run: the file as it is when ``run`` keeps its text, else `scrub_config_text`, unless that
+    copy still holds a value the value scrub hid (a multi-line private key, a list under a credential key: the line
+    scrub cannot see either). Then the scrubbed values themselves, written in the file's format (its comments and layout lost)."""
+    if get_keep_reason(run) is not None:
+        return found.text
     text = scrub_config_text(found.text, found.form)
     try:
         kept = parse_config_text(text, found.form) if found.form is not None else None

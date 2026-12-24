@@ -15,6 +15,7 @@ from ..exceptions import (
 from ._common import (
     MAX_ACTIVITY_LIMIT,
     MAX_PAGINATED_REQUESTS,
+    VALID_PROGRESS_SUMMARY_AGGREGATIONS,
     VALID_STAMINA_ZONE_METRICS,
     _coerce_positive_id,
     _validate_choice,
@@ -52,6 +53,22 @@ def _consent_error(
     consent_exc.response = response
     consent_exc.reason_code = reason_code
     return consent_exc
+
+
+def _import_result(answer: Any, file_name: str) -> dict[str, Any]:
+    """Return Garmin's import answer with ``status`` and ``fileName`` added."""
+    result = dict(answer) if isinstance(answer, dict) else {}
+    detail = result.get("detailedImportResult")
+    failed = (
+        isinstance(detail, dict)
+        and bool(detail.get("failures"))
+        and not detail.get("successes")
+    )
+    return {
+        **result,
+        "status": "failed" if failed else "uploaded",
+        "fileName": file_name,
+    }
 
 
 class ActivitiesMixin(GarminBase):
@@ -298,8 +315,10 @@ class ActivitiesMixin(GarminBase):
             activity_path: Path to the activity file (FIT, TCX, or GPX).
 
         Returns:
-            Dictionary containing the DetailedImportResult with successes,
-            failures, and activity IDs.
+            Garmin's answer (``detailedImportResult`` with ``successes``,
+            ``failures`` and activity ids) plus ``fileName`` and ``status``:
+            ``"failed"`` when Garmin lists failures and no successes,
+            otherwise ``"uploaded"``. Only those two when Garmin sends no body.
 
         Raises:
             FileNotFoundError: If the activity file does not exist.
@@ -361,9 +380,8 @@ class ActivitiesMixin(GarminBase):
                     "connectapi", url, files=files, headers=headers, api=True
                 )
                 if hasattr(response, "json"):
-                    result: dict[str, Any] = response.json()
-                    return result
-                return {"status": "uploaded", "fileName": file_base_name}
+                    response = response.json()
+                return _import_result(response, file_base_name)
         except GarminConnectConsentRequiredError:
             raise
         except (HTTPError, GarminConnectConnectionError) as e:
@@ -465,22 +483,39 @@ class ActivitiesMixin(GarminBase):
         enddate: str,
         metric: str = "distance",
         groupbyactivities: bool = True,
-    ) -> dict[str, Any]:
+        aggregation: str = "lifetime",
+    ) -> list[dict[str, Any]]:
         """Return progress totals (distance, duration, ...) between two dates.
+
+        GET /fitnessstats-service/activity?startDate&endDate&aggregation
+        &groupByParentActivityType&metric. Distance and elevation gain are
+        in centimeters, duration and moving duration in milliseconds, unlike
+        the meters and seconds of the activity list.
+
         :param startdate: String in the format YYYY-MM-DD
         :param enddate: String in the format YYYY-MM-DD
         :param metric: metric to be calculated in the summary:
             "elevationGain", "duration", "distance", "movingDuration"
-        :param groupbyactivities: group the summary by activity type
-        :return: list of JSON activities with their aggregated progress summary.
+        :param groupbyactivities: group the summary by activity type; False
+            puts everything in one group, "all"
+        :param aggregation: "lifetime" (default) for one total over the whole
+            range, or "daily", "weekly", "monthly" or "yearly" for one entry
+            per period. Weekly entries are dated with their Monday; periods
+            without an activity can be missing.
+        :return: list of entries with their aggregated progress summary. When
+            grouped by activity type, an entry's ``countOfActivities`` is not
+            the total: add up the ``count`` of each group in ``stats`` instead.
         """
+        aggregation = _validate_choice(
+            aggregation, VALID_PROGRESS_SUMMARY_AGGREGATIONS, "aggregation"
+        )
         url = self.garmin_connect_fitnessstats
         startdate = _validate_date_format(startdate, "startdate")
         enddate = _validate_date_format(enddate, "enddate")
         params = {
             "startDate": startdate,
             "endDate": enddate,
-            "aggregation": "lifetime",
+            "aggregation": aggregation,
             # Garmin's own client serializes booleans lowercase
             "groupByParentActivityType": str(bool(groupbyactivities)).lower(),
             "metric": metric,
@@ -738,6 +773,8 @@ class ActivitiesMixin(GarminBase):
             f"{self.garmin_connect_fitnessstats_service_url}/activity/availableMetrics"
         )
         params: dict[str, Any] = {"startDate": start, "endDate": end}
+        if isinstance(activity_types, str):
+            raise ValueError("activity_types must be a list of activity type keys")
         if activity_types:
             params["activityType"] = [str(t).strip() for t in activity_types]
         logger.debug("Requesting available fitness metrics")
@@ -1065,3 +1102,283 @@ class ActivitiesMixin(GarminBase):
         url = f"{self.garmin_connect_segment_url}/segment/list/{activity_id}"
         logger.debug("Requesting segments for %s", activity_id)
         return self.connectapi(url)
+
+    def get_multi_day_activities(
+        self, start: int = 0, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """Return the account's multi-day activities, newest first.
+
+        GET /multidayactivity-service/multi-day-activity/list?start&limit, the
+        list on the web app's multi-day activities page. A multi-day activity
+        groups the activities of a trip or expedition over several days; each
+        has a ``multiDayActivityUUID.uuid``, ``name``, ``startDate``,
+        ``endDate`` and ``activityIds``. Returns ``[]`` when there are none.
+        """
+        start = _validate_non_negative_integer(start, "start")
+        limit = _validate_positive_integer(limit, "limit")
+        url = f"{self.garmin_connect_multi_day_activity_url}/list"
+        logger.debug("Requesting multi-day activities")
+        return self.connectapi(url, params={"start": start, "limit": limit}) or []
+
+    def get_multi_day_activity(self, multi_day_activity_id: str) -> dict[str, Any]:
+        """Return one multi-day activity.
+
+        GET /multidayactivity-service/multi-day-activity/{uuid}. The id is the
+        ``multiDayActivityUUID.uuid`` from :meth:`get_multi_day_activities`.
+        """
+        uuid = _multi_day_uuid(multi_day_activity_id)
+        url = f"{self.garmin_connect_multi_day_activity_url}/{uuid}"
+        logger.debug("Requesting multi-day activity %s", uuid)
+        return self.connectapi(url)
+
+    def get_multi_day_activity_activities(
+        self, multi_day_activity_id: str
+    ) -> list[dict[str, Any]]:
+        """Return the activities of a multi-day activity, oldest first.
+
+        GET /activitylist-service/activities/multi-day-activity/{uuid}/{displayName}
+        ?start&limit&sortOrder=asc, the timeline on the web app's multi-day
+        activity page. The rows have the same fields as :meth:`get_activities`.
+        All pages are read. Right after a multi-day activity is created or
+        changed, Garmin takes a few seconds to list all of its activities.
+        """
+        uuid = _multi_day_uuid(multi_day_activity_id)
+        url = (
+            f"{self.garmin_connect_activitylist_url}/multi-day-activity/{uuid}/"
+            f"{self._require_display_name()}"
+        )
+        logger.debug("Requesting activities of multi-day activity %s", uuid)
+        activities: list[dict[str, Any]] = []
+        page = 100
+        for _ in range(MAX_PAGINATED_REQUESTS):
+            params = {"start": len(activities), "limit": page, "sortOrder": "asc"}
+            rows = self.connectapi(url, params=params) or []
+            activities.extend(rows)
+            if len(rows) < page:
+                break
+        else:
+            # Fail loudly rather than return a cut-off list.
+            raise GarminConnectConnectionError(
+                f"Gave up reading the activities of multi-day activity {uuid} after "
+                f"{MAX_PAGINATED_REQUESTS} full pages"
+            )
+        return activities
+
+    def get_multi_day_activity_map(
+        self, multi_day_activity_id: str
+    ) -> list[dict[str, Any]]:
+        """Return the tracks of a multi-day activity's activities.
+
+        GET /multidayactivity-service/multi-day-activity/{uuid}/activities/
+        mapdetails?start&limit, what the web app draws the map from: per
+        activity, ``activityId``, ``numberOfPoints`` and ``encodedSamples``
+        (an encoded polyline). Activities without a track are left out. All
+        pages are read.
+        """
+        uuid = _multi_day_uuid(multi_day_activity_id)
+        url = (
+            f"{self.garmin_connect_multi_day_activity_url}/{uuid}/activities/mapdetails"
+        )
+        logger.debug("Requesting map of multi-day activity %s", uuid)
+        tracks: list[dict[str, Any]] = []
+        page = 100
+        for _ in range(MAX_PAGINATED_REQUESTS):
+            params = {"start": len(tracks), "limit": page}
+            rows = self.connectapi(url, params=params) or []
+            tracks.extend(rows)
+            if len(rows) < page:
+                break
+        else:
+            # Fail loudly rather than return a cut-off list.
+            raise GarminConnectConnectionError(
+                f"Gave up reading the map of multi-day activity {uuid} after "
+                f"{MAX_PAGINATED_REQUESTS} full pages"
+            )
+        return tracks
+
+    def get_multi_day_activity_elevation(
+        self, multi_day_activity_id: str
+    ) -> dict[str, Any]:
+        """Return the combined elevation profile of a multi-day activity.
+
+        GET /multidayactivity-service/multi-day-activity/{uuid}/activities/
+        elevation, the profile under the web app's map. ``activities`` gives
+        each activity's ``startDurationOffsetSecond`` within the profile.
+        """
+        uuid = _multi_day_uuid(multi_day_activity_id)
+        url = (
+            f"{self.garmin_connect_multi_day_activity_url}/{uuid}/activities/elevation"
+        )
+        logger.debug("Requesting elevation of multi-day activity %s", uuid)
+        return self.connectapi(url)
+
+    def get_multi_day_activity_notes(
+        self,
+        multi_day_activity_id: str,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return the per-day notes of a multi-day activity, ``[{date, note}]``.
+
+        GET /multidayactivity-service/multi-day-activity/{uuid}/daily-notes
+        ?startDate&endDate. Without dates, all notes are returned.
+
+        Raises:
+            ValueError: Only one of ``start`` and ``end`` is given, or a date
+                is invalid.
+
+        """
+        uuid = _multi_day_uuid(multi_day_activity_id)
+        params: dict[str, str] = {}
+        if start is not None or end is not None:
+            if start is None or end is None:
+                raise ValueError("give both start and end, or neither")
+            start, end = _validate_date_range(start, end)
+            params = {"startDate": start, "endDate": end}
+        url = f"{self.garmin_connect_multi_day_activity_url}/{uuid}/daily-notes"
+        logger.debug("Requesting notes of multi-day activity %s", uuid)
+        return self.connectapi(url, params=params) or []
+
+    def get_multi_day_activity_for_activity(
+        self, activity_id: int | str
+    ) -> list[dict[str, Any]]:
+        """Return the multi-day activity an activity belongs to, as a list.
+
+        GET /multidayactivity-service/multi-day-activity/activity/{activityId}/
+        {displayName}, what the web app's activity page reads to link to the
+        trip. Returns ``[]`` when the activity is in none.
+        """
+        activity_id = _coerce_positive_id(activity_id, "activity_id")
+        url = (
+            f"{self.garmin_connect_multi_day_activity_url}/activity/{activity_id}/"
+            f"{self._require_display_name()}"
+        )
+        logger.debug("Requesting multi-day activity of activity %s", activity_id)
+        return self.connectapi(url) or []
+
+    def get_multi_day_activity_totals(
+        self, multi_day_activity_id: str, metrics: list[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """Return a multi-day activity's totals for some metrics.
+
+        GET /fitnessstats-service/activity/multi-day-activity/{uuid}/
+        lifetime-stats/{displayName}?groupByParentActivityType=false&metric=...,
+        the totals at the top of the web app's page. Per metric,
+        ``stats.all.<metric>`` has ``count``, ``min``, ``max``, ``avg`` and
+        ``sum``. Durations are in milliseconds and distances and elevation in
+        centimeters.
+
+        Args:
+            multi_day_activity_id: The ``multiDayActivityUUID.uuid``.
+            metrics: Any of ``duration``, ``distance``, ``avgSpeed``,
+                ``avgPower``, ``avgHr``, ``maxHr``, ``calories``,
+                ``elevationGain``, ``strokes``, ``avgDepth``, ``maxDepth``,
+                ``bottomTime``. Defaults to distance, duration and elevation
+                gain.
+
+        """
+        uuid = _multi_day_uuid(multi_day_activity_id)
+        params: dict[str, Any] = {
+            "groupByParentActivityType": "false",
+            "metric": _multi_day_metrics(metrics),
+        }
+        url = (
+            f"{self.garmin_connect_fitnessstats_service_url}/activity/"
+            f"multi-day-activity/{uuid}/lifetime-stats/{self._require_display_name()}"
+        )
+        logger.debug("Requesting totals of multi-day activity %s", uuid)
+        return self.connectapi(url, params=params) or []
+
+    def get_multi_day_activity_daily_stats(
+        self, multi_day_activity_id: str, metrics: list[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """Return a multi-day activity's stats per day, split by activity type.
+
+        GET /fitnessstats-service/activity/multi-day-activity/{uuid}/stats/
+        {displayName}?groupByParentActivityType=true&aggregation=daily&metric=...,
+        the charts of the web app's page. Each day has ``date``,
+        ``countOfActivities`` and ``stats`` per parent activity type (such as
+        ``cycling``). Units and metrics are as in
+        :meth:`get_multi_day_activity_totals`.
+        """
+        uuid = _multi_day_uuid(multi_day_activity_id)
+        params: dict[str, Any] = {
+            "groupByParentActivityType": "true",
+            "aggregation": "daily",
+            "metric": _multi_day_metrics(metrics),
+        }
+        url = (
+            f"{self.garmin_connect_fitnessstats_service_url}/activity/"
+            f"multi-day-activity/{uuid}/stats/{self._require_display_name()}"
+        )
+        logger.debug("Requesting daily stats of multi-day activity %s", uuid)
+        return self.connectapi(url, params=params) or []
+
+    def get_multi_day_activity_lifetime_stats(
+        self, metrics: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Return totals over all of the account's multi-day activities.
+
+        GET /fitnessstats-service/activity/multi-day-activity/lifetime-stats
+        ?metric=..., plus the number of multi-day activities and of days in
+        them from GET /multidayactivity-service/multi-day-activity/
+        lifetime-stats. Returns the stats with ``count`` and ``days`` added.
+        Units and metrics are as in :meth:`get_multi_day_activity_totals`.
+        """
+        params = {"metric": _multi_day_metrics(metrics)}
+        url = (
+            f"{self.garmin_connect_fitnessstats_service_url}/activity/"
+            "multi-day-activity/lifetime-stats"
+        )
+        logger.debug("Requesting multi-day activity lifetime stats")
+        stats = self.connectapi(url, params=params) or {}
+        counts = (
+            self.connectapi(
+                f"{self.garmin_connect_multi_day_activity_url}/lifetime-stats"
+            )
+            or {}
+        )
+        return {**stats, "count": counts.get("count"), "days": counts.get("days")}
+
+
+# Metrics the web app asks fitnessstats-service for on multi-day activities.
+MULTI_DAY_ACTIVITY_METRICS = frozenset(
+    {
+        "duration",
+        "distance",
+        "avgSpeed",
+        "avgPower",
+        "avgHr",
+        "maxHr",
+        "calories",
+        "elevationGain",
+        "strokes",
+        "avgDepth",
+        "maxDepth",
+        "bottomTime",
+    }
+)
+
+
+def _multi_day_metrics(metrics: list[str] | None) -> list[str]:
+    """Validate multi-day activity metrics; default to distance, duration, ascent."""
+    if metrics is None:
+        return ["distance", "duration", "elevationGain"]
+    if isinstance(metrics, str) or not metrics:
+        raise ValueError("metrics must be a non-empty list of metric names")
+    unknown = [
+        m
+        for m in metrics
+        if not isinstance(m, str) or m not in MULTI_DAY_ACTIVITY_METRICS
+    ]
+    if unknown:
+        raise ValueError(
+            f"unknown metrics {unknown}; use {sorted(MULTI_DAY_ACTIVITY_METRICS)}"
+        )
+    return list(dict.fromkeys(metrics))
+
+
+def _multi_day_uuid(value: Any) -> str:
+    """Validate a multi-day activity id and return it in hyphenated form."""
+    uuid = _validate_uuid(value, "multi_day_activity_id").lower().replace("-", "")
+    return f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:]}"

@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkhome_assistant_frontend=self.rspackChunkhome_assistant_frontend||[]).push([[36100],{96367(e,t,a){a.r(t);var s=a(96250),r=a(44190),n=a(57775);class i extends r.m{static async generate(e){return{views:[{strategy:e}]}}static async getConfigElement(){return await a.e(56229).then(()=>a(52196)),document.createElement("hui-iframe-dashboard-strategy-editor")}}i.registryDependencies=[],i.configRequired=!0,i=s._([n.E("iframe-dashboard-strategy")],i),a.d(t,{IframeDashboardStrategy:()=>i})}}]);
+//# sourceMappingURL=36100.9eff06c3fc58bc61.js.map

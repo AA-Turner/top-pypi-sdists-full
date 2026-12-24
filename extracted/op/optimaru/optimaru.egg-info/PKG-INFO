@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: optimaru
-Version: 0.20.0
+Version: 0.21.0
 Summary: Metaheuristic optimization engine for routing, scheduling, timetabling and allocation — 24 ready-to-use models.
 Author: optimaru
 License-Expression: Apache-2.0
@@ -35,8 +35,11 @@ Dynamic: license-file
 
 # optimaru
 
-optimaru is a metaheuristic optimization engine with 24 Python models for routing,
-scheduling, timetabling and allocation. The Python wheel includes the compiled C++ solver.
+optimaru is an optimization engine in which every objective and every constraint is a plugin:
+24 Python models for routing, scheduling, timetabling and allocation, 303 constraints between
+them, and each one can be picked, weighted, moved between hard rule and preference, used twice
+or replaced by one of your own, without touching the solver. The Python wheel includes the
+compiled C++ solver.
 
 ![Five truck routes from one depot through 50 customers in central Seoul, solved in 5 seconds](https://raw.githubusercontent.com/optimaru/optimaru/main/docs/assets/vehicle-routing-routes.png)
 
@@ -59,7 +62,21 @@ pip install optimaru
 
 Requires Python 3.11+ (wheels for CPython 3.11–3.14) and pydantic 2.11+, which comes with the package. Wheels are published for Linux, macOS and Windows.
 
-Every use case has two entry points: `solve(problem, ...)` for a problem built in Python, and `solve_request(request)` for a pydantic request (JSON in, JSON out), whose settings have the names of `solve`'s keywords.
+Every use case has one entry point, `solve(model, ...)`: the model is the use case's pydantic problem (so it is JSON too) and the solution comes back as a new model.
+
+```python
+from optimaru import vehicle_routing as vrp
+from optimaru.vehicle_routing.models import DepotModel, RoutingInput, VehicleModel, VisitModel
+
+problem = RoutingInput(
+    depots=[DepotModel(id="depot", location=(37.5665, 126.9780))],
+    vehicles=[VehicleModel(id="V1", capacity=6, start_depot="depot", departure_time=7 * 3600)],
+    visits=[VisitModel(id="C0", location=(37.5700, 126.9820), demand=2, max_end_time=20 * 3600, service_duration=600)],
+)
+solution = vrp.solve(problem, time_limit_seconds=2)   # a models.RouteSolution
+```
+
+`solve_request(request)` is the same solve for a request that carries its settings under the names of `solve`'s keywords (JSON in, JSON out). `solve` also takes the compiled engine objects and solves them in place, which the example below does: it keeps one plan and one solver and scores it several ways.
 
 ## Example: vehicle routing
 
@@ -224,6 +241,11 @@ The first explained visit, C2, is the one the plan gains most from dropping: tak
 keyed by the use case's ids. The use-case guide's "Recommend and explain placements" has the row
 shapes and what each use case places.
 
+A visit left unassigned raises nothing: it costs medium points. `vrp.unassigned_reasons(plan)`
+(and `pickup_delivery.unassigned_reasons`) returns, per unassigned id, the hard and medium
+rules that get worse at its best place: `{"C2": ["vehicle_capacity_cost"]}`, for example, had
+C2's demand been more than any vehicle carries.
+
 ## The optimaru API
 
 The optimaru API is the Enterprise edition: this engine as a hosted service. Its solve
@@ -244,8 +266,8 @@ With a key, `solve(model, ...)` and `solve_request(request, ...)` send the probl
 the API, wait for the solve job and return what they return on your machine. A problem
 built from the compiled classes is solved in place and cannot be sent: pass its model, or,
 for vehicle routing, pickup and delivery, order picking, employee scheduling and school
-timetabling, call `solve_request` with a request. The compiled `Solver` class used directly keeps solving locally, as in the
-example above.
+timetabling, pass the problem model to `solve` or a request to `solve_request`. The
+compiled `Solver` class used directly keeps solving locally, as in the example above.
 `optimaru.use_local()` turns the API off again, `OPTIMARU_API_URL` names another API,
 and what the API refuses raises `optimaru.ApiError`. A `solve` keyword or a `SolverConfig`
 field left at its default takes the default of the engine the API runs, which can be an

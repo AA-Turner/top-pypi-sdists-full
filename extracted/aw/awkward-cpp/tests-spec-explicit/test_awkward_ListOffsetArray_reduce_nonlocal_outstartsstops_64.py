@@ -380,3 +380,45 @@ def test_awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64_27():
 	assert outstops == pytest_outstops
 
 
+def test_awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64_28():
+	outstarts = [123, 123]
+	outstops = [123, 123]
+	distincts = [0, -1, 2, -1, -1, 5]
+	lendistincts = 6
+	outlength = 2
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64')
+	funcPy(outstarts = outstarts,outstops = outstops,distincts = distincts,lendistincts = lendistincts,outlength = outlength)
+	pytest_outstarts = [0, 3]
+	pytest_outstops = [3, 6]
+	assert outstarts == pytest_outstarts
+	assert outstops == pytest_outstops
+
+
+def test_awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64_29():
+	outstarts = [123, 123]
+	outstops = [123, 123]
+	distincts = [-1, -1, -1, 4, -1, -1]
+	lendistincts = 6
+	outlength = 2
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64')
+	funcPy(outstarts = outstarts,outstops = outstops,distincts = distincts,lendistincts = lendistincts,outlength = outlength)
+	pytest_outstarts = [0, 3]
+	pytest_outstops = [0, 4]
+	assert outstarts == pytest_outstarts
+	assert outstops == pytest_outstops
+
+
+def test_awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64_30():
+	outstarts = [123, 123]
+	outstops = [123, 123]
+	distincts = [-2, -1, -3, -1]
+	lendistincts = 4
+	outlength = 2
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_reduce_nonlocal_outstartsstops_64')
+	funcPy(outstarts = outstarts,outstops = outstops,distincts = distincts,lendistincts = lendistincts,outlength = outlength)
+	pytest_outstarts = [0, 2]
+	pytest_outstops = [1, 3]
+	assert outstarts == pytest_outstarts
+	assert outstops == pytest_outstops
+
+

@@ -1007,8 +1007,8 @@ fn reload_config_broadcasts_config_changed_only_on_success() {
     assert!(h.drain().is_empty(), "a refused reload broadcasts nothing");
 }
 
-/// reload-config takes no arguments (the reject_positionals rule the
-/// other no-start-command commands follow).
+/// reload-config takes no arguments (the rule every
+/// no-start-command verb follows).
 #[test]
 fn reload_config_rejects_positionals() {
     assert!(parse_command("reload-config now").is_err());
@@ -4375,4 +4375,351 @@ fn one_request_spawns_one_pane_process_over_a_slow_spawn() {
     );
 
     assert_ok(&h.run("kill-session -t $0"));
+}
+
+/// No line that makes an attached client move its view.
+fn assert_display_untouched(sent: &[String]) {
+    for cue in [
+        "%client-session-changed",
+        "%session-window-changed",
+        "%window-pane-changed",
+        "%session-changed",
+    ] {
+        assert!(!sent.iter().any(|l| l.starts_with(cue)), "{cue}: {sent:?}");
+    }
+}
+
+/// `new-session -d`: the session exists, the display and the workspace
+/// pointer stay; without `-d` the display moves to the new session.
+#[test]
+fn new_session_detached_leaves_the_display() {
+    let h = Harness::new();
+    assert_ok(&h.run("new-session -s shown"));
+    let shown = h.session_named("shown");
+    assert_ok(&h.run("new-workspace -d -n other"));
+    let workspace = h.tree.lock().active_workspace();
+    h.drain();
+
+    for line in [
+        "new-session -d -s helper -- sleep 300",
+        "new-session -d -s elsewhere -t other",
+    ] {
+        let id = assert_ok(&h.run(line))[0].clone();
+        assert_eq!(h.tree.lock().active_session(), Some(shown), "{line}");
+        assert_eq!(h.tree.lock().active_workspace(), workspace, "{line}");
+        let sent = h.drain();
+        assert_display_untouched(&sent);
+        assert!(
+            sent.contains(&"%sessions-changed\n".to_string()),
+            "{sent:?}"
+        );
+        assert!(assert_ok(&h.run(&format!("has-session -t {id}")))
+            .concat()
+            .is_empty());
+    }
+    // A detached create in another workspace does not become the session
+    // that workspace resumes, either.
+    assert_ok(&h.run("select-workspace -t other"));
+    let expected = h.session_named("other");
+    assert_eq!(h.tree.lock().active_session(), Some(expected));
+
+    assert_ok(&h.run("new-session -s plain"));
+    let expected = h.session_named("plain");
+    assert_eq!(h.tree.lock().active_session(), Some(expected));
+}
+
+/// The issuer is told `%session-changed` only when its session changed.
+#[test]
+fn new_session_detached_does_not_tell_the_issuer_it_switched() {
+    let h = Harness::new();
+    let epoch: crate::mux::server::OutputEpoch = std::sync::Arc::default();
+    let ctx = Ctx {
+        layouts_dir: None,
+        output_epoch: &epoch,
+        tree: &h.tree,
+        clients: &h.clients,
+        command_number: 1,
+        shutdown: None,
+        config: None,
+        client_id: None,
+        in_flight: None,
+        client_fd: None,
+    };
+    let (tx, rx) = crate::mux::server::client_channel();
+    let told = |line: &str| {
+        assert_ok(&dispatch_command(
+            parse_command(line).unwrap(),
+            &ctx,
+            None,
+            Some(&tx),
+        ));
+        rx.try_iter()
+            .collect::<Vec<String>>()
+            .iter()
+            .any(|l| l.starts_with("%session-changed "))
+    };
+    assert!(told("new-session -d -s first"), "an empty daemon shows it");
+    assert!(!told("new-session -d -s second"));
+    assert!(told("new-session -s third"));
+}
+
+/// With nothing displayed, a detached create is displayed: a daemon with
+/// sessions always has a valid displayed one.
+#[test]
+fn detached_creates_on_an_empty_daemon_leave_a_displayed_session() {
+    for line in ["new-session -d -s first", "new-workspace -d -n first"] {
+        let h = Harness::new();
+        assert_ok(&h.run(line));
+        let first = h.session_named("first");
+        assert_eq!(h.tree.lock().active_session(), Some(first), "{line}");
+        assert_eq!(
+            assert_ok(&h.run("switch-client")),
+            vec![first.to_string()],
+            "{line}"
+        );
+    }
+}
+
+/// `new-workspace -d`: created with its landable first session, not
+/// selected; without `-d` it becomes the active one.
+#[test]
+fn new_workspace_detached_leaves_the_display() {
+    let h = Harness::new();
+    assert_ok(&h.run("new-session -s shown"));
+    let shown = h.session_named("shown");
+    let workspace = h.tree.lock().active_workspace();
+    h.drain();
+
+    let id = assert_ok(&h.run("new-workspace -d -n helper"))[0].clone();
+    assert_eq!(h.tree.lock().active_session(), Some(shown));
+    assert_eq!(h.tree.lock().active_workspace(), workspace);
+    let sent = h.drain();
+    assert_display_untouched(&sent);
+    assert!(
+        sent.contains(&"%workspaces-changed\n".to_string()),
+        "{sent:?}"
+    );
+    assert_ok(&h.run(&format!("select-workspace -t {id}")));
+    let expected = h.session_named("helper");
+    assert_eq!(h.tree.lock().active_session(), Some(expected));
+
+    assert_ok(&h.run("new-workspace -n plain"));
+    let expected = h.session_named("plain");
+    assert_eq!(h.tree.lock().active_session(), Some(expected));
+}
+
+/// `split-window -d` keeps the window's active pane; without it the new pane
+/// takes the focus.
+#[test]
+fn split_window_detached_keeps_the_active_pane() {
+    let h = Harness::new();
+    assert_ok(&h.run("new-session -s main"));
+    let window = h.windows_of(h.session_named("main"))[0];
+    let active = |h: &Harness| h.tree.lock().window(window).unwrap().active.to_string();
+    let first = active(&h);
+    h.drain();
+
+    for line in ["split-window -d", "split-window -d -b -h"] {
+        assert_ok(&h.run(&format!("{line} -t {first}")));
+        assert_eq!(active(&h), first, "{line}");
+        let sent = h.drain();
+        assert_display_untouched(&sent);
+        assert!(
+            sent.iter().any(|l| l.starts_with("%layout-change ")),
+            "{sent:?}"
+        );
+    }
+    let focused = assert_ok(&h.run(&format!("split-window -t {first}")))[0].clone();
+    assert_eq!(active(&h), focused);
+    assert!(h
+        .drain()
+        .iter()
+        .any(|l| l.starts_with("%window-pane-changed ")));
+}
+
+/// `new-window` never selects the window it makes; `-d` says so and changes
+/// nothing.
+#[test]
+fn new_window_stays_in_the_background_with_and_without_d() {
+    let h = Harness::new();
+    assert_ok(&h.run("new-session -s main"));
+    let main = h.session_named("main");
+    h.drain();
+    for line in ["new-window -t main", "new-window -d -t main"] {
+        assert_ok(&h.run(line));
+        let guard = h.tree.lock();
+        assert_eq!(guard.session(main).unwrap().active, 0, "{line}");
+        assert_eq!(guard.active_session(), Some(main), "{line}");
+        drop(guard);
+        assert_display_untouched(&h.drain());
+    }
+}
+
+/// `worktree-create -d` opens the repo's workspace and the worktree's
+/// without focusing either; without `-d` the worktree's is focused.
+#[test]
+fn worktree_create_detached_leaves_the_display() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    ] {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let h = Harness::new();
+    assert_ok(&h.run("new-session -s shown"));
+    let shown = h.session_named("shown");
+    let workspace = h.tree.lock().active_workspace();
+    h.drain();
+
+    let create = |flags: &str, branch: &str| {
+        assert_ok(&h.run(&format!(
+            "worktree-create {flags} -c '{}' -b {branch}",
+            repo.display()
+        )))[0]
+            .clone()
+    };
+    create("-d", "one");
+    assert_eq!(h.tree.lock().active_session(), Some(shown));
+    assert_eq!(h.tree.lock().active_workspace(), workspace);
+    assert_eq!(
+        h.tree.lock().workspaces().len(),
+        3,
+        "the repo's and the worktree's"
+    );
+    let sent = h.drain();
+    assert_display_untouched(&sent);
+    assert!(
+        sent.contains(&"%workspaces-changed\n".to_string()),
+        "{sent:?}"
+    );
+
+    let id = create("", "two");
+    assert_eq!(h.tree.lock().active_workspace().unwrap().to_string(), id);
+}
+
+/// `list-panes -F` fills the geometry and state fields tmux scripts read,
+/// the same way for the global and the scoped listing.
+#[test]
+fn list_panes_format_carries_size_index_and_zoom() {
+    let h = Harness::new();
+    assert_ok(&h.run("new-session -s main -x 80 -y 24"));
+    let format =
+        "#{pane_index} #{pane_width}x#{pane_height} z=#{window_zoomed_flag} d=#{pane_dead}";
+    for scope in ["", "-t main "] {
+        assert_eq!(
+            assert_ok(&h.run(&format!("list-panes {scope}-F '{format}'"))),
+            vec!["0 80x24 z=0 d=1"],
+            "{scope:?}"
+        );
+    }
+    let first = assert_ok(&h.run("list-panes"))[0].clone();
+    assert_ok(&h.run(&format!("split-window -h -t {first}")));
+    assert_ok(&h.run(&format!("resize-pane -Z -t {first}")));
+    let rows = assert_ok(&h.run(&format!("list-panes -F '{format}'")));
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[0].starts_with("0 80x24 z=1"), "{rows:?}");
+    assert!(
+        rows[1].starts_with("1 ") && rows[1].contains("z=1"),
+        "{rows:?}"
+    );
+}
+
+/// `reload-config` names what the file says and the daemon does not use.
+#[test]
+fn reload_config_names_ignored_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[daemon]\nremain-on-exti = true\nexit-empty = \"maybe\"\nremain-on-exit = true\n\
+         exit-action = \"hodl\"\n[cleint]\nprefix = \"C-a\"\n",
+    )
+    .unwrap();
+    let applied = Arc::new(Mutex::new(crate::mux::config::EffectiveConfig {
+        config_path: Some(path.clone()),
+        ..Default::default()
+    }));
+    let h = Harness::new();
+    let epoch: crate::mux::server::OutputEpoch = std::sync::Arc::default();
+    let ctx = Ctx {
+        layouts_dir: None,
+        output_epoch: &epoch,
+        tree: &h.tree,
+        clients: &h.clients,
+        command_number: 1,
+        shutdown: None,
+        config: Some(&applied),
+        client_id: None,
+        in_flight: None,
+        client_fd: None,
+    };
+    let reload = || dispatch_command(parse_command("reload-config").unwrap(), &ctx, None, None);
+    let reply = reload();
+    for named in [
+        "daemon.remain-on-exti",
+        "daemon.exit-empty",
+        "daemon.exit-action",
+        "[cleint]",
+    ] {
+        assert!(
+            reply
+                .lines()
+                .any(|l| l.starts_with("ignored: ") && l.contains(named)),
+            "{named}: {reply}"
+        );
+    }
+    assert!(reply.contains("applied: daemon.remain-on-exit"), "{reply}");
+    std::fs::write(&path, "[daemon]\nremain-on-exit = true\n").unwrap();
+    assert!(
+        !reload().contains("ignored: "),
+        "a clean file reports nothing"
+    );
+}
+
+/// `list-workspaces -F` tells the active workspace from one whose name ends
+/// in ` active`; the plain row cannot.
+#[test]
+fn list_workspaces_format_marks_the_active_one_unambiguously() {
+    let h = Harness::new();
+    assert_ok(&h.run("new-workspace -n not"));
+    assert_ok(&h.run("new-workspace -n 'not active'"));
+    assert_eq!(
+        assert_ok(
+            &h.run("list-workspaces -F '#{workspace_active} #{workspace_id} #{workspace_name}'")
+        ),
+        vec!["0 +0 not", "1 +1 not active"]
+    );
+    assert_ok(&h.run("select-workspace -t +0"));
+    assert_eq!(
+        assert_ok(&h.run("list-workspaces")),
+        vec!["+0: not active", "+1: not active"],
+        "the plain form is unchanged"
+    );
+    assert_eq!(
+        assert_ok(&h.run("list-workspaces -F '#{workspace_active}#{workspace_id}'")),
+        vec!["1+0", "0+1"]
+    );
 }

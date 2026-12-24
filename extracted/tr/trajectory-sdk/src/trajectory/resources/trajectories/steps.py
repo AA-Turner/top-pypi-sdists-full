@@ -34,7 +34,11 @@ class Steps(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> SyncPage[Step]:
-    """Steps
+    """Page a trajectory's steps in ascending order, each with a snapshot of the messages
+    visible at that step. Pages end early to stay under the 30 MiB response limit and return
+    a `next_cursor` when more steps remain. If you only need the final visible conversation
+    snapshot (and not messages compacted or dropped in earlier steps), pass
+    `start_step_index=num_steps - 1` and `limit=1`.
 
     Args:
       include_decisions: Include the recorded decision and its choice probabilities.

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from probe.foundation.durable.durable import file_lock, write_text_atomic
+from probe.sdk.delivery.outbox.kept_key.watch_claims import WatchClaims
 
 #: In the credential queue's folder (`<outbox>/credential-v1/<fingerprint>/`), beside its `ops/`.
 KEY_FILE = "kept-key.json"
@@ -33,6 +34,7 @@ class KeptKey:
     def __init__(self, folder: str | Path) -> None:
         self.folder = Path(folder)
         self.path = self.folder / KEY_FILE
+        self.claims = WatchClaims(self.folder)
 
     @classmethod
     def find(cls, queue_dir: str | Path) -> "KeptKey | None":
@@ -64,6 +66,12 @@ class KeptKey:
         """`save` unless a key is kept already: what a queued write calls, under the queue's append lock."""
         if not os.path.lexists(self.path):
             self.save(env)
+
+    def keep_while_watched(self, env: dict, entry_path: Path) -> None:
+        """Keep ``env``'s key from now until the watch entry at ``entry_path`` goes. No lock: the claim is on disk before
+        the look for a key, and `clear_if_empty` looks for claims again after its delete."""
+        if self.claims.save(entry_path):
+            self.save_if_missing(env)
 
     def load(self) -> dict | None:
         """The kept variables, or None. Only a regular file (never a link) of this user's with no group or other
@@ -149,25 +157,26 @@ class KeptKey:
             self.path.unlink(missing_ok=True)
             for leftover in self.folder.glob(f".{KEY_FILE}.*.tmp"):
                 leftover.unlink(missing_ok=True)
+            self.claims.clear()
         except OSError:
             return False
         return True
 
-    def clear_if_empty(self) -> bool:
+    def clear_if_empty(self, *, lock_timeout: float | None = None) -> bool:
         """Delete the kept key once nothing in its queue is left to send (`holds_nothing_unsent`: no write queued,
         failed, held, waiting, staged or spilled), its receipt namespace included (its delivered receipts are kept
         for good, so its existence says nothing). Under the queue's append lock and, when there is one, the receipt
         namespace's (every receipt write saves the key under it): a write queued meanwhile keeps the key or saves
-        it again. One stat when none is kept. Whether one was deleted."""
+        it again. Never while a run of it is watched (`WatchClaims`). One stat when none is kept. Whether one was deleted."""
         from probe.sdk.delivery.journal.paths import holds_nothing_unsent
         from probe.sdk.delivery.ops.ops import DELIVERY_NAMESPACE
 
-        if not os.path.lexists(self.path):
+        if not os.path.lexists(self.path) or self.claims.has_any():
             return False
         receipts = self.folder / DELIVERY_NAMESPACE
         try:
             with contextlib.ExitStack() as locks:
-                locks.enter_context(file_lock(self.folder / ".append.lock"))
+                locks.enter_context(file_lock(self.folder / ".append.lock", timeout=lock_timeout))
                 has_receipts = receipts.is_dir()
                 if has_receipts:
                     # A receipt write holds only this lock while it saves the key and queues its op.
@@ -179,9 +188,9 @@ class KeptKey:
                 except UnicodeDecodeError:  # damaged: no key to `load` either, so nothing worth putting back
                     text = None
                 self.path.unlink(missing_ok=True)
-                if not has_receipts and receipts.exists():
-                    # Made since the look above, its lock not held: a receipt write there may have found the key
-                    # still kept before this delete. Put back; the next pass decides under both locks.
+                if (not has_receipts and receipts.exists()) or self.claims.has_any():
+                    # Made since the look above, its lock not held: a receipt write there, or a run that registered, may
+                    # have found the key still kept before this delete. Put back; the next pass decides again.
                     if text is not None:
                         write_text_atomic(self.path, text, mode=0o600)
                     return False
@@ -334,14 +343,13 @@ def _is_own(info: os.stat_result) -> bool:
     return getuid is None or info.st_uid == getuid()
 
 
-def keep_key_while_queued(journal: Any, settings: Any) -> None:
-    """Have every write ``journal`` (a credential queue) queues keep the key it is written under (``settings``'s),
-    from inside the queue's append lock (`Journal.key_keeper`), so the key is on disk while any write waits. Only the
-    queue's own token (`pick_own_variables`), and never one a stored login holds (`_get_stored_tokens`): the login sends
-    its own token's writes, and its token leaves the disk with `probe logout`. Never in a daemon's command
-    (`_is_daemon_child`): its config copy holds no token to exclude, so the companion key would be kept."""
+def find_key_to_keep(journal: Any, settings: Any) -> tuple[KeptKey, dict] | None:
+    """``journal``'s kept key and the variables it may hold of ``settings``; None where none is kept: not a credential
+    queue, another's token, one a stored login holds (`_get_stored_tokens`: the login sends its own token's writes, and
+    its token leaves the disk with `probe logout`), or a daemon's command (`_is_daemon_child`: its config copy holds no
+    token to exclude, so the companion key would be kept)."""
     if _is_daemon_child():
-        return
+        return None
     kept = KeptKey.find(journal.dir)
     env = None if kept is None else pick_own_variables(kept.folder.name, {
         "PROBE_TOKEN": getattr(settings, "token", None),
@@ -349,11 +357,21 @@ def keep_key_while_queued(journal: Any, settings: Any) -> None:
         "PROBE_BASE_URL": getattr(settings, "base_url", None),
     })
     if env is None:
-        return
+        return None
     stored = _get_stored_tokens()
     if stored is None or any(env.get(name) in stored for name in ("PROBE_TOKEN", "PROBE_INGEST_TOKEN")):
-        return
-    journal.key_keeper = lambda: kept.save_if_missing(env)
+        return None
+    return kept, env
+
+
+def keep_key_while_queued(journal: Any, settings: Any) -> None:
+    """Have every write ``journal`` (a credential queue) queues keep the key it is written under (``settings``'s),
+    from inside the queue's append lock (`Journal.key_keeper`), so the key is on disk while any write waits. Which
+    keys: `find_key_to_keep`."""
+    found = find_key_to_keep(journal, settings)
+    if found is not None:
+        kept, env = found
+        journal.key_keeper = lambda: kept.save_if_missing(env)
 
 
 def _load_variables_to_use(journal: Any) -> dict | None:
@@ -381,21 +399,34 @@ def use_kept_key(journal: Any) -> Iterator[bool]:
     environment, so its writes go out with the key they were written under, by `_settings_for_op`'s fingerprint
     match as with any env key. Yields whether it took one; the environment is put back as it was after."""
     env = _load_variables_to_use(journal)
-    if env is None:
-        yield False
-        return
     before = {name: os.environ.get(name) for name in KEY_VARIABLES}
     try:
-        for name in KEY_VARIABLES:
-            os.environ.pop(name, None)
-        os.environ.update(env)
-        yield True
+        if env is not None:
+            _set_key_variables(env)
+        yield env is not None
     finally:
         for name, value in before.items():
             if value is None:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+
+
+def replace_with_kept_key(journal: Any) -> bool:
+    """Inside `use_kept_key`, after a pass that could send nothing: the kept key in place of this environment's, which
+    holds none, or names another server than the writes'. False when there is none, or the pass went with it already."""
+    kept = KeptKey.find(journal.dir)
+    env = None if kept is None else kept.load_usable()
+    if env is None or env == {name: os.environ[name] for name in KEY_VARIABLES if os.environ.get(name)}:
+        return False
+    _set_key_variables(env)
+    return True
+
+
+def _set_key_variables(env: dict) -> None:
+    for name in KEY_VARIABLES:
+        os.environ.pop(name, None)
+    os.environ.update(env)
 
 
 def has_possible_key(queue_dir: str | Path, op: dict) -> bool:
@@ -435,7 +466,9 @@ def list_kept_key_queues(root: str | Path) -> list[Path]:
 
 def list_unheld_kept_key_queues(root: str | Path) -> list[Path]:
     """The credential queues under the outbox ``root`` that keep a usable key (`KeptKey.load_usable`) this process's
-    environment does not hold: no live process of their own is left to ask for their drains (D6.2, T9b)."""
+    environment does not hold: no live process of their own is left to ask for their drains (D6.2, T9b). Not one that is
+    empty and keeps its key for the watcher alone: there is nothing to drain."""
+    from probe.sdk.delivery.journal.paths import holds_nothing_unsent
     from probe.sdk.delivery.outbox import env_fingerprints
 
     held = env_fingerprints()
@@ -443,7 +476,10 @@ def list_unheld_kept_key_queues(root: str | Path) -> list[Path]:
         folders = list_kept_key_queues(root)
     except OSError:
         return []
-    return [folder for folder in folders if folder.name not in held and KeptKey(folder).load_usable() is not None]
+    return [
+        folder for folder in folders if folder.name not in held and KeptKey(folder).load_usable() is not None
+        and not (WatchClaims(folder).has_any() and holds_nothing_unsent(folder))
+    ]
 
 
 def clear_kept_keys(roots: list) -> int:

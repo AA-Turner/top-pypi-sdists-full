@@ -456,6 +456,8 @@ def bfill_1d_nb(a: tp.Array1d) -> tp.Array1d:
     !!! warning
         This operation looks ahead."""
     out = np.empty_like(a, dtype=a.dtype)
+    if a.shape[0] == 0:
+        return out
     lastval = a[-1]
     for i in range(a.shape[0] - 1, -1, -1):
         if np.isnan(a[i]):
@@ -480,6 +482,8 @@ def ffill_1d_nb(a: tp.Array1d) -> tp.Array1d:
 
     Numba equivalent to `pd.Series(a).fillna(method='ffill')`."""
     out = np.empty_like(a, dtype=a.dtype)
+    if a.shape[0] == 0:
+        return out
     lastval = a[0]
     for i in range(a.shape[0]):
         if np.isnan(a[i]):
@@ -788,10 +792,12 @@ def rolling_mean_1d_nb(a: tp.Array1d, window: int, minp: tp.Optional[int] = None
         minp = window
     if minp > window:
         raise ValueError("minp must be <= window")
+    minp = max(minp, 1)
     out = np.empty_like(a, dtype=np.float64)
-    cumsum_arr = np.zeros_like(a)
-    cumsum = 0
-    nancnt_arr = np.zeros_like(a)
+    # Don't inherit the dtype of `a`: narrow types overflow or round the running totals
+    cumsum_arr = np.zeros(a.shape, dtype=np.float64)
+    cumsum = 0.0
+    nancnt_arr = np.zeros(a.shape, dtype=np.int64)
     nancnt = 0
     for i in range(a.shape[0]):
         if np.isnan(a[i]):
@@ -2052,6 +2058,9 @@ def crossed_above_1d_nb(arr1: tp.Array1d, arr2: tp.Array1d, wait: int = 0) -> tp
             else:
                 out[i] = False
         elif arr1[i] == arr2[i]:
+            if crossed_ago != -1:
+                # Already crossed, must go below again
+                was_below = False
             crossed_ago = -1
             out[i] = False
         else:

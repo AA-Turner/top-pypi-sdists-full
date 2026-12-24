@@ -217,13 +217,18 @@ class RunCommandsMixin:
         if producer is not None:
             producer.close()
 
-    def _get_command_capabilities(self) -> dict[str, list[str]]:
+    def _get_command_capabilities(self) -> dict[str, Any]:
         """The beat's `capabilities`: the built-in kinds and custom names registered here (both may be empty: an
-        SDK that takes commands, with nothing registered yet)."""
+        SDK that takes commands, with nothing registered yet), and whether this process still has to look for the run's
+        output files: all the server has to go by when the whole machine is gone."""
         with self._commands.lock:
             keys = set(self._commands.handlers)
         built_in = {kind.value for kind in RUN_KINDS}
-        return {"kinds": sorted(keys & built_in), "custom": sorted(keys - built_in)}
+        capture = getattr(self, "_capture", None)
+        return {
+            "kinds": sorted(keys & built_in), "custom": sorted(keys - built_in),
+            **({"has_unswept_outputs": True} if getattr(capture, "is_unswept", False) else {}),
+        }  # fmt: skip
 
     def _read_new_commands(self, client: Client, session_id: str, seq: Any) -> None:
         """On the beat thread: the run's counter moved past what this writer saw, so list the new asks and claim the

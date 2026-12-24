@@ -3,5 +3,8 @@
 import typing
 
 StudioTokenResponseOutAudience = typing.Union[
-    typing.Literal["docx-studio", "pptx-studio", "pptx-studio-source", "xlsx-studio"], typing.Any
+    typing.Literal[
+        "docx-studio", "graphic-studio", "motion-graphic-studio", "pptx-studio", "pptx-studio-source", "xlsx-studio"
+    ],
+    typing.Any,
 ]

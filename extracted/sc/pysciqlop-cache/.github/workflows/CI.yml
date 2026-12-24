@@ -28,7 +28,9 @@ jobs:
 
   build_wheels:
     name: ${{ matrix.os }} ${{ matrix.CIBW_ARCHS }} wheels
-    runs-on: ${{ matrix.os }}
+    # Our Mac mini runners are the only ones in this group. The label alone also
+    # matches GitHub's machines, which cancel a job after an hour in their queue.
+    runs-on: ${{ matrix.os == 'macos-latest' && github.repository_owner == 'SciQLop' && fromJSON('{"group":"default","labels":"macos-latest"}') || matrix.os }}
     strategy:
       matrix:
         include:
@@ -54,6 +56,9 @@ jobs:
             CIBW_ARCHS: "arm64"
     env:
       CIBW_ENVIRONMENT: ${{ matrix.CIBW_ENVIRONMENT }}
+      # Meson's copy step crashed on windows-11-arm ("Bad file descriptor") while
+      # adjusting a stdout that is not UTF-8; it leaves a UTF-8 one alone.
+      PYTHONUTF8: "1"
       # numpy (a build dependency) has no win_arm64 wheels before 3.11
       CIBW_SKIP: "*-win32 *i686 cp39-win_arm64 cp310-win_arm64"
       CIBW_ARCHS: ${{ matrix.CIBW_ARCHS }}
@@ -95,7 +100,7 @@ jobs:
           echo 'CIBW_CONTAINER_ENGINE=docker; create_args: --volume=${{ github.workspace }}/.ccache:/host_ccache' >> $GITHUB_ENV
 
       - name: Build wheels
-        uses: pypa/cibuildwheel@v4.3.5
+        uses: pypa/cibuildwheel@v4.4.0
 
       - name: Show ccache size (Linux)
         if: runner.os == 'Linux' && always()
@@ -122,7 +127,8 @@ jobs:
             python-version: 'pypy3.11'
           - os: windows-11-arm
             python-version: 'pypy3.12'
-    runs-on: ${{ matrix.os }}
+    # Like build_wheels.
+    runs-on: ${{ matrix.os == 'macos-latest' && github.repository_owner == 'SciQLop' && fromJSON('{"group":"default","labels":"macos-latest"}') || matrix.os }}
     steps:
       - name: Setup Python
         uses: actions/setup-python@v5

@@ -1318,8 +1318,20 @@ fn assemble_server(
     (factory, streaming_server)
 }
 
-/// Terminal size. Priority: `--use-tty-size` > `--size` > `--cols`/`--rows`.
+/// Terminal size, held to the client limit: viewers refuse a larger one.
 fn resolve_size(args: &Args) -> (u16, u16) {
+    use par_term_emu_core_rust::streaming::server::{MAX_COLS, MAX_ROWS};
+    let (cols, rows) = requested_size(args);
+    if cols > MAX_COLS || rows > MAX_ROWS {
+        log::warn!(
+            "Terminal size {cols}x{rows} is over the {MAX_COLS}x{MAX_ROWS} limit; reducing it"
+        );
+    }
+    (cols.min(MAX_COLS), rows.min(MAX_ROWS))
+}
+
+/// Priority: `--use-tty-size` > `--size` > `--cols`/`--rows`.
+fn requested_size(args: &Args) -> (u16, u16) {
     if !args.use_tty_size {
         return args.size.unwrap_or((args.cols, args.rows));
     }
@@ -1757,4 +1769,19 @@ async fn serve_until_ctrl_c(
     info!("Goodbye!");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    /// Viewers refuse a size above the client limit, so the server must not
+    /// start a terminal that large.
+    #[test]
+    fn a_startup_size_is_held_to_the_client_limit() {
+        let size = |args: &[&str]| resolve_size(&Args::parse_from(args));
+        assert_eq!(size(&["s", "--size", "65535x65535"]), (1000, 500));
+        assert_eq!(size(&["s", "--cols", "1001", "--rows", "501"]), (1000, 500));
+        assert_eq!(size(&["s", "--size", "1000x500"]), (1000, 500));
+    }
 }

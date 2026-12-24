@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import dataclasses
-import itertools
 import warnings
 from collections.abc import Sequence
 from typing import Literal, TypedDict
@@ -12,11 +11,16 @@ from typing import Literal, TypedDict
 import numpy as np
 from numpy.typing import NDArray
 
-from phonopy._lang import have_phonors, log_dispatch, resolve_lang
+from phonopy._lang import log_dispatch, resolve_lang
 from phonopy.harmonic.dynmat_to_fc import DynmatToForceConstants
+from phonopy.harmonic.force_constants import get_fc_index_maps
 from phonopy.structure.atoms import PhonopyAtoms
 from phonopy.structure.brillouin_zone import BrillouinZone
-from phonopy.structure.cells import Primitive, sparse_to_dense_svecs
+from phonopy.structure.cells import (
+    Primitive,
+    get_reduced_bases,
+    sparse_to_dense_svecs,
+)
 
 
 class _NacParamsBase(TypedDict):
@@ -284,22 +288,16 @@ class DynamicalMatrix:
         num_atom = len(self._pcell)
         dm = np.zeros((3 * num_atom, 3 * num_atom), dtype="cdouble", order="C")
         mass = self.normalization_masses
-        if fc.shape[0] == fc.shape[1]:
-            is_compact_fc = False
-        else:
-            is_compact_fc = True
+        fc_p2s, fc_s2p = get_fc_index_maps(fc, self._pcell)
 
-        for i, s_i in enumerate(self._pcell.p2s_map):
-            if is_compact_fc:
-                fc_elem = fc[i]
-            else:
-                fc_elem = fc[s_i]
-            for j, s_j in enumerate(self._pcell.p2s_map):
+        for i, fc_i in enumerate(fc_p2s):
+            fc_elem = fc[fc_i]
+            for j, fc_j in enumerate(fc_p2s):
                 sqrt_mm = np.sqrt(mass[i] * mass[j])
                 dm_local = np.zeros((3, 3), dtype="cdouble", order="C")
                 # Sum in lattice points
                 for k in range(len(self._scell)):
-                    if s_j == self._s2p_map[k]:
+                    if fc_j == fc_s2p[k]:
                         m, adrs = multi[k][i]
                         svecs_at = svecs[adrs : adrs + m]
                         phase = []
@@ -656,7 +654,7 @@ class DynamicalMatrixGL(DynamicalMatrixNAC):
             self._G_cutoff = (
                 3 * self._num_G_points / (4 * np.pi) / self._pcell.volume
             ) ** (1.0 / 3)
-        self._G_list = self._get_G_list(self._G_cutoff)
+        self._G_list = _get_G_list(self._pcell.cell, self._G_cutoff)
         if "Lambda" in nac_params:
             self._Lambda = nac_params["Lambda"]
         else:
@@ -876,54 +874,6 @@ class DynamicalMatrixGL(DynamicalMatrixNAC):
         inv_eps = np.linalg.inv(self._dielectric)
         sqrt_det_eps = np.sqrt(np.linalg.det(self._dielectric))
         return -4.0 / 3 / np.sqrt(np.pi) * inv_eps / sqrt_det_eps * self._Lambda**3
-
-    def _get_G_list(self, G_cutoff: float, g_rad: int = 100) -> NDArray[np.double]:
-        """Return list of G vectors at which the values are summed.
-
-        Note
-        ----
-        g_rad must be greater than 0 for broadcasting.
-
-        """
-        _g_rad = self._get_minimum_g_rad(G_cutoff, g_rad)
-        G_vec_list = self._get_G_vec_list(_g_rad)
-        G_norm2 = ((G_vec_list) ** 2).sum(axis=1)
-        return np.array(G_vec_list[G_norm2 < G_cutoff**2], dtype="double", order="C")
-
-    def _get_minimum_g_rad(self, G_cutoff: float, g_rad: int) -> int:
-        """Return minimum g_rad."""
-        for _g_rad in range(g_rad, 0, -1):
-            for a, b, c in itertools.product((-1, 0, 1), repeat=3):
-                if (a, b, c) == (0, 0, 0):
-                    continue
-                norm = np.linalg.norm(self._rec_lat @ [a, b, c]) * _g_rad
-                if norm < G_cutoff:
-                    return _g_rad + 1
-        return g_rad
-
-    def _get_G_vec_list(self, g_rad: int) -> NDArray[np.double]:
-        """Return reciprocal lattice point vectors within g_rad cutoff.
-
-        With g_rad = 2,
-        grid.T = [[-2, -2, -2],
-                  [-2, -2, -1],
-                  [-2, -2,  0],
-                  [-2, -2,  1],
-                  [-2, -2,  2],
-                  [-1, -2, -2],
-                  [-1, -2, -1],
-                  ...]
-
-        The implementation using meshgrid may be unstable at numpy 2.0.
-        Therefore, another way is used although it can be slower.
-
-        """
-        # pts = np.arange(-g_rad, g_rad + 1, dtype="int64")
-        # grid = np.r_["-1,2,0", np.meshgrid(pts, pts, pts)].reshape(3, -1)
-        # return (self._rec_lat @ grid).T
-        npts = g_rad * 2 + 1
-        grid = np.array(list(np.ndindex((npts, npts, npts)))) - g_rad
-        return grid @ self._rec_lat.T
 
     def _get_H(self) -> NDArray[np.double]:
         lat = self._scell.cell
@@ -1402,7 +1352,7 @@ def get_dynamical_matrices_at_qpoints_py(
 def diagonalize_dynamical_matrices(
     dynmat: NDArray[np.cdouble],
     with_eigenvectors: bool = True,
-    lang: Literal["C", "Rust"] | None = None,
+    lang: Literal["C", "Python", "Rust"] = "Rust",  # REMOVE-AT-V5 "C"
 ) -> tuple[NDArray[np.double], NDArray[np.cdouble] | None]:
     """Diagonalize a batch of Hermitian dynamical matrices.
 
@@ -1413,9 +1363,9 @@ def diagonalize_dynamical_matrices(
     The ``sqrt`` / sign / unit conversion to phonon frequencies is left to
     the caller.
 
-    When ``phonors`` is available the batched Rust kernel
-    ``phonors.eigvalsh_batch`` is used (single-threaded per matrix, parallel
-    over q-points); otherwise NumPy is used.
+    With lang="Rust", the batched Rust kernel ``phonors.eigvalsh_batch``
+    is used (single-threaded per matrix, parallel over q-points);
+    otherwise NumPy is used.
 
     Parameters
     ----------
@@ -1424,11 +1374,11 @@ def diagonalize_dynamical_matrices(
         shape=(n_qpoints, num_band, num_band), dtype='cdouble', order='C'
     with_eigenvectors : bool, optional
         Return eigenvectors in addition to eigenvalues. Default is True.
-    lang : {"C", "Rust"}, optional
-        Backend override.  ``"Rust"`` selects ``phonors.eigvalsh_batch``
-        (falling back to NumPy when ``phonors`` is absent); ``"C"`` forces
-        the NumPy path.  When None (default), the Rust kernel is used if
-        ``phonors`` is importable.
+    lang : {"C", "Python", "Rust"}, optional
+        ``"Rust"`` selects ``phonors.eigvalsh_batch`` and ``"Python"``
+        the NumPy path.  ``"C"`` also selects the NumPy path, as there is
+        no C implementation; it is kept for compatibility.  Default is
+        ``"Rust"``.
 
     Returns
     -------
@@ -1439,8 +1389,7 @@ def diagonalize_dynamical_matrices(
         when ``with_eigenvectors`` is True; otherwise None.
 
     """
-    use_rust = have_phonors() if lang != "C" else False
-    if use_rust:
+    if lang == "Rust":
         return _diagonalize_dynamical_matrices_rust(dynmat, with_eigenvectors)
     return _diagonalize_dynamical_matrices_np(dynmat, with_eigenvectors)
 
@@ -1637,7 +1586,7 @@ def _prepare_dynmat_qpoints_args(
         is_nac_q_zero = False
         _nac_q_direction = np.array(nac_q_direction, dtype="double")
 
-    p2s, s2p = _get_fc_elements_mapping(dm, fc)
+    p2s, s2p = get_fc_index_maps(fc, dm.primitive)
 
     return _DynmatQpointsArgs(
         qpoints=_qpoints,
@@ -1707,17 +1656,43 @@ def _extract_params(
     )
 
 
-def _get_fc_elements_mapping(
-    dm: DynamicalMatrix, fc: NDArray[np.double]
-) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-    p2s_map = dm.primitive.p2s_map
-    s2p_map = dm.primitive.s2p_map
-    if fc.shape[0] == fc.shape[1]:  # full fc
-        return np.array(p2s_map, dtype="int64"), np.array(s2p_map, dtype="int64")
-    else:  # compact fc
-        primitive = dm.primitive
-        p2p_map = primitive.p2p_map
-        s2pp_map = np.array(
-            [p2p_map[s2p_map[i]] for i in range(len(s2p_map))], dtype="int64"
-        )
-        return np.arange(len(p2s_map), dtype="int64"), s2pp_map
+def _get_G_list(lattice: NDArray[np.double], G_cutoff: float) -> NDArray[np.double]:
+    """Return the reciprocal lattice vectors G with |G| < G_cutoff.
+
+    G = sum_j n_j b_j with integers n_j, where b_j are the reciprocal basis
+    vectors of the basis vectors a_i in the rows of lattice, a_i . b_j =
+    delta_ij (without the factor 2 pi).  Since n_i = a_i . G, every G in the
+    sphere satisfies |n_i| <= |a_i| |G| < |a_i| G_cutoff, and the integer
+    points in the box |n_i| <= ceil(|a_i| G_cutoff) are searched.  This holds
+    for any basis of the lattice, and the Delaunay-reduced basis, whose vectors
+    are short, is used so that the box does not grow for a skewed input basis.
+    When the Delaunay reduction fails, the input basis is used.
+
+    Parameters
+    ----------
+    lattice : ndarray
+        Basis vectors in rows.
+        shape=(3, 3), dtype='double'
+    G_cutoff : float
+        Radius of the sphere in the reciprocal space without the factor 2 pi.
+
+    Returns
+    -------
+    ndarray
+        G vectors in Cartesian coordinates.
+        shape=(num_G, 3), dtype='double', order='C'
+
+    """
+    try:
+        reduced_lattice = get_reduced_bases(lattice, method="delaunay")
+    except RuntimeError:
+        reduced_lattice = np.array(lattice, dtype="double")
+    box_radii = np.ceil(np.linalg.norm(reduced_lattice, axis=1) * G_cutoff).astype(
+        "int64"
+    )
+    indices = (
+        np.indices(tuple(2 * box_radii + 1), dtype="int64").reshape(3, -1).T - box_radii
+    )
+    G_vecs = indices @ np.linalg.inv(reduced_lattice).T
+    G_norm2 = (G_vecs**2).sum(axis=1)
+    return np.array(G_vecs[G_norm2 < G_cutoff**2], dtype="double", order="C")

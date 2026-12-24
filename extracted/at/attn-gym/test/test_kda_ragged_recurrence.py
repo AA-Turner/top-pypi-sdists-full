@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -11,7 +13,6 @@ from attn_gym.linear._delta_rule.triton.chunk_scheduler import (
     ScheduleRequest,
     prepare_ragged_chunk_metadata,
 )
-from attn_gym.linear.kda.fwd.triton import chunk_delta_h
 from attn_gym.linear.kda.fwd.triton.chunk_delta_h import (
     _delta_h_launch,
     _persistent_sequence_workers,
@@ -42,6 +43,14 @@ def _run(
         initial_state,
         metadata=metadata,
     )
+
+
+def test_standalone_paged_recurrence_rejects_invalid_pool_layout():
+    k = torch.empty(1, 64, 1, 128, device="cuda", dtype=torch.bfloat16)
+    pool = torch.empty(2, 1, 128, 128, device="cuda").transpose(-1, -2)
+    route = torch.ones(1, device="cuda", dtype=torch.int32)
+    with pytest.raises(TypeError, match="contiguous within each"):
+        chunk_gated_delta_rule_fwd_h(k, k, k, k, pool, state_indices=route, output_final_state=False)
 
 
 def test_ragged_recurrence_matches_independent_sequences():
@@ -86,12 +95,12 @@ def test_ragged_recurrence_matches_independent_sequences():
 
 def test_tensor_descriptor_compatibility_does_not_require_hardware_tma(monkeypatch):
     """Allow Triton descriptor fallback on SM80 without advertising hardware TMA."""
-    from attn_gym._backends.triton.utils import can_use_tensor_descriptor, can_use_tma
+    from attn_gym._backends.triton import utils
 
     tensor = torch.empty(1, 64, 1, 128, device="cuda", dtype=torch.bfloat16)
-    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda _device=None: (8, 0))
-    assert can_use_tensor_descriptor(tensor)
-    assert not can_use_tma(tensor)
+    monkeypatch.setattr(utils, "get_device_properties", lambda _device: SimpleNamespace(major=8))
+    assert utils.can_use_tensor_descriptor(tensor)
+    assert not utils.can_use_tma(tensor)
 
 
 def test_recurrence_normalizes_misaligned_compact_gate():
@@ -176,9 +185,7 @@ def test_ragged_recurrence_persistent_matches_static_with_active_overflow(dtype)
     ]
 
     active_chunks = metadata.chunk_offsets[-1].item()
-    torch.testing.assert_close(
-        outputs[1][0][:, :active_chunks], outputs[0][0][:, :active_chunks], rtol=0, atol=0
-    )
+    torch.testing.assert_close(outputs[1][0][:, :active_chunks], outputs[0][0][:, :active_chunks], rtol=0, atol=0)
     torch.testing.assert_close(outputs[1][1:], outputs[0][1:], rtol=0, atol=0)
 
 
@@ -186,12 +193,10 @@ def test_ragged_recurrence_persistent_int64_matches_default(monkeypatch):
     inputs, metadata, _ = _persistent_overflow_case(torch.bfloat16)
 
     expected = _run_persistent_overflow_case(inputs, metadata, ScheduleRequest.PERSISTENT)
-    monkeypatch.setattr(chunk_delta_h, "requires_int64_offsets", lambda *_tensors: True)
+    monkeypatch.setattr("attn_gym._backends.triton.utils.force_int64_offsets", True)
     actual = _run_persistent_overflow_case(inputs, metadata, ScheduleRequest.PERSISTENT)
     active_chunks = metadata.chunk_offsets[-1].item()
-    torch.testing.assert_close(
-        actual[0][:, :active_chunks], expected[0][:, :active_chunks], rtol=0, atol=0
-    )
+    torch.testing.assert_close(actual[0][:, :active_chunks], expected[0][:, :active_chunks], rtol=0, atol=0)
     torch.testing.assert_close(actual[1:], expected[1:], rtol=0, atol=0)
 
 
@@ -341,11 +346,7 @@ def test_ragged_recurrence_persistent_cuda_graph_replays_active_sequences(
     w = torch.randn_like(k) / 32
     u = torch.randn_like(k) / 32
     gk = -torch.rand(shape, device="cuda")
-    initial_state = (
-        torch.randn(num_sequences, heads, 128, 128, device="cuda") / 32
-        if use_initial_state
-        else None
-    )
+    initial_state = torch.randn(num_sequences, heads, 128, 128, device="cuda") / 32 if use_initial_state else None
     cu_seqlens = cumulative_sequence_offsets([4] * num_sequences)
 
     warm_metadata = prepare_ragged_chunk_metadata(cu_seqlens, tokens, 64)
@@ -394,9 +395,7 @@ def test_ragged_recurrence_persistent_cuda_graph_replays_active_sequences(
     )
     assert sequence_workers < replay_extent * heads
     expected_final = (
-        torch.empty(num_sequences, heads, 128, 128, device="cuda", dtype=torch.float32)
-        if output_final_state
-        else None
+        torch.empty(num_sequences, heads, 128, 128, device="cuda", dtype=torch.float32) if output_final_state else None
     )
     expected_h, expected_v = _delta_h_launch(
         k,

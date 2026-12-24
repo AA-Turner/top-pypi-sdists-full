@@ -34,6 +34,7 @@ __all__ = (
     "ChannelStateType",
     "ClientSideBeaconingModeType",
     "CompressionMethodType",
+    "DashNodeFilterType",
     "EventNameType",
     "FillPolicyType",
     "FunctionTypeType",
@@ -153,6 +154,7 @@ BeaconEventTypeType = Literal["MUTE", "PAUSE", "SKIP", "UNMUTE"]
 ChannelStateType = Literal["RUNNING", "STOPPED"]
 ClientSideBeaconingModeType = Literal["DISABLED", "INSIGHTS"]
 CompressionMethodType = Literal["GZIP", "NONE"]
+DashNodeFilterType = Literal["EVENT_SCTE_35_BINARY", "EVENT_SCTE_35_SPLICE_INFO"]
 EventNameType = Literal[
     "POST_ADS_RESPONSE",
     "POST_ORIGIN_RESPONSE",
@@ -165,6 +167,7 @@ FunctionTypeType = Literal[
     "AWS_SERVICE_REQUEST",
     "CONCURRENT_EXECUTOR",
     "CUSTOM_OUTPUT",
+    "DASH_NODE_PROCESSOR",
     "HLS_TAG_PROCESSOR",
     "HTTP_REQUEST",
     "SEQUENTIAL_EXECUTOR",

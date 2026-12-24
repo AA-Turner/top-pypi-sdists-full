@@ -52,6 +52,7 @@ class AuthBackendArgs:
                  rotation_period: pulumi.Input[Optional[_builtins.int]] = None,
                  rotation_schedule: pulumi.Input[Optional[_builtins.str]] = None,
                  rotation_window: pulumi.Input[Optional[_builtins.int]] = None,
+                 schema: pulumi.Input[Optional[_builtins.str]] = None,
                  starttls: pulumi.Input[Optional[_builtins.bool]] = None,
                  tls_max_version: pulumi.Input[Optional[_builtins.str]] = None,
                  tls_min_version: pulumi.Input[Optional[_builtins.str]] = None,
@@ -116,6 +117,7 @@ class AuthBackendArgs:
         :param pulumi.Input[_builtins.int] rotation_window: The maximum amount of time in seconds allowed to complete
                a rotation when a scheduled token rotation occurs. The default rotation window is
                unbound and the minimum allowable window is `3600`. Requires Vault Enterprise 1.19+.
+        :param pulumi.Input[_builtins.str] schema: The LDAP schema to use when storing entry passwords. Valid schemas include openldap and ad.
         :param pulumi.Input[_builtins.bool] starttls: Control use of TLS when conecting to LDAP
         :param pulumi.Input[_builtins.str] tls_max_version: Maximum acceptable version of TLS
         :param pulumi.Input[_builtins.str] tls_min_version: Minimum acceptable version of TLS
@@ -200,6 +202,8 @@ class AuthBackendArgs:
             pulumi.set(__self__, "rotation_schedule", rotation_schedule)
         if rotation_window is not None:
             pulumi.set(__self__, "rotation_window", rotation_window)
+        if schema is not None:
+            pulumi.set(__self__, "schema", schema)
         if starttls is not None:
             pulumi.set(__self__, "starttls", starttls)
         if tls_max_version is not None:
@@ -620,6 +624,18 @@ class AuthBackendArgs:
 
     @_builtins.property
     @pulumi.getter
+    def schema(self) -> pulumi.Input[Optional[_builtins.str]]:
+        """
+        The LDAP schema to use when storing entry passwords. Valid schemas include openldap and ad.
+        """
+        return pulumi.get(self, "schema")
+
+    @schema.setter
+    def schema(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "schema", value)
+
+    @_builtins.property
+    @pulumi.getter
     def starttls(self) -> pulumi.Input[Optional[_builtins.bool]]:
         """
         Control use of TLS when conecting to LDAP
@@ -884,6 +900,7 @@ class _AuthBackendState:
                  rotation_period: pulumi.Input[Optional[_builtins.int]] = None,
                  rotation_schedule: pulumi.Input[Optional[_builtins.str]] = None,
                  rotation_window: pulumi.Input[Optional[_builtins.int]] = None,
+                 schema: pulumi.Input[Optional[_builtins.str]] = None,
                  starttls: pulumi.Input[Optional[_builtins.bool]] = None,
                  tls_max_version: pulumi.Input[Optional[_builtins.str]] = None,
                  tls_min_version: pulumi.Input[Optional[_builtins.str]] = None,
@@ -949,6 +966,7 @@ class _AuthBackendState:
         :param pulumi.Input[_builtins.int] rotation_window: The maximum amount of time in seconds allowed to complete
                a rotation when a scheduled token rotation occurs. The default rotation window is
                unbound and the minimum allowable window is `3600`. Requires Vault Enterprise 1.19+.
+        :param pulumi.Input[_builtins.str] schema: The LDAP schema to use when storing entry passwords. Valid schemas include openldap and ad.
         :param pulumi.Input[_builtins.bool] starttls: Control use of TLS when conecting to LDAP
         :param pulumi.Input[_builtins.str] tls_max_version: Maximum acceptable version of TLS
         :param pulumi.Input[_builtins.str] tls_min_version: Minimum acceptable version of TLS
@@ -1035,6 +1053,8 @@ class _AuthBackendState:
             pulumi.set(__self__, "rotation_schedule", rotation_schedule)
         if rotation_window is not None:
             pulumi.set(__self__, "rotation_window", rotation_window)
+        if schema is not None:
+            pulumi.set(__self__, "schema", schema)
         if starttls is not None:
             pulumi.set(__self__, "starttls", starttls)
         if tls_max_version is not None:
@@ -1457,6 +1477,18 @@ class _AuthBackendState:
 
     @_builtins.property
     @pulumi.getter
+    def schema(self) -> pulumi.Input[Optional[_builtins.str]]:
+        """
+        The LDAP schema to use when storing entry passwords. Valid schemas include openldap and ad.
+        """
+        return pulumi.get(self, "schema")
+
+    @schema.setter
+    def schema(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "schema", value)
+
+    @_builtins.property
+    @pulumi.getter
     def starttls(self) -> pulumi.Input[Optional[_builtins.bool]]:
         """
         Control use of TLS when conecting to LDAP
@@ -1735,6 +1767,7 @@ class AuthBackend(pulumi.CustomResource):
                  rotation_period: pulumi.Input[Optional[_builtins.int]] = None,
                  rotation_schedule: pulumi.Input[Optional[_builtins.str]] = None,
                  rotation_window: pulumi.Input[Optional[_builtins.int]] = None,
+                 schema: pulumi.Input[Optional[_builtins.str]] = None,
                  starttls: pulumi.Input[Optional[_builtins.bool]] = None,
                  tls_max_version: pulumi.Input[Optional[_builtins.str]] = None,
                  tls_min_version: pulumi.Input[Optional[_builtins.str]] = None,
@@ -1779,7 +1812,8 @@ class AuthBackend(pulumi.CustomResource):
             request_timeout=30,
             dereference_aliases="always",
             enable_samaccountname_login=False,
-            anonymous_group_search=False)
+            anonymous_group_search=False,
+            schema="ad")
         ```
 
         ## Ephemeral Attributes Reference
@@ -1841,6 +1875,7 @@ class AuthBackend(pulumi.CustomResource):
         :param pulumi.Input[_builtins.int] rotation_window: The maximum amount of time in seconds allowed to complete
                a rotation when a scheduled token rotation occurs. The default rotation window is
                unbound and the minimum allowable window is `3600`. Requires Vault Enterprise 1.19+.
+        :param pulumi.Input[_builtins.str] schema: The LDAP schema to use when storing entry passwords. Valid schemas include openldap and ad.
         :param pulumi.Input[_builtins.bool] starttls: Control use of TLS when conecting to LDAP
         :param pulumi.Input[_builtins.str] tls_max_version: Maximum acceptable version of TLS
         :param pulumi.Input[_builtins.str] tls_min_version: Minimum acceptable version of TLS
@@ -1894,7 +1929,8 @@ class AuthBackend(pulumi.CustomResource):
             request_timeout=30,
             dereference_aliases="always",
             enable_samaccountname_login=False,
-            anonymous_group_search=False)
+            anonymous_group_search=False,
+            schema="ad")
         ```
 
         ## Ephemeral Attributes Reference
@@ -1958,6 +1994,7 @@ class AuthBackend(pulumi.CustomResource):
                  rotation_period: pulumi.Input[Optional[_builtins.int]] = None,
                  rotation_schedule: pulumi.Input[Optional[_builtins.str]] = None,
                  rotation_window: pulumi.Input[Optional[_builtins.int]] = None,
+                 schema: pulumi.Input[Optional[_builtins.str]] = None,
                  starttls: pulumi.Input[Optional[_builtins.bool]] = None,
                  tls_max_version: pulumi.Input[Optional[_builtins.str]] = None,
                  tls_min_version: pulumi.Input[Optional[_builtins.str]] = None,
@@ -2017,6 +2054,7 @@ class AuthBackend(pulumi.CustomResource):
             __props__.__dict__["rotation_period"] = rotation_period
             __props__.__dict__["rotation_schedule"] = rotation_schedule
             __props__.__dict__["rotation_window"] = rotation_window
+            __props__.__dict__["schema"] = schema
             __props__.__dict__["starttls"] = starttls
             __props__.__dict__["tls_max_version"] = tls_max_version
             __props__.__dict__["tls_min_version"] = tls_min_version
@@ -2083,6 +2121,7 @@ class AuthBackend(pulumi.CustomResource):
             rotation_period: pulumi.Input[Optional[_builtins.int]] = None,
             rotation_schedule: pulumi.Input[Optional[_builtins.str]] = None,
             rotation_window: pulumi.Input[Optional[_builtins.int]] = None,
+            schema: pulumi.Input[Optional[_builtins.str]] = None,
             starttls: pulumi.Input[Optional[_builtins.bool]] = None,
             tls_max_version: pulumi.Input[Optional[_builtins.str]] = None,
             tls_min_version: pulumi.Input[Optional[_builtins.str]] = None,
@@ -2152,6 +2191,7 @@ class AuthBackend(pulumi.CustomResource):
         :param pulumi.Input[_builtins.int] rotation_window: The maximum amount of time in seconds allowed to complete
                a rotation when a scheduled token rotation occurs. The default rotation window is
                unbound and the minimum allowable window is `3600`. Requires Vault Enterprise 1.19+.
+        :param pulumi.Input[_builtins.str] schema: The LDAP schema to use when storing entry passwords. Valid schemas include openldap and ad.
         :param pulumi.Input[_builtins.bool] starttls: Control use of TLS when conecting to LDAP
         :param pulumi.Input[_builtins.str] tls_max_version: Maximum acceptable version of TLS
         :param pulumi.Input[_builtins.str] tls_min_version: Minimum acceptable version of TLS
@@ -2211,6 +2251,7 @@ class AuthBackend(pulumi.CustomResource):
         __props__.__dict__["rotation_period"] = rotation_period
         __props__.__dict__["rotation_schedule"] = rotation_schedule
         __props__.__dict__["rotation_window"] = rotation_window
+        __props__.__dict__["schema"] = schema
         __props__.__dict__["starttls"] = starttls
         __props__.__dict__["tls_max_version"] = tls_max_version
         __props__.__dict__["tls_min_version"] = tls_min_version
@@ -2232,6 +2273,116 @@ class AuthBackend(pulumi.CustomResource):
         __props__.__dict__["userfilter"] = userfilter
         __props__.__dict__["username_as_alias"] = username_as_alias
         return AuthBackend(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            accessor: pulumi.Input[Optional[_builtins.str]] = None,
+            alias_metadata: pulumi.Input[Optional[Mapping[str, pulumi.Input[_builtins.str]]]] = None,
+            anonymous_group_search: pulumi.Input[Optional[_builtins.bool]] = None,
+            binddn: pulumi.Input[Optional[_builtins.str]] = None,
+            bindpass: pulumi.Input[Optional[_builtins.str]] = None,
+            bindpass_wo: pulumi.Input[Optional[_builtins.str]] = None,
+            bindpass_wo_version: pulumi.Input[Optional[_builtins.int]] = None,
+            case_sensitive_names: pulumi.Input[Optional[_builtins.bool]] = None,
+            certificate: pulumi.Input[Optional[_builtins.str]] = None,
+            client_tls_cert: pulumi.Input[Optional[_builtins.str]] = None,
+            client_tls_key: pulumi.Input[Optional[_builtins.str]] = None,
+            connection_timeout: pulumi.Input[Optional[_builtins.int]] = None,
+            deny_null_bind: pulumi.Input[Optional[_builtins.bool]] = None,
+            dereference_aliases: pulumi.Input[Optional[_builtins.str]] = None,
+            description: pulumi.Input[Optional[_builtins.str]] = None,
+            disable_automated_rotation: pulumi.Input[Optional[_builtins.bool]] = None,
+            disable_remount: pulumi.Input[Optional[_builtins.bool]] = None,
+            discoverdn: pulumi.Input[Optional[_builtins.bool]] = None,
+            enable_samaccountname_login: pulumi.Input[Optional[_builtins.bool]] = None,
+            groupattr: pulumi.Input[Optional[_builtins.str]] = None,
+            groupdn: pulumi.Input[Optional[_builtins.str]] = None,
+            groupfilter: pulumi.Input[Optional[_builtins.str]] = None,
+            insecure_tls: pulumi.Input[Optional[_builtins.bool]] = None,
+            local: pulumi.Input[Optional[_builtins.bool]] = None,
+            max_page_size: pulumi.Input[Optional[_builtins.int]] = None,
+            namespace: pulumi.Input[Optional[_builtins.str]] = None,
+            path: pulumi.Input[Optional[_builtins.str]] = None,
+            request_timeout: pulumi.Input[Optional[_builtins.int]] = None,
+            rotation_period: pulumi.Input[Optional[_builtins.int]] = None,
+            rotation_schedule: pulumi.Input[Optional[_builtins.str]] = None,
+            rotation_window: pulumi.Input[Optional[_builtins.int]] = None,
+            schema: pulumi.Input[Optional[_builtins.str]] = None,
+            starttls: pulumi.Input[Optional[_builtins.bool]] = None,
+            tls_max_version: pulumi.Input[Optional[_builtins.str]] = None,
+            tls_min_version: pulumi.Input[Optional[_builtins.str]] = None,
+            token_bound_cidrs: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            token_explicit_max_ttl: pulumi.Input[Optional[_builtins.int]] = None,
+            token_max_ttl: pulumi.Input[Optional[_builtins.int]] = None,
+            token_no_default_policy: pulumi.Input[Optional[_builtins.bool]] = None,
+            token_num_uses: pulumi.Input[Optional[_builtins.int]] = None,
+            token_period: pulumi.Input[Optional[_builtins.int]] = None,
+            token_policies: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            token_ttl: pulumi.Input[Optional[_builtins.int]] = None,
+            token_type: pulumi.Input[Optional[_builtins.str]] = None,
+            tune: pulumi.Input[Optional[Union['AuthBackendTuneArgs', 'AuthBackendTuneArgsDict', 'outputs.AuthBackendTune']]] = None,
+            upndomain: pulumi.Input[Optional[_builtins.str]] = None,
+            url: pulumi.Input[Optional[_builtins.str]] = None,
+            use_token_groups: pulumi.Input[Optional[_builtins.bool]] = None,
+            userattr: pulumi.Input[Optional[_builtins.str]] = None,
+            userdn: pulumi.Input[Optional[_builtins.str]] = None,
+            userfilter: pulumi.Input[Optional[_builtins.str]] = None,
+            username_as_alias: pulumi.Input[Optional[_builtins.bool]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["accessor"] = accessor
+        __props__["aliasMetadata"] = alias_metadata
+        __props__["anonymousGroupSearch"] = anonymous_group_search
+        __props__["binddn"] = binddn
+        __props__["bindpass"] = bindpass
+        __props__["bindpassWo"] = bindpass_wo
+        __props__["bindpassWoVersion"] = bindpass_wo_version
+        __props__["caseSensitiveNames"] = case_sensitive_names
+        __props__["certificate"] = certificate
+        __props__["clientTlsCert"] = client_tls_cert
+        __props__["clientTlsKey"] = client_tls_key
+        __props__["connectionTimeout"] = connection_timeout
+        __props__["denyNullBind"] = deny_null_bind
+        __props__["dereferenceAliases"] = dereference_aliases
+        __props__["description"] = description
+        __props__["disableAutomatedRotation"] = disable_automated_rotation
+        __props__["disableRemount"] = disable_remount
+        __props__["discoverdn"] = discoverdn
+        __props__["enableSamaccountnameLogin"] = enable_samaccountname_login
+        __props__["groupattr"] = groupattr
+        __props__["groupdn"] = groupdn
+        __props__["groupfilter"] = groupfilter
+        __props__["insecureTls"] = insecure_tls
+        __props__["local"] = local
+        __props__["maxPageSize"] = max_page_size
+        __props__["namespace"] = namespace
+        __props__["path"] = path
+        __props__["requestTimeout"] = request_timeout
+        __props__["rotationPeriod"] = rotation_period
+        __props__["rotationSchedule"] = rotation_schedule
+        __props__["rotationWindow"] = rotation_window
+        __props__["schema"] = schema
+        __props__["starttls"] = starttls
+        __props__["tlsMaxVersion"] = tls_max_version
+        __props__["tlsMinVersion"] = tls_min_version
+        __props__["tokenBoundCidrs"] = token_bound_cidrs
+        __props__["tokenExplicitMaxTtl"] = token_explicit_max_ttl
+        __props__["tokenMaxTtl"] = token_max_ttl
+        __props__["tokenNoDefaultPolicy"] = token_no_default_policy
+        __props__["tokenNumUses"] = token_num_uses
+        __props__["tokenPeriod"] = token_period
+        __props__["tokenPolicies"] = token_policies
+        __props__["tokenTtl"] = token_ttl
+        __props__["tokenType"] = token_type
+        __props__["tune"] = tune
+        __props__["upndomain"] = upndomain
+        __props__["url"] = url
+        __props__["useTokenGroups"] = use_token_groups
+        __props__["userattr"] = userattr
+        __props__["userdn"] = userdn
+        __props__["userfilter"] = userfilter
+        __props__["usernameAsAlias"] = username_as_alias
+        return pulumi.runtime.exists_resource(None, 'vault:ldap/authBackend:AuthBackend', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter
@@ -2487,6 +2638,14 @@ class AuthBackend(pulumi.CustomResource):
         unbound and the minimum allowable window is `3600`. Requires Vault Enterprise 1.19+.
         """
         return pulumi.get(self, "rotation_window")
+
+    @_builtins.property
+    @pulumi.getter
+    def schema(self) -> pulumi.Output[_builtins.str]:
+        """
+        The LDAP schema to use when storing entry passwords. Valid schemas include openldap and ad.
+        """
+        return pulumi.get(self, "schema")
 
     @_builtins.property
     @pulumi.getter

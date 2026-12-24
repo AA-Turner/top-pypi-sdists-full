@@ -36,7 +36,7 @@ def cuda_inputs():
 
 @pytest.fixture(params=[(10, 0), (10, 3), (10, 7)], ids=["sm100", "sm103", "sm107"])
 def fa4_available(monkeypatch, request):
-    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: request.param)
+    monkeypatch.setattr(cute, "device_runs_sm100_kernels", lambda device: arch.runs_sm100_kernels(request.param))
     monkeypatch.setattr(arch, "cutedsl_targets_rubin", lambda: True)
     available = Mock(return_value=True)
     monkeypatch.setattr(cute, "_fa4_available", available)
@@ -66,10 +66,8 @@ def test_default_prefers_cute(cuda_inputs, fa4_available, heads, rope_dim):
         (128, 512, torch.bfloat16, 1, (10, 7)),  # with a CuTeDSL that cannot target SM107
     ],
 )
-def test_unsupported_metadata_uses_triton(
-    monkeypatch, fa4_available, heads, head_dim, dtype, kv_heads, capability
-):
-    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: capability)
+def test_unsupported_metadata_uses_triton(monkeypatch, fa4_available, heads, head_dim, dtype, kv_heads, capability):
+    monkeypatch.setattr(cute, "device_runs_sm100_kernels", lambda device: arch.runs_sm100_kernels(capability))
     monkeypatch.setattr(arch, "cutedsl_targets_rubin", lambda: False)
     with FakeTensorMode():
         query = torch.empty(1, heads, 8, head_dim, device="cuda", dtype=dtype)
@@ -77,11 +75,17 @@ def test_unsupported_metadata_uses_triton(
     fa4_available.assert_not_called()
 
 
+def test_compiled_fallback_keeps_unsupported_head_counts_dynamic(cuda_inputs):
+    query = cuda_inputs["query"].new_empty((1, 129, 8, 512))
+    torch._dynamo.mark_dynamic(query, 1, min=129, max=256)
+    compiled = torch.compile(gather_attn, backend="eager", fullgraph=True, dynamic=True)
+    out = compiled(query, None, cuda_inputs["sparse_kv"], cuda_inputs["kv_indices"], sliding_window_size=0)
+    assert out.shape == query.shape
+
+
 @pytest.mark.parametrize("rope_dim", [0, 64], ids=["bare", "paired"])
 @pytest.mark.parametrize("constraint", ["deterministic", "missing_fa4", "empty_keys"])
-def test_auto_fallback_selects_triton(
-    cuda_inputs, fa4_available, monkeypatch, constraint, rope_dim
-):
+def test_auto_fallback_selects_triton(cuda_inputs, fa4_available, monkeypatch, constraint, rope_dim):
     if constraint == "deterministic":
         monkeypatch.setattr(torch, "are_deterministic_algorithms_enabled", lambda: True)
     elif constraint == "missing_fa4":
@@ -89,12 +93,7 @@ def test_auto_fallback_selects_triton(
     num_keys = 0 if constraint == "empty_keys" else 6
     query = cuda_inputs["query"]
     rope = query[..., :rope_dim] if rope_dim else None
-    assert (
-        _select_backend(
-            query, cuda_inputs["attention_sink"], True, num_keys=num_keys, query_rope=rope
-        )
-        == "triton"
-    )
+    assert _select_backend(query, cuda_inputs["attention_sink"], True, num_keys=num_keys, query_rope=rope) == "triton"
     if constraint != "missing_fa4":
         fa4_available.assert_not_called()
 
@@ -161,6 +160,20 @@ def test_auto_fallback_reserves_only_triton_tape(monkeypatch, fallback, recomput
     assert sum(t.dtype == torch.bfloat16 for t in saved) == 4
 
 
+@pytest.mark.parametrize("tokens,offset_dtype", [(2**30 - 1, torch.int32), (2**30, torch.int64)])
+def test_reverse_map_tape_widths(tokens, offset_dtype):
+    from attn_gym.sparse.gather_attn.impl.ops import _gather_attn_fwd_op
+
+    with FakeTensorMode():
+        q = torch.empty(1, 1, tokens, 16, device="cuda")
+        kv = torch.empty(1, 1, 7, 16, device="cuda")
+        indices = torch.empty(1, tokens, 2, dtype=torch.int32, device="cuda")
+        _, _, (queries, offsets) = _gather_attn_fwd_op(
+            q, kv, None, indices, None, None, None, 0, True, 1.0, True, "triton", autotune=False
+        )
+    assert (queries.dtype, offsets.dtype) == (torch.int32, offset_dtype)
+
+
 def test_reference_implementation_is_honored(cuda_inputs, fa4_available, monkeypatch):
     from attn_gym.sparse.gather_attn.impl import reference
 
@@ -173,9 +186,10 @@ def test_reference_implementation_is_honored(cuda_inputs, fa4_available, monkeyp
 
 
 def test_invalid_inputs_are_not_hidden(cuda_inputs, fa4_available):
+    """Backend selection reads metadata before the forward operator checks it, so a malformed
+    call may probe FA4; whichever backend it picks, the operator still reports the input."""
     with pytest.raises(ValueError, match="sliding_window_size must be non-negative"):
         gather_attn(**cuda_inputs, sliding_window_size=-1)
-    fa4_available.assert_not_called()
 
 
 def test_missing_fa4_import(monkeypatch):
@@ -191,16 +205,12 @@ def test_fa4_sink_feature_probe(monkeypatch, supports_sink):
     def old_kernel():
         pass
 
-    monkeypatch.setitem(
-        sys.modules, "flash_attn.cute.interface", SimpleNamespace(flash_attn_func=Mock())
-    )
+    monkeypatch.setitem(sys.modules, "flash_attn.cute.interface", SimpleNamespace(flash_attn_func=Mock()))
     monkeypatch.setitem(
         sys.modules,
         "flash_attn.cute.flash_fwd_mla_sm100",
         SimpleNamespace(
-            FlashAttentionMLAForwardSm100=SimpleNamespace(
-                __call__=current_kernel if supports_sink else old_kernel
-            )
+            FlashAttentionMLAForwardSm100=SimpleNamespace(__call__=current_kernel if supports_sink else old_kernel)
         ),
     )
     assert cute._fa4_available(with_sink=True) is supports_sink
@@ -236,9 +246,7 @@ def test_singleton_strided_sink_uses_triton(cuda_inputs, fa4_available):
 
 
 def test_probe_old_fa4_head_limit(monkeypatch):
-    monkeypatch.setitem(
-        sys.modules, "flash_attn.cute.interface", SimpleNamespace(flash_attn_func=Mock())
-    )
+    monkeypatch.setitem(sys.modules, "flash_attn.cute.interface", SimpleNamespace(flash_attn_func=Mock()))
     monkeypatch.setitem(sys.modules, "flash_attn.cute.pack_gqa", None)
     monkeypatch.setitem(sys.modules, "flash_attn.cute.config", None)
     assert cute._fa4_available(False)
@@ -248,9 +256,7 @@ def test_probe_old_fa4_head_limit(monkeypatch):
 @pytest.mark.parametrize("module", ["flash_attn.cute.pack_gqa", "flash_attn.cute.config"])
 def test_probe_finds_head_padding_in_either_fa4_module(monkeypatch, module):
     """FA4 moved sparse_mla_qhead_tile from pack_gqa to config; both releases pad heads."""
-    monkeypatch.setitem(
-        sys.modules, "flash_attn.cute.interface", SimpleNamespace(flash_attn_func=Mock())
-    )
+    monkeypatch.setitem(sys.modules, "flash_attn.cute.interface", SimpleNamespace(flash_attn_func=Mock()))
     for name in ("flash_attn.cute.pack_gqa", "flash_attn.cute.config"):
         monkeypatch.setitem(sys.modules, name, SimpleNamespace())
     monkeypatch.setitem(sys.modules, module, SimpleNamespace(sparse_mla_qhead_tile=Mock()))

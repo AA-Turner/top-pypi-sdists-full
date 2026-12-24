@@ -230,20 +230,21 @@ class QueuedSink:
         admitted: bool = False,
         direct_ok: bool = False,
         sent: SentWrite | None = None,
+        lane: str | None = None,
     ) -> bool:
         """Journal one op; returns whether it landed and never raises for a failure of ours (a full or
         read-only disk, `flock` ENOSYS, an append lock busy too long): counted on `dropped_writes`, and recorded
         as a capture gap unless the append lock was busy.
         KeyboardInterrupt/SystemExit propagate. ``direct_ok``: try a direct send before dropping for
         want of space (plan 1.5). ``prepared``: the body was normalized and checked already. ``sent``: the
-        live send it falls back from (`Journal.append_http`). Counted on the enclosing `track_call_writes()` too, and
+        live send it falls back from; ``lane``: a lane apart from its run's (`Journal.append_http`). Counted on the enclosing `track_call_writes()` too, and
         inside one that hands writes back, a write the outbox cannot take is handed back instead, uncounted."""
         return self._append_op(method, path, body, is_blocking=blocking, validation_error=validation_error,
-                               is_prepared=prepared, is_admitted=admitted, can_send_direct=direct_ok, sent=sent)
+                               is_prepared=prepared, is_admitted=admitted, can_send_direct=direct_ok, sent=sent, lane=lane)
 
     def _append_op(
         self, method: str, path: str, body: dict | None, *, is_blocking: bool, validation_error: str | None,
-        is_prepared: bool, is_admitted: bool, can_send_direct: bool, sent: SentWrite | None,
+        is_prepared: bool, is_admitted: bool, can_send_direct: bool, sent: SentWrite | None, lane: str | None = None,
     ) -> bool:
         client = self._client
         call = get_call_writes()
@@ -255,6 +256,8 @@ class QueuedSink:
                 options["_prepared"] = True
             if sent is not None:
                 options["sent"] = sent
+            if lane is not None:
+                options["lane"] = lane
             from ..sender.sender import is_command_write
 
             if is_command_write():

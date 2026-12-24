@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkhome_assistant_frontend=self.rspackChunkhome_assistant_frontend||[]).push([[90192],{30291(n,t,a){var s=a(72434);const e=(()=>{try{return window.name===s.N?window:parent.name===s.N?parent:top}catch{return window}})();a.d(t,{},{G:e})},72434(n,t,a){a.d(t,{},{N:"ha-main-window"})}}]);
+//# sourceMappingURL=90192.7fe90b8dc049c451.js.map

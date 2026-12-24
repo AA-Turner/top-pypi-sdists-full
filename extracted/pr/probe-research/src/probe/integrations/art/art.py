@@ -412,9 +412,9 @@ class ArtTracker:
                 config["config"] = to_dict(mode="json")
             except Exception:  # noqa: BLE001 -- ART itself leaves out a config it cannot dump
                 pass
-        from probe.sdk.redaction import default_scrub
+        from probe.sdk.keep_secrets import scrub_unless_kept
 
-        return {"art": default_scrub(config)}  # a user's config can hold a judge's API key
+        return {"art": scrub_unless_kept(config, "the ART config", is_job=True)}  # a user's config can hold a judge's API key
 
     def _record_base_model(self, run: Any) -> None:
         """ART's ``base_model`` as the Hub model this run starts from (role ``init``), for the lineage of

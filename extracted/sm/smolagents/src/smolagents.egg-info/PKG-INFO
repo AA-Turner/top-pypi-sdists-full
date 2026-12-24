@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: smolagents
-Version: 1.26.1
+Version: 1.26.2
 Summary: 🤗 smolagents: a barebones library for agents. Agents write python code to call tools or orchestrate other agents.
 Author-email: Aymeric Roucher <aymeric@hf.co>
 Requires-Python: >=3.10
@@ -36,7 +36,7 @@ Provides-Extra: litellm
 Requires-Dist: litellm>=1.60.2; extra == "litellm"
 Provides-Extra: mcp
 Requires-Dist: mcpadapt>=0.1.13; extra == "mcp"
-Requires-Dist: mcp; extra == "mcp"
+Requires-Dist: mcp<2; extra == "mcp"
 Provides-Extra: mlx-lm
 Requires-Dist: mlx-lm; extra == "mlx-lm"
 Provides-Extra: modal
@@ -54,7 +54,7 @@ Requires-Dist: ddgs>=9.0.0; extra == "toolkit"
 Requires-Dist: markdownify>=0.14.1; extra == "toolkit"
 Provides-Extra: transformers
 Requires-Dist: accelerate; extra == "transformers"
-Requires-Dist: transformers>=4.0.0; extra == "transformers"
+Requires-Dist: transformers!=5.13.0,>=4.0.0; extra == "transformers"
 Requires-Dist: smolagents[torch]; extra == "transformers"
 Provides-Extra: vision
 Requires-Dist: helium; extra == "vision"

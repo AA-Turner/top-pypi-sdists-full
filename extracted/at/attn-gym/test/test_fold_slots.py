@@ -8,7 +8,6 @@
 
 import pytest
 import torch
-import triton
 
 from attn_gym.linear._delta_rule.triton.fold_slots import fold_slots_fused, fold_slots_linked
 from attn_gym.linear.context_parallel import (
@@ -34,8 +33,10 @@ def _gathered(world: int, slots: int) -> torch.Tensor:
 def _loop(gathered: torch.Tensor, sources: torch.Tensor) -> torch.Tensor:
     """The IEEE FP32 one-merge-per-step reference (the CPU path of ``fold_slots``)."""
     flat = gathered.flatten(0, 1)
-    flat = torch.cat((flat, neutral_summary(HEADS, VALUE, KEY, device="cuda").unsqueeze(0)))
-    state = flat.new_zeros(sources.shape[0], HEADS, VALUE, KEY)
+    _, heads, packed, key = flat.shape
+    value = packed - key
+    flat = torch.cat((flat, neutral_summary(heads, value, key, device="cuda").unsqueeze(0)))
+    state = flat.new_zeros(sources.shape[0], heads, value, key)
     for step in range(sources.shape[1]):
         state = merge_state(state, flat[sources[:, step]])
     return state
@@ -110,14 +111,7 @@ def test_linked_fold_rejects_malformed_links(shape, dtype):
         fold_slots_linked(maps, sources, links)
 
 
-def test_linked_fold_reuses_compilation_across_capacities(monkeypatch):
-    compiled = set()
-
-    def record_compile(**kwargs):
-        if kwargs["fn"].name == "fold_slots_linked_kernel":
-            compiled.add(kwargs["key"])
-
-    monkeypatch.setattr(triton.knobs.runtime, "jit_post_compile_hook", record_compile)
+def test_linked_fold_reuses_compilation_across_capacities(triton_compiles):
     generator = torch.Generator(device="cuda").manual_seed(869)
     for slots in (1, 16, 17, 32):
         fragments = [[(i, i + 1) for i in range(rank, slots * 2, 2)] for rank in range(2)]
@@ -125,7 +119,7 @@ def test_linked_fold_reuses_compilation_across_capacities(monkeypatch):
         maps = torch.randn(slots * 2, 3, 48, 16, device="cuda", generator=generator) * 0.02
         actual = fold_slots_linked(maps, routing.predecessors, routing.predecessor_links)
         assert torch.equal(actual, fold_slots_fused(maps, routing.predecessors))
-    assert len(compiled) == 1
+    assert triton_compiles["fold_slots_linked_kernel"] == 1
 
 
 def test_fused_fold_replays_in_a_graph_across_index_changes():
@@ -145,3 +139,25 @@ def test_fused_fold_replays_in_a_graph_across_index_changes():
     graph.replay()
     torch.cuda.synchronize()
     assert torch.equal(replayed, fold_slots(gathered, sources))
+
+
+@pytest.mark.parametrize("value", [16, 45])
+def test_fold_slots_supports_unaligned_value_dims(value):
+    key = 16
+    heads = 2
+    fragments = [[(i * 8, (i + 1) * 8) for i in range(rank, 6, 2)] for rank in range(2)]
+    routing = ContextParallelPlan.from_fragments((0, 48), fragments, 0).routing("cuda")
+    sources = routing.predecessors
+    links = routing.predecessor_links
+    assert (links[:, 1] != -1).any()
+    generator = torch.Generator(device="cuda").manual_seed(value)
+    bias = torch.randn(2, 3, heads, value, key, device="cuda", generator=generator) + 1.0
+    transition = torch.eye(key, device="cuda") + 0.05 * torch.randn(
+        2, 3, heads, key, key, device="cuda", generator=generator
+    )
+    gathered = torch.cat((bias, transition), dim=3)
+    expected = _loop(gathered, sources)
+    fused = fold_slots(gathered, sources)
+    linked = fold_slots_linked(gathered.flatten(0, 1), sources, links)
+    torch.testing.assert_close(fused, expected)
+    assert torch.equal(linked, fused)

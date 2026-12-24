@@ -13,6 +13,7 @@ from trajectory._response import to_raw_response_wrapper
 from trajectory._streaming import Stream
 from trajectory._types import Headers, NotGiven, Omit, not_given, omit
 from trajectory._utils import maybe_transform
+from trajectory.lib.inference_stream import ResponsesStream
 from trajectory.types.create_response_params import CreateResponseParams
 from trajectory.types.responses.create_response_result import CreateResponseResult
 from trajectory.types.responses.response_stream_event import ResponseStreamEvent
@@ -103,7 +104,7 @@ class Responses(APIResource):
       "/v1/responses",
       cast_to=CreateResponseResult,
       stream=stream is True,
-      stream_cls=Stream[ResponseStreamEvent],
+      stream_cls=ResponsesStream[ResponseStreamEvent],
       body=maybe_transform(
         {
           "model": model,

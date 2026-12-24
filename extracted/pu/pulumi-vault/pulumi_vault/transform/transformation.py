@@ -46,7 +46,7 @@ class TransformationArgs:
                Can be "default" or "exportable". Only used when `type` is "tokenization".
                **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
         :param pulumi.Input[_builtins.str] masking_character: The character used to replace data when in masking mode
-        :param pulumi.Input[_builtins.int] max_tweak_len: The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
+        :param pulumi.Input[_builtins.int] max_tweak_len: The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource. Requires Vault 2.2.0+
         :param pulumi.Input[_builtins.str] name: The name of the transformation.
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
@@ -168,7 +168,7 @@ class TransformationArgs:
     @pulumi.getter(name="maxTweakLen")
     def max_tweak_len(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
+        The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource. Requires Vault 2.2.0+
         """
         return pulumi.get(self, "max_tweak_len")
 
@@ -292,12 +292,12 @@ class _TransformationState:
         :param pulumi.Input[_builtins.bool] deletion_allowed: If true, this transform can be deleted.
                Otherwise, deletion is blocked while this value remains false. Default: `false`
                *Only supported on vault-1.12+*
-        :param pulumi.Input[_builtins.str] fpe_algorithm: The FPE algorithm used by this transformation. Either `"ff1"` (default for new FPE transformations) or `"ff3-1"` (legacy). Only populated when `type` is "fpe".
+        :param pulumi.Input[_builtins.str] fpe_algorithm: The FPE algorithm used by this transformation. Either `"ff1"` (default for new FPE transformations) or `"ff3-1"` (legacy). Only populated when `type` is "fpe". Requires Vault 2.2.0+
         :param pulumi.Input[_builtins.str] mapping_mode: Specifies the mapping mode for stored values.
                Can be "default" or "exportable". Only used when `type` is "tokenization".
                **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
         :param pulumi.Input[_builtins.str] masking_character: The character used to replace data when in masking mode
-        :param pulumi.Input[_builtins.int] max_tweak_len: The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
+        :param pulumi.Input[_builtins.int] max_tweak_len: The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource. Requires Vault 2.2.0+
         :param pulumi.Input[_builtins.str] name: The name of the transformation.
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
@@ -385,7 +385,7 @@ class _TransformationState:
     @pulumi.getter(name="fpeAlgorithm")
     def fpe_algorithm(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        The FPE algorithm used by this transformation. Either `"ff1"` (default for new FPE transformations) or `"ff3-1"` (legacy). Only populated when `type` is "fpe".
+        The FPE algorithm used by this transformation. Either `"ff1"` (default for new FPE transformations) or `"ff3-1"` (legacy). Only populated when `type` is "fpe". Requires Vault 2.2.0+
         """
         return pulumi.get(self, "fpe_algorithm")
 
@@ -423,7 +423,7 @@ class _TransformationState:
     @pulumi.getter(name="maxTweakLen")
     def max_tweak_len(self) -> pulumi.Input[Optional[_builtins.int]]:
         """
-        The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
+        The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource. Requires Vault 2.2.0+
         """
         return pulumi.get(self, "max_tweak_len")
 
@@ -613,7 +613,7 @@ class Transformation(pulumi.CustomResource):
                Can be "default" or "exportable". Only used when `type` is "tokenization".
                **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
         :param pulumi.Input[_builtins.str] masking_character: The character used to replace data when in masking mode
-        :param pulumi.Input[_builtins.int] max_tweak_len: The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
+        :param pulumi.Input[_builtins.int] max_tweak_len: The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource. Requires Vault 2.2.0+
         :param pulumi.Input[_builtins.str] name: The name of the transformation.
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
@@ -774,12 +774,12 @@ class Transformation(pulumi.CustomResource):
         :param pulumi.Input[_builtins.bool] deletion_allowed: If true, this transform can be deleted.
                Otherwise, deletion is blocked while this value remains false. Default: `false`
                *Only supported on vault-1.12+*
-        :param pulumi.Input[_builtins.str] fpe_algorithm: The FPE algorithm used by this transformation. Either `"ff1"` (default for new FPE transformations) or `"ff3-1"` (legacy). Only populated when `type` is "fpe".
+        :param pulumi.Input[_builtins.str] fpe_algorithm: The FPE algorithm used by this transformation. Either `"ff1"` (default for new FPE transformations) or `"ff3-1"` (legacy). Only populated when `type` is "fpe". Requires Vault 2.2.0+
         :param pulumi.Input[_builtins.str] mapping_mode: Specifies the mapping mode for stored values.
                Can be "default" or "exportable". Only used when `type` is "tokenization".
                **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
         :param pulumi.Input[_builtins.str] masking_character: The character used to replace data when in masking mode
-        :param pulumi.Input[_builtins.int] max_tweak_len: The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
+        :param pulumi.Input[_builtins.int] max_tweak_len: The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource. Requires Vault 2.2.0+
         :param pulumi.Input[_builtins.str] name: The name of the transformation.
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
@@ -815,6 +815,42 @@ class Transformation(pulumi.CustomResource):
         __props__.__dict__["type"] = type
         return Transformation(resource_name, opts=opts, __props__=__props__)
 
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            allowed_roles: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            convergent: pulumi.Input[Optional[_builtins.bool]] = None,
+            deletion_allowed: pulumi.Input[Optional[_builtins.bool]] = None,
+            fpe_algorithm: pulumi.Input[Optional[_builtins.str]] = None,
+            mapping_mode: pulumi.Input[Optional[_builtins.str]] = None,
+            masking_character: pulumi.Input[Optional[_builtins.str]] = None,
+            max_tweak_len: pulumi.Input[Optional[_builtins.int]] = None,
+            name: pulumi.Input[Optional[_builtins.str]] = None,
+            namespace: pulumi.Input[Optional[_builtins.str]] = None,
+            path: pulumi.Input[Optional[_builtins.str]] = None,
+            stores: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            template: pulumi.Input[Optional[_builtins.str]] = None,
+            templates: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            tweak_source: pulumi.Input[Optional[_builtins.str]] = None,
+            type: pulumi.Input[Optional[_builtins.str]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["allowedRoles"] = allowed_roles
+        __props__["convergent"] = convergent
+        __props__["deletionAllowed"] = deletion_allowed
+        __props__["fpeAlgorithm"] = fpe_algorithm
+        __props__["mappingMode"] = mapping_mode
+        __props__["maskingCharacter"] = masking_character
+        __props__["maxTweakLen"] = max_tweak_len
+        __props__["name"] = name
+        __props__["namespace"] = namespace
+        __props__["path"] = path
+        __props__["stores"] = stores
+        __props__["template"] = template
+        __props__["templates"] = templates
+        __props__["tweakSource"] = tweak_source
+        __props__["type"] = type
+        return pulumi.runtime.exists_resource(None, 'vault:transform/transformation:Transformation', id, __props__, opts or pulumi.ResourceOptions())
+
     @_builtins.property
     @pulumi.getter(name="allowedRoles")
     def allowed_roles(self) -> pulumi.Output[Optional[Sequence[_builtins.str]]]:
@@ -845,7 +881,7 @@ class Transformation(pulumi.CustomResource):
     @pulumi.getter(name="fpeAlgorithm")
     def fpe_algorithm(self) -> pulumi.Output[_builtins.str]:
         """
-        The FPE algorithm used by this transformation. Either `"ff1"` (default for new FPE transformations) or `"ff3-1"` (legacy). Only populated when `type` is "fpe".
+        The FPE algorithm used by this transformation. Either `"ff1"` (default for new FPE transformations) or `"ff3-1"` (legacy). Only populated when `type` is "fpe". Requires Vault 2.2.0+
         """
         return pulumi.get(self, "fpe_algorithm")
 
@@ -871,7 +907,7 @@ class Transformation(pulumi.CustomResource):
     @pulumi.getter(name="maxTweakLen")
     def max_tweak_len(self) -> pulumi.Output[Optional[_builtins.int]]:
         """
-        The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource.
+        The maximum length of a tweak value, in bytes. Only valid when `type` is "fpe". **Note:** This field is immutable and cannot be changed after creation. Changing this value will force recreation of the resource. Requires Vault 2.2.0+
         """
         return pulumi.get(self, "max_tweak_len")
 

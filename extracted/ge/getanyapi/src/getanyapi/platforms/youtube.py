@@ -227,7 +227,9 @@ class YoutubeChannelVideosInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
-    requireFields: NotRequired[list[Literal["createdUtc", "lengthText", "views"] | str]]
+    requireFields: NotRequired[
+        list[Literal["createdUtc", "lengthText", "publishedTime", "views"] | str]
+    ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `views`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a video that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted. A source that returns only a rounded or shortened value for a field does not count as returning it."""
     sort: NotRequired[Literal["latest", "popular"]]
     """Sort order."""
@@ -895,7 +897,7 @@ class YoutubeChannelShortsShort(BaseModel):
         description="UTC epoch timestamp in seconds when supplied by the upstream response.",
     )
     duration: str = Field(
-        description="Published duration when supplied by the upstream response."
+        description="Length of the Short as a clock, HH:MM:SS, e.g. 00:00:45. Some sources send plain seconds instead, e.g. 45. Empty when the source reports none."
     )
     id: str = Field(
         description="Unique YouTube video identifier. Populated whenever the provider has data for the entity."
@@ -941,7 +943,7 @@ class YoutubeChannelVideosVideo(BaseModel):
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
-        description='UTC epoch timestamp in seconds (Unix time). Some sources only show a relative age such as "4 days ago", so the value is estimated from it and can be off by up to the label\'s unit (a day, a week, a month); name `createdUtc` in requireFields to be served only by a source that returns the exact time. Multiply by 1000 for a JS Date in milliseconds.',
+        description='UTC epoch timestamp in seconds (Unix time). It may be worked out from the text in `publishedTime`, such as "4 days ago", and can then be off by up to that text\'s unit (a day, a week, a month); name `createdUtc` in requireFields to be served only by a source that returns the exact time. Multiply by 1000 for a JS Date in milliseconds.',
     )
     id: str = Field(
         description="Populated whenever the provider has data for the entity."
@@ -956,7 +958,7 @@ class YoutubeChannelVideosVideo(BaseModel):
     )
     published_time: str = Field(
         alias="publishedTime",
-        description="Populated whenever the provider has data for the entity.",
+        description='How long ago the video was published, as YouTube shows it, such as "4 days ago". Some sources give the date and time instead; name `publishedTime` in requireFields to be served by a source that returns the age. Populated whenever the provider has data for the entity.',
     )
     title: str = Field(
         description="Populated whenever the provider has data for the entity."
@@ -1771,7 +1773,7 @@ class YoutubeVideoTranscriptFullData(BaseModel):
     )
     category: str | None = Field(
         default=None,
-        description='YouTube category the video is filed under, for example "Music".',
+        description='YouTube category the video is filed under, for example "Music". Only some sources report it; name it in requireFields to be served by one that does.',
     )
     channel: str | None = Field(
         default=None, description="Channel name that published the video."
@@ -1779,7 +1781,7 @@ class YoutubeVideoTranscriptFullData(BaseModel):
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Only some sources report it; name it in requireFields to be served by one that does.",
     )
     description: str | None = Field(
         default=None, description="Full video description text."
@@ -1807,7 +1809,10 @@ class YoutubeVideoTranscriptFullData(BaseModel):
     language: str = Field(
         description='Caption language code (e.g. "en"). Populated whenever the provider has data for the entity.'
     )
-    likes: int | None = Field(default=None, description="Number of likes.")
+    likes: int | None = Field(
+        default=None,
+        description="Number of likes. Only some sources report it; name it in requireFields to be served by one that does.",
+    )
     segments: list[YoutubeVideoTranscriptFullSegment] | None = Field(
         default=None,
         description="Timed transcript segments in playback order. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",

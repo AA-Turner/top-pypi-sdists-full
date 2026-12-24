@@ -43,11 +43,32 @@ class LivenessMonitor:
         self._online_announced: set[str] = set()
         self._connections = {}
         self._connection_instances: dict[str, str] = {}
+        self._connection_endpoints: dict[str, tuple[str, int]] = {}
         self._connection_started: dict[str, float] = {}
         self._peer_observation: dict[str, dict[str, Any]] = {}
         self._trimmed_until: dict[str, float] = {}
         self._ready_at = float("inf")
         self.event_bus.add_listener(self._on_event)
+        self.registry.add_listener(self._on_peer_updated)
+
+    def _on_peer_updated(self, peer_id, peer, previous) -> None:
+        instance_id = peer.get("instance_id")
+        if (
+            not previous or not instance_id
+            or previous.get("instance_id") != instance_id
+            or peer.get("via") or previous.get("via")
+            or peer.get("reverse") or previous.get("reverse")
+            or not peer.get("ip") or not peer.get("port")
+            or (previous.get("ip"), previous.get("port")) == (peer["ip"], peer["port"])
+        ):
+            return
+        # 旧地址的连续失败不能阻止尝试新地址。通告本身不能充当存活证据。
+        with self._lock:
+            self._observation_blacklist.discard(instance_id)
+            for key in list(self._consecutive_failures):
+                if key[0] == instance_id:
+                    self._consecutive_failures.pop(key)
+        self.registry.set_observer_topology_stable(False)
 
     def run(self) -> None:
         try:
@@ -82,10 +103,12 @@ class LivenessMonitor:
                 self._expire_leases(time.monotonic())
                 self.stop_event.wait(OBSERVE_INTERVAL)
         finally:
+            self.registry.remove_listener(self._on_peer_updated)
             for peer_id, connection in list(self._connections.items()):
                 connection.close()
             self._connections.clear()
             self._connection_instances.clear()
+            self._connection_endpoints.clear()
             self._connection_started.clear()
             self._peer_observation.clear()
             self._trimmed_until.clear()
@@ -345,6 +368,7 @@ class LivenessMonitor:
                 connected_instance_id = self._connection_instances.get(
                     peer_id
                 )
+                endpoint = self._connection_endpoints.get(peer_id)
             current_instance_id = peer.get("instance_id")
             if current_instance_id != connected_instance_id:
                 self._drop_outbound(peer_id)
@@ -353,6 +377,11 @@ class LivenessMonitor:
                     "peer_node=%s old_instance=%s new_instance=%s",
                     peer_id, connected_instance_id, current_instance_id,
                 )
+                continue
+            # 在观察线程内切换连接，避免发现线程关闭正在读写的 socket。
+            # 本轮 _connect_missing_neighbors 会按选边结果连接新地址。
+            if endpoint is not None and endpoint != (peer.get("ip"), peer.get("port")):
+                self._drop_outbound(peer_id)
                 continue
             self._observe(peer_id, peer)
 
@@ -525,6 +554,7 @@ class LivenessMonitor:
         with self._lock:
             connection = self._connections.pop(peer_id, None)
             instance_id = self._connection_instances.pop(peer_id, None)
+            self._connection_endpoints.pop(peer_id, None)
             self._connection_started.pop(peer_id, None)
             if instance_id is not None:
                 self._peer_observation.pop(instance_id, None)
@@ -574,9 +604,10 @@ class LivenessMonitor:
                     self.state.identity()[1], peer_id, peer.get("instance_id"),
                 )
                 connection = self.registry.open_connection(peer_id, timeout=5)
-                self._connections[peer_id] = connection
                 with self._lock:
+                    self._connections[peer_id] = connection
                     self._connection_instances[peer_id] = peer["instance_id"]
+                    self._connection_endpoints[peer_id] = (peer["ip"], peer["port"])
                     self._connection_started[peer_id] = time.monotonic()
                 self.registry.set_observer_topology_stable(False)
             connection.settimeout(5)
@@ -631,6 +662,12 @@ class LivenessMonitor:
             self.resolve_duplicate_observer(peer["instance_id"])
         except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as error:
             self._drop_outbound(peer_id)
+            current = self.registry.get(peer_id)
+            if current is None or any(
+                current.get(key) != peer.get(key) for key in ("instance_id", "ip", "port")
+            ):
+                # 连接期间目录已换址或替换实例，丢弃旧连接的失败结果。
+                return
             logging.info(
                 "[存活] 观察连接断开，等待观察者共识确认下线 %s: %s",
                 peer.get("instance_id"),

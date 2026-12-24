@@ -246,12 +246,8 @@ def _publish_from_sources(client, handle_ref, run_id: str, sources) -> None:
         # A gone run counts as pinned: never overwrite what its snapshot left.
         if handle is None:
             return "<run gone>"
-        # The open's snapshot asks for its record on a thread of its own (bounded): its pin
-        # comes once that answers, so ask after it, or a hardware-only record races it. Once
-        # the run is closing, nothing may pin: a PATCH queued now lands after the status.
-        if not handle._wait_for_open_record():
-            return handle.env_ref or "<run closing>"
-        return handle.env_ref
+        # The start's snapshot queued a record that holds this machine's hardware already.
+        return handle.env_ref or ("<queued>" if handle._has_queued_record else None)
 
     try:
         inventory: dict = {}

@@ -251,6 +251,42 @@ def _deduplicated_fixture_dirs():
 @pytest.mark.integration
 class TestSinglePlugin:
 
+    def test_hook_module_is_valid_and_requires_policy_approval(self, tmp_path):
+        repo = copy_fixture("single-plugin/hook-module", tmp_path)
+        args = ("--rule", "claude-hooks-valid", "--rule", "hooks-prohibited")
+        found = violations(run_lint(repo, *args))
+        assert [(v["rule_id"], v["file_path"], v["message"]) for v in found] == [
+            (
+                "hooks-prohibited",
+                "hooks/hooks.json",
+                "Hook module: hooks are prohibited — 'module:./register.js'",
+            )
+        ]
+        (repo / ".skillsaw.yaml").write_text(
+            'rules:\n  hooks-prohibited:\n    allowlist: ["module:./register.js"]\n'
+        )
+        assert not violations(run_lint(repo, *args))
+
+    def test_command_and_skill_at_the_same_path_share_one_prose_view(self, tmp_path):
+        repo = copy_fixture("single-plugin/version-string", tmp_path)
+        command = repo / "commands" / "SKILL.md"
+        command.parent.mkdir()
+        command.write_text("Create a directory, then open the folder. Try to handle errors.\n")
+
+        result = run_lint(
+            repo,
+            "--rule",
+            "agentskill-valid",
+            "--rule",
+            "content-weak-language",
+            "--rule",
+            "content-inconsistent-terminology",
+        )
+        found = by_rule(result)
+        assert len(found["agentskill-valid"]) == 1
+        assert len(found["content-weak-language"]) == 1
+        assert "content-inconsistent-terminology" not in found
+
     @pytest.mark.parametrize(
         ("fixture", "expected_errors"),
         [("version-string", 0), ("version-number", 1)],
@@ -442,9 +478,10 @@ class TestHooksJson:
         assert found[0]["file_path"] == "hooks/hooks.json"
         assert "Unknown event type 'NotAClaudeEvent'" in found[0]["message"]
 
-    def test_on_failure_accepted_on_command_and_http(self, tmp_path):
-        # Claude Code 2.1.319 `claude plugin validate` accepts "continue" and
-        # "block" on both handler types; 2.1.295 introduced the field.
+    def test_on_failure_accepted_on_command_http_and_mcp_tool(self, tmp_path):
+        # Claude Code 2.1.357 `claude plugin validate` accepts "continue" and
+        # "block" on all three handler types, and the Interrupt and
+        # PreSkillShellCommand events the fixture also declares.
         repo = copy_fixture("hooks-on-failure", tmp_path)
         result = run_lint(repo, "--rule", "claude-hooks-valid")
         assert result["rc"] == 0, result
@@ -468,6 +505,22 @@ class TestHooksJson:
             found[0]["message"]
         )
         assert "Valid values: continue, block" in found[0]["message"]
+
+    @pytest.mark.parametrize("configured,expected", [(None, "warning"), ("error", "error")])
+    def test_on_failure_invalid_value_on_mcp_tool(self, tmp_path, configured, expected):
+        # Claude Code loads the hook and ignores the value, so it fails open.
+        repo = copy_fixture("hooks-on-failure", tmp_path)
+        path = repo / "hooks/hooks.json"
+        data = json.loads(path.read_text())
+        data["hooks"]["PreToolUse"][0]["hooks"][2]["onFailure"] = "Block"
+        path.write_text(json.dumps(data))
+        if configured:
+            (repo / ".skillsaw.yaml").write_text(
+                f"rules:\n  claude-hooks-valid:\n    severity: {configured}\n"
+            )
+        (found,) = violations(run_lint(repo, "--rule", "claude-hooks-valid"))
+        assert found["severity"] == expected
+        assert "field 'onFailure' has invalid value 'Block'" in found["message"]
 
     def test_on_failure_invalid_value_respects_severity_override(self, tmp_path):
         repo = copy_fixture("hooks-on-failure", tmp_path)
@@ -501,7 +554,9 @@ class TestHooksJson:
         found = violations(result)
         assert len(found) == 1, found
         assert found[0]["severity"] == "warning"
-        assert "field 'onFailure' is only valid on types: command, http" in (found[0]["message"])
+        assert "field 'onFailure' is only valid on types: command, http, mcp_tool" in (
+            found[0]["message"]
+        )
 
     @pytest.mark.parametrize(
         "source_value,valid",
@@ -609,6 +664,14 @@ class TestMcpRegistry:
         assert "mcp-registry-server-json-valid" not in rule_ids(r)
         assert "mcp-registry-version-semver" not in rule_ids(r)
         assert "mcp-registry-npm-name-match" not in rule_ids(r)
+
+    def test_server_with_no_way_to_install_or_reach_it(self, tmp_path):
+        repo = copy_fixture("mcp-registry/not-installable", tmp_path)
+        r = run_lint(repo)
+        assert r["rc"] == 1
+        (found,) = by_rule(r)["mcp-registry-server-json-valid"]
+        assert (found["severity"], found["file_path"]) == ("error", "server.json")
+        assert "must provide a package, a remote, or an HTTPS website URL" in found["message"]
 
     @pytest.mark.parametrize("workspaces", [["local"], ["./local"], {"packages": ["./local"]}])
     def test_workspace_spelling_selects_the_published_member(self, tmp_path, workspaces):
@@ -797,7 +860,7 @@ class TestAgentPlugins:
         assert "agent-plugin-json-valid" not in rule_ids(r)
         assert "agent-plugin-mcp-valid" not in rule_ids(r)
 
-    def test_clean_1_1_draft_plugin_passes_end_to_end(self, tmp_path):
+    def test_clean_1_1_plugin_passes_end_to_end(self, tmp_path):
         repo = copy_fixture("agent-plugins/clean-1.1", tmp_path)
         r = run_lint(repo)
 
@@ -1225,6 +1288,12 @@ class TestClaudeLoaderAgreement:
             ),
             (
                 "error",
+                manifest,
+                "'workflows' path './workflows/triage.js' does not exist — "
+                "Claude Code reports a load failure",
+            ),
+            (
+                "error",
                 ".mcp.json",
                 "MCP configuration references user_config 'pager_token', which plugin.json "
                 "does not declare under 'userConfig' or in the 'userConfig' of a top-level "
@@ -1239,6 +1308,151 @@ class TestClaudeLoaderAgreement:
 
 @pytest.mark.integration
 class TestAgentskills:
+
+    def test_vibe_project_skill_gets_portable_rules(self, tmp_path):
+        repo = copy_fixture("vibe/project-clean", tmp_path)
+        relative = ".vibe/skills/summarize-notes/SKILL.md"
+        skill = repo / relative
+        original = skill.read_text(encoding="utf-8")
+        assert "name: summarize-notes\n" in original
+        skill.write_text(
+            original.replace("name: summarize-notes\n", "name: Bad_Name\n", 1), encoding="utf-8"
+        )
+
+        result = run_lint(repo, "--rule", "agentskill-name")
+
+        assert result["rc"] == 1, result["stdout"] + result["stderr"]
+        assert "agentskills" in result["out"]["stats"]["repo_types"]
+        assert [
+            (violation["rule_id"], violation["file_path"]) for violation in violations(result)
+        ] == [("agentskill-name", relative)]
+
+    @pytest.mark.parametrize(
+        "relative",
+        [
+            ".gemini/skills/release-notes/SKILL.md",
+            ".codex/skills/triage-flaky-test/SKILL.md",
+            ".factory/skills/add-migration/SKILL.md",
+            ".augment/skills/api-style/SKILL.md",
+            "services/billing/.codex/skills/reconcile-ledger/SKILL.md",
+        ],
+    )
+    def test_native_tool_skill_gets_portable_rules(self, tmp_path, relative):
+        """Each host's own skill directory is linted, a package's copy included."""
+        repo = copy_fixture("agentskills/native-tool-dirs", tmp_path)
+        clean = run_lint(repo)
+        assert violations(clean) == []
+        assert len(clean["out"]["stats"]["skills"]) == 5
+
+        skill = repo / relative
+        name = skill.parent.name
+        skill.write_text(
+            skill.read_text(encoding="utf-8").replace(f"name: {name}\n", "name: Bad_Name\n", 1),
+            encoding="utf-8",
+        )
+        result = run_lint(repo, "--rule", "agentskill-name")
+
+        assert result["rc"] == 1, result["stdout"] + result["stderr"]
+        assert [
+            (violation["rule_id"], violation["file_path"]) for violation in violations(result)
+        ] == [("agentskill-name", relative)]
+
+    @pytest.mark.parametrize("also_command", [False, True])
+    def test_linked_skill_entrypoint_is_validated_once(self, tmp_path, also_command):
+        repo = copy_fixture("agentskills/native-tool-dirs", tmp_path)
+        workflow = repo / ".agents/workflows/review.md"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text(
+            "---\nname: review\n---\n\nTry to handle errors gracefully if possible.\n"
+        )
+        if also_command:
+            command = repo / ".zcode/commands/review.md"
+            command.parent.mkdir(parents=True)
+            command.symlink_to(workflow)
+        for host in (".claude", ".codex"):
+            skill = repo / host / "skills/review/SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.symlink_to(workflow)
+
+        result = run_lint(repo, "--rule", "agentskill-valid")
+        assert [(v["file_path"], v["message"]) for v in violations(result)] == [
+            (".claude/skills/review/SKILL.md", "Missing required 'description' field")
+        ]
+
+        prose = run_lint(repo, "--rule", "content-weak-language")
+        owner = ".zcode/commands/review.md" if also_command else ".claude/skills/review/SKILL.md"
+        assert {v["file_path"] for v in violations(prose)} == {owner}
+
+    @pytest.mark.parametrize(
+        "hosts, expected_owner",
+        [
+            ((".cursor", ".codex"), ".cursor/skills/review/SKILL.md"),
+            ((".cursor", ".github", ".codex"), ".cursor/skills/review/SKILL.md"),
+            ((".claude", ".augment"), ".claude/skills/review/SKILL.md"),
+        ],
+    )
+    def test_file_level_skill_symlinks_preserve_established_host_precedence(
+        self, tmp_path, hosts, expected_owner
+    ):
+        repo = copy_fixture("agentskills/native-tool-dirs", tmp_path)
+        workflow = repo / ".agents/workflows/review.md"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("---\nname: review\n---\n\nBody.\n")
+        for host in hosts:
+            skill = repo / host / "skills/review/SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.symlink_to(workflow)
+
+        result = run_lint(repo, "--rule", "agentskill-valid")
+        assert [(v["file_path"], v["message"]) for v in violations(result)] == [
+            (expected_owner, "Missing required 'description' field")
+        ]
+
+    def test_symlinked_command_to_real_skill_keeps_real_file_for_autofix(self, tmp_path):
+        repo = tmp_path / "repo"
+        skill = repo / ".claude/skills/foo/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(
+            "---\nname: foo\ndescription: Run foo. Use when running foo.\n---\n\n"
+            "```bash\necho hello\n",
+            encoding="utf-8",
+        )
+        command = repo / ".claude/commands/foo.md"
+        command.parent.mkdir(parents=True)
+        command.symlink_to(Path("../skills/foo/SKILL.md"))
+        # A second symlinked skill alias must not duplicate the kept real file.
+        codex_alias = repo / ".codex/skills/foo/SKILL.md"
+        codex_alias.parent.mkdir(parents=True)
+        codex_alias.symlink_to(Path("../../../.claude/skills/foo/SKILL.md"))
+
+        result = run_lint(repo, "--rule", "content-unclosed-fence")
+        found = violations(result)
+        assert [v["file_path"] for v in found] == [".claude/skills/foo/SKILL.md"]
+        assert found[0]["fixable"] is True
+
+        fixed = run_cli(["fix", str(repo), "--rule", "content-unclosed-fence", "--suggest"])
+        assert fixed.returncode == 0, fixed.stdout + fixed.stderr
+        assert violations(run_lint(repo, "--rule", "content-unclosed-fence")) == []
+        content = skill.read_bytes()
+        run_cli(["fix", str(repo), "--rule", "content-unclosed-fence", "--suggest"])
+        assert skill.read_bytes() == content
+
+    @pytest.mark.parametrize("package, host", [("", ".gemini"), ("services/web", ".codex")])
+    def test_new_tool_links_keep_the_original_skill_path(self, tmp_path, package, host):
+        repo = copy_fixture("agentskills/native-tool-dirs", tmp_path)
+        original = repo / package / ".agent/skills/review"
+        original.mkdir(parents=True)
+        skill = original / "SKILL.md"
+        skill.write_text("---\nname: Bad_Name\ndescription: Review the changes.\n---\n")
+        link = repo / package / host / "skills/review"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(original, target_is_directory=True)
+
+        result = run_lint(repo, "--rule", "agentskill-name")
+        assert [v["file_path"] for v in violations(result)] == [skill.relative_to(repo).as_posix()]
+        fixed = run_cli(["fix", repo, "--rule", "agentskill-name"])
+        assert fixed.returncode == 0, fixed.stderr
+        assert not violations(run_lint(repo, "--rule", "agentskill-name"))
 
     def test_clean_agentskills_passes(self, tmp_path):
         repo = copy_fixture("agentskills/clean", tmp_path)
@@ -3649,6 +3863,28 @@ class TestEditorTools:
         target.write_text(json.dumps(payload))
         return repo
 
+    def test_vscode_jsonc_reaches_validation_and_policy(self, tmp_path):
+        repo = copy_fixture("editor-tools/vscode-jsonc", tmp_path)
+        result = run_lint(repo, "--rule", "mcp-valid-json", "--rule", "mcp-prohibited")
+        assert [(v["rule_id"], v["file_path"]) for v in violations(result)] == [
+            ("mcp-prohibited", ".vscode/mcp.json")
+        ]
+
+    @pytest.mark.parametrize(
+        "server, error",
+        [
+            ('{"type":"stdio"}', "MCP server 'docs' with type 'stdio' must have a 'command' field"),
+            ('{"command":"a","command":"b"}', 'duplicate JSON object key: "command"'),
+            ('{"command":"a","timeout":NaN}', "NaN is not valid JSON"),
+        ],
+    )
+    def test_vscode_jsonc_still_reports_invalid_servers(self, tmp_path, server, error):
+        repo = copy_fixture("editor-tools/vscode-jsonc", tmp_path)
+        (repo / ".vscode/mcp.json").write_text('{"servers": {/* docs */ "docs": ' + server + ",}}")
+        found = violations(run_lint(repo, "--rule", "mcp-valid-json"))
+        assert len(found) == 1
+        assert error in found[0]["message"]
+
     def test_vscode_wrapper_pasted_into_mcp_json_names_the_right_key(self, tmp_path):
         """Copying a VS Code config to .mcp.json is the common direction of this mistake."""
         repo = self._mcp_repo(
@@ -5616,6 +5852,24 @@ class TestApm:
         assert summary(r)["errors"] == 0
         assert summary(r)["warnings"] == 0
 
+    def test_yaml_anchor_in_manifest_is_reported_at_its_line(self, tmp_path):
+        """`apm install` 1.0.0 fails on any anchor or alias in apm.yml."""
+        repo = copy_fixture("apm/anchors", tmp_path)
+        r = run_lint(repo, "--rule", "apm-yaml-valid")
+        assert r["rc"] == 1
+        (found,) = by_rule(r)["apm-yaml-valid"]
+        assert found["severity"] == "error"
+        assert (found["file_path"], found["line"]) == ("apm.yml", 6)
+        assert "'&team-targets'" in found["message"]
+
+    def test_quoted_and_glob_sigils_are_not_anchors(self, tmp_path):
+        repo = copy_fixture("apm/anchors", tmp_path)
+        (repo / "apm.yml").write_text(
+            "name: r&d-toolkit\nversion: 1.0.0\ndescription: 'Q&A *notes*'\n"
+            "scripts:\n  lint: skillsaw lint docs/* && echo ok  # &not *an alias\n"
+        )
+        assert violations(run_lint(repo, "--rule", "apm-yaml-valid")) == []
+
     def test_memory_only_package_passes(self, tmp_path):
         """APM discovers `.apm/memory/*.memory.md` as context primitives"""
         repo = copy_fixture("apm/memory-only", tmp_path)
@@ -6460,6 +6714,15 @@ class TestRuleCoverage:
             "openclaw-resources",
         )
         fired |= rule_ids(r)
+
+        repo = copy_fixture("agent-plugins/hooks-invalid", tmp_path / "agent_plugin_hooks_invalid")
+        fired |= rule_ids(run_lint(repo, "--rule", "agent-plugin-hooks-valid"))
+
+        repo = copy_fixture("copilot/hooks/invalid", tmp_path / "copilot_hooks_invalid")
+        fired |= rule_ids(run_lint(repo, "--rule", "copilot-hooks-valid"))
+
+        repo = copy_fixture("claude-frontmatter-spelling", tmp_path / "claude_frontmatter_spelling")
+        fired |= rule_ids(run_lint(repo, "--rule", "claude-frontmatter-spelling"))
 
         repo = copy_fixture("pi/mcp-invalid", tmp_path / "pi_mcp_invalid")
         fired |= rule_ids(run_lint(repo, "--rule", "pi-mcp-valid"))

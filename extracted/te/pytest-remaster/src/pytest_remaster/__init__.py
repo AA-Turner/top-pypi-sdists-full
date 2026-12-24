@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING, Any
 
+from pytest_remaster.comparison import Comparison
 from pytest_remaster.discovery import CaseData, discover_test_cases, discover_test_files
 from pytest_remaster.factory import golden_case_test
 from pytest_remaster.golden_master import (
@@ -17,6 +18,12 @@ from pytest_remaster.golden_master import (
 from pytest_remaster.inline import InlineLine
 from pytest_remaster.matchers import Tolerance, ToleranceSpec, tolerance_matcher
 from pytest_remaster.patching import PatchRegistry
+from pytest_remaster.patterns import (
+    any_order,
+    pattern_matcher,
+    pattern_namespace,
+    pattern_serializer,
+)
 
 if TYPE_CHECKING:
     from pytest_remaster.pandas_io import (
@@ -27,6 +34,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CaseData",
+    "Comparison",
     "GoldenMaster",
     "InlineLine",
     "MalformedTestCase",
@@ -34,6 +42,7 @@ __all__ = [
     "PatchRegistry",
     "Tolerance",
     "ToleranceSpec",
+    "any_order",
     "dataframe_deserializer",  # pylint: disable=undefined-all-variable
     "dataframe_serializer",  # pylint: disable=undefined-all-variable
     "discover_test_cases",
@@ -42,6 +51,9 @@ __all__ = [
     "json_normalizer",
     "json_serializer",
     "mock_calls_serializer",
+    "pattern_matcher",
+    "pattern_namespace",
+    "pattern_serializer",
     "resolve_with_override",
     "scenario_outputs",  # pylint: disable=undefined-all-variable
     "tolerance_matcher",

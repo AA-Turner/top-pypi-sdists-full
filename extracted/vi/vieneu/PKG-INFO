@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: vieneu
-Version: 3.9.0
+Version: 3.9.1
 Summary: Advanced on-device Vietnamese TTS with instant voice cloning
 Author-email: Phạm Nguyễn Ngọc Bảo <pnnbao@gmail.com>
 License:                                  Apache License
@@ -233,7 +233,7 @@ Requires-Dist: numpy
 Requires-Dist: soundfile
 Requires-Dist: soxr
 Requires-Dist: kaldi-native-fbank>=1.20
-Requires-Dist: tokenizers>=0.20
+Requires-Dist: tokenizers<1,>=0.20
 Requires-Dist: huggingface_hub
 Requires-Dist: PyYAML
 Requires-Dist: gradio>=5.49.1

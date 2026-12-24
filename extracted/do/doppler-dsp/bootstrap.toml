@@ -1,14 +1,10 @@
 [project]
 name    = "doppler"
-version = "0.91.1"
+version = "0.92.0"
 
 [tools.install-deps]
-source = "just-bashit:install-deps"
+source = "just-runit:install-deps"
 groups = ["runtime", "dev", "clang-rt", "nats"]
-
-[tools.just-makeit]
-source = "just-bashit:just-makeit"
-config = "just-makeit.toml"
 
 # Package NAMES below are architecture-agnostic per package manager (e.g.
 # apt's "build-essential"/"cmake" resolve on amd64 and arm64 alike) --
@@ -80,7 +76,7 @@ config = "just-makeit.toml"
 # never touches it. The manylinux containers release.yml's build-python job
 # uses already bundle it; deploy/docker/Dockerfile.cli's linux/arm64
 # source-build path (no manylinux wheel exists for that arch) is the other
-# consumer, on a bare python:3.12-slim + jbx dev group. Not listed for brew
+# consumer, on a bare python:3.12-slim + jrx dev group. Not listed for brew
 # (macOS wheel repair uses delocate-wheel, not auditwheel/patchelf) or
 # winget (Windows isn't a wheel-building target here).
 # valgrind: the leak detector. `make test-ubsan` is UBSan only, so before this
@@ -188,16 +184,16 @@ packages = [
     "valgrind",
 ]
 
-# Windows: the toolchain for clang-cl against the MSVC ABI. NO valgrind: it
-# has never had a Windows port. The Build Tools id says nothing about its
+# Windows: the toolchain for clang-cl against the MSVC ABI. NO valgrind: it has
+# never had a Windows port. The Build Tools id says nothing about its
 # workloads, so vs_requires names what the build needs and install-deps probes
 # for exactly that (vswhere), adding it when absent: the MSVC libraries +
 # Windows SDK + CMake/Ninja (VCTools) and clang-cl (VC.Llvm.Clang). uv brings
 # Python. Git brings the sh.exe the recipes run in, which the Makefile finds
-# itself. ezwinports.make is GNU make 4.4.1; GnuWin32.Make is 3.81, which
-# does not export the Makefile's PATH to $(shell). ci.yml's bootstrap-winget
-# installs this table and runs `make test` with it (#3694). Not here: the
-# vcpkg checkout that `make vcpkg-smoke` needs.
+# itself. ezwinports.make is GNU make 4.4.1; GnuWin32.Make is 3.81, which does
+# not export the Makefile's PATH to $(shell). ci.yml's bootstrap-winget
+# installs this table and runs `make test` with it (#3694). Not here: the vcpkg
+# checkout that `make vcpkg-smoke` needs.
 [dev.winget]
 packages = [
     "ezwinports.make",
@@ -211,6 +207,18 @@ vs_requires = [
     "Microsoft.VisualStudio.Workload.VCTools",
     "Microsoft.VisualStudio.Component.VC.Llvm.Clang",
 ]
+
+# What a build on Windows on Arm needs beyond [dev.winget], unless it asks for
+# x64: the ARM64 MSVC libraries (#3820). A group of its own because it is
+# about 400 MB to download and 1.4 GB on disk, and needs an administrator,
+# for a toolchain an x64 box never uses. install-deps adds it to the Build
+# Tools that dev installed, so it is installed after dev and repeats nothing
+# from it. Not in [tools.install-deps] groups: it is asked for by name.
+[dev-arm64.winget]
+packages = ["Microsoft.VisualStudio.BuildTools"]
+
+[dev-arm64.winget."Microsoft.VisualStudio.BuildTools"]
+vs_requires = ["Microsoft.VisualStudio.Component.VC.Tools.ARM64"]
 
 # Consumed by `make install-docs-deps`, which docs.yml and ci.yml's doxygen job
 # both run — so anything here is paid for twice per PR.
@@ -299,7 +307,7 @@ packages = [
 # index fetch counts as a failed update here and takes the cached-lists path. It escalates only when not
 # root, so the same line serves a dev box and the root CI image build.
 #
-# No `]` and no double quote in it: just-bashit's TOML reader ends a string at
+# No `]` and no double quote in it: just-runit's TOML reader ends a string at
 # the first `]` (measured on v0.7.1, the image's pin, and the current
 # release). `make bootstrap-cmd-check` (on lint) refuses either character in
 # any `cmd`, and runs this one against stubbed apt for each case above.
@@ -371,6 +379,15 @@ cmd = [
     "sh", "-c",
     "v=2.10.22; d=${NATS_BIN_DIR:-/usr/local/bin}; case $(uname -m) in x86_64) a=amd64; h=db0b3ccbe4cbdd3872ae7486ec4f6b0f85824632a0789f4da2e0a8518390483e;; aarch64) a=arm64; h=b4da77b2b194dc5fcf13a1df0dad59ba7e87ae4423f254c50534015b7c8a2369;; *) echo nats: no nats-server v$v is pinned for $(uname -m) >&2; exit 1;; esac; if test -x $d/nats-server && $d/nats-server --version | grep -q v$v; then echo nats: nats-server v$v is already in $d; exit 0; fi; s=; test -w $d || s=sudo; p=nats-server-v$v-linux-$a; t=$(mktemp -d) || exit 1; curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o $t/n.tar.gz https://github.com/nats-io/nats-server/releases/download/v$v/$p.tar.gz || { rm -rf $t; exit 1; }; printf '%s  %s\n' $h $t/n.tar.gz | sha256sum -c - || { echo nats: $p.tar.gz does not match its pinned sha256 >&2; rm -rf $t; exit 1; }; tar -xzf $t/n.tar.gz -C $t && $s install -m 755 $t/$p/nats-server $d/nats-server || { rm -rf $t; exit 1; }; rm -rf $t; $d/nats-server --version",
 ]
+[nats-arm64.winget]
+# The same release's windows-arm64 archive, by its SHA256SUMS line: ci.yml's
+# build-and-test-windows-arm64 downloads it at the version the [nats.*]
+# commands pin. Data for that job; install-deps installs nothing from it.
+# `version` is the release this hash is of: bootstrap-cmd-check refuses it when
+# it is not the pinned one, so a bump of the pin brings the new hash along.
+sha256 = "04cc89b35866d0a55768cf4a3168d9b750c5c1037e73ebaf8c45c5168a0ec0dc"
+version = "2.10.22"
+
 [bench.apt]
 # The bench group: the GCC 16 toolchain the benchmarks are measured with, on
 # the one CI base that installs it, Ubuntu 26.10. Ubuntu packages gcc-16 but

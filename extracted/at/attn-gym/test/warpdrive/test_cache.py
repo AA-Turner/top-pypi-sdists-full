@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import dataclasses
+import enum
 import gc
 import importlib.util
+import math
 import multiprocessing
 import os
+import shutil
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -14,7 +19,16 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+import torch
 
+from attn_gym.testing.compile_cache import (
+    CompileConfig,
+    FakeCompiled,
+    assert_runtime_keys_consistent,
+    compile_test_variant,
+    load_fake_compiled,
+    record_worker_compiles,
+)
 from attn_gym.warpdrive.cache import _key as cute_key
 from attn_gym.warpdrive.cache import compile as cute_compile
 from attn_gym.warpdrive.cache import (
@@ -26,62 +40,10 @@ from attn_gym.warpdrive.cache import (
 from attn_gym.warpdrive.cache import jit as cute_cache
 from attn_gym.warpdrive.cache import target as cute_target
 
-_DRIVER_LOG_ENV = "ATTN_GYM_TEST_CUTE_DRIVER_LOG"
-_DRIVER_READY_ENV = "ATTN_GYM_TEST_CUTE_DRIVER_READY"
-_DRIVER_EXPECTED_ENV = "ATTN_GYM_TEST_CUTE_DRIVER_EXPECTED"
+# The compile target is process-wide state; every test starts and ends without one.
+pytestmark = pytest.mark.usefixtures("reset_compile_target")
+
 _HANG_ENV = "ATTN_GYM_TEST_CUTE_HANG"
-
-
-class CompileConfig(NamedTuple):
-    """Typed static config used across the compiler-process boundary."""
-
-    variant: str
-    timing: float
-
-
-class FakeCompiled:
-    """Minimal compiled callable that exports a loadable test artifact."""
-
-    def __init__(self, value: str):
-        self.value = value
-
-    def __call__(self) -> str:
-        return self.value
-
-    def export_to_c(self, object_file_path: str, function_name: str) -> None:
-        Path(object_file_path).write_text(f"{function_name}:{self.value}")
-
-
-def load_fake_compiled(path: Path) -> FakeCompiled:
-    """Load the test artifact format written by ``FakeCompiled``."""
-    function_name, separator, value = path.read_text().partition(":")
-    if separator != ":" or function_name != cute_cache.EXPORT_FUNCTION_NAME:
-        raise RuntimeError("corrupt test artifact")
-    return FakeCompiled(value)
-
-
-@cute_cache.jit_cache
-def compile_test_variant(config: CompileConfig) -> FakeCompiled:
-    """Importable fake compiler used to exercise the fresh compiler process."""
-    ready_directory = os.getenv(_DRIVER_READY_ENV)
-    expected = int(os.getenv(_DRIVER_EXPECTED_ENV, "0"))
-    if ready_directory and expected:
-        ready_path = Path(ready_directory)
-        ready_path.mkdir(parents=True, exist_ok=True)
-        (ready_path / f"{config.variant}-{os.getpid()}.ready").touch()
-        deadline = time.monotonic() + 10
-        while len(list(ready_path.glob("*.ready"))) < expected:
-            if time.monotonic() >= deadline:
-                raise RuntimeError("compiler workers did not run concurrently")
-            time.sleep(0.01)
-
-    log_path = os.getenv(_DRIVER_LOG_ENV)
-    if log_path:
-        with Path(log_path).open("a") as log:
-            log.write(
-                f"{os.getpid()},{os.getppid()},{config.variant},{os.getenv('CUTE_DSL_ARCH', '')}\n"
-            )
-    return FakeCompiled(config.variant)
 
 
 @cute_cache.jit_cache
@@ -131,9 +93,7 @@ def wait_for_processes(processes, timeout: float = 15.0) -> None:
     try:
         for process in processes:
             process.join(timeout=max(0.0, deadline - time.monotonic()))
-        failures = [
-            (process.pid, process.exitcode) for process in processes if process.exitcode != 0
-        ]
+        failures = [(process.pid, process.exitcode) for process in processes if process.exitcode != 0]
         assert failures == []
     finally:
         for process in processes:
@@ -142,36 +102,7 @@ def wait_for_processes(processes, timeout: float = 15.0) -> None:
                 process.join(timeout=5)
 
 
-@pytest.fixture(autouse=True)
-def reset_compile_target():
-    cute_target.set_compile_target(None)
-    yield
-    cute_target.set_compile_target(None)
-
-
-@pytest.fixture
-def isolated_cache(tmp_path, monkeypatch):
-    """Use deterministic fingerprints and an isolated persistent cache."""
-    cache_directory = tmp_path / "cache"
-    monkeypatch.setenv("WARPDRIVE_CACHE_DIR", str(cache_directory))
-    monkeypatch.delenv("CUTE_DSL_NO_CACHE", raising=False)
-    monkeypatch.setattr(
-        cute_cache,
-        "_source_fingerprint",
-        lambda _fn, _extra_sources=(): "test-source",
-    )
-    monkeypatch.setattr(
-        cute_cache,
-        "get_compile_target",
-        lambda: cute_target.CompileTarget("test"),
-    )
-    monkeypatch.setattr(cute_cache, "_load_compiled", load_fake_compiled)
-    return cache_directory
-
-
 def test_compile_tvm_ffi_enforces_the_compile_contract():
-    import torch
-
     with pytest.raises(TypeError, match=r"get_name\(\) or name="):
         compile_tvm_ffi(object())
     with pytest.raises(ValueError, match="lowercase"):
@@ -227,6 +158,70 @@ def test_compile_tvm_ffi_adds_fake_stream_and_typed_option(monkeypatch):
     assert options == [cute.EnableTVMFFI, *COMPILE_OPTIONS] and isinstance(level, cute.OptLevel)
 
 
+def test_transformed_object_is_what_runs_and_what_the_disk_cache_reloads(isolated_cache, monkeypatch):
+    cute = pytest.importorskip("cutlass.cute")
+    from attn_gym.warpdrive.cache.tvm_ffi import ObjectKernel
+    from attn_gym.warpdrive.compat import COMPILE_OPTIONS
+
+    compiles = 0
+    loads = []
+
+    def fake_compile(entrypoint, *args):
+        nonlocal compiles
+        compiles += 1
+        return FakeCompiled("native")
+
+    def record_load(path: Path) -> FakeCompiled:
+        loads.append(path.read_text())
+        return load_fake_compiled(path)
+
+    monkeypatch.setattr(cute, "compile", {(cute.EnableTVMFFI, *COMPILE_OPTIONS): fake_compile})
+    monkeypatch.setattr(cute.runtime, "make_fake_stream", lambda **_: None)
+    monkeypatch.setattr(cute_cache, "_load_compiled", record_load)
+
+    class EntryPoint:
+        def set_name_prefix(self, name: str) -> None:
+            pass
+
+    @cute_cache.jit_cache
+    def compile_kernel():
+        return compile_tvm_ffi(
+            EntryPoint(), name="patched_kernel", transform_object=lambda data: data.replace(b"native", b"patched")
+        )
+
+    kernel = compile_kernel()
+    assert isinstance(kernel, ObjectKernel) and not loads  # exporting it to disk did not load it
+    assert kernel() == "patched" and loads == ["func:patched"]
+    with pytest.raises(ValueError, match="exports"):
+        kernel.export_to_c(str(isolated_cache / "other.o"), function_name="other")
+
+    compile_kernel.cache_clear()
+    assert compile_kernel()() == "patched"
+    assert compiles == 1
+
+
+def test_cross_compiled_build_runs_its_exported_object(isolated_cache, monkeypatch):
+    cute = pytest.importorskip("cutlass.cute")
+    from attn_gym.warpdrive.cache.tvm_ffi import ObjectKernel
+
+    class NoEngine(FakeCompiled):
+        engine = None
+
+    class AnyOptions:
+        def __getitem__(self, options):
+            return lambda *_: NoEngine("foreign")
+
+    monkeypatch.setattr(cute, "compile", AnyOptions())
+    monkeypatch.setattr(cute.runtime, "make_fake_stream", lambda **_: None)
+
+    class EntryPoint:
+        def set_name_prefix(self, name: str) -> None:
+            pass
+
+    kernel = compile_tvm_ffi(EntryPoint(), name="foreign_kernel", gpu_arch="sm_90a")
+    assert isinstance(kernel, ObjectKernel) and kernel() == "foreign"
+
+
 FIRST_NAN = struct.unpack("!d", bytes.fromhex("7ff8000000000001"))[0]
 OTHER_NAN = struct.unpack("!d", bytes.fromhex("7ff8000000000002"))[0]
 
@@ -253,31 +248,64 @@ def test_runtime_cache_preserves_scalar_representation(isolated_cache, first, se
     assert compile_kernel.cache_info() == cute_cache.CacheInfo(hits=2, misses=2, currsize=2)
 
 
-def test_explicit_cache_key_is_shared_by_memory_disk_and_precompile(isolated_cache):
-    compile_count = 0
+class FloatLike(float):
+    pass
 
-    @cute_cache.jit_cache(cache_key=lambda _value: "shared")
-    def compile_kernel(value: str) -> FakeCompiled:
-        nonlocal compile_count
-        compile_count += 1
-        return FakeCompiled(value)
 
-    assert not compile_kernel.is_cached("first")
-    compile_kernel.precompile("first")
-    assert compile_kernel.is_cached("second")
-    assert compile_kernel("second")() == "first"
-    assert compile_kernel.cache_info() == cute_cache.CacheInfo(hits=1, misses=0, currsize=1)
-    compile_kernel.cache_clear()
-    assert compile_kernel("third")() == "first"
-    assert compile_count == 1
-    assert len(list(isolated_cache.rglob("*.o"))) == 1
+@dataclasses.dataclass(frozen=True)
+class Frozen:
+    value: object
 
-    @cute_cache.jit_cache(cache_key=lambda _value: [])
-    def unhashable(value: str) -> FakeCompiled:
-        return FakeCompiled(value)
 
-    with pytest.raises(TypeError, match="cache_key must return a hashable value"):
-        unhashable("value")
+class Pair(NamedTuple):
+    value: object
+
+
+class Color(enum.Enum):
+    RED = 1
+
+
+class LooseMeta(type):
+    """Makes every class it creates equal, so only identity tells them apart."""
+
+    def __eq__(cls, other):
+        return isinstance(other, LooseMeta)
+
+    def __hash__(cls):
+        return 0
+
+
+@dataclasses.dataclass(frozen=True)
+class Hooked:
+    """Supplies its field as its in-memory key, so the key's types must stay tagged."""
+
+    value: object
+
+    def __cute_runtime_key__(self) -> object:
+        return self.value
+
+
+class LooseHooked(Hooked, metaclass=LooseMeta):
+    pass
+
+
+def test_fast_key_admits_scalars_tuples_classes_and_runtime_key_hooks():
+    assert_runtime_keys_consistent(
+        [
+            *(0, 1, True, 0.0, -0.0, "a", None, b"a", torch.float32, torch.device("cpu")),
+            *((), (1, (True, "a")), int, bool, Pair),
+            *(Hooked(1), Hooked(True), Hooked(-0.0), Hooked((1, torch.float32))),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [math.nan, FloatLike(1.0), [1], {1: "a"}, (1, [1]), Frozen(1), Pair(1), Color.RED, LooseMeta("Loose", (), {})]
+    + [Hooked(None), Hooked([1]), LooseHooked(1)],
+)
+def test_fast_key_falls_back_outside_its_closed_set(value):
+    assert cute_cache.fast_key(value) is None
 
 
 def test_uncached_calls_bypass_both_caches(isolated_cache):
@@ -353,14 +381,23 @@ def test_cached_calls_restore_the_trace_record(isolated_cache):
     assert compile_count == 1
     assert compile_kernel.cache_info() == cute_cache.CacheInfo(hits=1, misses=0, currsize=1)
 
-    next(isolated_cache.rglob("*.trace")).write_bytes(b"truncated")
+    trace = next(isolated_cache.rglob("*.trace"))
+    trace.write_bytes(b"truncated")
+    compile_kernel.precompile(TracedConfig("a"))  # checks presence, not contents
+    assert compile_count == 1
     compile_kernel.cache_clear()
     rebuilt = TracedConfig("a")
     assert compile_kernel(rebuilt)() == "a" and rebuilt.found == "traced a"
     assert compile_count == 2  # an unreadable record recompiles and republishes it
     assert compile_kernel.is_cached(TracedConfig("a"))
-    next(isolated_cache.rglob("*.trace")).unlink()
+    trace.unlink()
     assert not compile_kernel.is_cached(TracedConfig("a"))
+    compile_kernel.precompile(TracedConfig("a"))
+    compile_kernel.cache_clear()
+    warm = TracedConfig("a")
+    assert compile_kernel(warm)() == "a" and warm.found == "traced a"
+    assert compile_kernel.cache_info() == cute_cache.CacheInfo(hits=1, misses=0, currsize=1)
+    assert compile_count == 3
 
 
 class MemoOwner:
@@ -465,9 +502,7 @@ def test_runtime_key_fuzz_matches_persistent_key_equivalence(isolated_cache):
 
     bool_target = cute_target.CompileTarget("test", sm_count=True)
     int_target = cute_target.CompileTarget("test", sm_count=1)
-    assert cute_cache._make_runtime_key((), {}, bool_target) != cute_cache._make_runtime_key(
-        (), {}, int_target
-    )
+    assert cute_cache._make_runtime_key((), {}, bool_target) != cute_cache._make_runtime_key((), {}, int_target)
 
 
 def test_runtime_cache_snapshots_mutable_arguments(isolated_cache):
@@ -587,7 +622,6 @@ def test_persistent_cache_can_be_disabled_with_an_option(isolated_cache):
 
 def test_bad_fork_check_precedes_cached_target_lookup(monkeypatch):
     """Reject a child that inherited a target cached by its parent."""
-    import torch
 
     class Properties:
         major = 10
@@ -705,20 +739,15 @@ def test_compile_many_forks_parallel_workers_once_per_cold_variant(tmp_path, mon
     pytest.importorskip("cutlass")
     pytest.importorskip("tvm_ffi")
     cache_directory = tmp_path / "cache"
-    log_path = tmp_path / "compiles.log"
     configs = tuple(CompileConfig(str(index), float(index + 1)) for index in range(2))
+    log_path = record_worker_compiles(tmp_path, monkeypatch, concurrent=len(configs))
     monkeypatch.setenv("WARPDRIVE_CACHE_DIR", str(tmp_path / "environment-cache"))
     monkeypatch.setattr(cute_cache, "_cache_path", None)  # restored after the test
     cute_cache.set_cache_path(cache_directory)
     monkeypatch.delenv("CUTE_DSL_NO_CACHE", raising=False)
-    monkeypatch.setenv(_DRIVER_LOG_ENV, str(log_path))
-    monkeypatch.setenv(_DRIVER_READY_ENV, str(tmp_path / "ready"))
-    monkeypatch.setenv(_DRIVER_EXPECTED_ENV, str(len(configs)))
     monkeypatch.setattr(cute_cache, "_load_compiled", load_fake_compiled)
     compile_test_variant.cache_clear()
-    target = cute_target.CompileTarget(
-        device_type="cuda", capability=(10, 0), name="test-gpu", sm_count=100
-    )
+    target = cute_target.CompileTarget(device_type="cuda", capability=(10, 0), name="test-gpu", sm_count=100)
     calls = [(config,) for config in configs]
 
     compiled = compile_many(compile_test_variant, calls, workers=len(configs), target=target)
@@ -774,21 +803,14 @@ def driver_cache(tmp_path, monkeypatch) -> cute_target.CompileTarget:
     monkeypatch.setattr(cute_cache, "_cache_path", None)  # restored after the test
     cute_cache.set_cache_path(tmp_path / "cache")
     monkeypatch.delenv("CUTE_DSL_NO_CACHE", raising=False)
-    return cute_target.CompileTarget(
-        device_type="cuda", capability=(10, 0), name="test-gpu", sm_count=100
-    )
+    return cute_target.CompileTarget(device_type="cuda", capability=(10, 0), name="test-gpu", sm_count=100)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="fork is required")
-def test_precompile_calls_mixes_compile_functions_in_one_driver(
-    tmp_path, monkeypatch, driver_cache
-):
+def test_precompile_calls_mixes_compile_functions_in_one_driver(tmp_path, monkeypatch, driver_cache):
     """Calls to two compile functions compile concurrently in one driver's workers; progress
     counts the cold calls up to all of them, and a warm batch reports nothing."""
-    log_path = tmp_path / "compiles.log"
-    monkeypatch.setenv(_DRIVER_LOG_ENV, str(log_path))
-    monkeypatch.setenv(_DRIVER_READY_ENV, str(tmp_path / "ready"))
-    monkeypatch.setenv(_DRIVER_EXPECTED_ENV, "2")
+    log_path = record_worker_compiles(tmp_path, monkeypatch, concurrent=2)
     config = CompileConfig("a", 1.0)
     calls = [(compile_test_variant, config), (compile_other_variant, config)]
     reports = []
@@ -806,13 +828,10 @@ def test_precompile_calls_mixes_compile_functions_in_one_driver(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="fork is required")
-def test_precompile_calls_compiles_a_single_call_for_the_requested_target(
-    tmp_path, monkeypatch, driver_cache
-):
+def test_precompile_calls_compiles_a_single_call_for_the_requested_target(tmp_path, monkeypatch, driver_cache):
     """One cold call compiles in a compiler process too, for the batch's target, not the
     caller's CuTeDSL architecture, so it lands under the target's key."""
-    log_path = tmp_path / "compiles.log"
-    monkeypatch.setenv(_DRIVER_LOG_ENV, str(log_path))
+    log_path = record_worker_compiles(tmp_path, monkeypatch)
     monkeypatch.setenv("CUTE_DSL_ARCH", "sm_90a")
     config = CompileConfig("single", 1.0)
     precompile_calls([(compile_test_variant, config)], target=driver_cache)
@@ -919,6 +938,76 @@ def test_processes_compile_each_key_once_then_the_parent_reloads(isolated_cache)
     assert compile_kernel.cache_info() == cute_cache.CacheInfo(hits=2, misses=0, currsize=2)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="fork is required")
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded.*:DeprecationWarning")
+def test_a_forked_child_starts_with_an_empty_memory_cache(isolated_cache):
+    """The child reloads from disk instead of launching what its parent built."""
+
+    @cute_cache.jit_cache
+    def compile_kernel(variant: str) -> FakeCompiled:
+        return FakeCompiled(variant)
+
+    parent_kernel = compile_kernel("0")
+
+    def child() -> None:
+        assert compile_kernel("0") is not parent_kernel
+        assert compile_kernel.cache_info() == cute_cache.CacheInfo(hits=1, misses=0, currsize=1)
+
+    process = multiprocessing.get_context("fork").Process(target=child)
+    process.start()
+    wait_for_processes([process])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fork is required")
+@pytest.mark.filterwarnings("ignore:This process .* is multi-threaded.*:DeprecationWarning")
+def test_a_fork_that_drops_a_threads_kernel_does_not_wait_for_that_threads_lock():
+    """A fork drops the other threads' ``threading.local`` values before it runs Python's fork hooks,
+    while the cache lock may still look held by one of those threads."""
+    holding, release, local = threading.Event(), threading.Event(), threading.local()
+
+    class BlockingMemo(dict):
+        block = False
+
+        def get(self, *args):  # the cache reads the memo under its lock
+            if self.block:
+                holding.set()
+                release.wait(30)
+            return super().get(*args)
+
+    class Kernel:
+        def __init__(self):
+            self.__cute_memo__ = BlockingMemo()
+
+        def __cute_cache_key__(self):
+            return ()
+
+    @cute_cache.jit_cache(persistent=False)
+    def compile_kernel(kernel: Kernel, variant: int) -> FakeCompiled:
+        return FakeCompiled(str(variant))
+
+    def hold_the_lock() -> None:
+        local.kernel = Kernel()  # the one the fork drops
+        compile_kernel(local.kernel, 0)
+        blocking = Kernel()
+        blocking.__cute_memo__.block = True
+        compile_kernel(blocking, 0)
+
+    thread = threading.Thread(target=hold_the_lock)
+    thread.start()
+    process = multiprocessing.get_context("fork").Process(target=int)
+    try:
+        assert holding.wait(10)
+        process.start()
+        process.join(10)
+        assert process.exitcode == 0, "the child is waiting for a lock that no thread will release"
+    finally:
+        release.set()
+        thread.join()
+        if process.is_alive():
+            process.kill()
+            process.join()
+
+
 # A synthetic package: ``pkg.entry.compile_kernel`` reaches every module except the three excluded
 # below, through each import form the source key must follow.
 SYNTHETIC_PACKAGE = {
@@ -982,14 +1071,13 @@ def __getattr__(name):
 
 @pytest.fixture
 def synthetic_package(tmp_path, monkeypatch):
-    """Import ``SYNTHETIC_PACKAGE`` as ``pkg`` and treat it as the package the key follows."""
+    """Make ``SYNTHETIC_PACKAGE`` importable as an external package named ``pkg``."""
     root = tmp_path / "pkg"
     for name, source in SYNTHETIC_PACKAGE.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source)
     monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.setattr(cute_key, "_PACKAGE_ROOT", root)
     yield root
     for name in [name for name in sys.modules if name == "pkg" or name.startswith("pkg.")]:
         del sys.modules[name]
@@ -1009,11 +1097,11 @@ def test_cache_namespace_changes_only_with_imported_sources(synthetic_package, m
     assert changed == (module not in {"sub/__init__.py", "unrelated.py", "hostonly.py"})
 
 
-def test_callers_outside_the_package_key_on_their_package_imports(
-    synthetic_package, tmp_path_factory, monkeypatch
-):
+def test_callers_outside_the_package_key_on_their_package_imports(synthetic_package, tmp_path_factory, monkeypatch):
     """A compile function outside the package keys on its own file and package imports."""
     pytest.importorskip("cutlass")
+    # Stand in for warpdrive so edits to its imports need not touch the checkout.
+    monkeypatch.setattr(cute_key, "_WARPDRIVE_ROOTS", (("pkg", synthetic_package),))
     caller = tmp_path_factory.mktemp("outside") / "outside_kernels.py"
     caller.write_text(
         "import pkg.sub.leaf\nfrom attn_gym.warpdrive.cache.jit import jit_cache\n\n"
@@ -1036,6 +1124,58 @@ def test_callers_outside_the_package_key_on_their_package_imports(
     package_edited = namespace_after_editing(synthetic_package / "relative.py")
     assert package_edited != baseline
     assert namespace_after_editing(caller) != package_edited
+
+
+def test_package_run_as_main_hashes_its_own_and_warpdrive_sources(tmp_path: Path):
+    """A ``python -m`` entry keys on its package's relative imports and warpdrive behind them."""
+    # A private copy lets us edit a warpdrive dependency without importing a compiler or torch.
+    cache = tmp_path / "attn_gym/warpdrive/cache"
+    cache.mkdir(parents=True)
+    for package in (cache, cache.parent, cache.parent.parent):
+        (package / "__init__.py").touch()
+    for name in ("_key.py", "target.py"):
+        shutil.copyfile(Path(cute_key.__file__).with_name(name), cache / name)
+
+    checkout = tmp_path / "a"
+    files = {
+        "a/model/kernels/entry.py": "from ..helper import digest\nprint(digest(__name__))\n",
+        "a/model/helper.py": (
+            "import third_party\nfrom .tiles.constants import TILE\n"
+            "from attn_gym.warpdrive.cache._key import module_source_digest as digest\n"
+        ),
+        # The regular tiles package in the second namespace portion shadows the first directory.
+        "a/model/tiles/constants.py": "TILE = 0\n",
+        "model/tiles/__init__.py": "",
+        "model/tiles/constants.py": "TILE = 32\n",
+        "third_party.py": "VERSION = 1\n",
+    }
+    for name, content in files.items():
+        source = tmp_path / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(content)
+
+    def digest() -> str:
+        return subprocess.check_output(
+            [sys.executable, "-m", "model.kernels.entry"],
+            cwd=checkout,
+            env={**os.environ, "PYTHONPATH": str(tmp_path)},
+            text=True,
+            timeout=30,
+        ).strip()
+
+    baseline = digest()
+    # Changing the absolute sort order of the two packages must not affect the key.
+    checkout = checkout.rename(tmp_path / "z")
+    (checkout / "model/cli.py").write_text("COMMAND = 'run'\n")
+    (checkout / "model/tiles/constants.py").write_text("TILE = -1\n")
+    (tmp_path / "third_party.py").write_text("VERSION = 2\n")
+    assert digest() == baseline
+    (tmp_path / "model/tiles/constants.py").write_text("TILE = 64\n")
+    new_tile = digest()
+    assert new_tile != baseline, "missed the model's transitive relative import"
+    with (cache / "target.py").open("a") as source:
+        source.write("\n# edited compiler dependency\n")
+    assert digest() != new_tile, "missed warpdrive behind the model helper"
 
 
 def test_module_source_digest_follows_the_module_closure(synthetic_package):

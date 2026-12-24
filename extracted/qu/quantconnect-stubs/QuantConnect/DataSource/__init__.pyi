@@ -38,6 +38,294 @@ QuantConnect_DataSource_BrainCompanyFilingLanguageMetricsBase_T = typing.TypeVar
 QuantConnect_DataSource_BrainSentimentIndicatorBase_T = typing.TypeVar("QuantConnect_DataSource_BrainSentimentIndicatorBase_T")
 
 
+class ExtractAlphaFiscalPeriod(System.Object):
+    """Fiscal period that the ExtractAlphaTrueBeat instance has forecasts for."""
+
+    @property
+    def fiscal_year(self) -> int:
+        """Fiscal year (i.e. the year that the financial report applies to in 10-Q and/or 10-K SEC filings)"""
+        ...
+
+    @fiscal_year.setter
+    def fiscal_year(self, value: int) -> None:
+        ...
+
+    @property
+    def fiscal_quarter(self) -> typing.Optional[int]:
+        """
+        Fiscal quarter (i.e. the quarter that the financial report applies to in 10-Q filings).
+        If this is null, then the fiscal period being reported is for the full year of the fiscal_year
+        """
+        ...
+
+    @fiscal_quarter.setter
+    def fiscal_quarter(self, value: typing.Optional[int]) -> None:
+        ...
+
+    @property
+    def end(self) -> typing.Optional[datetime.datetime]:
+        """The date that the fiscal quarter ends"""
+        ...
+
+    @end.setter
+    def end(self, value: typing.Optional[datetime.datetime]) -> None:
+        ...
+
+    @property
+    def expected_report_date(self) -> typing.Optional[datetime.datetime]:
+        """The date that the SEC report for the fiscal period is expected to be released publicly"""
+        ...
+
+    @expected_report_date.setter
+    def expected_report_date(self, value: typing.Optional[datetime.datetime]) -> None:
+        ...
+
+    @property
+    def annual(self) -> bool:
+        """Returns true if the fiscal period is for the whole fiscal year (all quarters)"""
+        ...
+
+    @property
+    def quarterly(self) -> bool:
+        """Returns true if the fiscal period is for a single quarter only"""
+        ...
+
+
+class ExtractAlphaTrueBeat(QuantConnect.Data.BaseData):
+    """
+    EPS/Revenue earnings surprise forecasting for upcoming financial reports released
+    by regulatory agencies (e.g. United States SEC)
+    """
+
+    @property
+    def fiscal_period(self) -> QuantConnect.DataSource.ExtractAlphaFiscalPeriod:
+        """The fiscal period that is being forecasted"""
+        ...
+
+    @fiscal_period.setter
+    def fiscal_period(self, value: QuantConnect.DataSource.ExtractAlphaFiscalPeriod) -> None:
+        ...
+
+    @property
+    def earnings_metric(self) -> typing.Any:
+        """The earnings metric being forecasted (e.g. EPS, revenue)"""
+        ...
+
+    @earnings_metric.setter
+    def earnings_metric(self, value: typing.Any) -> None:
+        ...
+
+    @property
+    def analyst_estimates_count(self) -> int:
+        """The number of analyst estimates that the true_beat used in its calculation"""
+        ...
+
+    @analyst_estimates_count.setter
+    def analyst_estimates_count(self, value: int) -> None:
+        ...
+
+    @property
+    def true_beat(self) -> float:
+        """
+        The forecasted earnings surprise percentage, relative to consensus estimates.
+        TrueBeat is calculated as the total sum of the expert_beat, trend_beat, and management_beat metrics.
+        """
+        ...
+
+    @true_beat.setter
+    def true_beat(self, value: float) -> None:
+        ...
+
+    @property
+    def expert_beat(self) -> typing.Optional[float]:
+        """The component of true_beat that is derived from top analyst estimates"""
+        ...
+
+    @expert_beat.setter
+    def expert_beat(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def trend_beat(self) -> typing.Optional[float]:
+        """The component of true_beat that is derived from trends in stock and peer surprises"""
+        ...
+
+    @trend_beat.setter
+    def trend_beat(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def management_beat(self) -> typing.Optional[float]:
+        """The component of true_beat that is derived from management activity (e.g. guidance)"""
+        ...
+
+    @management_beat.setter
+    def management_beat(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def end_time(self) -> datetime.datetime:
+        """The time that the data became available to the algorithm"""
+        ...
+
+    @end_time.setter
+    def end_time(self, value: datetime.datetime) -> None:
+        ...
+
+    def clone(self) -> QuantConnect.Data.BaseData:
+        """
+        Return a new instance clone of this object, used in fill forward
+        
+        :returns: A clone of the current object.
+        """
+        ...
+
+    def data_time_zone(self) -> typing.Any:
+        """
+        Specifies the data time zone for this data type. This is useful for custom data types
+        
+        :returns: The NodaTime.DateTimeZone of this data type.
+        """
+        ...
+
+    def is_sparse_data(self) -> bool:
+        """
+        Indicates that the data set is expected to be sparse
+        
+        :returns: True if the data set represented by this type is expected to be sparse.
+        """
+        ...
+
+    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
+        """
+        Reader converts each line of the data source into BaseData objects. Each data type creates its own factory method, and returns a new instance of the object
+        each time it is called. The returned object is assumed to be time stamped in the config.ExchangeTimeZone.
+        
+        :param config: Subscription data config setup object
+        :param line: Line of the source document
+        :param date: Date of the requested data
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: Instance of the T:BaseData object generated by this line of the CSV.
+        """
+        ...
+
+    def requires_mapping(self) -> bool:
+        """
+        Indicates if there is support for mapping
+        
+        :returns: True indicates mapping should be used.
+        """
+        ...
+
+    def to_string(self) -> str:
+        """
+        Formats a string with TrueBeat data
+        
+        :returns: string containing TrueBeat information.
+        """
+        ...
+
+
+class ExtractAlphaTrueBeats(QuantConnect.Data.UniverseSelection.BaseDataCollection):
+    """A collection of Extra Alpha True Beats for a Symbol and date"""
+
+    def add(self, new_data_point: QuantConnect.Data.BaseData) -> None:
+        """
+        Adds a new data point to this collection
+        
+        :param new_data_point: The new data point to add
+        """
+        ...
+
+    def add_range(self, new_data_points: typing.List[QuantConnect.Data.BaseData]) -> None:
+        """
+        Adds a new data points to this collection
+        
+        :param new_data_points: The new data points to add
+        """
+        ...
+
+    def clone(self) -> QuantConnect.Data.BaseData:
+        """
+        Return a new instance clone of this object, used in fill forward
+        
+        :returns: A clone of the current object.
+        """
+        ...
+
+    def data_time_zone(self) -> typing.Any:
+        """
+        Specifies the data time zone for this data type. This is useful for custom data types
+        
+        :returns: The NodaTime.DateTimeZone of this data type.
+        """
+        ...
+
+    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
+        """
+        Return the URL string source of the file. This will be converted to a stream
+        
+        :param config: Configuration object
+        :param date: Date of this source file
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: String URL of source file.
+        """
+        ...
+
+    def is_sparse_data(self) -> bool:
+        """
+        Indicates that the data set is expected to be sparse
+        
+        :returns: True if the data set represented by this type is expected to be sparse.
+        """
+        ...
+
+    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
+        """
+        Reader converts each line of the data source into BaseData objects. Each data type creates its own factory method, and returns a new instance of the object
+        each time it is called. The returned object is assumed to be time stamped in the config.ExchangeTimeZone.
+        
+        :param config: Subscription data config setup object
+        :param line: Line of the source document
+        :param date: Date of the requested data
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: Instance of the T:BaseData object generated by this line of the CSV.
+        """
+        ...
+
+    def requires_mapping(self) -> bool:
+        """
+        Indicates if there is support for mapping
+        
+        :returns: True indicates mapping should be used.
+        """
+        ...
+
+    def to_string(self) -> str:
+        """
+        Formats a string with TrueBeat data
+        
+        :returns: string containing TrueBeat information.
+        """
+        ...
+
+
+class ExtractAlphaTrueBeatEarningsMetric(IntEnum):
+    """The earnings metric/type being forecasted"""
+
+    EPS = 0
+    """Earnings per share"""
+
+    REVENUE = 1
+    """Revenue"""
+
+    EPS = 2
+    """Earnings per share"""
+
+    REVENUE = 3
+    """Revenue"""
+
+
 class CoinGecko(QuantConnect.Data.BaseData):
     """Coin Gecko data which contains Price, Volume, and Market Cap in USD for cryptocurrencies"""
 
@@ -245,6 +533,148 @@ class CoinGeckoUniverse(QuantConnect.Data.UniverseSelection.BaseDataCollection):
         :param is_live_mode: Is live mode
         :returns: New instance.
         """
+        ...
+
+
+class ExtractAlphaTacticalModel(QuantConnect.Data.BaseData):
+    """
+    ExtractAlpha Tactical Model (TM1) - Stock selection model that is designed
+    to capture technical dynamics of U.S. equities over a period of 1-10 days.
+    """
+
+    @property
+    def reversal(self) -> int:
+        """
+        The stock's likelihood to revert to the mean.
+        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
+        bound, the more likely the stock will outperform according to this component.
+        """
+        ...
+
+    @reversal.setter
+    def reversal(self, value: int) -> None:
+        ...
+
+    @property
+    def factor_momentum(self) -> int:
+        """
+        Cross-asset momentum percentile rank based on one of
+        the stock's factors (e.g. industry, value/growth stock classification, etc.)
+        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
+        bound, the more likely the stock will outperform according to this component.
+        """
+        ...
+
+    @factor_momentum.setter
+    def factor_momentum(self, value: int) -> None:
+        ...
+
+    @property
+    def liquidity_shock(self) -> int:
+        """
+        Short-term stock liquidity shock score.
+        This value is the percentile rank bounded between <1, 100>. The closer this value is to the upper
+        bound, the more likely the stock will outperform according to this component.
+        """
+        ...
+
+    @liquidity_shock.setter
+    def liquidity_shock(self, value: int) -> None:
+        ...
+
+    @property
+    def seasonality(self) -> int:
+        """
+        Seasonality score of cross-section stock returns.
+        This value is the percentile rank bounded between <1, 100>. The closer this value is to the upper
+        bound, the more likely the stock will outperform according to this component.
+        """
+        ...
+
+    @seasonality.setter
+    def seasonality(self, value: int) -> None:
+        ...
+
+    @property
+    def score(self) -> int:
+        """
+        Composite model score of all defined scores: Reversal, FactorMomentum, LiquidityShock, and Seasonality.
+        This value is the percentile rank bounded between <1, 100>. The closer this value is to the upper
+        bound, the more likely the stock will outperform according to this component.
+        """
+        ...
+
+    @score.setter
+    def score(self, value: int) -> None:
+        ...
+
+    @property
+    def end_time(self) -> datetime.datetime:
+        """The time that the data became available to the algorithm"""
+        ...
+
+    @end_time.setter
+    def end_time(self, value: datetime.datetime) -> None:
+        ...
+
+    def clone(self) -> QuantConnect.Data.BaseData:
+        """
+        Return a new instance clone of this object, used in fill forward
+        
+        :returns: A clone of the current object.
+        """
+        ...
+
+    def data_time_zone(self) -> typing.Any:
+        """
+        Specifies the data time zone for this data type. This is useful for custom data types
+        
+        :returns: The NodaTime.DateTimeZone of this data type.
+        """
+        ...
+
+    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
+        """
+        Return the URL string source of the file. This will be converted to a stream
+        
+        :param config: Configuration object
+        :param date: Date of this source file
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: String URL of source file.
+        """
+        ...
+
+    def is_sparse_data(self) -> bool:
+        """
+        Indicates that the data set is expected to be sparse
+        
+        :returns: True if the data set represented by this type is expected to be sparse.
+        """
+        ...
+
+    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
+        """
+        Reader converts each line of the data source into BaseData objects. Each data type creates its own factory method, and returns a new instance of the object
+        each time it is called. The returned object is assumed to be time stamped in the config.ExchangeTimeZone.
+        
+        :param config: Subscription data config setup object
+        :param line: Line of the source document
+        :param date: Date of the requested data
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: Instance of the T:BaseData object generated by this line of the CSV.
+        """
+        ...
+
+    def requires_mapping(self) -> bool:
+        """
+        Indicates if there is support for mapping
+        
+        :returns: True indicates mapping should be used.
+        """
+        ...
+
+    def to_string(self) -> str:
+        """Formats the string with TacticalModel data"""
         ...
 
 
@@ -2422,6 +2852,148 @@ class VIXCentralContango(QuantConnect.Data.BaseData):
         Converts the instance to a string
         
         :returns: String containing open, high, low, close.
+        """
+        ...
+
+
+class ExtractAlphaCrossAssetModel(QuantConnect.Data.BaseData):
+    """Cross-asset information flows model that ranks stocks on their likelihood to outperform."""
+
+    @property
+    def spread(self) -> typing.Optional[int]:
+        """
+        Spread component of the cross-asset model.
+        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
+        bound, the more likely the stock will outperform according to this component.
+        """
+        ...
+
+    @spread.setter
+    def spread(self, value: typing.Optional[int]) -> None:
+        ...
+
+    @property
+    def skew(self) -> typing.Optional[int]:
+        """
+        Skew component of the cross-asset model.
+        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
+        bound, the more likely the stock will outperform according to this component.
+        """
+        ...
+
+    @skew.setter
+    def skew(self, value: typing.Optional[int]) -> None:
+        ...
+
+    @property
+    def volume_component(self) -> typing.Optional[int]:
+        """
+        The volume component of the cross-asset model.
+        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
+        bound, the more likely the stock will outperform according to this component.
+        """
+        ...
+
+    @volume_component.setter
+    def volume_component(self, value: typing.Optional[int]) -> None:
+        ...
+
+    @property
+    def score(self) -> typing.Optional[int]:
+        """
+        Cross-asset model score.
+        This value is bounded between 1 and 100, with 100 signaling
+        that the stock is most likely to outperform, according to this component.
+        """
+        ...
+
+    @score.setter
+    def score(self, value: typing.Optional[int]) -> None:
+        ...
+
+    @property
+    def score_slow(self) -> typing.Optional[int]:
+        """
+        Moving average of Cross-Asset model score.
+        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
+        bound, the more likely the stock will outperform according to this component.
+        """
+        ...
+
+    @score_slow.setter
+    def score_slow(self, value: typing.Optional[int]) -> None:
+        ...
+
+    @property
+    def end_time(self) -> datetime.datetime:
+        """The time that the data became available to the algorithm"""
+        ...
+
+    @end_time.setter
+    def end_time(self, value: datetime.datetime) -> None:
+        ...
+
+    def clone(self) -> QuantConnect.Data.BaseData:
+        """
+        Return a new instance clone of this object, used in fill forward
+        
+        :returns: A clone of the current object.
+        """
+        ...
+
+    def data_time_zone(self) -> typing.Any:
+        """
+        Specifies the data time zone for this data type. This is useful for custom data types
+        
+        :returns: The NodaTime.DateTimeZone of this data type.
+        """
+        ...
+
+    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
+        """
+        Return the URL string source of the file. This will be converted to a stream
+        
+        :param config: Configuration object
+        :param date: Date of this source file
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: String URL of source file.
+        """
+        ...
+
+    def is_sparse_data(self) -> bool:
+        """
+        Indicates that the data set is expected to be sparse
+        
+        :returns: True if the data set represented by this type is expected to be sparse.
+        """
+        ...
+
+    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
+        """
+        Reader converts each line of the data source into BaseData objects. Each data type creates its own factory method, and returns a new instance of the object
+        each time it is called. The returned object is assumed to be time stamped in the config.ExchangeTimeZone.
+        
+        :param config: Subscription data config setup object
+        :param line: Line of the source document
+        :param date: Date of the requested data
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: Instance of the T:BaseData object generated by this line of the CSV.
+        """
+        ...
+
+    def requires_mapping(self) -> bool:
+        """
+        Indicates if there is support for mapping
+        
+        :returns: True indicates mapping should be used.
+        """
+        ...
+
+    def to_string(self) -> str:
+        """
+        Formats a string with Cross-asset model data
+        
+        :returns: string containing Cross-asset model information.
         """
         ...
 
@@ -5588,6 +6160,515 @@ class FearGreedIndex(QuantConnect.Data.BaseData):
         ...
 
 
+class QuiverCongress(QuantConnect.Data.UniverseSelection.BaseDataCollection):
+    """Personal stock transactions by U.S. Representatives"""
+
+    def clone(self) -> QuantConnect.Data.BaseData:
+        """
+        Clones the data
+        
+        :returns: A clone of the object.
+        """
+        ...
+
+    def data_time_zone(self) -> typing.Any:
+        """
+        Specifies the data time zone for this data type. This is useful for custom data types
+        
+        :returns: The NodaTime.DateTimeZone of this data type.
+        """
+        ...
+
+    def default_resolution(self) -> QuantConnect.Resolution:
+        """Gets the default resolution for this data and security type"""
+        ...
+
+    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
+        """
+        Return the Subscription Data Source gained from the URL
+        
+        :param config: Configuration object
+        :param date: Date of this source file
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: Subscription Data Source.
+        """
+        ...
+
+    def is_sparse_data(self) -> bool:
+        """
+        Indicates that the data set is expected to be sparse
+        
+        :returns: True if the data set represented by this type is expected to be sparse.
+        """
+        ...
+
+    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
+        """
+        Reader converts each line of the data source into BaseData objects. Each data type creates its own factory method, and returns a new instance of the object
+        each time it is called. The returned object is assumed to be time stamped in the config.ExchangeTimeZone.
+        
+        :param config: Subscription data config setup object
+        :param line: Line of the source document
+        :param date: Date of the requested data
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: Instance of the T:BaseData object generated by this line of the CSV.
+        """
+        ...
+
+    def requires_mapping(self) -> bool:
+        """
+        Indicates if there is support for mapping
+        
+        :returns: True indicates mapping should be used.
+        """
+        ...
+
+    def supported_resolutions(self) -> typing.List[QuantConnect.Resolution]:
+        """Gets the supported resolution for this data and security type"""
+        ...
+
+    def to_string(self) -> str:
+        """
+        Formats a string with the Quiver Congress information.
+        
+        :returns: string containing Quiver Congress information.
+        """
+        ...
+
+
+class TransactionDirectionJsonConverter(QuantConnect.Util.TypeChangeJsonConverter[QuantConnect.Orders.OrderDirection, str]):
+    """Converts Quiver Quantitative QuiverCongressDataPoint.transaction to OrderDirection"""
+
+    @overload
+    def convert(self, value: QuantConnect.Orders.OrderDirection) -> str:
+        """
+        Convert OrderDirection to string
+        
+        
+        This Class is protected.
+        
+        :param value: OrderDirection to convert
+        :returns: Resulting string.
+        """
+        ...
+
+    @overload
+    def convert(self, value: str) -> QuantConnect.Orders.OrderDirection:
+        """
+        Convert string to OrderDirection
+        
+        
+        This Class is protected.
+        
+        :param value: string to convert
+        :returns: Resulting OrderDirection.
+        """
+        ...
+
+
+class QuiverCongressDataPoint(QuantConnect.Data.BaseData):
+    """Single data point for QuiverCongress data"""
+
+    DATA_SOURCE_ID: int
+    """Data source ID"""
+
+    @property
+    def record_date(self) -> datetime.datetime:
+        """The date the transaction was recorded by QuiverQuant. Value will always exist."""
+        ...
+
+    @record_date.setter
+    def record_date(self, value: datetime.datetime) -> None:
+        ...
+
+    @property
+    def updated_at(self) -> datetime.datetime:
+        """The date the recorded transaction was updated by QuiverQuant. Alias for EndTime."""
+        ...
+
+    @property
+    def report_date(self) -> typing.Optional[datetime.datetime]:
+        """The date the transaction was reported. Value will always exist."""
+        ...
+
+    @report_date.setter
+    def report_date(self, value: typing.Optional[datetime.datetime]) -> None:
+        ...
+
+    @property
+    def transaction_date(self) -> datetime.datetime:
+        """The date the transaction took place"""
+        ...
+
+    @transaction_date.setter
+    def transaction_date(self, value: datetime.datetime) -> None:
+        ...
+
+    @property
+    def representative(self) -> str:
+        """The Representative making the transaction"""
+        ...
+
+    @representative.setter
+    def representative(self, value: str) -> None:
+        ...
+
+    @property
+    def transaction(self) -> QuantConnect.Orders.OrderDirection:
+        """The type of transaction"""
+        ...
+
+    @transaction.setter
+    def transaction(self, value: QuantConnect.Orders.OrderDirection) -> None:
+        ...
+
+    @property
+    def amount(self) -> typing.Optional[float]:
+        """The amount of the transaction (in USD). The Representative can report a range (see maximum_amount)."""
+        ...
+
+    @amount.setter
+    def amount(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def maximum_amount(self) -> typing.Optional[float]:
+        """The maximum amount of the transaction (in USD). The Representative can report a range (see amount)."""
+        ...
+
+    @maximum_amount.setter
+    def maximum_amount(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def house(self) -> typing.Any:
+        """The Chamber of Congress that the trader belongs to"""
+        ...
+
+    @house.setter
+    def house(self, value: typing.Any) -> None:
+        ...
+
+    @property
+    def party(self) -> typing.Any:
+        """The political party that the trader belongs to"""
+        ...
+
+    @party.setter
+    def party(self, value: typing.Any) -> None:
+        ...
+
+    @property
+    def district(self) -> str:
+        """The district that the trader belongs to (null or empty for Senators)"""
+        ...
+
+    @district.setter
+    def district(self, value: str) -> None:
+        ...
+
+    @property
+    def state(self) -> str:
+        """The state that the trader belongs to"""
+        ...
+
+    @state.setter
+    def state(self, value: str) -> None:
+        ...
+
+    @property
+    def end_time(self) -> datetime.datetime:
+        """The time the data point ends at and becomes available to the algorithm"""
+        ...
+
+    @overload
+    def __init__(self) -> None:
+        """Creates a new instance of QuiverCongressDataPoint"""
+        ...
+
+    @overload
+    def __init__(self, csv_line: str) -> None:
+        """
+        Creates a new instance of QuiverCongressDataPoint from a CSV line
+        
+        :param csv_line: CSV line
+        """
+        ...
+
+    def clone(self) -> QuantConnect.Data.BaseData:
+        """
+        Clones the data
+        
+        :returns: A clone of the object.
+        """
+        ...
+
+    def data_time_zone(self) -> typing.Any:
+        """
+        Specifies the data time zone for this data type. This is useful for custom data types
+        
+        :returns: The DateTimeZone of this data type.
+        """
+        ...
+
+    def default_resolution(self) -> QuantConnect.Resolution:
+        """Gets the default resolution for this data and security type"""
+        ...
+
+    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
+        """
+        Reader converts each line of the data source into BaseData objects.
+        
+        :param config: Subscription data config setup object
+        :param line: Content of the source document
+        :param date: Date of the requested data
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: Quiver Congress object.
+        """
+        ...
+
+    def requires_mapping(self) -> bool:
+        """
+        Indicates if there is support for mapping
+        
+        :returns: True indicates mapping should be used.
+        """
+        ...
+
+    def supported_resolutions(self) -> typing.List[QuantConnect.Resolution]:
+        """Gets the supported resolution for this data and security type"""
+        ...
+
+    def to_string(self) -> str:
+        """Formats a string with the Quiver Congress information."""
+        ...
+
+
+class Congress(IntEnum):
+    """United States of America Legislative Branch House of Congress"""
+
+    SENATE = 0
+    """The United States Senate"""
+
+    REPRESENTATIVES = 1
+    """The United States House of Representatives"""
+
+    SENATE = 2
+    """The United States Senate"""
+
+    REPRESENTATIVES = 3
+    """The United States House of Representatives"""
+
+
+class QuiverQuantCongressUniverse(QuantConnect.DataSource.QuiverCongress):
+    """Universe Selection helper class for QuiverQuant Congress dataset"""
+
+    @property
+    def record_date(self) -> datetime.datetime:
+        """The date the transaction was recorded by QuiverQuant. Value will always exist."""
+        ...
+
+    @record_date.setter
+    def record_date(self, value: datetime.datetime) -> None:
+        ...
+
+    @property
+    def updated_at(self) -> datetime.datetime:
+        """The date the recorded transaction was updated by QuiverQuant. Alias for EndTime."""
+        ...
+
+    @property
+    def report_date(self) -> typing.Optional[datetime.datetime]:
+        """The date the transaction was reported. Value will always exist."""
+        ...
+
+    @report_date.setter
+    def report_date(self, value: typing.Optional[datetime.datetime]) -> None:
+        ...
+
+    @property
+    def transaction_date(self) -> datetime.datetime:
+        """The date the transaction took place"""
+        ...
+
+    @transaction_date.setter
+    def transaction_date(self, value: datetime.datetime) -> None:
+        ...
+
+    @property
+    def representative(self) -> str:
+        """The Representative making the transaction"""
+        ...
+
+    @representative.setter
+    def representative(self, value: str) -> None:
+        ...
+
+    @property
+    def transaction(self) -> QuantConnect.Orders.OrderDirection:
+        """The type of transaction"""
+        ...
+
+    @transaction.setter
+    def transaction(self, value: QuantConnect.Orders.OrderDirection) -> None:
+        ...
+
+    @property
+    def amount(self) -> typing.Optional[float]:
+        """The amount of the transaction (in USD). The Representative can report a range (see maximum_amount)."""
+        ...
+
+    @amount.setter
+    def amount(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def maximum_amount(self) -> typing.Optional[float]:
+        """The maximum amount of the transaction (in USD). The Representative can report a range (see amount)."""
+        ...
+
+    @maximum_amount.setter
+    def maximum_amount(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def house(self) -> typing.Any:
+        """The Chamber of Congress that the trader belongs to"""
+        ...
+
+    @house.setter
+    def house(self, value: typing.Any) -> None:
+        ...
+
+    @property
+    def party(self) -> typing.Any:
+        """The political party that the trader belongs to"""
+        ...
+
+    @party.setter
+    def party(self, value: typing.Any) -> None:
+        ...
+
+    @property
+    def district(self) -> str:
+        """The district that the trader belongs to (null or empty for Senators)"""
+        ...
+
+    @district.setter
+    def district(self, value: str) -> None:
+        ...
+
+    @property
+    def state(self) -> str:
+        """The state that the trader belongs to"""
+        ...
+
+    @state.setter
+    def state(self, value: str) -> None:
+        ...
+
+    @property
+    def end_time(self) -> datetime.datetime:
+        """Time the data became available"""
+        ...
+
+    def clone(self) -> QuantConnect.Data.BaseData:
+        """
+        Clones the data
+        
+        :returns: A clone of the object.
+        """
+        ...
+
+    def data_time_zone(self) -> typing.Any:
+        """
+        Specifies the data time zone for this data type. This is useful for custom data types
+        
+        :returns: The NodaTime.DateTimeZone of this data type.
+        """
+        ...
+
+    def default_resolution(self) -> QuantConnect.Resolution:
+        """Gets the default resolution for this data and security type"""
+        ...
+
+    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
+        """
+        Return the URL string source of the file. This will be converted to a stream
+        
+        :param config: Configuration object
+        :param date: Date of this source file
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: String URL of source file.
+        """
+        ...
+
+    def is_sparse_data(self) -> bool:
+        """
+        Indicates whether the data is sparse.
+        If true, we disable logging for missing files
+        
+        :returns: true.
+        """
+        ...
+
+    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
+        """
+        Parses the data from the line provided and loads it into LEAN
+        
+        :param config: Subscription configuration
+        :param line: Line of data
+        :param date: Date
+        :param is_live_mode: Is live mode
+        :returns: New instance.
+        """
+        ...
+
+    def requires_mapping(self) -> bool:
+        """
+        Indicates if there is support for mapping
+        
+        :returns: True indicates mapping should be used.
+        """
+        ...
+
+    def supported_resolutions(self) -> typing.List[QuantConnect.Resolution]:
+        """Gets the supported resolution for this data and security type"""
+        ...
+
+    def to_string(self) -> str:
+        """Converts the instance to string"""
+        ...
+
+
+class Party(IntEnum):
+    """Political Parties of the United States of America"""
+
+    INDEPENDENT = 0
+    """Not affiliated with any political party."""
+
+    REPUBLICAN = 1
+    """Republican Party. https://en.wikipedia.org/wiki/Republican_Party_(United_States)"""
+
+    DEMOCRATIC = 2
+    """Democratic Party. https://en.wikipedia.org/wiki/Democratic_Party_(United_States)"""
+
+    LIBERTARIAN = 3
+    """Libertarian Party. https://en.wikipedia.org/wiki/Libertarian_Party_(United_States)"""
+
+    INDEPENDENT = 4
+    """Not affiliated with any political party."""
+
+    REPUBLICAN = 5
+    """Republican Party. https://en.wikipedia.org/wiki/Republican_Party_(United_States)"""
+
+    DEMOCRATIC = 6
+    """Democratic Party. https://en.wikipedia.org/wiki/Democratic_Party_(United_States)"""
+
+    LIBERTARIAN = 7
+    """Libertarian Party. https://en.wikipedia.org/wiki/Libertarian_Party_(United_States)"""
+
+
 class ECB(System.Object):
     """This class has no documentation."""
 
@@ -6351,6 +7432,390 @@ class ECBPolicyRates(QuantConnect.Data.BaseData):
         
         :returns: A string containing the corridor and the overnight rate.
         """
+        ...
+
+
+class QuiverInsiderTrading(QuantConnect.Data.UniverseSelection.BaseDataCollection):
+    """Insider Trading by private businesses"""
+
+    @property
+    def name(self) -> str:
+        """Name"""
+        ...
+
+    @name.setter
+    def name(self, value: str) -> None:
+        ...
+
+    @property
+    def shares(self) -> typing.Optional[float]:
+        """Shares amount in transaction"""
+        ...
+
+    @shares.setter
+    def shares(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def price_per_share(self) -> typing.Optional[float]:
+        """PricePerShare of transaction"""
+        ...
+
+    @price_per_share.setter
+    def price_per_share(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def shares_owned_following(self) -> typing.Optional[float]:
+        """Shares Owned after transcation"""
+        ...
+
+    @shares_owned_following.setter
+    def shares_owned_following(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def end_time(self) -> datetime.datetime:
+        """The time the data point ends at and becomes available to the algorithm"""
+        ...
+
+    @property
+    def date(self) -> datetime.datetime:
+        """Transaction date as reported on SEC Form 4"""
+        ...
+
+    @date.setter
+    def date(self, value: datetime.datetime) -> None:
+        ...
+
+    @property
+    def file_date(self) -> datetime.datetime:
+        """Time the transaction was filed and became publicly available"""
+        ...
+
+    @file_date.setter
+    def file_date(self, value: datetime.datetime) -> None:
+        ...
+
+    @property
+    def transaction_code(self) -> QuantConnect.DataSource.QuiverQuant.TransactionCode:
+        """
+        Type of transaction (see SEC Form 4 codes:
+        https://www.sec.gov/files/forms-3-4-5.pdf)
+        """
+        ...
+
+    @transaction_code.setter
+    def transaction_code(self, value: QuantConnect.DataSource.QuiverQuant.TransactionCode) -> None:
+        ...
+
+    @property
+    def acquired_disposed_code(self) -> QuantConnect.DataSource.QuiverQuant.AcquiredDisposedCode:
+        """Indicates whether transaction was share acquisition or disposal"""
+        ...
+
+    @acquired_disposed_code.setter
+    def acquired_disposed_code(self, value: QuantConnect.DataSource.QuiverQuant.AcquiredDisposedCode) -> None:
+        ...
+
+    @property
+    def direct_or_indirect_ownership(self) -> QuantConnect.DataSource.QuiverQuant.OwnershipType:
+        """Whether the security is held directly or indirectly by the reporting person"""
+        ...
+
+    @direct_or_indirect_ownership.setter
+    def direct_or_indirect_ownership(self, value: QuantConnect.DataSource.QuiverQuant.OwnershipType) -> None:
+        ...
+
+    @property
+    def officer_title(self) -> str:
+        """Corporate title of the transactor"""
+        ...
+
+    @officer_title.setter
+    def officer_title(self, value: str) -> None:
+        ...
+
+    @property
+    def is_director(self) -> typing.Optional[bool]:
+        """Whether the transactor is a director of the company"""
+        ...
+
+    @is_director.setter
+    def is_director(self, value: typing.Optional[bool]) -> None:
+        ...
+
+    @property
+    def is_officer(self) -> typing.Optional[bool]:
+        """Whether the transactor is an officer of the company"""
+        ...
+
+    @is_officer.setter
+    def is_officer(self, value: typing.Optional[bool]) -> None:
+        ...
+
+    @property
+    def is_ten_percent_owner(self) -> typing.Optional[bool]:
+        """Whether the transactor is a 10% owner of the company"""
+        ...
+
+    @is_ten_percent_owner.setter
+    def is_ten_percent_owner(self, value: typing.Optional[bool]) -> None:
+        ...
+
+    @property
+    def is_other(self) -> typing.Optional[bool]:
+        """Whether the transactor is not a director, officer, or 10% owner"""
+        ...
+
+    @is_other.setter
+    def is_other(self, value: typing.Optional[bool]) -> None:
+        ...
+
+    def clone(self) -> QuantConnect.Data.BaseData:
+        """Clone implementation"""
+        ...
+
+    def data_time_zone(self) -> typing.Any:
+        """
+        Specifies the data time zone for this data type. This is useful for custom data types
+        
+        :returns: The NodaTime.DateTimeZone of this data type.
+        """
+        ...
+
+    def default_resolution(self) -> QuantConnect.Resolution:
+        """Gets the default resolution for this data and security type"""
+        ...
+
+    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
+        """
+        Return the URL string source of the file. This will be converted to a stream
+        
+        :param config: Configuration object
+        :param date: Date of this source file
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: String URL of source file.
+        """
+        ...
+
+    def is_sparse_data(self) -> bool:
+        """
+        Indicates whether the data is sparse.
+        If true, we disable logging for missing files
+        
+        :returns: true.
+        """
+        ...
+
+    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
+        """
+        Parses the data from the line provided and loads it into LEAN
+        
+        :param config: Subscription configuration
+        :param line: Line of data
+        :param date: Date
+        :param is_live_mode: Is live mode
+        :returns: New instance.
+        """
+        ...
+
+    def requires_mapping(self) -> bool:
+        """
+        Indicates whether the data source is tied to an underlying symbol and requires that corporate events be applied to it as well, such as renames and delistings
+        
+        :returns: false.
+        """
+        ...
+
+    def supported_resolutions(self) -> typing.List[QuantConnect.Resolution]:
+        """Gets the supported resolution for this data and security type"""
+        ...
+
+    def to_string(self) -> str:
+        """Converts the instance to string"""
+        ...
+
+
+class QuiverInsiderTradingUniverse(QuantConnect.Data.UniverseSelection.BaseDataCollection):
+    """Universe Selection helper class for QuiverQuant InsiderTrading dataset"""
+
+    @property
+    def name(self) -> str:
+        """Name"""
+        ...
+
+    @name.setter
+    def name(self, value: str) -> None:
+        ...
+
+    @property
+    def shares(self) -> typing.Optional[float]:
+        """Shares amount in transaction"""
+        ...
+
+    @shares.setter
+    def shares(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def price_per_share(self) -> typing.Optional[float]:
+        """PricePerShare of transaction"""
+        ...
+
+    @price_per_share.setter
+    def price_per_share(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def shares_owned_following(self) -> typing.Optional[float]:
+        """Shares Owned after transcation"""
+        ...
+
+    @shares_owned_following.setter
+    def shares_owned_following(self, value: typing.Optional[float]) -> None:
+        ...
+
+    @property
+    def end_time(self) -> datetime.datetime:
+        """Time the data became available"""
+        ...
+
+    @property
+    def date(self) -> datetime.datetime:
+        """Transaction date as reported on SEC Form 4"""
+        ...
+
+    @date.setter
+    def date(self, value: datetime.datetime) -> None:
+        ...
+
+    @property
+    def file_date(self) -> datetime.datetime:
+        """Time the transaction was filed and became publicly available"""
+        ...
+
+    @file_date.setter
+    def file_date(self, value: datetime.datetime) -> None:
+        ...
+
+    @property
+    def transaction_code(self) -> QuantConnect.DataSource.QuiverQuant.TransactionCode:
+        """Type of transaction (SEC Form 4 code)"""
+        ...
+
+    @transaction_code.setter
+    def transaction_code(self, value: QuantConnect.DataSource.QuiverQuant.TransactionCode) -> None:
+        ...
+
+    @property
+    def acquired_disposed_code(self) -> QuantConnect.DataSource.QuiverQuant.AcquiredDisposedCode:
+        """Indicates whether transaction was share acquisition or disposal"""
+        ...
+
+    @acquired_disposed_code.setter
+    def acquired_disposed_code(self, value: QuantConnect.DataSource.QuiverQuant.AcquiredDisposedCode) -> None:
+        ...
+
+    @property
+    def direct_or_indirect_ownership(self) -> QuantConnect.DataSource.QuiverQuant.OwnershipType:
+        """Whether the security is held directly or indirectly"""
+        ...
+
+    @direct_or_indirect_ownership.setter
+    def direct_or_indirect_ownership(self, value: QuantConnect.DataSource.QuiverQuant.OwnershipType) -> None:
+        ...
+
+    @property
+    def officer_title(self) -> str:
+        """Corporate title of the transactor"""
+        ...
+
+    @officer_title.setter
+    def officer_title(self, value: str) -> None:
+        ...
+
+    @property
+    def is_director(self) -> typing.Optional[bool]:
+        """Whether the transactor is a director of the company"""
+        ...
+
+    @is_director.setter
+    def is_director(self, value: typing.Optional[bool]) -> None:
+        ...
+
+    @property
+    def is_officer(self) -> typing.Optional[bool]:
+        """Whether the transactor is an officer of the company"""
+        ...
+
+    @is_officer.setter
+    def is_officer(self, value: typing.Optional[bool]) -> None:
+        ...
+
+    @property
+    def is_ten_percent_owner(self) -> typing.Optional[bool]:
+        """Whether the transactor is a 10% owner of the company"""
+        ...
+
+    @is_ten_percent_owner.setter
+    def is_ten_percent_owner(self, value: typing.Optional[bool]) -> None:
+        ...
+
+    @property
+    def is_other(self) -> typing.Optional[bool]:
+        """Whether the transactor is not a director, officer, or 10% owner"""
+        ...
+
+    @is_other.setter
+    def is_other(self, value: typing.Optional[bool]) -> None:
+        ...
+
+    def clone(self) -> QuantConnect.Data.BaseData:
+        """Clone implementation"""
+        ...
+
+    def data_time_zone(self) -> typing.Any:
+        """
+        Specifies the data time zone for this data type. This is useful for custom data types
+        
+        :returns: The NodaTime.DateTimeZone of this data type.
+        """
+        ...
+
+    def default_resolution(self) -> QuantConnect.Resolution:
+        """Gets the default resolution for this data and security type"""
+        ...
+
+    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
+        """
+        Return the URL string source of the file. This will be converted to a stream
+        
+        :param config: Configuration object
+        :param date: Date of this source file
+        :param is_live_mode: true if we're in live mode, false for backtesting mode
+        :returns: String URL of source file.
+        """
+        ...
+
+    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
+        """
+        Parses the data from the line provided and loads it into LEAN
+        
+        :param config: Subscription configuration
+        :param line: Line of data
+        :param date: Date
+        :param is_live_mode: Is live mode
+        :returns: New instance.
+        """
+        ...
+
+    def supported_resolutions(self) -> typing.List[QuantConnect.Resolution]:
+        """Gets the supported resolution for this data and security type"""
+        ...
+
+    def to_string(self) -> str:
+        """Converts the instance to string"""
         ...
 
 
@@ -75399,82 +76864,6 @@ class QuiverCNBC(QuantConnect.Data.BaseData):
         ...
 
 
-class QuiverCongress(QuantConnect.Data.UniverseSelection.BaseDataCollection):
-    """Personal stock transactions by U.S. Representatives"""
-
-    def clone(self) -> QuantConnect.Data.BaseData:
-        """
-        Clones the data
-        
-        :returns: A clone of the object.
-        """
-        ...
-
-    def data_time_zone(self) -> typing.Any:
-        """
-        Specifies the data time zone for this data type. This is useful for custom data types
-        
-        :returns: The NodaTime.DateTimeZone of this data type.
-        """
-        ...
-
-    def default_resolution(self) -> QuantConnect.Resolution:
-        """Gets the default resolution for this data and security type"""
-        ...
-
-    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
-        """
-        Return the Subscription Data Source gained from the URL
-        
-        :param config: Configuration object
-        :param date: Date of this source file
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: Subscription Data Source.
-        """
-        ...
-
-    def is_sparse_data(self) -> bool:
-        """
-        Indicates that the data set is expected to be sparse
-        
-        :returns: True if the data set represented by this type is expected to be sparse.
-        """
-        ...
-
-    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
-        """
-        Reader converts each line of the data source into BaseData objects. Each data type creates its own factory method, and returns a new instance of the object
-        each time it is called. The returned object is assumed to be time stamped in the config.ExchangeTimeZone.
-        
-        :param config: Subscription data config setup object
-        :param line: Line of the source document
-        :param date: Date of the requested data
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: Instance of the T:BaseData object generated by this line of the CSV.
-        """
-        ...
-
-    def requires_mapping(self) -> bool:
-        """
-        Indicates if there is support for mapping
-        
-        :returns: True indicates mapping should be used.
-        """
-        ...
-
-    def supported_resolutions(self) -> typing.List[QuantConnect.Resolution]:
-        """Gets the supported resolution for this data and security type"""
-        ...
-
-    def to_string(self) -> str:
-        """
-        Formats a string with the Quiver Congress information.
-        
-        :returns: string containing Quiver Congress information.
-        """
-        ...
-
-
 class QuiverLobbyingUniverse(QuantConnect.Data.UniverseSelection.BaseDataCollection):
     """Example custom data type"""
 
@@ -75573,240 +76962,6 @@ class QuiverLobbyingUniverse(QuantConnect.Data.UniverseSelection.BaseDataCollect
 
     def to_string(self) -> str:
         """Converts the instance to string"""
-        ...
-
-
-class TransactionDirectionJsonConverter(QuantConnect.Util.TypeChangeJsonConverter[QuantConnect.Orders.OrderDirection, str]):
-    """Converts Quiver Quantitative TransactionDirection to OrderDirection"""
-
-    @overload
-    def convert(self, value: QuantConnect.Orders.OrderDirection) -> str:
-        """
-        Convert OrderDirection to string
-        
-        
-        This Class is protected.
-        
-        :param value: OrderDirection to convert
-        :returns: Resulting string.
-        """
-        ...
-
-    @overload
-    def convert(self, value: str) -> QuantConnect.Orders.OrderDirection:
-        """
-        Convert string to OrderDirection
-        
-        
-        This Class is protected.
-        
-        :param value: string to convert
-        :returns: Resulting OrderDirection.
-        """
-        ...
-
-
-class Congress(IntEnum):
-    """United States of America Legislative Branch House of Congress"""
-
-    SENATE = 0
-    """The United States Senate"""
-
-    REPRESENTATIVES = 1
-    """The United States House of Representatives"""
-
-
-class Party(IntEnum):
-    """Political Parties of the United States of America"""
-
-    INDEPENDENT = 0
-    """Not affiliated with any political party."""
-
-    REPUBLICAN = 1
-    """Republican Party. https://en.wikipedia.org/wiki/Republican_Party_(United_States)"""
-
-    DEMOCRATIC = 2
-    """Democratic Party. https://en.wikipedia.org/wiki/Democratic_Party_(United_States)"""
-
-    LIBERTARIAN = 3
-    """Libertarian Party. https://en.wikipedia.org/wiki/Libertarian_Party_(United_States)"""
-
-
-class QuiverCongressDataPoint(QuantConnect.Data.BaseData):
-    """Single data point for QuiverCongress data"""
-
-    DATA_SOURCE_ID: int
-    """Data source ID"""
-
-    @property
-    def record_date(self) -> datetime.datetime:
-        """The date the transaction was recorded by QuiverQuant. Value will always exist."""
-        ...
-
-    @record_date.setter
-    def record_date(self, value: datetime.datetime) -> None:
-        ...
-
-    @property
-    def updated_at(self) -> datetime.datetime:
-        """The date the recorded transaction was updated by QuiverQuant. Alias for EndTime."""
-        ...
-
-    @property
-    def report_date(self) -> typing.Optional[datetime.datetime]:
-        """The date the transaction was reported. Value will always exist."""
-        ...
-
-    @report_date.setter
-    def report_date(self, value: typing.Optional[datetime.datetime]) -> None:
-        ...
-
-    @property
-    def transaction_date(self) -> datetime.datetime:
-        """The date the transaction took place"""
-        ...
-
-    @transaction_date.setter
-    def transaction_date(self, value: datetime.datetime) -> None:
-        ...
-
-    @property
-    def representative(self) -> str:
-        """The Representative making the transaction"""
-        ...
-
-    @representative.setter
-    def representative(self, value: str) -> None:
-        ...
-
-    @property
-    def transaction(self) -> QuantConnect.Orders.OrderDirection:
-        """The type of transaction"""
-        ...
-
-    @transaction.setter
-    def transaction(self, value: QuantConnect.Orders.OrderDirection) -> None:
-        ...
-
-    @property
-    def amount(self) -> typing.Optional[float]:
-        """The amount of the transaction (in USD). The Representative can report a range (see maximum_amount)."""
-        ...
-
-    @amount.setter
-    def amount(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def maximum_amount(self) -> typing.Optional[float]:
-        """The maximum amount of the transaction (in USD). The Representative can report a range (see amount)."""
-        ...
-
-    @maximum_amount.setter
-    def maximum_amount(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def house(self) -> QuantConnect.DataSource.Congress:
-        """The Chamber of Congress that the trader belongs to"""
-        ...
-
-    @house.setter
-    def house(self, value: QuantConnect.DataSource.Congress) -> None:
-        ...
-
-    @property
-    def party(self) -> QuantConnect.DataSource.Party:
-        """The political party that the trader belongs to"""
-        ...
-
-    @party.setter
-    def party(self, value: QuantConnect.DataSource.Party) -> None:
-        ...
-
-    @property
-    def district(self) -> str:
-        """The district that the trader belongs to (null or empty for Senators)"""
-        ...
-
-    @district.setter
-    def district(self, value: str) -> None:
-        ...
-
-    @property
-    def state(self) -> str:
-        """The state that the trader belongs to"""
-        ...
-
-    @state.setter
-    def state(self, value: str) -> None:
-        ...
-
-    @property
-    def end_time(self) -> datetime.datetime:
-        """The time the data point ends at and becomes available to the algorithm"""
-        ...
-
-    @overload
-    def __init__(self) -> None:
-        """Creates a new instance of QuiverCongressDataPoint"""
-        ...
-
-    @overload
-    def __init__(self, csv_line: str) -> None:
-        """
-        Creates a new instance of QuiverCongressDataPoint from a CSV line
-        
-        :param csv_line: CSV line
-        """
-        ...
-
-    def clone(self) -> QuantConnect.Data.BaseData:
-        """
-        Clones the data
-        
-        :returns: A clone of the object.
-        """
-        ...
-
-    def data_time_zone(self) -> typing.Any:
-        """
-        Specifies the data time zone for this data type. This is useful for custom data types
-        
-        :returns: The DateTimeZone of this data type.
-        """
-        ...
-
-    def default_resolution(self) -> QuantConnect.Resolution:
-        """Gets the default resolution for this data and security type"""
-        ...
-
-    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
-        """
-        Reader converts each line of the data source into BaseData objects.
-        
-        :param config: Subscription data config setup object
-        :param line: Content of the source document
-        :param date: Date of the requested data
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: Quiver Congress object.
-        """
-        ...
-
-    def requires_mapping(self) -> bool:
-        """
-        Indicates if there is support for mapping
-        
-        :returns: True indicates mapping should be used.
-        """
-        ...
-
-    def supported_resolutions(self) -> typing.List[QuantConnect.Resolution]:
-        """Gets the supported resolution for this data and security type"""
-        ...
-
-    def to_string(self) -> str:
-        """Formats a string with the Quiver Congress information."""
         ...
 
 
@@ -75915,208 +77070,6 @@ class QuiverGovernmentContract(QuantConnect.Data.UniverseSelection.BaseDataColle
         
         :returns: string containing QuiverGovernmentContract information.
         """
-        ...
-
-
-class QuiverInsiderTrading(QuantConnect.Data.UniverseSelection.BaseDataCollection):
-    """Insider Trading by private businesses"""
-
-    @property
-    def date(self) -> datetime.datetime:
-        """Transaction date as reported on SEC Form 4"""
-        ...
-
-    @date.setter
-    def date(self, value: datetime.datetime) -> None:
-        ...
-
-    @property
-    def file_date(self) -> datetime.datetime:
-        """Time the transaction was filed and became publicly available"""
-        ...
-
-    @file_date.setter
-    def file_date(self, value: datetime.datetime) -> None:
-        ...
-
-    @property
-    def transaction_code(self) -> QuantConnect.DataSource.QuiverQuant.TransactionCode:
-        """
-        Type of transaction (see SEC Form 4 codes:
-        https://www.sec.gov/files/forms-3-4-5.pdf)
-        """
-        ...
-
-    @transaction_code.setter
-    def transaction_code(self, value: QuantConnect.DataSource.QuiverQuant.TransactionCode) -> None:
-        ...
-
-    @property
-    def price_per_share(self) -> typing.Optional[float]:
-        """Reported price per share transacted"""
-        ...
-
-    @price_per_share.setter
-    def price_per_share(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def shares(self) -> typing.Optional[float]:
-        """Number of shares transacted"""
-        ...
-
-    @shares.setter
-    def shares(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def shares_owned_following(self) -> typing.Optional[float]:
-        """Number of shares owned by insider following the transaction"""
-        ...
-
-    @shares_owned_following.setter
-    def shares_owned_following(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def acquired_disposed_code(self) -> QuantConnect.DataSource.QuiverQuant.AcquiredDisposedCode:
-        """Indicates whether transaction was share acquisition or disposal"""
-        ...
-
-    @acquired_disposed_code.setter
-    def acquired_disposed_code(self, value: QuantConnect.DataSource.QuiverQuant.AcquiredDisposedCode) -> None:
-        ...
-
-    @property
-    def direct_or_indirect_ownership(self) -> QuantConnect.DataSource.QuiverQuant.OwnershipType:
-        """Whether the security is held directly or indirectly by the reporting person"""
-        ...
-
-    @direct_or_indirect_ownership.setter
-    def direct_or_indirect_ownership(self, value: QuantConnect.DataSource.QuiverQuant.OwnershipType) -> None:
-        ...
-
-    @property
-    def name(self) -> str:
-        """Name of the transactor"""
-        ...
-
-    @name.setter
-    def name(self, value: str) -> None:
-        ...
-
-    @property
-    def officer_title(self) -> str:
-        """Corporate title of the transactor"""
-        ...
-
-    @officer_title.setter
-    def officer_title(self, value: str) -> None:
-        ...
-
-    @property
-    def is_director(self) -> typing.Optional[bool]:
-        """Whether the transactor is a director of the company"""
-        ...
-
-    @is_director.setter
-    def is_director(self, value: typing.Optional[bool]) -> None:
-        ...
-
-    @property
-    def is_officer(self) -> typing.Optional[bool]:
-        """Whether the transactor is an officer of the company"""
-        ...
-
-    @is_officer.setter
-    def is_officer(self, value: typing.Optional[bool]) -> None:
-        ...
-
-    @property
-    def is_ten_percent_owner(self) -> typing.Optional[bool]:
-        """Whether the transactor is a 10% owner of the company"""
-        ...
-
-    @is_ten_percent_owner.setter
-    def is_ten_percent_owner(self, value: typing.Optional[bool]) -> None:
-        ...
-
-    @property
-    def is_other(self) -> typing.Optional[bool]:
-        """Whether the transactor is not a director, officer, or 10% owner"""
-        ...
-
-    @is_other.setter
-    def is_other(self, value: typing.Optional[bool]) -> None:
-        ...
-
-    @property
-    def end_time(self) -> datetime.datetime:
-        """The time the data point ends at and becomes available to the algorithm"""
-        ...
-
-    def clone(self) -> QuantConnect.Data.BaseData:
-        """Clone implementation"""
-        ...
-
-    def data_time_zone(self) -> typing.Any:
-        """
-        Specifies the data time zone for this data type. This is useful for custom data types
-        
-        :returns: The NodaTime.DateTimeZone of this data type.
-        """
-        ...
-
-    def default_resolution(self) -> QuantConnect.Resolution:
-        """Gets the default resolution for this data and security type"""
-        ...
-
-    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
-        """
-        Return the URL string source of the file. This will be converted to a stream
-        
-        :param config: Configuration object
-        :param date: Date of this source file
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: String URL of source file.
-        """
-        ...
-
-    def is_sparse_data(self) -> bool:
-        """
-        Indicates whether the data is sparse.
-        If true, we disable logging for missing files
-        
-        :returns: true.
-        """
-        ...
-
-    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
-        """
-        Parses the data from the line provided and loads it into LEAN
-        
-        :param config: Subscription configuration
-        :param line: Line of data
-        :param date: Date
-        :param is_live_mode: Is live mode
-        :returns: New instance.
-        """
-        ...
-
-    def requires_mapping(self) -> bool:
-        """
-        Indicates whether the data source is tied to an underlying symbol and requires that corporate events be applied to it as well, such as renames and delistings
-        
-        :returns: false.
-        """
-        ...
-
-    def supported_resolutions(self) -> typing.List[QuantConnect.Resolution]:
-        """Gets the supported resolution for this data and security type"""
-        ...
-
-    def to_string(self) -> str:
-        """Converts the instance to string"""
         ...
 
 
@@ -76437,361 +77390,6 @@ class QuiverWallStreetBetsUniverse(QuantConnect.Data.UniverseSelection.BaseDataC
         :param is_live_mode: Is live mode
         :returns: New instance.
         """
-        ...
-
-
-class QuiverQuantCongressUniverse(QuantConnect.Data.UniverseSelection.BaseDataCollection):
-    """Universe Selection helper class for QuiverQuant Congress dataset"""
-
-    @property
-    def record_date(self) -> datetime.datetime:
-        """The date the transaction was recorded by QuiverQuant. Value will always exist."""
-        ...
-
-    @record_date.setter
-    def record_date(self, value: datetime.datetime) -> None:
-        ...
-
-    @property
-    def updated_at(self) -> datetime.datetime:
-        """The date the recorded transaction was updated by QuiverQuant. Alias for EndTime."""
-        ...
-
-    @property
-    def report_date(self) -> typing.Optional[datetime.datetime]:
-        """The date the transaction was reported. Value will always exist."""
-        ...
-
-    @report_date.setter
-    def report_date(self, value: typing.Optional[datetime.datetime]) -> None:
-        ...
-
-    @property
-    def transaction_date(self) -> datetime.datetime:
-        """The date the transaction took place"""
-        ...
-
-    @transaction_date.setter
-    def transaction_date(self, value: datetime.datetime) -> None:
-        ...
-
-    @property
-    def representative(self) -> str:
-        """The Representative making the transaction"""
-        ...
-
-    @representative.setter
-    def representative(self, value: str) -> None:
-        ...
-
-    @property
-    def transaction(self) -> QuantConnect.Orders.OrderDirection:
-        """The type of transaction"""
-        ...
-
-    @transaction.setter
-    def transaction(self, value: QuantConnect.Orders.OrderDirection) -> None:
-        ...
-
-    @property
-    def amount(self) -> typing.Optional[float]:
-        """The amount of the transaction (in USD). The Representative can report a range (see maximum_amount)."""
-        ...
-
-    @amount.setter
-    def amount(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def maximum_amount(self) -> typing.Optional[float]:
-        """The maximum amount of the transaction (in USD). The Representative can report a range (see amount)."""
-        ...
-
-    @maximum_amount.setter
-    def maximum_amount(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def house(self) -> QuantConnect.DataSource.Congress:
-        """The Chamber of Congress that the trader belongs to"""
-        ...
-
-    @house.setter
-    def house(self, value: QuantConnect.DataSource.Congress) -> None:
-        ...
-
-    @property
-    def party(self) -> QuantConnect.DataSource.Party:
-        """The political party that the trader belongs to"""
-        ...
-
-    @party.setter
-    def party(self, value: QuantConnect.DataSource.Party) -> None:
-        ...
-
-    @property
-    def district(self) -> str:
-        """The district that the trader belongs to (null or empty for Senators)"""
-        ...
-
-    @district.setter
-    def district(self, value: str) -> None:
-        ...
-
-    @property
-    def state(self) -> str:
-        """The state that the trader belongs to"""
-        ...
-
-    @state.setter
-    def state(self, value: str) -> None:
-        ...
-
-    @property
-    def end_time(self) -> datetime.datetime:
-        """Time the data became available"""
-        ...
-
-    def clone(self) -> QuantConnect.Data.BaseData:
-        """
-        Clones the data
-        
-        :returns: A clone of the object.
-        """
-        ...
-
-    def data_time_zone(self) -> typing.Any:
-        """
-        Specifies the data time zone for this data type. This is useful for custom data types
-        
-        :returns: The NodaTime.DateTimeZone of this data type.
-        """
-        ...
-
-    def default_resolution(self) -> QuantConnect.Resolution:
-        """Gets the default resolution for this data and security type"""
-        ...
-
-    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
-        """
-        Return the URL string source of the file. This will be converted to a stream
-        
-        :param config: Configuration object
-        :param date: Date of this source file
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: String URL of source file.
-        """
-        ...
-
-    def is_sparse_data(self) -> bool:
-        """
-        Indicates whether the data is sparse.
-        If true, we disable logging for missing files
-        
-        :returns: true.
-        """
-        ...
-
-    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
-        """
-        Parses the data from the line provided and loads it into LEAN
-        
-        :param config: Subscription configuration
-        :param line: Line of data
-        :param date: Date
-        :param is_live_mode: Is live mode
-        :returns: New instance.
-        """
-        ...
-
-    def supported_resolutions(self) -> typing.List[QuantConnect.Resolution]:
-        """Gets the supported resolution for this data and security type"""
-        ...
-
-    def to_string(self) -> str:
-        """Converts the instance to string"""
-        ...
-
-
-class QuiverInsiderTradingUniverse(QuantConnect.Data.UniverseSelection.BaseDataCollection):
-    """Universe Selection helper class for QuiverQuant InsiderTrading dataset"""
-
-    @property
-    def date(self) -> datetime.datetime:
-        """Transaction date as reported on SEC Form 4"""
-        ...
-
-    @date.setter
-    def date(self, value: datetime.datetime) -> None:
-        ...
-
-    @property
-    def file_date(self) -> datetime.datetime:
-        """Time the transaction was filed and became publicly available"""
-        ...
-
-    @file_date.setter
-    def file_date(self, value: datetime.datetime) -> None:
-        ...
-
-    @property
-    def transaction_code(self) -> QuantConnect.DataSource.QuiverQuant.TransactionCode:
-        """Type of transaction (SEC Form 4 code)"""
-        ...
-
-    @transaction_code.setter
-    def transaction_code(self, value: QuantConnect.DataSource.QuiverQuant.TransactionCode) -> None:
-        ...
-
-    @property
-    def price_per_share(self) -> typing.Optional[float]:
-        """Reported price per share transacted"""
-        ...
-
-    @price_per_share.setter
-    def price_per_share(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def shares(self) -> typing.Optional[float]:
-        """Number of shares transacted"""
-        ...
-
-    @shares.setter
-    def shares(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def shares_owned_following(self) -> typing.Optional[float]:
-        """Number of shares owned by insider following the transaction"""
-        ...
-
-    @shares_owned_following.setter
-    def shares_owned_following(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def acquired_disposed_code(self) -> QuantConnect.DataSource.QuiverQuant.AcquiredDisposedCode:
-        """Indicates whether transaction was share acquisition or disposal"""
-        ...
-
-    @acquired_disposed_code.setter
-    def acquired_disposed_code(self, value: QuantConnect.DataSource.QuiverQuant.AcquiredDisposedCode) -> None:
-        ...
-
-    @property
-    def direct_or_indirect_ownership(self) -> QuantConnect.DataSource.QuiverQuant.OwnershipType:
-        """Whether the security is held directly or indirectly"""
-        ...
-
-    @direct_or_indirect_ownership.setter
-    def direct_or_indirect_ownership(self, value: QuantConnect.DataSource.QuiverQuant.OwnershipType) -> None:
-        ...
-
-    @property
-    def name(self) -> str:
-        """Name of the transactor"""
-        ...
-
-    @name.setter
-    def name(self, value: str) -> None:
-        ...
-
-    @property
-    def officer_title(self) -> str:
-        """Corporate title of the transactor"""
-        ...
-
-    @officer_title.setter
-    def officer_title(self, value: str) -> None:
-        ...
-
-    @property
-    def is_director(self) -> typing.Optional[bool]:
-        """Whether the transactor is a director of the company"""
-        ...
-
-    @is_director.setter
-    def is_director(self, value: typing.Optional[bool]) -> None:
-        ...
-
-    @property
-    def is_officer(self) -> typing.Optional[bool]:
-        """Whether the transactor is an officer of the company"""
-        ...
-
-    @is_officer.setter
-    def is_officer(self, value: typing.Optional[bool]) -> None:
-        ...
-
-    @property
-    def is_ten_percent_owner(self) -> typing.Optional[bool]:
-        """Whether the transactor is a 10% owner of the company"""
-        ...
-
-    @is_ten_percent_owner.setter
-    def is_ten_percent_owner(self, value: typing.Optional[bool]) -> None:
-        ...
-
-    @property
-    def is_other(self) -> typing.Optional[bool]:
-        """Whether the transactor is not a director, officer, or 10% owner"""
-        ...
-
-    @is_other.setter
-    def is_other(self, value: typing.Optional[bool]) -> None:
-        ...
-
-    @property
-    def end_time(self) -> datetime.datetime:
-        """Time the data becomes available to the algorithm"""
-        ...
-
-    def clone(self) -> QuantConnect.Data.BaseData:
-        """Clone implementation"""
-        ...
-
-    def data_time_zone(self) -> typing.Any:
-        """
-        Specifies the data time zone for this data type. This is useful for custom data types
-        
-        :returns: The NodaTime.DateTimeZone of this data type.
-        """
-        ...
-
-    def default_resolution(self) -> QuantConnect.Resolution:
-        """Gets the default resolution for this data and security type"""
-        ...
-
-    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
-        """
-        Return the URL string source of the file. This will be converted to a stream
-        
-        :param config: Configuration object
-        :param date: Date of this source file
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: String URL of source file.
-        """
-        ...
-
-    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
-        """
-        Parses the data from the line provided and loads it into LEAN
-        
-        :param config: Subscription configuration
-        :param line: Line of data
-        :param date: Date
-        :param is_live_mode: Is live mode
-        :returns: New instance.
-        """
-        ...
-
-    def supported_resolutions(self) -> typing.List[QuantConnect.Resolution]:
-        """Gets the supported resolution for this data and security type"""
-        ...
-
-    def to_string(self) -> str:
-        """Converts the instance to string"""
         ...
 
 
@@ -79080,204 +79678,6 @@ class EstimizeRelease(QuantConnect.Data.BaseData):
         ...
 
 
-class ExtractAlphaFiscalPeriod(System.Object):
-    """Fiscal period that the ExtractAlphaTrueBeat instance has forecasts for."""
-
-    @property
-    def fiscal_year(self) -> int:
-        """Fiscal year (i.e. the year that the financial report applies to in 10-Q and/or 10-K SEC filings)"""
-        ...
-
-    @fiscal_year.setter
-    def fiscal_year(self, value: int) -> None:
-        ...
-
-    @property
-    def fiscal_quarter(self) -> typing.Optional[int]:
-        """
-        Fiscal quarter (i.e. the quarter that the financial report applies to in 10-Q filings).
-        If this is null, then the fiscal period being reported is for the full year of the fiscal_year
-        """
-        ...
-
-    @fiscal_quarter.setter
-    def fiscal_quarter(self, value: typing.Optional[int]) -> None:
-        ...
-
-    @property
-    def end(self) -> typing.Optional[datetime.datetime]:
-        """The date that the fiscal quarter ends"""
-        ...
-
-    @end.setter
-    def end(self, value: typing.Optional[datetime.datetime]) -> None:
-        ...
-
-    @property
-    def expected_report_date(self) -> typing.Optional[datetime.datetime]:
-        """The date that the SEC report for the fiscal period is expected to be released publicly"""
-        ...
-
-    @expected_report_date.setter
-    def expected_report_date(self, value: typing.Optional[datetime.datetime]) -> None:
-        ...
-
-    @property
-    def annual(self) -> bool:
-        """Returns true if the fiscal period is for the whole fiscal year (all quarters)"""
-        ...
-
-    @property
-    def quarterly(self) -> bool:
-        """Returns true if the fiscal period is for a single quarter only"""
-        ...
-
-
-class ExtractAlphaTrueBeatEarningsMetric(IntEnum):
-    """The earnings metric/type being forecasted"""
-
-    EPS = 0
-    """Earnings per share"""
-
-    REVENUE = 1
-    """Revenue"""
-
-
-class ExtractAlphaTrueBeat(QuantConnect.Data.BaseData):
-    """
-    EPS/Revenue earnings surprise forecasting for upcoming financial reports released
-    by regulatory agencies (e.g. United States SEC)
-    """
-
-    @property
-    def fiscal_period(self) -> QuantConnect.DataSource.ExtractAlphaFiscalPeriod:
-        """The fiscal period that is being forecasted"""
-        ...
-
-    @fiscal_period.setter
-    def fiscal_period(self, value: QuantConnect.DataSource.ExtractAlphaFiscalPeriod) -> None:
-        ...
-
-    @property
-    def earnings_metric(self) -> QuantConnect.DataSource.ExtractAlphaTrueBeatEarningsMetric:
-        """The earnings metric being forecasted (e.g. EPS, revenue)"""
-        ...
-
-    @earnings_metric.setter
-    def earnings_metric(self, value: QuantConnect.DataSource.ExtractAlphaTrueBeatEarningsMetric) -> None:
-        ...
-
-    @property
-    def analyst_estimates_count(self) -> int:
-        """The number of analyst estimates that the true_beat used in its calculation"""
-        ...
-
-    @analyst_estimates_count.setter
-    def analyst_estimates_count(self, value: int) -> None:
-        ...
-
-    @property
-    def true_beat(self) -> float:
-        """
-        The forecasted earnings surprise percentage, relative to consensus estimates.
-        TrueBeat is calculated as the total sum of the expert_beat, trend_beat, and management_beat metrics.
-        """
-        ...
-
-    @true_beat.setter
-    def true_beat(self, value: float) -> None:
-        ...
-
-    @property
-    def expert_beat(self) -> typing.Optional[float]:
-        """The component of true_beat that is derived from top analyst estimates"""
-        ...
-
-    @expert_beat.setter
-    def expert_beat(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def trend_beat(self) -> typing.Optional[float]:
-        """The component of true_beat that is derived from trends in stock and peer surprises"""
-        ...
-
-    @trend_beat.setter
-    def trend_beat(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def management_beat(self) -> typing.Optional[float]:
-        """The component of true_beat that is derived from management activity (e.g. guidance)"""
-        ...
-
-    @management_beat.setter
-    def management_beat(self, value: typing.Optional[float]) -> None:
-        ...
-
-    @property
-    def end_time(self) -> datetime.datetime:
-        """The time that the data became available to the algorithm"""
-        ...
-
-    @end_time.setter
-    def end_time(self, value: datetime.datetime) -> None:
-        ...
-
-    def clone(self) -> QuantConnect.Data.BaseData:
-        """
-        Return a new instance clone of this object, used in fill forward
-        
-        :returns: A clone of the current object.
-        """
-        ...
-
-    def data_time_zone(self) -> typing.Any:
-        """
-        Specifies the data time zone for this data type. This is useful for custom data types
-        
-        :returns: The NodaTime.DateTimeZone of this data type.
-        """
-        ...
-
-    def is_sparse_data(self) -> bool:
-        """
-        Indicates that the data set is expected to be sparse
-        
-        :returns: True if the data set represented by this type is expected to be sparse.
-        """
-        ...
-
-    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
-        """
-        Reader converts each line of the data source into BaseData objects. Each data type creates its own factory method, and returns a new instance of the object
-        each time it is called. The returned object is assumed to be time stamped in the config.ExchangeTimeZone.
-        
-        :param config: Subscription data config setup object
-        :param line: Line of the source document
-        :param date: Date of the requested data
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: Instance of the T:BaseData object generated by this line of the CSV.
-        """
-        ...
-
-    def requires_mapping(self) -> bool:
-        """
-        Indicates if there is support for mapping
-        
-        :returns: True indicates mapping should be used.
-        """
-        ...
-
-    def to_string(self) -> str:
-        """
-        Formats a string with TrueBeat data
-        
-        :returns: string containing TrueBeat information.
-        """
-        ...
-
-
 class EstimizeConsensus(QuantConnect.Data.BaseData):
     """
     A single consensus of a release, for one source (Wall Street or Estimize) and
@@ -79560,232 +79960,6 @@ class EstimizeEstimateCollection(QuantConnect.Data.UniverseSelection.BaseDataCol
         ...
 
 
-class ExtractAlphaTrueBeats(QuantConnect.Data.UniverseSelection.BaseDataCollection):
-    """A collection of Extra Alpha True Beats for a Symbol and date"""
-
-    def add(self, new_data_point: QuantConnect.Data.BaseData) -> None:
-        """
-        Adds a new data point to this collection
-        
-        :param new_data_point: The new data point to add
-        """
-        ...
-
-    def add_range(self, new_data_points: typing.List[QuantConnect.Data.BaseData]) -> None:
-        """
-        Adds a new data points to this collection
-        
-        :param new_data_points: The new data points to add
-        """
-        ...
-
-    def clone(self) -> QuantConnect.Data.BaseData:
-        """
-        Return a new instance clone of this object, used in fill forward
-        
-        :returns: A clone of the current object.
-        """
-        ...
-
-    def data_time_zone(self) -> typing.Any:
-        """
-        Specifies the data time zone for this data type. This is useful for custom data types
-        
-        :returns: The NodaTime.DateTimeZone of this data type.
-        """
-        ...
-
-    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
-        """
-        Return the URL string source of the file. This will be converted to a stream
-        
-        :param config: Configuration object
-        :param date: Date of this source file
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: String URL of source file.
-        """
-        ...
-
-    def is_sparse_data(self) -> bool:
-        """
-        Indicates that the data set is expected to be sparse
-        
-        :returns: True if the data set represented by this type is expected to be sparse.
-        """
-        ...
-
-    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
-        """
-        Reader converts each line of the data source into BaseData objects. Each data type creates its own factory method, and returns a new instance of the object
-        each time it is called. The returned object is assumed to be time stamped in the config.ExchangeTimeZone.
-        
-        :param config: Subscription data config setup object
-        :param line: Line of the source document
-        :param date: Date of the requested data
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: Instance of the T:BaseData object generated by this line of the CSV.
-        """
-        ...
-
-    def requires_mapping(self) -> bool:
-        """
-        Indicates if there is support for mapping
-        
-        :returns: True indicates mapping should be used.
-        """
-        ...
-
-    def to_string(self) -> str:
-        """
-        Formats a string with TrueBeat data
-        
-        :returns: string containing TrueBeat information.
-        """
-        ...
-
-
-class ExtractAlphaCrossAssetModel(QuantConnect.Data.BaseData):
-    """Cross-asset information flows model that ranks stocks on their likelihood to outperform."""
-
-    @property
-    def spread(self) -> typing.Optional[int]:
-        """
-        Spread component of the cross-asset model.
-        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
-        bound, the more likely the stock will outperform according to this component.
-        """
-        ...
-
-    @spread.setter
-    def spread(self, value: typing.Optional[int]) -> None:
-        ...
-
-    @property
-    def skew(self) -> typing.Optional[int]:
-        """
-        Skew component of the cross-asset model.
-        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
-        bound, the more likely the stock will outperform according to this component.
-        """
-        ...
-
-    @skew.setter
-    def skew(self, value: typing.Optional[int]) -> None:
-        ...
-
-    @property
-    def volume_component(self) -> typing.Optional[int]:
-        """
-        The volume component of the cross-asset model.
-        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
-        bound, the more likely the stock will outperform according to this component.
-        """
-        ...
-
-    @volume_component.setter
-    def volume_component(self, value: typing.Optional[int]) -> None:
-        ...
-
-    @property
-    def score(self) -> typing.Optional[int]:
-        """
-        Cross-asset model score.
-        This value is bounded between 1 and 100, with 100 signaling
-        that the stock is most likely to outperform, according to this component.
-        """
-        ...
-
-    @score.setter
-    def score(self, value: typing.Optional[int]) -> None:
-        ...
-
-    @property
-    def score_slow(self) -> typing.Optional[int]:
-        """
-        Moving average of Cross-Asset model score.
-        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
-        bound, the more likely the stock will outperform according to this component.
-        """
-        ...
-
-    @score_slow.setter
-    def score_slow(self, value: typing.Optional[int]) -> None:
-        ...
-
-    @property
-    def end_time(self) -> datetime.datetime:
-        """The time that the data became available to the algorithm"""
-        ...
-
-    @end_time.setter
-    def end_time(self, value: datetime.datetime) -> None:
-        ...
-
-    def clone(self) -> QuantConnect.Data.BaseData:
-        """
-        Return a new instance clone of this object, used in fill forward
-        
-        :returns: A clone of the current object.
-        """
-        ...
-
-    def data_time_zone(self) -> typing.Any:
-        """
-        Specifies the data time zone for this data type. This is useful for custom data types
-        
-        :returns: The NodaTime.DateTimeZone of this data type.
-        """
-        ...
-
-    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
-        """
-        Return the URL string source of the file. This will be converted to a stream
-        
-        :param config: Configuration object
-        :param date: Date of this source file
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: String URL of source file.
-        """
-        ...
-
-    def is_sparse_data(self) -> bool:
-        """
-        Indicates that the data set is expected to be sparse
-        
-        :returns: True if the data set represented by this type is expected to be sparse.
-        """
-        ...
-
-    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
-        """
-        Reader converts each line of the data source into BaseData objects. Each data type creates its own factory method, and returns a new instance of the object
-        each time it is called. The returned object is assumed to be time stamped in the config.ExchangeTimeZone.
-        
-        :param config: Subscription data config setup object
-        :param line: Line of the source document
-        :param date: Date of the requested data
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: Instance of the T:BaseData object generated by this line of the CSV.
-        """
-        ...
-
-    def requires_mapping(self) -> bool:
-        """
-        Indicates if there is support for mapping
-        
-        :returns: True indicates mapping should be used.
-        """
-        ...
-
-    def to_string(self) -> str:
-        """
-        Formats a string with Cross-asset model data
-        
-        :returns: string containing Cross-asset model information.
-        """
-        ...
-
-
 class EstimizeConsensusCollection(QuantConnect.Data.UniverseSelection.BaseDataCollection):
     """
     Every consensus of the specified release published for the same instant, in
@@ -79854,148 +80028,6 @@ class EstimizeConsensusCollection(QuantConnect.Data.UniverseSelection.BaseDataCo
 
     def to_string(self) -> str:
         """Formats a string with the Estimize Consensus information."""
-        ...
-
-
-class ExtractAlphaTacticalModel(QuantConnect.Data.BaseData):
-    """
-    ExtractAlpha Tactical Model (TM1) - Stock selection model that is designed
-    to capture technical dynamics of U.S. equities over a period of 1-10 days.
-    """
-
-    @property
-    def reversal(self) -> int:
-        """
-        The stock's likelihood to revert to the mean.
-        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
-        bound, the more likely the stock will outperform according to this component.
-        """
-        ...
-
-    @reversal.setter
-    def reversal(self, value: int) -> None:
-        ...
-
-    @property
-    def factor_momentum(self) -> int:
-        """
-        Cross-asset momentum percentile rank based on one of
-        the stock's factors (e.g. industry, value/growth stock classification, etc.)
-        This value is the percentile rank bounded between <1, 100>. The closer the value is to the upper
-        bound, the more likely the stock will outperform according to this component.
-        """
-        ...
-
-    @factor_momentum.setter
-    def factor_momentum(self, value: int) -> None:
-        ...
-
-    @property
-    def liquidity_shock(self) -> int:
-        """
-        Short-term stock liquidity shock score.
-        This value is the percentile rank bounded between <1, 100>. The closer this value is to the upper
-        bound, the more likely the stock will outperform according to this component.
-        """
-        ...
-
-    @liquidity_shock.setter
-    def liquidity_shock(self, value: int) -> None:
-        ...
-
-    @property
-    def seasonality(self) -> int:
-        """
-        Seasonality score of cross-section stock returns.
-        This value is the percentile rank bounded between <1, 100>. The closer this value is to the upper
-        bound, the more likely the stock will outperform according to this component.
-        """
-        ...
-
-    @seasonality.setter
-    def seasonality(self, value: int) -> None:
-        ...
-
-    @property
-    def score(self) -> int:
-        """
-        Composite model score of all defined scores: Reversal, FactorMomentum, LiquidityShock, and Seasonality.
-        This value is the percentile rank bounded between <1, 100>. The closer this value is to the upper
-        bound, the more likely the stock will outperform according to this component.
-        """
-        ...
-
-    @score.setter
-    def score(self, value: int) -> None:
-        ...
-
-    @property
-    def end_time(self) -> datetime.datetime:
-        """The time that the data became available to the algorithm"""
-        ...
-
-    @end_time.setter
-    def end_time(self, value: datetime.datetime) -> None:
-        ...
-
-    def clone(self) -> QuantConnect.Data.BaseData:
-        """
-        Return a new instance clone of this object, used in fill forward
-        
-        :returns: A clone of the current object.
-        """
-        ...
-
-    def data_time_zone(self) -> typing.Any:
-        """
-        Specifies the data time zone for this data type. This is useful for custom data types
-        
-        :returns: The NodaTime.DateTimeZone of this data type.
-        """
-        ...
-
-    def get_source(self, config: QuantConnect.Data.SubscriptionDataConfig, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.SubscriptionDataSource:
-        """
-        Return the URL string source of the file. This will be converted to a stream
-        
-        :param config: Configuration object
-        :param date: Date of this source file
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: String URL of source file.
-        """
-        ...
-
-    def is_sparse_data(self) -> bool:
-        """
-        Indicates that the data set is expected to be sparse
-        
-        :returns: True if the data set represented by this type is expected to be sparse.
-        """
-        ...
-
-    def reader(self, config: QuantConnect.Data.SubscriptionDataConfig, line: str, date: datetime.datetime, is_live_mode: bool) -> QuantConnect.Data.BaseData:
-        """
-        Reader converts each line of the data source into BaseData objects. Each data type creates its own factory method, and returns a new instance of the object
-        each time it is called. The returned object is assumed to be time stamped in the config.ExchangeTimeZone.
-        
-        :param config: Subscription data config setup object
-        :param line: Line of the source document
-        :param date: Date of the requested data
-        :param is_live_mode: true if we're in live mode, false for backtesting mode
-        :returns: Instance of the T:BaseData object generated by this line of the CSV.
-        """
-        ...
-
-    def requires_mapping(self) -> bool:
-        """
-        Indicates if there is support for mapping
-        
-        :returns: True indicates mapping should be used.
-        """
-        ...
-
-    def to_string(self) -> str:
-        """Formats the string with TacticalModel data"""
         ...
 
 

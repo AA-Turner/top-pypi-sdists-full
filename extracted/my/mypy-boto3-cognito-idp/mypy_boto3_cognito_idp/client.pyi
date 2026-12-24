@@ -83,8 +83,12 @@ from .type_defs import (
     AdminUpdateDeviceStatusRequestTypeDef,
     AdminUpdateUserAttributesRequestTypeDef,
     AdminUserGlobalSignOutRequestTypeDef,
+    AssociateManagedLoginBrandingRequestTypeDef,
+    AssociateManagedLoginBrandingResponseTypeDef,
     AssociateSoftwareTokenRequestTypeDef,
     AssociateSoftwareTokenResponseTypeDef,
+    AssociateTermsRequestTypeDef,
+    AssociateTermsResponseTypeDef,
     CancelPointInTimeRecoveryRequestTypeDef,
     CancelPointInTimeRecoveryResponseTypeDef,
     ChangePasswordRequestTypeDef,
@@ -157,6 +161,8 @@ from .type_defs import (
     DescribeUserPoolDomainResponseTypeDef,
     DescribeUserPoolRequestTypeDef,
     DescribeUserPoolResponseTypeDef,
+    DisassociateManagedLoginBrandingRequestTypeDef,
+    DisassociateTermsRequestTypeDef,
     EmptyResponseMetadataTypeDef,
     ForgetDeviceRequestTypeDef,
     ForgotPasswordRequestTypeDef,
@@ -210,12 +216,18 @@ from .type_defs import (
     ListGroupsResponseTypeDef,
     ListIdentityProvidersRequestTypeDef,
     ListIdentityProvidersResponseTypeDef,
+    ListManagedLoginBrandingAssociationsRequestTypeDef,
+    ListManagedLoginBrandingAssociationsResponseTypeDef,
+    ListManagedLoginBrandingsRequestTypeDef,
+    ListManagedLoginBrandingsResponseTypeDef,
     ListPointInTimeRecoveriesRequestTypeDef,
     ListPointInTimeRecoveriesResponseTypeDef,
     ListResourceServersRequestTypeDef,
     ListResourceServersResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
+    ListTermsAssociationsRequestTypeDef,
+    ListTermsAssociationsResponseTypeDef,
     ListTermsRequestTypeDef,
     ListTermsResponseTypeDef,
     ListUserImportJobsRequestTypeDef,
@@ -736,6 +748,16 @@ class CognitoIdentityProviderClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#admin_user_global_sign_out)
         """
 
+    def associate_managed_login_branding(
+        self, **kwargs: Unpack[AssociateManagedLoginBrandingRequestTypeDef]
+    ) -> AssociateManagedLoginBrandingResponseTypeDef:
+        """
+        Assigns an Amazon Cognito managed login branding style to an app client.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/associate_managed_login_branding.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#associate_managed_login_branding)
+        """
+
     def associate_software_token(
         self, **kwargs: Unpack[AssociateSoftwareTokenRequestTypeDef]
     ) -> AssociateSoftwareTokenResponseTypeDef:
@@ -746,6 +768,16 @@ class CognitoIdentityProviderClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/associate_software_token.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#associate_software_token)
+        """
+
+    def associate_terms(
+        self, **kwargs: Unpack[AssociateTermsRequestTypeDef]
+    ) -> AssociateTermsResponseTypeDef:
+        """
+        Assigns a set of Amazon Cognito terms documents to an app client.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/associate_terms.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#associate_terms)
         """
 
     def cancel_point_in_time_recovery(
@@ -844,8 +876,7 @@ class CognitoIdentityProviderClient(BaseClient):
         self, **kwargs: Unpack[CreateManagedLoginBrandingRequestTypeDef]
     ) -> CreateManagedLoginBrandingResponseTypeDef:
         """
-        Creates a new set of branding settings for a user pool style and associates it
-        with an app client.
+        Creates a new set of branding settings for a user pool style in Amazon Cognito.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/create_managed_login_branding.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#create_managed_login_branding)
@@ -865,7 +896,7 @@ class CognitoIdentityProviderClient(BaseClient):
         self, **kwargs: Unpack[CreateTermsRequestTypeDef]
     ) -> CreateTermsResponseTypeDef:
         """
-        Creates terms documents for the requested app client.
+        Creates terms documents in an Amazon Cognito user pool.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/create_terms.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#create_terms)
@@ -1201,6 +1232,26 @@ class CognitoIdentityProviderClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#describe_user_pool_domain)
         """
 
+    def disassociate_managed_login_branding(
+        self, **kwargs: Unpack[DisassociateManagedLoginBrandingRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Removes the assignment of a managed login branding style from an app client.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/disassociate_managed_login_branding.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#disassociate_managed_login_branding)
+        """
+
+    def disassociate_terms(
+        self, **kwargs: Unpack[DisassociateTermsRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Removes the assignment of a set of terms documents from an app client.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/disassociate_terms.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#disassociate_terms)
+        """
+
     def forget_device(
         self, **kwargs: Unpack[ForgetDeviceRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -1480,6 +1531,27 @@ class CognitoIdentityProviderClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#list_identity_providers)
         """
 
+    def list_managed_login_branding_associations(
+        self, **kwargs: Unpack[ListManagedLoginBrandingAssociationsRequestTypeDef]
+    ) -> ListManagedLoginBrandingAssociationsResponseTypeDef:
+        """
+        Returns the app clients that display a managed login branding style.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/list_managed_login_branding_associations.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#list_managed_login_branding_associations)
+        """
+
+    def list_managed_login_brandings(
+        self, **kwargs: Unpack[ListManagedLoginBrandingsRequestTypeDef]
+    ) -> ListManagedLoginBrandingsResponseTypeDef:
+        """
+        Returns the managed login branding styles in a user pool, with a summary of
+        each.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/list_managed_login_brandings.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#list_managed_login_brandings)
+        """
+
     def list_point_in_time_recoveries(
         self, **kwargs: Unpack[ListPointInTimeRecoveriesRequestTypeDef]
     ) -> ListPointInTimeRecoveriesResponseTypeDef:
@@ -1517,6 +1589,16 @@ class CognitoIdentityProviderClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/list_terms.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#list_terms)
+        """
+
+    def list_terms_associations(
+        self, **kwargs: Unpack[ListTermsAssociationsRequestTypeDef]
+    ) -> ListTermsAssociationsResponseTypeDef:
+        """
+        Returns the app clients that display a set of terms documents.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/list_terms_associations.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#list_terms_associations)
         """
 
     def list_user_import_jobs(
@@ -1827,8 +1909,8 @@ class CognitoIdentityProviderClient(BaseClient):
         self, **kwargs: Unpack[UpdateClientMetadataURLStateRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Changes the cache state of a client metadata document URL for a client ID
-        metadata document (CIMD) policy.
+        Changes the cache state of a client metadata document URL for a Client ID
+        Metadata Document (CIMD) policy.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/cognito-idp/client/update_client_metadata_url_state.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_cognito_idp/client/#update_client_metadata_url_state)

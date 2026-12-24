@@ -429,6 +429,33 @@ class TestPartnerLifecycle:
         finally:
             p.stop()
 
+    def test_passive_start_accepts_an_active_partner(self) -> None:
+        # The accept thread used to start before `running` was set, see nothing to do and exit,
+        # so a passive partner never accepted a connection.
+        port = _free_port()
+        passive = Partner(active=False)
+        passive.port = port
+        active = Partner(active=True)
+        active.port = port
+        try:
+            passive.start_to("127.0.0.1", "", 0x0100, 0x0102)
+            active.start_to("127.0.0.1", "127.0.0.1", 0x0102, 0x0100)
+            deadline = time.monotonic() + 5
+            while not passive.connected and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert passive.connected
+            assert active.connected
+        finally:
+            active.stop()
+            passive.stop()
+
+    def test_failed_start_is_not_running(self) -> None:
+        p = Partner(active=True)
+        p.port = _free_port()
+        with pytest.raises(S7ConnectionError):
+            p.start_to("127.0.0.1", "127.0.0.1", 0x0100, 0x0102)
+        assert p.running is False
+
     def test_stop_idempotent(self) -> None:
         p = Partner()
         p.stop()
@@ -1432,3 +1459,61 @@ class TestPartnerConnectionErrors:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _RecordingConnection:
+    """Feeds b_recv the given frames and records what it sends back."""
+
+    def __init__(self, frames: list[bytes]) -> None:
+        self.frames = list(frames)
+        self.sent: list[bytes] = []
+        self.socket = self
+
+    def settimeout(self, timeout: float) -> None:
+        pass
+
+    def receive_data(self) -> bytes:
+        return self.frames.pop(0)
+
+    def send_data(self, data: bytes) -> None:
+        self.sent.append(bytes(data))
+
+
+@pytest.mark.partner
+class TestBRecvChecksBeforeAcknowledging:
+    """b_recv refuses a block before acknowledging its last fragment (s7-lean Partner.tla, PartnerBug.cfg).
+
+    The acknowledgement of the last fragment tells the sender that the block arrived, so a
+    block refused afterwards was reported as delivered on one side and lost on the other.
+    """
+
+    @staticmethod
+    def _frames(announced: int, first: bytes, last: bytes) -> list[bytes]:
+        p = Partner()
+        head, _ = p._build_partner_data_pdu(first, 0, 1, announced, False, True)
+        tail, _ = p._build_partner_data_pdu(last, 5, 1, announced, True, False)
+        return [head, tail]
+
+    @staticmethod
+    def _receiver() -> Partner:
+        p = Partner()
+        p.connected = True
+        return p
+
+    def test_wrong_total_length_is_not_acknowledged(self) -> None:
+        conn = _RecordingConnection(self._frames(301, bytes(200), bytes(100)))
+        with pytest.raises(S7Error, match="Incorrect bsend-lenght"):
+            self._receiver()._b_recv_loop(conn)  # type: ignore[arg-type]
+        assert len(conn.sent) == 1  # the first fragment only
+
+    def test_longer_than_announced_is_not_acknowledged(self) -> None:
+        conn = _RecordingConnection(self._frames(100, bytes(200), bytes(100)))
+        with pytest.raises(S7Error, match="announced length"):
+            self._receiver()._b_recv_loop(conn)  # type: ignore[arg-type]
+        assert conn.sent == []
+
+    def test_matching_length_acknowledges_every_fragment(self) -> None:
+        conn = _RecordingConnection(self._frames(300, bytes(range(200)), bytes(100)))
+        received, *_ = self._receiver()._b_recv_loop(conn)  # type: ignore[arg-type]
+        assert received == bytes(range(200)) + bytes(100)
+        assert len(conn.sent) == 2

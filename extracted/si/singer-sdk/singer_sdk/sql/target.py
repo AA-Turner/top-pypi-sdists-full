@@ -2,18 +2,45 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "datetime",
+    "singer_sdk.configuration._dict_config",
+    "singer_sdk.singerlib.json",
+    "singer_sdk.singerlib.types",
+    "singer_sdk.sinks.core",
+    "singer_sdk.sql.connector",
+    "singer_sdk.sql.sink",
+    "sqlalchemy",
+}
+
+import datetime as dt
+import functools
+import sys
 import typing as t
 
+import sqlalchemy as sa
+import sqlalchemy.exc
+
+from singer_sdk.configuration._dict_config import merge_missing_config_jsonschema
 from singer_sdk.helpers.capabilities import (
-    TARGET_HARD_DELETE_CONFIG,
-    TARGET_SCHEMA_CONFIG,
     PluginCapabilities,
     TargetCapabilities,
+    _hard_delete_config,
+    _merge_schemas,
+    _target_schema_config,
+    target_config_for_capabilities,
 )
+from singer_sdk.singerlib.json import deserialize_json, serialize_json
 from singer_sdk.target_base import Target
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 if t.TYPE_CHECKING:
     from singer_sdk.helpers.capabilities import CapabilitiesEnum
+    from singer_sdk.singerlib.types import KeyProperties
     from singer_sdk.sinks.core import Sink
     from singer_sdk.sql.connector import SQLConnector
     from singer_sdk.sql.sink import SQLSink
@@ -21,19 +48,41 @@ if t.TYPE_CHECKING:
 __all__ = ["SQLTarget"]
 
 
+def sql_target_config_for_capabilities(
+    capabilities: t.Iterable[CapabilitiesEnum],
+) -> dict[str, t.Any]:
+    """Generate the config JSON schema for SQL target capabilities.
+
+    Args:
+        capabilities: The capabilities supported by the SQL target.
+
+    Returns:
+        A JSON schema with the config properties for the capabilities.
+    """
+    capabilities = set(capabilities)
+    schemas: list[dict[str, t.Any]] = []
+    if TargetCapabilities.TARGET_SCHEMA in capabilities:
+        schemas.append(_target_schema_config())
+    if TargetCapabilities.HARD_DELETE in capabilities:
+        schemas.append(_hard_delete_config())
+    schemas.append(target_config_for_capabilities(capabilities))
+    return _merge_schemas(*schemas)
+
+
 class SQLTarget(Target):
     """Target implementation for SQL destinations."""
 
     _target_connector: SQLConnector | None = None
 
-    default_sink_class: type[SQLSink]
+    default_sink_class: type[SQLSink]  # ty: ignore[incompatible-mutable-override]
 
     #: A list of capabilities supported by this target.
-    capabilities: t.ClassVar[list[CapabilitiesEnum]] = [
+    capabilities: t.ClassVar[t.Sequence[CapabilitiesEnum]] = [
         *Target.capabilities,
         PluginCapabilities.ACTIVATE_VERSION,
         TargetCapabilities.TARGET_SCHEMA,
         TargetCapabilities.HARD_DELETE,
+        PluginCapabilities.STATE,
     ]
 
     @property
@@ -49,7 +98,66 @@ class SQLTarget(Target):
             )
         return self._target_connector
 
+    @property
+    def _state_namespace(self) -> str:
+        return self.state_namespace or self.namespace
+
+    @functools.cached_property
+    def _state_table(self) -> sa.Table:
+        return sa.Table(
+            "state",
+            sa.MetaData(schema=self._state_namespace),
+            sa.Column("state_id", sa.String(255), primary_key=True),
+            sa.Column("state", sa.Text, nullable=False),
+            sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        )
+
+    @functools.cached_property
+    def _prepared_state_table(self) -> sa.Table:
+        # Create the schema and the table on the first state write only, so that
+        # later drains in the same run skip the checks.
+        table = self._state_table
+        connector = self.target_connector
+        try:
+            connector.prepare_schema(self._state_namespace)
+        except sa.exc.DBAPIError:
+            # A pipeline that runs in parallel can create the schema first.
+            if not connector.schema_exists(self._state_namespace):
+                raise
+        with connector._connect() as conn, conn.begin():  # noqa: SLF001
+            conn.execute(sa.schema.CreateTable(table, if_not_exists=True))
+        return table
+
+    @override
+    def read_state(self) -> dict[str, dict]:
+        table = self._state_table
+        connector = self.target_connector
+        if not connector.table_exists(table.fullname):
+            return {}
+        with connector._connect() as conn:  # noqa: SLF001
+            rows = conn.execute(sa.select(table.c.state_id, table.c.state)).all()
+        return {row_id: deserialize_json(state) for row_id, state in rows}
+
+    @override
+    def write_state(self, state_id: str, state: dict) -> None:
+        table = self._prepared_state_table
+        with self.target_connector._connect() as conn, conn.begin():  # noqa: SLF001
+            conn.execute(table.delete().where(table.c.state_id == state_id))
+            if state:
+                conn.execute(
+                    table.insert().values(
+                        state_id=state_id,
+                        state=serialize_json(state),
+                        updated_at=dt.datetime.now(dt.timezone.utc),
+                    ),
+                )
+        if state:
+            self.logger.info("Wrote state '%s' to %s", state_id, table.fullname)
+        else:
+            self.logger.info("Deleted state '%s' from %s", state_id, table.fullname)
+
     @classmethod
+    @override
     def append_builtin_config(cls, config_jsonschema: dict) -> None:
         """Appends built-in config to `config_jsonschema` if not already set.
 
@@ -65,29 +173,47 @@ class SQLTarget(Target):
         Args:
             config_jsonschema: [description]
         """
+        merge_missing_config_jsonschema(
+            sql_target_config_for_capabilities(cls.capabilities),
+            config_jsonschema,
+        )
 
-        def _merge_missing(source_jsonschema: dict, target_jsonschema: dict) -> None:
-            # Append any missing properties in the target with those from source.
-            for k, v in source_jsonschema["properties"].items():
-                if k not in target_jsonschema["properties"]:
-                    target_jsonschema["properties"][k] = v
+    @override
+    def create_sink(
+        self,
+        *,
+        stream_name: str,
+        schema: dict,
+        key_properties: KeyProperties | None = None,
+    ) -> Sink:
+        """Instantiate a new SQL sink for the given stream.
 
-        capabilities = cls.capabilities
+        Injects ``self.target_connector`` so all sinks share a single connection.
+        Override to pass additional constructor arguments.
 
-        if TargetCapabilities.TARGET_SCHEMA in capabilities:
-            _merge_missing(TARGET_SCHEMA_CONFIG, config_jsonschema)
+        Args:
+            stream_name: Name of the stream.
+            schema: Schema of the stream.
+            key_properties: Primary key of the stream.
 
-        if TargetCapabilities.HARD_DELETE in capabilities:
-            _merge_missing(TARGET_HARD_DELETE_CONFIG, config_jsonschema)
-
-        super().append_builtin_config(config_jsonschema)
+        Returns:
+            A new sink instance for the stream.
+        """
+        sink_class = self.get_sink_class(stream_name=stream_name)
+        return sink_class(
+            target=self,
+            stream_name=stream_name,
+            schema=schema,
+            key_properties=key_properties,
+            connector=self.target_connector,
+        )
 
     @t.final
     def add_sqlsink(
         self,
         stream_name: str,
         schema: dict,
-        key_properties: t.Sequence[str] | None = None,
+        key_properties: KeyProperties | None = None,
     ) -> Sink:
         """Create a sink and register it.
 
@@ -102,19 +228,17 @@ class SQLTarget(Target):
             A new sink for the stream.
         """
         self.logger.debug("Initializing target sink '%s'...", self.name)
-        sink_class = self.get_sink_class(stream_name=stream_name)
-        sink = sink_class(
-            target=self,
+        sink = self.create_sink(
             stream_name=stream_name,
             schema=schema,
             key_properties=key_properties,
-            connector=self.target_connector,
         )
         sink.setup()
         self._sinks_active[stream_name] = sink
 
         return sink
 
+    @override
     def get_sink_class(self, stream_name: str) -> type[SQLSink]:
         """Get sink for a stream.
 
@@ -139,13 +263,14 @@ class SQLTarget(Target):
         )
         raise ValueError(msg)
 
+    @override
     def get_sink(
         self,
         stream_name: str,
         *,
         record: dict | None = None,
         schema: dict | None = None,
-        key_properties: t.Sequence[str] | None = None,
+        key_properties: KeyProperties | None = None,
     ) -> Sink:
         """Return a sink for the given stream name.
 

@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "datetime",
+    "fsspec",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers._util",
+    "singer_sdk.helpers.types",
+    "singer_sdk.streams.core",
+    "singer_sdk.tap_base",
+}
+
 import abc
 import functools
 import sys
@@ -19,7 +29,7 @@ else:
 
 
 if t.TYPE_CHECKING:
-    import datetime
+    import datetime as dt
 
     import fsspec
 
@@ -38,7 +48,6 @@ class FileStream(Stream, abc.ABC):
         SDC_META_MODIFIED_AT: {"type": ["string", "null"], "format": "date-time"},
     }
 
-    @override
     def __init__(
         self,
         tap: Tap,
@@ -75,7 +84,7 @@ class FileStream(Stream, abc.ABC):
     @property
     @override
     def partitions(self) -> list[dict[str, t.Any]]:
-        """Return the list of partitions for this stream."""
+        """The list of partitions for this stream."""
         return self._partitions
 
     def _get_full_schema(self) -> dict[str, t.Any]:
@@ -92,7 +101,7 @@ class FileStream(Stream, abc.ABC):
     @functools.cached_property
     @override
     def schema(self) -> dict[str, t.Any]:
-        """Return the schema for the stream."""
+        """The schema for the stream."""
         return self._get_full_schema()
 
     @override
@@ -118,7 +127,7 @@ class FileStream(Stream, abc.ABC):
 
         path: str = context[SDC_META_FILEPATH]
 
-        mtime: datetime.datetime | None
+        mtime: dt.datetime | None
         try:
             mtime = self.filesystem.modified(path)
         except NotImplementedError:  # pragma: no cover

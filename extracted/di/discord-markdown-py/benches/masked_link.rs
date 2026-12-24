@@ -27,7 +27,7 @@ fn masked(unit: &str, n: usize) -> String {
 	format!("[{}](https://example.com)", unit.repeat(n))
 }
 
-/// The same body with no `](`, so `ByteHint::Absent` short circuits before the guard.
+/// The same body with no `](`, so the masked link is ruled out before the guard.
 fn bare(unit: &str, n: usize) -> String {
 	format!("[{}]", unit.repeat(n))
 }

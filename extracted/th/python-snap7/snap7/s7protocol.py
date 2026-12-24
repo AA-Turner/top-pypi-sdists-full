@@ -7,7 +7,7 @@ Handles S7 PDU encoding/decoding and protocol operations.
 import struct
 import logging
 from datetime import datetime
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Optional, Tuple
 from enum import IntEnum
 
 from .datatypes import S7Area, S7WordLen, S7DataTypes
@@ -72,6 +72,20 @@ class S7UserDataSubfunction(IntEnum):
     # Clock subfunctions
     GET_CLOCK = 0x01
     SET_CLOCK = 0x02
+
+
+# USER_DATA services whose reply is never fragmented: block info, session passwords and the
+# clock. In the public captures every clock, set-clock and block-info reply has the
+# last-data-unit flag clear; only SZL and block-list replies set it.
+_SINGLE_RESPONSE_SERVICES = frozenset(
+    {
+        (S7UserDataGroup.BLOCK_INFO, S7UserDataSubfunction.BLOCK_INFO),
+        (S7UserDataGroup.SECURITY, S7UserDataSubfunction.SET_SESSION_PASSWORD),
+        (S7UserDataGroup.SECURITY, S7UserDataSubfunction.CLEAR_SESSION_PASSWORD),
+        (S7UserDataGroup.TIME, S7UserDataSubfunction.GET_CLOCK),
+        (S7UserDataGroup.TIME, S7UserDataSubfunction.SET_CLOCK),
+    }
+)
 
 
 # S7 data section return codes with human-readable descriptions
@@ -355,6 +369,12 @@ class S7Protocol:
             S7WordLen.REAL: 0x07,
             S7WordLen.COUNTER: 0x09,
             S7WordLen.TIMER: 0x09,
+            # S7-200 counters and timers (word lengths 0x1E and 0x1F) go as byte data with a length in bits,
+            # not as an octet string like S7-300/400 counters and timers: libnodave 0.8.5.1, the only other
+            # implementation that writes them, does the same (nodave.c, daveAddVarToWriteRequest: da[1] = 4
+            # for every area but daveTimer and daveCounter). Not yet confirmed on an S7-200.
+            S7WordLen.COUNTER_200: 0x04,
+            S7WordLen.TIMER_200: 0x04,
         }
         transport_size = transport_size_map.get(word_len, 0x04)
 
@@ -1467,6 +1487,8 @@ class S7Protocol:
                 raise S7ProtocolError("Unexpected USERDATA response function group")
             if expected_subfunction is not None and params.get("subfunction") != expected_subfunction:
                 raise S7ProtocolError("Unexpected USERDATA response subfunction")
+            if (expected_group, expected_subfunction) in _SINGLE_RESPONSE_SERVICES and params.get("last_data_unit", 0) != 0:
+                raise S7ProtocolError("USERDATA response announces more data for a service that is never fragmented")
         else:
             raise S7ProtocolError("Missing USERDATA response parameters")
 
@@ -1482,8 +1504,27 @@ class S7Protocol:
             if return_code != 0xFF and not null_ack:
                 desc = get_return_code_description(return_code)
                 raise S7ProtocolError(f"USERDATA request failed: {desc} (0x{return_code:02x})")
+            if return_code == 0xFF and data_info.get("transport_size") != 0x09:
+                raise S7ProtocolError(
+                    f"Invalid USERDATA response transport size 0x{data_info.get('transport_size', 0):02x} (expected 0x09)"
+                )
         else:
             raise S7ProtocolError("Missing USERDATA response data")
+
+    @staticmethod
+    def check_data_unit_reference(params: Any, first: Optional[int]) -> None:
+        """Require a follow-up USERDATA fragment to keep the first fragment's data-unit reference.
+
+        Every fragmented SZL and block-list conversation in the public captures keeps it
+        constant, and Wireshark reassembles fragments by it.
+
+        Raises:
+            ~snap7.error.S7ProtocolError: If the fragment carries another data-unit reference.
+        """
+        if first is None or not isinstance(params, dict):
+            return
+        if params.get("data_unit_reference") != first:
+            raise S7ProtocolError("USERDATA fragment changes the data-unit reference of the conversation")
 
     def build_cpu_state_request(self) -> bytes:
         """
@@ -1705,6 +1746,7 @@ class S7Protocol:
         group = type_group & 0x0F
         subfunction = param_data[6]
         sequence_number = param_data[7]
+        data_unit_reference = param_data[8]
         last_data_unit = param_data[9]
         error_code = struct.unpack(">H", param_data[10:12])[0]
 
@@ -1716,6 +1758,7 @@ class S7Protocol:
             "group": group,
             "subfunction": subfunction,
             "sequence_number": sequence_number,
+            "data_unit_reference": data_unit_reference,
             "last_data_unit": last_data_unit,
             "error_code": error_code,
         }
@@ -1880,3 +1923,21 @@ def build_block_info_from_dict(info: Dict[str, Any]) -> TS7BlockInfo:
         block_info.Header = info["header"][:8]
 
     return block_info
+
+
+def mc7_code(block: bytes | bytearray) -> bytearray:
+    """Return the MC7 code of an uploaded block.
+
+    A block starts with the 36-byte compact block header, whose last two bytes give the MC7
+    code size, and has the MC7 code right after it; a footer (and, for code blocks, more
+    information) follows the code.
+
+    Raises:
+        S7ProtocolError: If the block is shorter than its header or than the MC7 size it declares.
+    """
+    if len(block) < 36:
+        raise S7ProtocolError(f"Uploaded block is shorter than its 36-byte header: {len(block)} bytes")
+    size = struct.unpack(">H", bytes(block[34:36]))[0]
+    if 36 + size > len(block):
+        raise S7ProtocolError(f"Uploaded block declares {size} bytes of MC7 code but holds {len(block) - 36}")
+    return bytearray(block[36 : 36 + size])

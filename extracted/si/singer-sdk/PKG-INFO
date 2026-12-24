@@ -1,14 +1,15 @@
 Metadata-Version: 2.5
 Name: singer-sdk
-Version: 0.54.9
+Version: 0.55.0
 Summary: A framework for building Singer taps and targets
-Project-URL: Homepage, https://sdk.meltano.com/en/latest/
-Project-URL: Repository, https://github.com/meltano/sdk
-Project-URL: Documentation, https://sdk.meltano.com/en/latest/
-Project-URL: Issue Tracker, https://github.com/meltano/sdk/issues
-Project-URL: Twitter, https://twitter.com/meltanodata/
 Project-URL: Changelog, https://github.com/meltano/sdk/blob/main/CHANGELOG.md
+Project-URL: Documentation, https://sdk.meltano.com/en/latest/
+Project-URL: Homepage, https://sdk.meltano.com/en/latest/
+Project-URL: Issue Tracker, https://github.com/meltano/sdk/issues
+Project-URL: Repository, https://github.com/meltano/sdk
+Project-URL: Security, https://github.com/meltano/.github/blob/main/SECURITY.md
 Project-URL: Slack, https://meltano.com/slack
+Project-URL: Twitter, https://twitter.com/meltanodata/
 Project-URL: Youtube, https://www.youtube.com/meltano
 Author-email: Meltano Team and Contributors <hello@meltano.com>
 Maintainer-email: Meltano Team and Contributors <hello@meltano.com>
@@ -22,6 +23,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Topic :: Software Development :: Libraries :: Application Frameworks
 Classifier: Typing :: Typed
@@ -32,7 +34,7 @@ Requires-Dist: fsspec>=2024.9.0
 Requires-Dist: importlib-metadata>=6.5; python_version < '3.12'
 Requires-Dist: inflection>=0.5.1
 Requires-Dist: joblib>=1.3.0
-Requires-Dist: jsonpath-ng>=1.5.3
+Requires-Dist: jsonpath-ng>=1.6.0
 Requires-Dist: jsonschema>=4.16.0
 Requires-Dist: packaging>=23.1
 Requires-Dist: python-backoff>=2.2.2
@@ -62,7 +64,7 @@ Requires-Dist: sqlalchemy>=2; extra == 'sql'
 Provides-Extra: ssh
 Requires-Dist: paramiko>=3.3.0; extra == 'ssh'
 Provides-Extra: testing
-Requires-Dist: pytest>=9.1; extra == 'testing'
+Requires-Dist: pytest~=9.2.0; extra == 'testing'
 Description-Content-Type: text/markdown
 
 <h1 align="center">Meltano Singer SDK</h1>
@@ -106,6 +108,9 @@ ______________________________________________________________________
   </a>
   <a href="https://github.com/astral-sh/uv">
    <img alt="uv" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json&labelColor=471E80&color=110B1E"/>
+  </a>
+  <a href="https://github.com/meltano/sdk/blob/main/CONTRIBUTORS.md">
+    <img alt="All Contributors" src="https://img.shields.io/github/all-contributors/meltano/sdk?label=All%20Contributors&labelColor=471E80&color=110B1E"/>
   </a>
 </div>
 

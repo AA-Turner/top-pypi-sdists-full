@@ -21,6 +21,7 @@ sabotaged once, by hand, in a copy: see the PR that introduced the gate.)
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -37,7 +38,8 @@ SCRIPT = REPO / "scripts" / "check_warnings.py"
 
 OWN = "native/src/x/x_core.c"
 FRAGMENT = "native/src/x/x_ext_obj.c"
-VENDOR = "vendor/pocketfft/pocketfft_c99.c"
+VENDOR = "vendor/pffft/pffft.c"
+POCKETFFT = "vendor/pocketfft/pocketfft_c99.c"
 FLAG = "-Wunused-parameter"
 
 
@@ -455,3 +457,352 @@ def test_a_duplicate_entry_is_refused(tmp_path: Path) -> None:
     r = _exempt_only(tmp_path)
     assert r.returncode == 1
     assert "more than once" in r.stdout
+
+
+# The exact-float units (#3806). A file that includes the shared complex
+# product must end its float flags with -fno-fast-math and -ffp-contract=off,
+# or its bytes stop matching dp_cmul_cf32()'s; the header cannot check that
+# itself, so the gate reads it from each unit's compile command.
+
+EXACT = "native/src/fft/fft_wgather.c"
+EXACT_FLAGS = "-Wall -Wextra -ffast-math -fno-fast-math -ffp-contract=off"
+
+
+def _exact_tree(tmp_path: Path, flags: str, *, listed: bool = True):
+    """A tree whose one includer is compiled with `flags`."""
+    units = (OWN, EXACT) if listed else (OWN,)
+    g = _build(tmp_path, "gcc", [], flags=flags, units=units)
+    c = _build(tmp_path, "clang", [], flags=flags, units=units)
+    p = tmp_path / EXACT
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text('#include "../arith/cmul_elem.h"\n', encoding="utf-8")
+    return ("gcc", *g), ("clang", *c)
+
+
+def test_an_exact_unit_with_its_flags_last_passes(tmp_path: Path) -> None:
+    """The flags after the build's -ffast-math are the contract."""
+    r = _run(tmp_path, "", *_exact_tree(tmp_path, EXACT_FLAGS))
+    assert r.returncode == 0, r.stdout
+
+
+def test_an_exact_unit_without_its_flags_fails(tmp_path: Path) -> None:
+    """The sabotage: fft_wgather.c's source options dropped."""
+    r = _run(tmp_path, "", *_exact_tree(tmp_path, "-Wall -Wextra -ffast-math"))
+    assert r.returncode == 1
+    want = f"{EXACT} [?]: includes cmul_elem.h, but no -fno-fast-math"
+    assert want in r.stdout
+
+
+def test_an_exact_flag_overridden_later_fails(tmp_path: Path) -> None:
+    """Present is not enough: a later -ffast-math puts fast math back."""
+    flags = "-Wall -Wextra -fno-fast-math -ffp-contract=off -ffast-math"
+    r = _run(tmp_path, "", *_exact_tree(tmp_path, flags))
+    assert r.returncode == 1
+    assert "-ffast-math after -fno-fast-math" in r.stdout
+
+
+def test_an_exact_unit_the_build_never_compiled_fails(tmp_path: Path) -> None:
+    """An includer missing from the database was not measured."""
+    r = _run(tmp_path, "", *_exact_tree(tmp_path, EXACT_FLAGS, listed=False))
+    assert r.returncode == 1
+    assert f"{EXACT}: includes cmul_elem.h, not compiled" in r.stdout
+
+
+def test_clang_cl_spelling_counts(tmp_path: Path) -> None:
+    """clang-cl takes the GNU flags behind /clang:, as dp_gnu_flags writes."""
+    flags = (
+        "-Wall -Wextra /clang:-ffast-math /clang:-fno-fast-math "
+        "/clang:-ffp-contract=off"
+    )
+    r = _run(tmp_path, "", *_exact_tree(tmp_path, flags))
+    assert r.returncode == 0, r.stdout
+
+
+def _db(tmp_path: Path, rel: str, commands: list[tuple[str, str]]):
+    """Both compilers' databases with one entry per (target, flags) for
+    `rel`, the way CMake writes a file built into two targets."""
+    out = []
+    for name in ("gcc", "clang"):
+        log, build = _build(tmp_path, name, [], units=(OWN,))
+        db = json.loads(
+            (build / "compile_commands.json").read_text(encoding="utf-8")
+        )
+        for target, flags in commands:
+            obj = f"CMakeFiles/{target}.dir/{rel}.o"
+            db.append(
+                {
+                    "directory": str(build),
+                    "file": str(tmp_path / rel),
+                    "command": f"{name} -Wall -Wextra {flags} -o {obj} -c "
+                    f"{tmp_path / rel}",
+                    "output": obj,
+                }
+            )
+        (build / "compile_commands.json").write_text(json.dumps(db))
+        # The log counts one compile per database entry.
+        n = len(db)
+        log.write_text(
+            "\n".join(f"[ 50%] Building C object {i}.o" for i in range(n))
+            + "\n",
+            encoding="utf-8",
+        )
+        out.append((name, log, build))
+    return out
+
+
+def _includer(tmp_path: Path, rel: str, text: str) -> None:
+    p = tmp_path / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+
+
+GOOD = "-ffast-math -fno-fast-math -ffp-contract=off"
+
+
+def test_every_entry_of_an_exact_unit_is_checked(tmp_path: Path) -> None:
+    """Two targets, two entries: the first one bad is red, by its target.
+
+    fft_wgather.c is built into fft_core and into the no-vector objects;
+    reading only the last entry checked the copy and never the one that
+    ships.
+    """
+    _includer(tmp_path, EXACT, '#include "../arith/cmul_elem.h"\n')
+    builds = _db(
+        tmp_path,
+        EXACT,
+        [("fft_core", "-ffast-math"), ("fft_novec_objs", GOOD)],
+    )
+    r = _run(tmp_path, "", *builds)
+    assert r.returncode == 1
+    assert f"{EXACT} [fft_core]: includes cmul_elem.h" in r.stdout
+    assert "[fft_novec_objs]" not in r.stdout
+
+
+def test_an_angle_bracket_include_counts(tmp_path: Path) -> None:
+    """`#include <cmul_elem.h>` is the same header."""
+    _includer(tmp_path, EXACT, "#include <cmul_elem.h>\n")
+    r = _run(tmp_path, "", *_db(tmp_path, EXACT, [("t", "-ffast-math")]))
+    assert r.returncode == 1
+    assert "includes cmul_elem.h, but no -fno-fast-math" in r.stdout
+
+
+@pytest.mark.parametrize(
+    "late",
+    [
+        "-Ofast",
+        "-funsafe-math-optimizations",
+        "-fassociative-math",
+        "-freciprocal-math",
+        "-fno-signed-zeros",
+        "/clang:-Ofast",
+    ],
+)
+def test_a_fast_math_flag_after_the_exact_ones_fails(
+    tmp_path: Path, late: str
+) -> None:
+    """Each member of the fast-math family undoes -fno-fast-math."""
+    _includer(tmp_path, EXACT, '#include "cmul_elem.h"\n')
+    r = _run(tmp_path, "", *_db(tmp_path, EXACT, [("t", f"{GOOD} {late}")]))
+    assert r.returncode == 1
+    assert f"{late.removeprefix('/clang:')} after -fno-fast-math" in r.stdout
+
+
+def test_an_includer_through_a_second_header_counts(tmp_path: Path) -> None:
+    """A .c that includes a local header that includes cmul_elem.h."""
+    _includer(tmp_path, "native/src/x/wrap.h", '#include "cmul_elem.h"\n')
+    _includer(tmp_path, EXACT, '#include "wrap.h"\n')
+    r = _run(tmp_path, "", *_db(tmp_path, EXACT, [("t", "-ffast-math")]))
+    assert r.returncode == 1
+    assert f"{EXACT} [t]: includes cmul_elem.h" in r.stdout
+
+
+def test_two_good_entries_pass(tmp_path: Path) -> None:
+    """The negative control for the cases above: exact in both targets."""
+    _includer(tmp_path, EXACT, '#include "../arith/cmul_elem.h"\n')
+    builds = _db(tmp_path, EXACT, [("a", GOOD), ("b", GOOD)])
+    r = _run(tmp_path, "", *builds)
+    assert r.returncode == 0, r.stdout
+
+
+LANES = ("pass_all_4", "passg_4", "pass_all_2d", "passg_2d")
+COPIED = [f"{fn}.constprop.{k}" for fn in LANES for k in (0, 1)]
+
+needs_cc = pytest.mark.skipif(
+    sys.platform == "win32" or not (shutil.which("cc") and shutil.which("nm")),
+    reason="needs cc, nm and a shell script to seed an object",
+)
+
+GNU = ("__GNUC__ 15",)
+CLANG = ("__GNUC__ 4", "__clang__ 1")
+
+
+def _lanes(
+    tmp_path: Path,
+    symbols: list[str],
+    flags: str = "-O3",
+    *,
+    first: str = "gcc",
+    macros: tuple[str, ...] = GNU,
+    param: str = "ipa-cp-unit-growth",
+    refusal: str = "invalid --param name",
+):
+    """Both builds with a pocketfft object that defines `symbols`.
+
+    The first compiler is called `first`, answers with `macros` and knows
+    the growth parameter as `param`, answering any other with `refusal`;
+    the second is a Clang. Both are scripts, because what `gcc` is depends
+    on the box: on macOS it is Clang.
+    """
+    _touch(tmp_path, POCKETFFT)
+    builds = _db(tmp_path, POCKETFFT, [("fft_core", flags)])
+    builds[0] = (first, *builds[0][1:])
+    for (name, _, build), said in zip(builds, (macros, CLANG)):
+        cc = tmp_path / "bin" / name
+        cc.parent.mkdir(exist_ok=True)
+        cc.write_text(
+            "#!/bin/sh\n"
+            f'case "$1" in --param={param}=*) exit 0;; '
+            f"--param=*) echo '{refusal}' >&2; exit 1;; esac\n"
+            + "".join(f"echo '#define {m}'\n" for m in said),
+            encoding="utf-8",
+        )
+        cc.chmod(0o755)
+        path = build / "compile_commands.json"
+        db = json.loads(path.read_text(encoding="utf-8"))
+        db[-1]["command"] = f"{cc} " + db[-1]["command"].split(" ", 1)[1]
+        path.write_text(json.dumps(db), encoding="utf-8")
+    src = tmp_path / "seed.c"
+    src.write_text(
+        "".join(
+            f'void f{i} (void) __asm__ ("{s}");\nvoid f{i} (void) {{}}\n'
+            for i, s in enumerate(symbols)
+        )
+        + "int seeded;\n",
+        encoding="utf-8",
+    )
+    for _, _, build in builds:
+        obj = build / f"CMakeFiles/fft_core.dir/{POCKETFFT}.o"
+        obj.parent.mkdir(parents=True)
+        subprocess.run(["cc", "-c", str(src), "-o", str(obj)], check=True)
+    return builds
+
+
+@needs_cc
+def test_lane_functions_copied_per_direction_pass(tmp_path: Path) -> None:
+    r = _run(tmp_path, "", *_lanes(tmp_path, COPIED))
+    assert r.returncode == 0, r.stdout
+
+
+@needs_cc
+@pytest.mark.parametrize("lost", LANES)
+def test_a_lane_function_left_general_fails(tmp_path: Path, lost: str) -> None:
+    """What GCC 15 leaves when its growth budget runs out: one body."""
+    symbols = [s for s in COPIED if not s.startswith(lost + ".")]
+    r = _run(tmp_path, "", *_lanes(tmp_path, [*symbols, f"{lost}.isra.0"]))
+    assert r.returncode == 1
+    assert f"{lost} is not compiled once per direction" in r.stdout
+    assert "built without the growth parameter" in r.stdout
+
+
+@needs_cc
+def test_a_lost_copy_names_the_parameter_it_was_built_with(
+    tmp_path: Path,
+) -> None:
+    flag = "--param=ipa-cp-unit-growth=30"
+    r = _run(tmp_path, "", *_lanes(tmp_path, COPIED[1:], f"-O3 {flag}"))
+    assert r.returncode == 1
+    assert f"built with {flag}" in r.stdout
+
+
+@needs_cc
+def test_one_copy_of_a_lane_function_is_not_both(tmp_path: Path) -> None:
+    r = _run(tmp_path, "", *_lanes(tmp_path, COPIED[1:]))
+    assert r.returncode == 1
+    assert "pass_all_4 is not compiled once per direction" in r.stdout
+
+
+@needs_cc
+def test_a_missing_lane_object_is_not_a_pass(tmp_path: Path) -> None:
+    builds = _lanes(tmp_path, COPIED)
+    (builds[0][2] / f"CMakeFiles/fft_core.dir/{POCKETFFT}.o").unlink()
+    r = _run(tmp_path, "", *builds)
+    assert r.returncode == 1
+    assert "gcc: nm " in r.stdout
+
+
+@needs_cc
+def test_only_a_no_vector_build_is_not_a_pass(tmp_path: Path) -> None:
+    r = _run(tmp_path, "", *_lanes(tmp_path, COPIED, "-DPOCKETFFT_NO_VECTORS"))
+    assert r.returncode == 1
+    assert "no build of it with lanes" in r.stdout
+
+
+@needs_cc
+def test_gcc_by_another_name_is_still_checked(tmp_path: Path) -> None:
+    """`make warnings-check WARN_CCS=gcc-other`, a symlink to GCC."""
+    r = _run(tmp_path, "", *_lanes(tmp_path, COPIED[2:], first="gcc-other"))
+    assert r.returncode == 1
+    assert "gcc-other: " in r.stdout
+    assert "pass_all_4 is not compiled once per direction" in r.stdout
+
+
+@needs_cc
+def test_clang_called_gcc_is_not_asked_for_copies(tmp_path: Path) -> None:
+    r = _run(tmp_path, "", *_lanes(tmp_path, COPIED[2:], macros=CLANG))
+    assert r.returncode == 0, r.stdout
+
+
+@needs_cc
+def test_a_compiler_that_does_not_answer_is_not_a_pass(
+    tmp_path: Path,
+) -> None:
+    r = _run(tmp_path, "", *_lanes(tmp_path, COPIED, macros=()))
+    assert r.returncode == 1
+    assert "did not answer a macro dump" in r.stdout
+    assert "unit-growth" not in r.stdout
+
+
+OLD = ("__GNUC__ 8",)
+
+
+@needs_cc
+@pytest.mark.parametrize("actions", ["", "true"])
+def test_an_old_gcc_is_excused_and_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actions: str
+) -> None:
+    """GCC 9 and older. Passed, but never silently: annotated on a PR."""
+    monkeypatch.setenv("GITHUB_ACTIONS", actions)
+    builds = _lanes(tmp_path, COPIED[2:], macros=OLD, param="ipcp-unit-growth")
+    r = _run(tmp_path, "", *builds)
+    assert r.returncode == 0, r.stdout
+    said = [ln for ln in r.stdout.splitlines() if "is GCC 8, older" in ln]
+    assert len(said) == 1 and "copies are not checked" in said[0], r.stdout
+    assert said[0].startswith("::warning::") == bool(actions), said
+
+
+@needs_cc
+@pytest.mark.parametrize(
+    ("major", "param", "refusal"),
+    [
+        (10, "renamed-again", "invalid --param name"),
+        (15, "none", "wrapper: cannot read stdin"),
+    ],
+)
+def test_a_present_gcc_that_refuses_the_parameter_fails(
+    tmp_path: Path, major: int, param: str, refusal: str
+) -> None:
+    """Only the version excuses: a later rename and a wrapper that will not
+    compile look the same from here, and neither was checked. The copies are
+    all there, so the refusal alone must turn it red."""
+    builds = _lanes(
+        tmp_path,
+        COPIED,
+        macros=(f"__GNUC__ {major}",),
+        param=param,
+        refusal=refusal,
+    )
+    r = _run(tmp_path, "", *builds)
+    assert r.returncode == 1, r.stdout
+    assert f"is GCC {major} and does not compile" in r.stdout
+    assert "not checked" not in r.stdout  # that is what an old GCC is told
+    assert refusal in r.stdout

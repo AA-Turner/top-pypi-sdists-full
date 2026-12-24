@@ -1,7 +1,7 @@
 use crate::{
 	Input, Options,
 	error::PResult,
-	node::{Block, Blocks, Element, Elements, Ids, Inline, Inlines},
+	node::{Block, Blocks, Element, Elements, Events, Ids, Inline, Inlines},
 	parse,
 	range::{Unmatched, resolve, resolve_inline},
 	span::{Span, Spanned},
@@ -16,6 +16,18 @@ pub fn run<'data, T>(
 	let mut input = Input::from(s);
 	let output = parser(&mut input)?;
 	Ok((input, output))
+}
+
+/// Run `parser`, which writes what it parses as events, over `s`: what it left unconsumed, and
+/// what it wrote.
+pub fn run_events<'data, S: Span, T>(
+	s: &'data str,
+	parser: impl FnOnce(&mut Input<'data>, &mut Events<'data, S>) -> PResult<T>,
+) -> PResult<(Input<'data>, Events<'data, S>)> {
+	let mut input = Input::from(s);
+	let mut events = Events::default();
+	parser(&mut input, &mut events)?;
+	Ok((input, events))
 }
 
 /// Parse `s` with the default options.
@@ -37,11 +49,11 @@ pub fn inline_content(s: &str) -> Inlines<'_, ()> {
 	}
 }
 
-/// Resolve the delimiters in a sequence of blocks a sub-parser produced, as [`parse`] would for a
+/// Build the blocks a sub-parser wrote, resolving the delimiters in them as [`parse`] would for a
 /// whole message.
-pub fn resolved_blocks<S: Span>(nodes: Elements<'_, S>) -> Blocks<'_, S> {
+pub fn resolved_blocks<S: Span>(events: Events<'_, S>) -> Blocks<'_, S> {
 	let value = resolve(
-		nodes.value,
+		events,
 		SyntaxSet::all(),
 		Unmatched::Text,
 		&mut Ids::default(),
@@ -49,7 +61,7 @@ pub fn resolved_blocks<S: Span>(nodes: Elements<'_, S>) -> Blocks<'_, S> {
 	.expect("only a rejecting resolve fails");
 	Spanned {
 		value,
-		span: nodes.span,
+		span: S::default(),
 	}
 }
 
@@ -72,11 +84,20 @@ fn alone<S: Span>(node: Element<'_, S>) -> Elements<'_, S> {
 	}
 }
 
-/// [`resolved_blocks`] for a single block, which must resolve to a single block.
-pub fn resolved_block<S: Span>(node: Element<'_, S>) -> Block<'_, S> {
-	let mut nodes = resolved_blocks(alone(node));
+/// [`resolved_blocks`] for a single block, which is all the sub-parser must have written.
+pub fn resolved_block<S: Span>(events: Events<'_, S>) -> Block<'_, S> {
+	let mut nodes = resolved_blocks(events);
 	assert_eq!(nodes.len(), 1, "expected a single block, got {nodes:?}");
 	nodes.value.remove(0).value
+}
+
+/// The blocks inside the quote that is all a sub-parser wrote, resolved as [`resolved_blocks`]
+/// does.
+pub fn resolved_quote<S: Span>(events: Events<'_, S>) -> Blocks<'_, S> {
+	match resolved_block(events) {
+		Block::Quote(content) => content,
+		other => panic!("expected a quote, got {other:?}"),
+	}
 }
 
 /// [`resolved_inlines`] for a single node, which must resolve to a single node.

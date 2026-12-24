@@ -1307,14 +1307,24 @@ class TestRanges:
         )
         pd.testing.assert_series_equal(
             ranges_grouped.coverage(),
-            pd.Series(np.array([0.4166666666666667, 0.25]), index=pd.Index(["g1", "g2"], dtype="object")).rename(
-                "coverage"
-            ),
+            pd.Series(np.array([0.5, 0.25]), index=pd.Index(["g1", "g2"], dtype="object")).rename("coverage"),
         )
         pd.testing.assert_series_equal(
             ranges_grouped.coverage(),
             ranges_grouped.replace(records_arr=np.repeat(ranges_grouped.values, 2)).coverage(),
         )
+
+    def test_coverage_grouped_columns_do_not_share_steps(self):
+        # Both columns hold the same ranges, so their group is covered as much as each of them
+        ts_same = pd.DataFrame({"a": [1.0, 1.0, np.nan, 1.0], "b": [1.0, 1.0, np.nan, 1.0]})
+        ranges_same = vbt.Ranges.from_ts(ts_same, wrapper_kwargs=dict(freq="1 days"))
+        pd.testing.assert_series_equal(
+            ranges_same.coverage(), pd.Series([0.75, 0.75], index=ts_same.columns).rename("coverage")
+        )
+        assert ranges_same.coverage(group_by=True) == 0.75
+        assert ranges_same.coverage(normalize=False, group_by=True) == 6
+        assert ranges_same.coverage(overlapping=True, normalize=False, group_by=True) == 0
+        assert ranges_same.coverage(overlapping=True, group_by=True) == 0
 
     def test_stats(self):
         stats_index = pd.Index(
@@ -1380,8 +1390,8 @@ class TestRanges:
                     pd.Timestamp("2020-01-01 00:00:00"),
                     pd.Timestamp("2020-01-06 00:00:00"),
                     pd.Timedelta("6 days 00:00:00"),
-                    pd.Timedelta("5 days 00:00:00"),
-                    pd.Timedelta("1 days 00:00:00"),
+                    pd.Timedelta("6 days 00:00:00"),
+                    pd.Timedelta("0 days 00:00:00"),
                     4,
                     pd.Timedelta("1 days 00:00:00"),
                     pd.Timedelta("1 days 00:00:00"),
@@ -2707,6 +2717,23 @@ class TestExitTrades:
             pd.Series(np.array([0.375, 0.6]), index=pd.Index(["g1", "g2"], dtype="object")).rename("win_rate"),
         )
 
+    @pytest.mark.parametrize("incl_open,expected", [(False, 50.0), (True, 200 / 3)])
+    def test_win_rate_stats_incl_open(self, incl_open, expected):
+        # Closed round trips earn +100 and -66.67; the last open trade is marked at +133.33.
+        close = pd.Series([1.0, 2.0, 1.5, 1.0, 1.0, 2.0])
+        pf = vbt.Portfolio.from_signals(
+            close,
+            entries=[True, False, True, False, True, False],
+            exits=[False, True, False, True, False, False],
+        )
+        np.testing.assert_allclose(pf.trades.values["pnl"], [100.0, -200 / 3, 400 / 3])
+        np.testing.assert_array_equal(pf.trades.values["status"], [1, 1, 0])  # closed, closed, open
+        settings = dict(incl_open=incl_open)
+        for records in (pf.trades, pf.positions, pf.trades.regroup(True)):
+            stats = records.stats(metrics=["win_rate"], settings=settings)
+            assert stats["Win Rate [%]"] == pytest.approx(expected)
+        assert pf.stats(metrics=["win_rate"], settings=settings)["Win Rate [%]"] == pytest.approx(expected)
+
     def test_winning_streak(self):
         np.testing.assert_array_almost_equal(exit_trades["a"].winning_streak.values, np.array([1, 2, 3, 0]))
         np.testing.assert_array_almost_equal(
@@ -3024,7 +3051,7 @@ class TestExitTrades:
                     2.5,
                     0.75,
                     -0.1,
-                    58.333333333333336,
+                    45.0,
                     2.0,
                     2.3333333333333335,
                     174.33333333333334,
@@ -3084,8 +3111,8 @@ class TestExitTrades:
                     pd.Timedelta("8 days 00:00:00"),
                     pd.Timestamp("2020-01-01 00:00:00"),
                     pd.Timestamp("2020-01-08 00:00:00"),
-                    pd.Timedelta("5 days 00:00:00"),
-                    pd.Timedelta("5 days 00:00:00"),
+                    pd.Timedelta("10 days 00:00:00"),
+                    pd.Timedelta("4 days 00:00:00"),
                     8,
                     4,
                     4,

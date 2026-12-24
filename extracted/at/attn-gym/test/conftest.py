@@ -49,9 +49,32 @@ def _configure_worker_parallelism(config: pytest.Config) -> None:
     torch.set_num_threads(threads)
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--force-int64-offsets",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="SOURCE_PATH",
+        help="Launch every Triton kernel's int64-offset specialization, so the address check "
+        "that always runs also covers it; with SOURCE_PATH, check only kernels defined under "
+        "it. See .agents/skills/widening-triton-offsets.",
+    )
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """Configure worker budgets and reject imports from another checkout."""
     _configure_worker_parallelism(config)
+    # Some tests drop CuTeDSL modules in reference cycles; freeing one during a CUDA-graph capture
+    # invalidates the capture, so collect them before each capture starts.
+    torch.compiler.config.force_cudagraph_gc = True
+    forced = config.getoption("--force-int64-offsets")
+    if forced and not (forced.startswith("attn_gym") and Path(forced).exists()):
+        # `--force-int64-offsets test` would take the test path as SOURCE_PATH.
+        raise pytest.UsageError(
+            f"--force-int64-offsets got {forced!r}; SOURCE_PATH names an existing path under "
+            "attn_gym/. Put test paths before the flag or write --force-int64-offsets=<path>."
+        )
     import attn_gym
 
     package_root = Path(attn_gym.__file__).resolve().parent.parent
@@ -64,6 +87,13 @@ def pytest_configure(config: pytest.Config) -> None:
         "a sibling checkout; follow .agents/skills/worktree-env-setup/SKILL.md to create this "
         "worktree's own .venv."
     )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Spread neighboring cases across the run, so workers don't wait on the same cold compile."""
+    if hasattr(config, "workerinput"):
+        stride = 4 * config.workerinput["workercount"]
+        items[:] = [item for start in range(stride) for item in items[start::stride]]
 
 
 @pytest.fixture(autouse=True)
@@ -90,12 +120,37 @@ def _reset_shared_compile_wrapper() -> Iterator[None]:
     reset_code(wrap_inline(len).__code__)
 
 
-@pytest.fixture(autouse=True)
-def _check_real_kernel_fences(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Reject missing-fence verdicts in shipped kernels traced or restored during the test.
+_DELTA = "attn_gym.linear._delta_rule.warpdrive"
 
-    Kernels built inside the compile function restore no report on a cache hit;
-    this checks them only on a cold compile.
+
+@pytest.fixture(scope="session")
+def audited_tma_channels() -> dict[str, set[str]]:
+    """These loads fill fixed-size stages box by box; the checker cannot count all the bytes."""
+    return {
+        f"{_DELTA}.gdn_bprop.GdnBprop": {"k", "q", "v", "do", "state"},
+        f"{_DELTA}.gdn_bprop_summary.GdnBpropSummary": {"k", "q", "dout", "tinv"},
+        f"{_DELTA}.gdn_prefill.GdnPrefillCompute": {"kq", "v"},  # interleaved K/Q and V tiles
+        f"{_DELTA}.gdn_prefill.GdnPrefillGmem": {"kq", "v", "tinv"},  # also loads inverse tiles
+        f"{_DELTA}.gdn_recompute.GdnRecompute": {"k", "v", "tinv"},
+        f"{_DELTA}.gdn_summary.GdnSummary": {"k", "tinv", "v"},  # one tiled load of each per chunk
+        f"{_DELTA}.gdn_tinv.GdnTinv": {"k"},  # two interleaved K tiles per pair, including ragged members
+        f"{_DELTA}.kda_bprop.KdaBprop": {"raw", "do", "state"},
+        f"{_DELTA}.kda_bprop_summary.KdaBpropSummary": {"raw", "dout"},  # Q/K/gate share raw; dO has its own stage
+        f"{_DELTA}.kda_prefill.KdaPrefill": {"input_tiles"},
+        f"{_DELTA}.kda_prefill.KdaLoadPairPrefill": {"input_tiles"},
+        f"{_DELTA}.kda_prep_prefill.KdaPrepPrefill": {"raw", "rec"},
+        f"{_DELTA}.kda_recompute.KdaRecompute": {"raw"},
+        f"{_DELTA}.kda_summary.KdaSummary": {"raw"},  # K, gate, and optional V share one stage
+    }
+
+
+@pytest.fixture(autouse=True)
+def _check_real_kernel_reports(monkeypatch: pytest.MonkeyPatch, audited_tma_channels: dict[str, set[str]]) -> None:
+    """Audit shipped kernels that trace or restore a report in this pytest process.
+
+    The hook does not run in compiler workers or Python subprocesses launched by tests.
+    Bundles that build kernels internally have no kernel argument to restore on a cache hit.
+    test_wd_sync forces in-process traces of the GDN/KDA kernel and bundle matrix.
     """
     if importlib.util.find_spec("cutlass") is None:
         return
@@ -105,10 +160,40 @@ def _check_real_kernel_fences(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def report(op):
         original(op)
-        if type(op).__module__.startswith("attn_gym."):
-            assert "missing fence" not in op.checks().fences.values(), op.describe()
+        cls = type(op)
+        if cls.__module__.startswith("attn_gym."):
+            checks = op.checks()
+            assert "missing fence" not in checks.fences.values(), op.describe()
+            unverified = {name for name, channel in checks.channels.items() if channel.tma == "unverified"}
+            kernel = f"{cls.__module__}.{cls.__qualname__}"
+            unaudited = unverified.difference(audited_tma_channels.get(kernel, ()))
+            assert not unaudited, f"{kernel}: unaudited TMA channels {sorted(unaudited)}\n{op.describe()}"
 
     monkeypatch.setattr(module.WarpSpecialized, "_report_trace", report)
+
+
+@pytest.fixture(autouse=True)
+def _checked_triton_addresses(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Fail a test that compiles an ``attn_gym`` Triton kernel with int32 address products,
+    or launches one on a tensor larger than its ``bounded_launches`` block declares.
+
+    ``--force-int64-offsets`` also makes every launch select its int64 specialization.
+    """
+    if importlib.util.find_spec("triton") is None:
+        yield
+        return
+    import attn_gym
+    from attn_gym.testing.triton_address_width import (
+        checked_launch_bounds,
+        forced_int64_offsets,
+        linted_compiles,
+    )
+
+    forced = request.config.getoption("--force-int64-offsets")
+    sources = forced or str(Path(attn_gym.__file__).parent)
+    lint = forced_int64_offsets(sources) if forced is not None else linted_compiles(sources)
+    with lint, checked_launch_bounds():
+        yield
 
 
 @pytest.fixture
@@ -158,9 +243,16 @@ def release_cuda_memory() -> Iterator[None]:
     torch.cuda.empty_cache()
 
 
+@pytest.fixture
+def cuda() -> None:
+    """Skip unless the paged chunk kernels can run (CUDA capability 8.0 or newer)."""
+    if not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] < 8:
+        pytest.skip("paged chunk kernels require CUDA capability 8.0 or newer")
+
+
 @pytest.fixture(params=["fused", "warpdrive"])
 def checkpoint_backend(request: pytest.FixtureRequest) -> str:
-    """Run the paged checkpoint contract on both chunk backends where available."""
+    """Run a paged chunk contract on both chunk backends where available."""
     if request.param == "warpdrive":
         request.getfixturevalue("requires_blackwell")
         pytest.importorskip("cutlass")
@@ -172,7 +264,12 @@ def fused_chunk_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep chunk tests that omit the backend on Triton, even when auto would select warpdrive."""
     from attn_gym.linear import types
 
-    for spec in (types.SPLIT_OPTION_SPEC, types.KERNEL_OPTION_SPEC):
+    for spec in (
+        types.SPLIT_OPTION_SPEC,
+        types.GDN_KERNEL_OPTION_SPEC,
+        types.KDA_STAGED_OPTION_SPEC,
+        types.KERNEL_OPTION_SPEC,
+    ):
         accepted, _ = spec["backend"]
         monkeypatch.setitem(spec, "backend", (accepted, "fused"))
 
@@ -214,6 +311,34 @@ def record_compiles(monkeypatch: pytest.MonkeyPatch) -> Callable[..., set[tuple]
 
 
 @pytest.fixture
+def reset_compile_target() -> Iterator[None]:
+    """Clear the process-wide CuTeDSL compile target before and after the test."""
+    from attn_gym.warpdrive.cache import target
+
+    target.set_compile_target(None)
+    yield
+    target.set_compile_target(None)
+
+
+@pytest.fixture
+def isolated_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An empty persistent jit_cache with fixed fingerprints and target and fake artifacts.
+
+    For tests that compile through ``attn_gym.testing.compile_cache.compile_test_variant``.
+    """
+    from attn_gym.testing.compile_cache import load_fake_compiled
+    from attn_gym.warpdrive.cache import jit, target
+
+    cache_directory = tmp_path / "cache"
+    monkeypatch.setenv("WARPDRIVE_CACHE_DIR", str(cache_directory))
+    monkeypatch.delenv("CUTE_DSL_NO_CACHE", raising=False)
+    monkeypatch.setattr(jit, "_source_fingerprint", lambda _fn, _extra_sources=(): "test-source")
+    monkeypatch.setattr(jit, "get_compile_target", lambda: target.CompileTarget("test"))
+    monkeypatch.setattr(jit, "_load_compiled", load_fake_compiled)
+    return cache_directory
+
+
+@pytest.fixture
 def fresh_compile_cache() -> Iterator[None]:
     """Keep independent compile tests from sharing a function's recompilation budget."""
     torch.compiler.reset()
@@ -235,12 +360,12 @@ def isolated_winners(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def no_benchmarking(
-    isolated_winners: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def no_benchmarking(isolated_winners: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Reject ``run_tunable`` tuning.
 
-    Drop ``run_tunable`` winners so cached results cannot hide a tuned launch.
+    Drop ``run_tunable`` winners so cached results cannot hide a tuned launch. Tests request
+    this mid-test (``request.getfixturevalue``) after a tuned phase under ``isolated_winners``,
+    so the drop must clear what that phase stored, in memory and on disk.
     """
     from attn_gym._backends import tune as tune_module
 
@@ -267,7 +392,7 @@ def deterministic_algorithms() -> Iterator[None]:
 
 
 @pytest.fixture
-def triton_compiles(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
+def triton_compiles() -> Iterator[Counter[str]]:
     """Count Triton binaries built for each kernel name while the test runs.
 
     The hook fires on every in-process kernel-cache miss, including binaries loaded from Triton's
@@ -289,12 +414,21 @@ def triton_compiles(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
                 kernel.device_caches.clear()
 
     compiles: Counter[str] = Counter()
+    # Keep an active address-width check running underneath the count.
+    previous = triton.knobs.runtime.jit_post_compile_hook
 
     def count(**kwargs) -> None:
         compiles[kwargs["fn"].name] += 1
+        if previous is not None:
+            previous(**kwargs)
 
-    monkeypatch.setattr(triton.knobs.runtime, "jit_post_compile_hook", count)
-    return compiles
+    # Restore by hand rather than through monkeypatch, whose teardown can run after the
+    # address check's and would reinstall this hook, stacking one per test.
+    triton.knobs.runtime.jit_post_compile_hook = count
+    try:
+        yield compiles
+    finally:
+        triton.knobs.runtime.jit_post_compile_hook = previous
 
 
 @pytest.fixture
@@ -329,10 +463,7 @@ def gather_attn_single_config(
     The schedule is each tuner's first candidate, or, for a test marked
     ``tuner_config(index)``, the candidate at that index (modulo the tuner's valid candidates).
     """
-    if (
-        not torch.cuda.is_available()
-        or request.node.get_closest_marker("full_autotune") is not None
-    ):
+    if not torch.cuda.is_available() or request.node.get_closest_marker("full_autotune") is not None:
         yield
         return
     marker = request.node.get_closest_marker("tuner_config")

@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -575,6 +575,72 @@ def test_unit_cpuawkward_IndexedArray64_simplify64_to64_38():
     funcC = getattr(lib, 'awkward_IndexedArray64_simplify64_to64')
     ret_pass = funcC(toindex, outerindex, outerlength, innerindex, innerlength)
     pytest_toindex = [6, 4, 2, 0]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_IndexedArray64_simplify64_to64_39():
+    toindex = [123, 123, 123, 123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    outerindex = [1, -9, 0]
+    outerindex = (ctypes.c_int64*len(outerindex))(*outerindex)
+    innerindex = [2, -7, 1]
+    innerindex = (ctypes.c_int64*len(innerindex))(*innerindex)
+    outerlength = 3
+    innerlength = 3
+    funcC = getattr(lib, 'awkward_IndexedArray64_simplify64_to64')
+    ret_pass = funcC(toindex, outerindex, outerlength, innerindex, innerlength)
+    pytest_toindex = [-7, -1, 2, 123, 123, 123]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_IndexedArray64_simplify64_to64_40():
+    toindex = [123, 123, 123, 123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    outerindex = [0, 2, 1]
+    outerindex = (ctypes.c_int64*len(outerindex))(*outerindex)
+    innerindex = [9, 7]
+    innerindex = (ctypes.c_int64*len(innerindex))(*innerindex)
+    outerlength = 3
+    innerlength = 2
+    funcC = getattr(lib, 'awkward_IndexedArray64_simplify64_to64')
+    assert funcC(toindex, outerindex, outerlength, innerindex, innerlength).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_IndexedArray64_simplify64_to64_41():
+    toindex = [123, 123, 123, 123, 123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    outerindex = [-7, 1, 9, 0]
+    outerindex = (ctypes.c_int64*len(outerindex))(*outerindex)
+    innerindex = [5, 8]
+    innerindex = (ctypes.c_int64*len(innerindex))(*innerindex)
+    outerlength = 4
+    innerlength = 2
+    funcC = getattr(lib, 'awkward_IndexedArray64_simplify64_to64')
+    assert funcC(toindex, outerindex, outerlength, innerindex, innerlength).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_IndexedArray64_simplify64_to64_42():
+    toindex = [123, 123, 123, 123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    outerindex = [2, 0, 3]
+    outerindex = (ctypes.c_int64*len(outerindex))(*outerindex)
+    innerindex = [4, 5, 6]
+    innerindex = (ctypes.c_int64*len(innerindex))(*innerindex)
+    outerlength = 3
+    innerlength = 2
+    funcC = getattr(lib, 'awkward_IndexedArray64_simplify64_to64')
+    assert funcC(toindex, outerindex, outerlength, innerindex, innerlength).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_IndexedArray64_simplify64_to64_43():
+    toindex = [123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    outerindex = [99]
+    outerindex = (ctypes.c_int64*len(outerindex))(*outerindex)
+    innerindex = []
+    innerindex = (ctypes.c_int64*len(innerindex))(*innerindex)
+    outerlength = 0
+    innerlength = 0
+    funcC = getattr(lib, 'awkward_IndexedArray64_simplify64_to64')
+    ret_pass = funcC(toindex, outerindex, outerlength, innerindex, innerlength)
+    pytest_toindex = [123, 123, 123]
     assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
     assert not ret_pass.str
 

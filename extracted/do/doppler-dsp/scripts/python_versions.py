@@ -32,6 +32,10 @@ Modes
     is) then replaced a CI leg's venv under the suite still using it. The
     Makefile reads this once and exports it as ``UV_PYTHON`` unless the
     environment already sets one, which is how CI's legs keep their own.
+``--first-on PLATFORM --python V``
+    Print the first Python ``PLATFORM``'s wheels are built for when ``V`` is
+    older, and nothing when it is not. The Makefile stops a native ARM64
+    Windows build on such a Python: NumPy has no wheel for it (#3820).
 (no argument)
     The gate. Exit 1 unless the lowest classifier equals the
     ``requires-python`` floor and every classifier satisfies every
@@ -62,6 +66,15 @@ The literal stayed at 3.12 when 3.9 was added below it, and while a
 pull_request ran the floor alone, no PR ran those steps (doppler#1714). The
 floor is the version the package promises first, so it is the one that
 answers for the version-independent checks.
+
+The wheel set
+-------------
+``WHEEL_PLATFORMS`` is the one table of the platforms a release builds wheels
+for, each with its first Python. With the classifiers it gives the whole set
+(``wheel_set``), which ``scripts/check_wheel_tags.py --expect`` holds a
+release to by name, before publishing and after. The gate holds
+``release.yml`` to it as well: a job whose matrix has a ``tag`` list leaves
+out exactly the Pythons below each platform's first one (``check_excludes``).
 
 The script imports only what the floor Python has: ``tomllib`` is 3.11, so
 3.9 and 3.10 fall back to the ``tomli`` backport. CI's ``classify`` step runs
@@ -106,6 +119,30 @@ RELEASE_YML = ROOT / ".github" / "workflows" / "release.yml"
 MACHINES = ROOT / "benchmarks" / "machines.toml"
 
 
+#: The platforms a release builds a wheel for, by the platform tag the wheel
+#: carries, each with the first Python it is built for. ``None`` is the
+#: package's own floor. A platform release.yml builds gets its row here, or
+#: its wheels stop the release as strays.
+WHEEL_PLATFORMS: dict[str, str | None] = {
+    "manylinux_2_28_x86_64": None,
+    "manylinux_2_28_aarch64": None,
+    "macosx_11_0_arm64": None,
+    "win_amd64": None,
+    # The first Python numpy publishes a win_arm64 wheel for.
+    "win_arm64": "3.11",
+}
+
+
+#: The platform a wheel built on a GitHub runner label is for, where the label
+#: is what decides it: a Windows wheel is built for the machine it is built
+#: on. A manylinux wheel's platform is its image's and a macOS one's is in the
+#: job's env (``check_wheel_tags.py --builds`` reads all three).
+RUNNER_PLATFORMS: dict[str, str] = {
+    "windows-2025": "win_amd64",
+    "windows-11-arm": "win_arm64",
+}
+
+
 def _version(text: str) -> tuple[int, ...]:
     """Parse ``"3.10"`` into ``(3, 10)``, so versions sort numerically."""
     return tuple(int(p) for p in text.split("."))
@@ -142,6 +179,59 @@ def classifier_versions(project: dict) -> list[str]:
         if m:
             found.append(m.group(1))
     return sorted(found, key=_version)
+
+
+def wheel_set(
+    project: dict, platforms: dict[str, str | None] | None = None
+) -> set[tuple[str, str]]:
+    """Every ``(cpXY, platform)`` a release must hold exactly one wheel for.
+
+    Examples
+    --------
+    >>> project = {
+    ...     "classifiers": [
+    ...         "Programming Language :: Python :: 3.9",
+    ...         "Programming Language :: Python :: 3.11",
+    ...     ]
+    ... }
+    >>> sorted(wheel_set(project, {"win_amd64": None, "win_new": "3.11"}))
+    [('cp311', 'win_amd64'), ('cp311', 'win_new'), ('cp39', 'win_amd64')]
+    """
+    if platforms is None:
+        platforms = WHEEL_PLATFORMS
+    return {
+        ("cp" + v.replace(".", ""), platform)
+        for platform, first in platforms.items()
+        for v in classifier_versions(project)
+        if first is None or _version(v) >= _version(first)
+    }
+
+
+def first_on(platform: str, python: str) -> str | None:
+    """The first Python of ``platform``, when ``python`` is older than it.
+
+    ``python`` is a uv request: a version, with or without its dot, or one
+    with an implementation in front. Anything else (a path, a range) is not
+    judged.
+
+    Examples
+    --------
+    >>> first_on("win_arm64", "3.10"), first_on("win_arm64", "cpython-3.9.2")
+    ('3.11', '3.11')
+    >>> first_on("win_arm64", "3.11.4"), first_on("win_amd64", "3.9")
+    (None, None)
+    >>> first_on("win_arm64", "310"), first_on("win_arm64", "cp311")
+    ('3.11', None)
+    >>> first_on("win_arm64", "C:/py/python.exe") is None
+    True
+    """
+    first = WHEEL_PLATFORMS[platform]
+    m = re.match(r"(?:[a-z]+[-@]?)?(\d)\.?(\d+)", python)
+    if first is None or m is None:
+        return None
+    if _version(f"{m[1]}.{m[2]}") >= _version(first):
+        return None
+    return first
 
 
 def primary(project: dict) -> str | None:
@@ -446,6 +536,56 @@ def check_release(versions: list[str], text: str, name: str) -> list[str]:
     return errors
 
 
+def check_excludes(
+    versions: list[str],
+    text: str,
+    name: str,
+    platforms: dict[str, str | None] | None = None,
+) -> list[str]:
+    """Every way a ``tag`` x ``python`` matrix leaves out the wrong legs.
+
+    A platform's first Python is in ``WHEEL_PLATFORMS`` and, in the workflow,
+    in the ``exclude`` rows of the jobs that build and smoke it. One row too
+    few asks for a wheel numpy has none for; one too many is a wheel that is
+    never built, or never smoked.
+
+    Examples
+    --------
+    >>> wf = (
+    ...     "jobs:\\n  b:\\n    strategy:\\n      matrix:\\n"
+    ...     "        tag: [new]\\n        python: ['3.9', '3.11']\\n"
+    ... )
+    >>> check_excludes(["3.9", "3.11"], wf, "r.yml", {"new": "3.11"})
+    ['r.yml job b: new must exclude python 3.9, and excludes none']
+    """
+    import yaml
+
+    if platforms is None:
+        platforms = WHEEL_PLATFORMS
+    errors = []
+    for job, body in (yaml.safe_load(text).get("jobs") or {}).items():
+        matrix = ((body or {}).get("strategy") or {}).get("matrix") or {}
+        tags = matrix.get("tag")
+        if not isinstance(tags, list) or "python" not in matrix:
+            continue
+        rows = matrix.get("exclude") or []
+        for tag in sorted({*tags, *(str(r.get("tag")) for r in rows)}):
+            first = platforms.get(tag)
+            want = [
+                v
+                for v in versions
+                if first is not None and _version(v) < _version(first)
+            ]
+            got = [str(r.get("python")) for r in rows if r.get("tag") == tag]
+            if sorted(got) != sorted(want):
+                errors.append(
+                    f"{name} job {job}: {tag} must exclude python "
+                    f"{', '.join(want) or 'none'}, and excludes "
+                    f"{', '.join(got) or 'none'}"
+                )
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     mode = ap.add_mutually_exclusive_group()
@@ -453,11 +593,16 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--primary", action="store_true")
     mode.add_argument("--dev", action="store_true")
     mode.add_argument("--bench", action="store_true")
+    mode.add_argument("--first-on", choices=sorted(WHEEL_PLATFORMS))
+    ap.add_argument("--python", default="")
     ap.add_argument("--venv", type=Path, default=None)
     ap.add_argument("--machines", type=Path, default=MACHINES)
     ap.add_argument("--pyproject", type=Path, default=ROOT / "pyproject.toml")
     ap.add_argument("--release", type=Path, default=RELEASE_YML)
     args = ap.parse_args(argv)
+    if args.first_on:
+        print(first_on(args.first_on, args.python) or "", end="")
+        return 0
     project = tomllib.loads(args.pyproject.read_text(encoding="utf-8"))[
         "project"
     ]
@@ -492,7 +637,9 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError:
         name = str(args.release)
     if not errors:
-        errors = check_release(classifier_versions(project), release, name)
+        versions = classifier_versions(project)
+        errors = check_release(versions, release, name)
+        errors += check_excludes(versions, release, name)
     for e in errors:
         print(f"python-versions-check: {e}", file=sys.stderr)
     if errors:

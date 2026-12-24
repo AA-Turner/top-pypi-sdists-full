@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: nab-provider
-Version: 0.0.34
+Version: 0.0.35
 Summary: Python package rules and candidate selection for nab
 Project-URL: Homepage, https://github.com/notatallshaw/nab
 Project-URL: Documentation, https://nab.readthedocs.io/
@@ -20,10 +20,10 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Typing :: Typed
 Requires-Python: >=3.10
-Requires-Dist: nab-candidates==0.0.34
-Requires-Dist: nab-index==0.0.34
-Requires-Dist: nab-markersets==0.0.34
-Requires-Dist: nab-resolver==0.0.34
+Requires-Dist: nab-candidates==0.0.35
+Requires-Dist: nab-index==0.0.35
+Requires-Dist: nab-markersets==0.0.35
+Requires-Dist: nab-resolver==0.0.35
 Requires-Dist: packaging>=26.4
 Description-Content-Type: text/markdown
 

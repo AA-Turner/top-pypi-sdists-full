@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pytest-regressions
-Version: 3.0.0
+Version: 3.1.1
 Summary: Easy to use fixtures to write regression tests.
 Author-email: ESSS <foss@esss.co>
 Maintainer-email: Bruno Oliveira <bruno@esss.co>

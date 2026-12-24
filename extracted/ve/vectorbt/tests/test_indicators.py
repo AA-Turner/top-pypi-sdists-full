@@ -75,6 +75,20 @@ ts = pd.DataFrame(
 )
 
 
+class TaStyleIndicator:
+    """Indicator laid out like those of `ta`: an output without return annotation."""
+
+    def __init__(self, close: pd.Series, window: int = 2):
+        pass
+
+    def out(self):
+        """Output.
+
+        Returns:
+            pandas.Series: New feature generated.
+        """
+
+
 class TestFactory:
     def test_config(self, tmp_path):
         F = vbt.IndicatorFactory(input_names=["ts"], param_names=["p"], output_names=["out"])
@@ -2097,6 +2111,9 @@ class TestFactory:
         if ta_available:
             assert len(vbt.IndicatorFactory.get_ta_indicators()) > 0
 
+    def test_parse_ta_config_output_from_docstring(self):
+        assert vbt.IndicatorFactory.parse_ta_config(TaStyleIndicator)["output_names"] == ["out"]
+
     def test_from_ta(self):
         if ta_available:
             pd.testing.assert_frame_equal(
@@ -2137,6 +2154,12 @@ class TestFactory:
             pd.testing.assert_frame_equal(BollingerBands.run(ts, window=2, window_dev=2).bollinger_hband, target)
             pd.testing.assert_frame_equal(BollingerBands.run(ts, window=2, window_dev=2).bollinger_mavg, target - 1)
             pd.testing.assert_frame_equal(BollingerBands.run(ts, window=2, window_dev=2).bollinger_lband, target - 2)
+
+            close = pd.Series([1.0, 3.0, 2.0, 5.0, 4.0, 7.0, 6.0, 9.0, 7.0, 8.0])
+            params = dict(window=3, smooth1=2, smooth2=2)
+            expected = ta.momentum.StochRSIIndicator(close, **params).stochrsi_k()
+            actual = vbt.ta("StochRSIIndicator").run(close, **params).stochrsi_k
+            np.testing.assert_allclose(actual.values, expected.values)
 
 
 # ############# basic.py ############# #
@@ -2253,6 +2276,25 @@ class TestBasic:
                 ),
             ),
         )
+
+    @pytest.mark.parametrize("dtype, offset", [(np.uint8, 0), (np.uint16, 0), (np.uint32, 0), (np.uint64, 2**63 - 1)])
+    def test_RSI_unsigned_prices(self, dtype, offset):
+        # The uint64 prices cross the signed boundary and differ by less than float64 can resolve.
+        close = pd.Series([offset + x for x in (2, 1, 0, 2, 2)], dtype=dtype, index=close_ts.index[:5], name="price")
+        before = close.copy()
+        rsi = vbt.RSI.run(close, window=2, ewm=False, engine="auto").rsi
+        # The two-period gains/losses are 0/2, 2/1, and 2/0 after warmup.
+        expected = pd.Series([np.nan, np.nan, 0.0, 200 / 3, 100.0], index=close.index, name=(2, False, "price"))
+        pd.testing.assert_series_equal(rsi, expected)
+        pd.testing.assert_series_equal(close, before)
+
+    def test_RSI_full_unsigned_distance(self):
+        # Each movement spans the entire uint64 range. With adjust=True the later gain has triple weight.
+        limit = np.iinfo(np.uint64).max
+        close = pd.Series([limit, 0, limit], dtype=np.uint64, name="price")
+        actual = vbt.RSI.run(close, window=2, ewm=True, adjust=True).rsi
+        expected = pd.Series([np.nan, np.nan, 75.0], name=(2, True, "price"))
+        pd.testing.assert_series_equal(actual, expected)
 
     def test_STOCH(self):
         columns = pd.MultiIndex.from_tuples(

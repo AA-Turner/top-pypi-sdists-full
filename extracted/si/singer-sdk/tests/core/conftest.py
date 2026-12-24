@@ -25,6 +25,9 @@ if sys.version_info >= (3, 12):
 else:
     from typing_extensions import override
 
+if t.TYPE_CHECKING:
+    from singer_sdk.helpers.types import Context
+
 
 class SimpleTestStream(Stream):
     """Test stream class."""
@@ -44,7 +47,7 @@ class SimpleTestStream(Stream):
     @override
     def get_records(
         self,
-        context: dict | None,
+        context: Context | None,
     ) -> t.Iterable[dict[str, t.Any]]:
         """Generate records."""
         yield {"id": 1, "value": "Egypt", "updatedAt": "2021-01-01T00:00:00Z"}
@@ -52,12 +55,14 @@ class SimpleTestStream(Stream):
         yield {"id": 3, "value": "India", "updatedAt": "2021-01-01T00:00:02Z"}
 
     @contextmanager
-    def with_replication_method(self, method: str | None) -> t.Iterator[None]:
+    def with_replication_method(self, method: str | None) -> t.Generator[None]:
         """Context manager to temporarily override the replication method."""
         original_method = self.forced_replication_method
         self.forced_replication_method = method
-        yield
-        self.forced_replication_method = original_method
+        try:
+            yield
+        finally:
+            self.forced_replication_method = original_method
 
 
 class UnixTimestampIncrementalStream(SimpleTestStream):

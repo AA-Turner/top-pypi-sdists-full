@@ -10,6 +10,84 @@ from cabinetry import model_utils
 from cabinetry.fit.results_containers import FitResults
 
 
+def test_LightConfig(example_spec_multiple_backgrounds):
+    model = pyhf.Workspace(example_spec_multiple_backgrounds).model()
+
+    # no changes
+    config = model_utils.LightConfig(model, {})
+    assert config.samples == model.config.samples
+    assert config.channels == model.config.channels
+    assert config.channel_slices == model.config.channel_slices
+    assert config.channel_nbins == model.config.channel_nbins
+    assert config.npars == model.config.npars
+    assert config.sample_update_map == {}
+    assert len(config.merged_samples_indices) == 0
+
+    # change some samples
+    update_map = {"merge": ["Signal"], "new": ["Background"]}
+    config = model_utils.LightConfig(model, update_map)
+    assert config.samples == ["merge", "new", "Background 2"]
+    assert config.sample_update_map == update_map
+    assert config.merged_samples_indices == [[2], [0]]
+
+    # change all samples
+    update_map = {"merge": ["Signal"], "new": ["Background", "Background 2"]}
+    config = model_utils.LightConfig(model, update_map)
+    assert config.samples == ["merge", "new"]
+    assert config.sample_update_map == update_map
+    assert config.merged_samples_indices == [[2], [0, 1]]
+
+    # sample used multiple times
+    update_map = {"a": ["Signal"], "b": ["Signal"]}
+    with pytest.raises(ValueError, match="each sample can only be used once"):
+        model_utils.LightConfig(model, update_map)
+
+
+@mock.patch("cabinetry.model_utils.LightConfig", return_value="lightconfig")
+def test_LightModel(mock_config, example_spec):
+    model = pyhf.Workspace(example_spec).model()
+    update_map = {"new": ["old"]}
+    light_model = model_utils.LightModel(model, update_map)
+    assert mock_config.call_args_list == [((model, update_map), {})]
+    assert light_model.config == "lightconfig"  # mock replacement for actual config
+
+
+def test__merge_sample_yields(example_spec_multiple_backgrounds):
+    # initial sample list: ["Background", "Background 2", "Signal"]
+    model = pyhf.Workspace(example_spec_multiple_backgrounds).model()
+    yields = [[150.0], [20.0], [50.0]]
+
+    # merge nothing
+    sample_update_map = {}
+    light_model = model_utils.LightModel(model, sample_update_map)
+    merged_yields = model_utils._merge_sample_yields(yields, light_model)
+    assert np.allclose(merged_yields, [[150.0], [20.0], [50.0]])
+
+    # rename to cause order change
+    sample_update_map = {"new": ["Background 2"]}
+    light_model = model_utils.LightModel(model, sample_update_map)
+    merged_yields = model_utils._merge_sample_yields(yields, light_model)
+    assert np.allclose(merged_yields, [[20.0], [150.0], [50.0]])
+
+    # merge two samples
+    sample_update_map = {"Total Background": ["Background", "Background 2"]}
+    light_model = model_utils.LightModel(model, sample_update_map)
+    merged_yields = model_utils._merge_sample_yields(yields, light_model)
+    assert np.allclose(merged_yields, [[170.0], [50.0]])
+
+    # merge all samples
+    sample_update_map = {"all": ["Background", "Background 2", "Signal"]}
+    light_model = model_utils.LightModel(model, sample_update_map)
+    merged_yields = model_utils._merge_sample_yields(yields, light_model)
+    assert np.allclose(merged_yields, [[220.0]])
+
+    # multiple groups
+    sample_update_map = {"first": ["Signal"], "second": ["Background", "Background 2"]}
+    light_model = model_utils.LightModel(model, sample_update_map)
+    merged_yields = model_utils._merge_sample_yields(yields, light_model)
+    assert np.allclose(merged_yields, [[50.0], [170.0]])
+
+
 def test_ModelPrediction(example_spec):
     model = pyhf.Workspace(example_spec).model()
     model_yields = [[[10.0]]]
@@ -189,7 +267,12 @@ def test__hashable_model_key(example_spec):
     )
 
 
-def test_yield_stdev(example_spec, example_spec_multibin):
+def test_yield_stdev(
+    example_spec,
+    example_spec_multibin,
+    example_spec_multiple_backgrounds,
+    example_spec_histosys_cancellation,
+):
     model = pyhf.Workspace(example_spec).model()
     parameters = np.asarray([0.95, 1.05])
     uncertainty = np.asarray([0.1, 0.1])
@@ -248,10 +331,50 @@ def test_yield_stdev(example_spec, example_spec_multibin):
         tuple(parameters),
         tuple(uncertainty),
         corr_mat.tobytes(),
+        ",".join(model.config.samples),
     ]
     for i_reg in range(2):
         assert np.allclose(from_cache[0][i_reg], expected_stdev_bin[i_reg])
         assert np.allclose(from_cache[1][i_reg], expected_stdev_chan[i_reg])
+
+    # multiple backgrounds, pre-fit
+    model = pyhf.Workspace(example_spec_multiple_backgrounds).model()
+    parameters = np.asarray([1.0, 1.0, 1.0])
+    uncertainty = np.asarray([0.0, 0.0, 0.03936479])
+    corr_mat = np.asarray([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+
+    total_stdev_bin, total_stdev_chan = model_utils.yield_stdev(
+        model, parameters, uncertainty, corr_mat, sample_update_map={}
+    )
+    # only staterror pre-fit, sums linearly since fully correlated
+    assert np.allclose(
+        total_stdev_bin, [[[5.90471850], [0.78729580], [1.96823950], [8.66025380]]]
+    )
+    assert np.allclose(
+        total_stdev_chan, [[5.90471850, 0.78729580, 1.96823950, 8.66025380]]
+    )
+
+    # merge samples
+    sample_update_map = {"total bkg": ["Background", "Background 2"]}
+    total_stdev_bin, total_stdev_chan = model_utils.yield_stdev(
+        model, parameters, uncertainty, corr_mat, sample_update_map=sample_update_map
+    )
+    # new sample in front, uncertainties sum linear
+    assert np.allclose(total_stdev_bin, [[[6.6920143], [1.96823950], [8.66025380]]])
+    assert np.allclose(total_stdev_chan, [[6.6920143, 1.96823950, 8.66025380]])
+    assert "total bkg,Signal" in [k[-1] for k in model_utils._YIELD_STDEV_CACHE.keys()]
+
+    # full cancellation when combining samples
+    model = pyhf.Workspace(example_spec_histosys_cancellation).model()
+    parameters = np.asarray([1.0])
+    uncertainty = np.asarray([0.5])
+    corr_mat = np.asarray([[1.0]])
+    sample_update_map = {"total": ["Signal", "Background"]}
+    total_stdev_bin, total_stdev_chan = model_utils.yield_stdev(
+        model, parameters, uncertainty, corr_mat, sample_update_map=sample_update_map
+    )
+    assert np.allclose(total_stdev_bin, [[[0.0], [0.0]]])
+    assert np.allclose(total_stdev_chan, [[0.0, 0.0]])
 
 
 @mock.patch(
@@ -263,22 +386,29 @@ def test_yield_stdev(example_spec, example_spec_multibin):
         ),
         ([[[0.3], [0.3]]], [[0.3, 0.3]]),
         ([[[0.3], [0.3]]], [[0.3, 0.3]]),
+        ([[[8.0], [8.0]]], [[8.0, 8.0]]),  # sample merging
     ],
+)
+@mock.patch(
+    "cabinetry.model_utils._merge_sample_yields", side_effect=[np.asarray([[200.0]])]
 )
 @mock.patch(
     "cabinetry.model_utils.prefit_uncertainties",
-    return_value=np.asarray([0.0, 0.2, 0.4, 0.125]),
+    side_effect=[np.asarray([0.0, 0.2, 0.4, 0.125])],
 )
 @mock.patch(
     "cabinetry.model_utils.asimov_parameters",
-    side_effect=[
-        np.asarray([1.0, 1.0, 1.0, 1.0]),
-        np.asarray([1.0, 1.0]),
-        np.asarray([1.0, 1.0]),
-    ],
+    side_effect=[np.asarray([1.0, 1.0, 1.0, 1.0])],
 )
 def test_prediction(
-    mock_asimov, mock_unc, mock_stdev, example_spec_multibin, example_spec, caplog
+    mock_asimov,
+    mock_unc,
+    mock_sum,
+    mock_stdev,
+    example_spec_multibin,
+    example_spec,
+    example_spec_with_background,
+    caplog,
 ):
     caplog.set_level(logging.DEBUG)
     model = pyhf.Workspace(example_spec_multibin).model()
@@ -309,7 +439,7 @@ def test_prediction(
     assert np.allclose(
         mock_stdev.call_args_list[0][0][3], np.diagflat([1.0, 1.0, 1.0, 1.0])
     )
-    assert mock_stdev.call_args_list[0][1] == {}
+    assert mock_stdev.call_args_list[0][1] == {"sample_update_map": None}
 
     # post-fit prediction, single-channel model
     model = pyhf.Workspace(example_spec).model()
@@ -341,8 +471,7 @@ def test_prediction(
     assert np.allclose(
         mock_stdev.call_args_list[1][0][3], np.asarray([[1.0, 0.2], [0.2, 1.0]])
     )
-    assert mock_stdev.call_args_list[1][1] == {}
-
+    assert mock_stdev.call_args_list[1][1] == {"sample_update_map": None}
     caplog.clear()
 
     # custom prediction label, mismatch in parameter names
@@ -360,6 +489,30 @@ def test_prediction(
     assert model_pred.label == "abc"
     caplog.clear()
 
+    # sample merging: call to _merge_sample_yields, return of LightModel object
+    model = pyhf.Workspace(example_spec_with_background).model()
+    fit_results = FitResults(
+        np.asarray([1.0, 1.0]),
+        np.asarray([0.0, 0.04]),
+        ["Signal strength", "staterror_Signal-Region[0]"],
+        np.asarray([[1.0, 0.0], [0.0, 1.0]]),
+        0.0,
+    )
+    sample_update_map = {"total": ["Signal", "Background"]}
+    model_pred = model_utils.prediction(
+        model, fit_results=fit_results, sample_update_map=sample_update_map
+    )
+
+    # sample merging call
+    assert mock_sum.call_count == 1
+    assert mock_sum.call_args_list[0][0][0] == [[150.0], [50.0]]
+    assert (
+        mock_sum.call_args_list[0][0][1].config.sample_update_map == sample_update_map
+    )
+    assert model_pred.model.config.sample_update_map == sample_update_map
+    assert model_pred.model_yields == [[[200.0]]]
+    assert mock_stdev.call_args_list[3][1] == {"sample_update_map": sample_update_map}
+
 
 def test_unconstrained_parameter_count(example_spec, example_spec_shapefactor):
     model = pyhf.Workspace(example_spec).model()
@@ -367,6 +520,12 @@ def test_unconstrained_parameter_count(example_spec, example_spec_shapefactor):
 
     model = pyhf.Workspace(example_spec_shapefactor).model()
     assert model_utils.unconstrained_parameter_count(model) == 3
+
+    # fixed parameters can be provided to function
+    model = pyhf.Workspace(example_spec_shapefactor).model()
+    fix_pars = model.config.suggested_fixed()
+    fix_pars[0] = True
+    assert model_utils.unconstrained_parameter_count(model, fix_pars=fix_pars) == 2
 
     # fixed parameters are skipped in counting
     example_spec_shapefactor["measurements"][0]["config"]["parameters"].append(
@@ -420,6 +579,11 @@ def test__strip_auxdata(example_spec):
     assert model_utils._strip_auxdata(model, data_with_aux) == [51.8]
     assert model_utils._strip_auxdata(model, data_without_aux) == [51.8]
 
+    # LightModel version
+    light_model = model_utils.LightModel(model, {})
+    assert model_utils._strip_auxdata(light_model, data_with_aux) == [51.8]
+    assert model_utils._strip_auxdata(light_model, data_without_aux) == [51.8]
+
 
 @mock.patch("cabinetry.model_utils._strip_auxdata", return_value=[25.0, 5.0, 8.0])
 def test__data_per_channel(mock_aux, example_spec_multibin):
@@ -432,11 +596,17 @@ def test__data_per_channel(mock_aux, example_spec_multibin):
     # auxdata and channel index call
     assert mock_aux.call_args_list == [((model, data), {})]
 
+    # LightModel version
+    light_model = model_utils.LightModel(model, {})
+    data_per_ch = model_utils._data_per_channel(
+        light_model, [25.0, 5.0, 8.0, 1.0, 1.0, 1.0]
+    )
+    assert data_per_ch == [[25.0, 5.0], [8.0]]
+
 
 def test__filter_channels(example_spec_multibin, caplog):
     caplog.set_level(logging.DEBUG)
     model = pyhf.Workspace(example_spec_multibin).model()
-
     assert model_utils._filter_channels(model, None) == ["region_1", "region_2"]
     assert model_utils._filter_channels(model, "region_1") == ["region_1"]
     assert model_utils._filter_channels(model, ["region_1", "region_2"]) == [
@@ -453,6 +623,10 @@ def test__filter_channels(example_spec_multibin, caplog):
         "['region_1', 'region_2']" in [rec.message for rec in caplog.records]
     )
     caplog.clear()
+
+    # LightModel version
+    light_model = model_utils.LightModel(model, {})
+    assert model_utils._filter_channels(light_model, None) == ["region_1", "region_2"]
 
 
 @mock.patch(

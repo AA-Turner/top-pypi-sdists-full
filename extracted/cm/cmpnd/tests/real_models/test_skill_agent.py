@@ -101,6 +101,23 @@ def cmpnd(*args: str) -> Any:
         return proc.stdout
 
 
+#: How the CLI refuses a name no program has: `traces list`, then `programs show`.
+NO_SUCH_PROGRAM = re.compile(r"no program (named|in your organization is named) ")
+
+
+def cmpnd_of_program(*args: str) -> Any | None:
+    """What a command that names the run's program prints, or None while no program has
+    that name. The agent's work creates the program, so its absence is a stage to retry
+    and not a broken command.
+    """
+    try:
+        return cmpnd(*args)
+    except AssertionError as refused:
+        if NO_SUCH_PROGRAM.search(str(refused)):
+            return None
+        raise
+
+
 def find(obj: Any, key: str) -> Iterator[Any]:
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -182,7 +199,7 @@ def check_reply(run: Run, turn: Turn) -> str | None:
 
 
 def check_local_traces(run: Run, turn: Turn) -> str | None:
-    listed = cmpnd("traces", "list", "--program", run.program, "--since", run.since, "--limit", "100")
+    listed = cmpnd_of_program("traces", "list", "--program", run.program, "--since", run.since, "--limit", "100")
     local = [t for t in rows(listed, "traces") if not t.get("deployment_id")]
     return None if local else f"no local traces under {run.program} since the run started"
 
@@ -196,7 +213,7 @@ def check_credentials_read(run: Run, turn: Turn) -> str | None:
 
 
 def check_deployment(run: Run, turn: Turn) -> str | None:
-    shown = cmpnd("programs", "show", run.program)
+    shown = cmpnd_of_program("programs", "show", run.program)
     found = [*find(shown, "program_id"), *find(shown, "id")]
     run.program_id = next((v for v in found if isinstance(v, str) and v.startswith("p_")), None)
     if run.program_id is None:
@@ -487,6 +504,11 @@ def test_the_skill_leads_an_agent_from_a_description_to_a_hosted_optimization(tm
         timings.append(f"total: {time.monotonic() - began:.0f}s")
         print(report())
         print(run.agent.transcript())
+    except AssertionError as failure:
+        # A check whose own command failed raises before the stage reports anything.
+        if "stage times:" not in str(failure):
+            failure.add_note(f"{report()}\n{run.agent.transcript()}")
+        raise
     finally:
         if run.optimization_id:
             subprocess.run([str(CMPND), "optimizations", "cancel", run.optimization_id], env=cli_env(), check=False)

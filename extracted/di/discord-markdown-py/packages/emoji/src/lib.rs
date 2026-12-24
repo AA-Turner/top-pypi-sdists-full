@@ -26,6 +26,40 @@ mod test {
 	}
 
 	#[test]
+	fn first_chars_match_emoji_sequences() {
+		use super::{CODE_POINTS, EMOJI_FIRST_CHARS};
+
+		let expected: std::collections::BTreeSet<_> = CODE_POINTS
+			.iter()
+			.map(|s| s.chars().next().unwrap())
+			.collect();
+		assert!(EMOJI_FIRST_CHARS.iter().copied().eq(expected));
+	}
+
+	#[test]
+	fn code_point_starts_are_those_of_the_code_points() {
+		use super::{CODE_POINT_STARTS, CODE_POINTS};
+
+		assert!(CODE_POINT_STARTS.is_sorted_by(|a, b| a < b));
+		for start in CODE_POINT_STARTS {
+			assert!(
+				CODE_POINTS
+					.iter()
+					.any(|code_point| code_point.as_bytes().starts_with(&start)),
+				"{start:?}"
+			);
+		}
+		for code_point in &CODE_POINTS {
+			assert!(
+				CODE_POINT_STARTS
+					.iter()
+					.any(|start| code_point.as_bytes().starts_with(start)),
+				"{code_point:?}"
+			);
+		}
+	}
+
+	#[test]
 	fn has_data() {
 		assert_ne!(EMOJI_BY_SHORTNAME.len(), 0);
 	}

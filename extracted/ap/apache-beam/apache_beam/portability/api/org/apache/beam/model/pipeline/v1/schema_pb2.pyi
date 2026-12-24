@@ -434,6 +434,17 @@ class LogicalTypes(google.protobuf.message.Message):
             subseconds stays non-negative even for timestamps before the epoch,
             e.g. -1.5s at precision 6 is {seconds: -2, subseconds: 500000}.
         """
+        DATETIME: LogicalTypes._Enum.ValueType  # 10
+        """A URN for DateTime type
+          - Representation type: ROW<Date: INT64, Time: INT64>
+          - Argument type: INT32, the precision, which is optional. An SDK may
+            send no argument, or an empty STRING, when there is none.
+            A date and wall-clock time without a timezone. Date counts days
+            since the epoch, and Time counts nanoseconds since midnight at every
+            precision. The precision is the number of decimal digits of the
+            fraction of a second, and every finer digit is zero. Without a
+            precision, a value can have any digits.
+        """
 
     class Enum(_Enum, metaclass=_EnumEnumTypeWrapper): ...
     PYTHON_CALLABLE: LogicalTypes.Enum.ValueType  # 0
@@ -505,6 +516,17 @@ class LogicalTypes(google.protobuf.message.Message):
         field (e.g. 3 for milliseconds, 6 for micros, 9 for nanos).
         subseconds stays non-negative even for timestamps before the epoch,
         e.g. -1.5s at precision 6 is {seconds: -2, subseconds: 500000}.
+    """
+    DATETIME: LogicalTypes.Enum.ValueType  # 10
+    """A URN for DateTime type
+      - Representation type: ROW<Date: INT64, Time: INT64>
+      - Argument type: INT32, the precision, which is optional. An SDK may
+        send no argument, or an empty STRING, when there is none.
+        A date and wall-clock time without a timezone. Date counts days
+        since the epoch, and Time counts nanoseconds since midnight at every
+        precision. The precision is the number of decimal digits of the
+        fraction of a second, and every finer digit is zero. Without a
+        precision, a value can have any digits.
     """
 
     def __init__(

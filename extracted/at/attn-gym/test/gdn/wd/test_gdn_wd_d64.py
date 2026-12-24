@@ -17,8 +17,7 @@ from attn_gym._backends.arch import cuda_runs_sm100_kernels
 from attn_gym.linear import chunk_gdn, paged_chunk_gdn
 from attn_gym.testing import make_gdn_test_inputs, strided_state_pool
 from attn_gym.testing.kda import (
-    assert_matches_low_precision_reference,
-    assert_rms_matches_low_precision_reference,
+    assert_low_precision_accuracy,
     clone_kda_inputs,
 )
 
@@ -37,12 +36,13 @@ SCHEMES = {"automatic": None, "uncut": (0, 0), "chain": (2, 2), "split": (0, 0)}
 
 def _pin_plans(monkeypatch, scheme: str) -> None:
     from attn_gym.linear._delta_rule.warpdrive.drivers import gdn
+    from attn_gym.linear._delta_rule.warpdrive.drivers.plan import PieceTable
 
     if SCHEMES[scheme] is None:
         build = gdn.ForwardPlan.build
 
-        def checked(*args):
-            plan = build(*args)
+        def checked(*args, **kwargs):
+            plan = build(*args, **kwargs)
             assert plan.tiles_per_head == 1, "the d_v split serves only D=128"
             return plan
 
@@ -50,19 +50,25 @@ def _pin_plans(monkeypatch, scheme: str) -> None:
         return
     forward_pieces, backward_pieces = SCHEMES[scheme]
     num_sm = torch.cuda.get_device_properties().multi_processor_count
+
+    def table(num_seqs, pieces):
+        return PieceTable(num_seqs * pieces) if pieces else None
+
     monkeypatch.setattr(
-        gdn.ForwardPlan, "build", lambda *_: gdn.ForwardPlan(forward_pieces, 1, num_sm)
+        gdn.ForwardPlan,
+        "build",
+        lambda *args, **_: gdn.ForwardPlan(table(args[1], forward_pieces), 1, num_sm),
     )
     monkeypatch.setattr(
-        gdn.BackwardPlan, "build", lambda *_: gdn.BackwardPlan(backward_pieces, num_sm)
+        gdn.BackwardPlan,
+        "build",
+        lambda *args, **_: gdn.BackwardPlan(table(args[1], backward_pieces), num_sm),
     )
 
 
 def _results(inputs, cu_seqlens, cotangents, stateful: bool, **kwargs):
     operands = inputs if stateful else inputs[:5]
-    output, final_state = chunk_gdn(
-        *operands, cu_seqlens=cu_seqlens, output_final_state=stateful, **kwargs
-    )
+    output, final_state = chunk_gdn(*operands, cu_seqlens=cu_seqlens, output_final_state=stateful, **kwargs)
     results = (output,) if final_state is None else (output, final_state)
     cotangents = tuple(c.to(r.dtype) for c, r in zip(cotangents, results, strict=False))
     return (*results, *torch.autograd.grad(results, operands, cotangents))
@@ -85,9 +91,7 @@ def test_d64_forward_backward_matches_reference(monkeypatch, scheme, dtype, key_
         LENGTHS, key_heads=key_heads, value_heads=2, key_dim=DIM, dtype=dtype, seed=641
     )
     generator = torch.Generator(device="cuda").manual_seed(643)
-    cotangents = tuple(
-        torch.randn(t.shape, device="cuda", generator=generator) for t in (inputs[2], inputs[5])
-    )
+    cotangents = tuple(torch.randn(t.shape, device="cuda", generator=generator) for t in (inputs[2], inputs[5]))
 
     options = {"split_forward": True, "split_backward": True} if scheme == "split" else {}
     actual = _results(
@@ -110,12 +114,7 @@ def test_d64_forward_backward_matches_reference(monkeypatch, scheme, dtype, key_
     names = ("output", "state") if stateful else ("output",)
     names += ("dq", "dk", "dv", "dgate", "dbeta", "dstate")[: len(actual) - len(names)]
     for name, got, high_tensor, low_tensor in zip(names, actual, high, low, strict=True):
-        assert_matches_low_precision_reference(
-            got, high_tensor, low_tensor, f"{scheme} {name}", source_dtype=dtype
-        )
-        assert_rms_matches_low_precision_reference(
-            got, high_tensor, low_tensor, f"{scheme} {name}", source_dtype=dtype
-        )
+        assert_low_precision_accuracy(got, high_tensor, low_tensor, f"{scheme} {name}", source_dtype=dtype)
 
 
 def test_d64_paged_matches_stateful_chunk() -> None:

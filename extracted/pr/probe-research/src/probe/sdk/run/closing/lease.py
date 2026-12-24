@@ -92,15 +92,14 @@ class WriterLeaseMixin:
             admitted=True,
         )
 
-    def _release_dead_writer(self, status: str) -> None:
+    def _release_dead_writer(self, status: str, pid: int) -> None:
         """A child this launcher ran was stopped on purpose (`execute`), and its own writer lease
         is still open: release it with that verdict, before this machine's watcher reports it gone
         (counted `crashed`, worse than `canceled`). The child is the watcher registry's entry for
-        this run naming a process that is gone and whose parent was this one: never another
-        rank's lease, whose own death may be a real crash. Never raises."""
+        this run naming ``pid``, the process the launcher started, now gone: never another
+        rank's lease, whose own death may be a real crash. Not told by its parent: that is the `probe` shim
+        when this runs in the service (T42). Never raises."""
         try:
-            import os
-
             from ..watcher import registry
 
             for entry in registry.entries():
@@ -109,7 +108,7 @@ class WriterLeaseMixin:
                 if (
                     entry.get("run_id") != self.id
                     or not registry.is_local(entry)
-                    or entry.get("ppid") != os.getpid()
+                    or entry.get("pid") != pid
                     or not session
                     or session == getattr(self, "session_id", None)
                     or writer.get("write_epoch") is None

@@ -16,6 +16,23 @@ fn cmdline_indices(matches: &clap::ArgMatches, id: &str) -> Vec<usize> {
         .unwrap_or_default()
 }
 
+pub fn last_flag_wins(
+    matches: &clap::ArgMatches,
+    winner: &str,
+    loser: &str,
+    default: bool,
+) -> bool {
+    match (
+        cmdline_indices(matches, winner).iter().max(),
+        cmdline_indices(matches, loser).iter().max(),
+    ) {
+        (Some(w), Some(l)) => w > l,
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        (None, None) => default,
+    }
+}
+
 pub fn apply_last_ignore_wins(matches: &clap::ArgMatches, no_ignore: &mut bool, ignore: &mut bool) {
     *no_ignore = resolve_no_ignore_from_matches(matches, *no_ignore);
     if *no_ignore {
@@ -23,15 +40,16 @@ pub fn apply_last_ignore_wins(matches: &clap::ArgMatches, no_ignore: &mut bool, 
     }
 }
 
-pub fn resolve_no_ignore_from_matches(matches: &clap::ArgMatches, parsed_no_ignore: bool) -> bool {
-    let no_idx = cmdline_indices(matches, "no_ignore");
-    let ig_idx = cmdline_indices(matches, "ignore");
-    match (no_idx.iter().max(), ig_idx.iter().max()) {
-        (Some(n), Some(i)) => n > i,
-        (Some(_), None) => true,
-        (None, Some(_)) => false,
-        (None, None) => parsed_no_ignore,
+pub fn apply_last_hidden_wins(matches: &clap::ArgMatches, hidden: &mut bool, no_hidden: &mut bool) {
+    let resolved = last_flag_wins(matches, "hidden", "no_hidden", *hidden && !*no_hidden);
+    if *hidden || *no_hidden {
+        *hidden = resolved;
+        *no_hidden = !resolved;
     }
+}
+
+pub fn resolve_no_ignore_from_matches(matches: &clap::ArgMatches, parsed_no_ignore: bool) -> bool {
+    last_flag_wins(matches, "no_ignore", "ignore", parsed_no_ignore)
 }
 
 pub fn implicit_search_paths(
@@ -640,13 +658,13 @@ pub fn execute_ripgrep_search(args: &RipgrepSearchArgs) -> anyhow::Result<i32> {
     if args.ignore_case {
         command.arg("-i");
     }
-    if args.fixed_strings {
+    if args.fixed_strings && !args.no_fixed_strings {
         command.arg("-F");
     }
     if args.no_fixed_strings {
         command.arg("--no-fixed-strings");
     }
-    if args.invert_match {
+    if args.invert_match && !args.no_invert_match {
         command.arg("-v");
     }
     if args.no_invert_match {
@@ -668,15 +686,8 @@ pub fn execute_ripgrep_search(args: &RipgrepSearchArgs) -> anyhow::Result<i32> {
     } else if args.line_number {
         command.arg("-n");
     }
-    if let Some(context) = args.context {
-        command.arg("-C").arg(context.to_string());
-    } else {
-        if let Some(before_context) = args.before_context {
-            command.arg("-B").arg(before_context.to_string());
-        }
-        if let Some(after_context) = args.after_context {
-            command.arg("-A").arg(after_context.to_string());
-        }
+    for operand in context_args(args) {
+        command.arg(operand);
     }
     if let Some(max_count) = args.max_count {
         command.arg("-m").arg(max_count.to_string());
@@ -713,7 +724,7 @@ pub fn execute_ripgrep_search(args: &RipgrepSearchArgs) -> anyhow::Result<i32> {
     for operand in root_ignore_file_args(args) {
         command.arg(operand);
     }
-    if args.hidden {
+    if args.hidden && !args.no_hidden {
         command.arg("--hidden");
     } else if args.no_hidden {
         command.arg("--no-hidden");
@@ -807,6 +818,24 @@ pub fn execute_ripgrep_search(args: &RipgrepSearchArgs) -> anyhow::Result<i32> {
 /// a positional path, escalating toward arbitrary command execution via `--pre`. Extracted so the
 /// sentinel placement is unit-testable without spawning rg (#326's helper was lost in a refactor;
 /// the raw path loop had silently shipped since).
+fn context_args(args: &RipgrepSearchArgs) -> Vec<String> {
+    let (before, after) = (
+        args.before_context.or(args.context),
+        args.after_context.or(args.context),
+    );
+    if args.context.is_some() && before == after {
+        return before.map_or_else(Vec::new, |c| vec!["-C".into(), c.to_string()]);
+    }
+    let mut operands = Vec::new();
+    if let Some(b) = before {
+        operands.extend(["-B".into(), b.to_string()]);
+    }
+    if let Some(a) = after {
+        operands.extend(["-A".into(), a.to_string()]);
+    }
+    operands
+}
+
 fn ripgrep_operand_args(args: &RipgrepSearchArgs) -> Vec<String> {
     let mut operands: Vec<String> = Vec::new();
     if !args.files {
@@ -827,13 +856,6 @@ fn ripgrep_operand_args(args: &RipgrepSearchArgs) -> Vec<String> {
     }
     operands
 }
-
-/// Root-only ignore filenames tg treats as ignore sources, in ASCENDING precedence order
-/// (rg docs: "When specifying multiple ignore files, earlier files have lower precedence than
-/// later files") -- exactly mirroring the native engine's unconditional `add_ignore` trio
-/// (`native_search.rs::build_walk_builder` / `index.rs::collect_file_entries`, both root-only,
-/// not nested/parent-ascending).
-const ROOT_IGNORE_FILENAMES: [&str; 3] = [".ignore", ".gitignore", ".rgignore"];
 
 /// Task #264: real `rg`'s own automatic `.gitignore` discovery requires `require_git=true` by
 /// default, so a root `.gitignore` is silently a no-op OUTSIDE a git repository -- honored
@@ -881,35 +903,15 @@ const ROOT_IGNORE_FILENAMES: [&str; 3] = [".ignore", ".gitignore", ".rgignore"];
 ///     `.git/info/exclude`, the global git ignore config, and parent-directory ignore-file
 ///     ascent respectively), so they have no bearing on what this function emits.
 fn root_ignore_file_args(args: &RipgrepSearchArgs) -> Vec<String> {
-    if args.no_ignore || args.no_ignore_files {
-        return Vec::new();
-    }
-
-    let dot_root = [".".to_string()];
-    let roots: &[String] = if args.paths.is_empty() {
-        &dot_root
-    } else {
-        &args.paths
-    };
-
-    let mut operands = Vec::new();
-    for root in roots {
-        let root_path = Path::new(root);
-        for ignore_name in ROOT_IGNORE_FILENAMES {
-            if ignore_name == ".gitignore" && args.no_ignore_vcs {
-                continue;
-            }
-            if ignore_name != ".gitignore" && args.no_ignore_dot {
-                continue;
-            }
-            let ignore_path = root_path.join(ignore_name);
-            if ignore_path.is_file() {
-                operands.push("--ignore-file".to_string());
-                operands.push(ignore_path.to_string_lossy().into_owned());
-            }
-        }
-    }
-    operands
+    let cwd = std::env::current_dir().ok();
+    crate::root_ignore::root_ignore_file_args_with_cwd(
+        &args.paths,
+        args.no_ignore,
+        args.no_ignore_files,
+        args.no_ignore_vcs,
+        args.no_ignore_dot,
+        cwd.as_deref(),
+    )
 }
 
 pub fn execute_ripgrep_pcre2_version() -> anyhow::Result<i32> {
@@ -1106,14 +1108,20 @@ mod tests {
 
     #[test]
     fn root_ignore_file_args_emits_ignore_file_for_root_gitignore() {
-        // The core #264 fix: a root .gitignore must be surfaced as `--ignore-file` so real rg
-        // honors it even outside a git repo (rg's own auto-discovery requires require_git).
         let dir = tempfile::tempdir().unwrap();
         write_fixture(dir.path(), ".gitignore", "skipme.txt\n");
         let dir_path = dir.path().to_string_lossy().to_string();
         let args = args_with(vec!["needle"], vec![&dir_path], false);
 
-        let operands = root_ignore_file_args(&args);
+        // When root == cwd, `--ignore-file` is emitted so rg honors root `.gitignore` outside git.
+        let operands = crate::root_ignore::root_ignore_file_args_with_cwd(
+            &args.paths,
+            args.no_ignore,
+            args.no_ignore_files,
+            args.no_ignore_vcs,
+            args.no_ignore_dot,
+            Some(dir.path()),
+        );
 
         let flag_positions: Vec<usize> = operands
             .iter()
@@ -1127,6 +1135,9 @@ mod tests {
             value.ends_with(".gitignore") || value.contains(".gitignore"),
             "value must point at the discovered .gitignore, got {value}"
         );
+
+        // When root != cwd, `--ignore-file` must NOT be emitted (prevents cwd mis-anchoring).
+        assert!(root_ignore_file_args(&args).is_empty());
     }
 
     #[test]
@@ -1189,7 +1200,14 @@ mod tests {
         let mut args = args_with(vec!["needle"], vec![&dir_path], false);
         args.no_ignore_vcs = true;
 
-        let operands = root_ignore_file_args(&args);
+        let operands = crate::root_ignore::root_ignore_file_args_with_cwd(
+            &args.paths,
+            args.no_ignore,
+            args.no_ignore_files,
+            args.no_ignore_vcs,
+            args.no_ignore_dot,
+            Some(dir.path()),
+        );
         let values: Vec<&String> = operands
             .iter()
             .enumerate()
@@ -1218,7 +1236,14 @@ mod tests {
         let mut args = args_with(vec!["needle"], vec![&dir_path], false);
         args.no_ignore_dot = true;
 
-        let operands = root_ignore_file_args(&args);
+        let operands = crate::root_ignore::root_ignore_file_args_with_cwd(
+            &args.paths,
+            args.no_ignore,
+            args.no_ignore_files,
+            args.no_ignore_vcs,
+            args.no_ignore_dot,
+            Some(dir.path()),
+        );
         let values: Vec<&String> = operands
             .iter()
             .enumerate()
@@ -1241,9 +1266,8 @@ mod tests {
 
     #[test]
     fn root_ignore_file_args_covers_every_explicit_root() {
-        // Mirrors the native engine's own multi-root loop (`for root in roots` in
-        // `native_search.rs::build_walk_builder`): a multi-path search must check EVERY root,
-        // not just the first.
+        // Across multiple roots, `root_ignore_file_args` must NOT emit global `--ignore-file`
+        // flags (which would bleed ignore patterns from root A into root B).
         let dir_a = tempfile::tempdir().unwrap();
         let dir_b = tempfile::tempdir().unwrap();
         write_fixture(dir_a.path(), ".gitignore", "skipme.txt\n");
@@ -1252,9 +1276,7 @@ mod tests {
         let path_b = dir_b.path().to_string_lossy().to_string();
         let args = args_with(vec!["needle"], vec![&path_a, &path_b], false);
 
-        let operands = root_ignore_file_args(&args);
-        let flag_count = operands.iter().filter(|a| *a == "--ignore-file").count();
-        assert_eq!(flag_count, 2, "both roots' .gitignore must be surfaced");
+        assert!(root_ignore_file_args(&args).is_empty());
     }
 
     #[test]
@@ -1452,5 +1474,19 @@ mod tests {
         assert!(!is_unbounded_implicit_search_walk_refusal(
             "native search path does not exist: /nope"
         ));
+    }
+
+    #[test]
+    fn context_args_preserve_directional_overrides_with_context_flag() {
+        let mut args = args_with(vec!["needle"], vec!["ctx.txt"], false);
+        args.context = Some(1);
+        args.after_context = Some(4);
+        assert_eq!(context_args(&args), ["-B", "1", "-A", "4"]);
+        args.after_context = None;
+        args.before_context = Some(3);
+        assert_eq!(context_args(&args), ["-B", "3", "-A", "1"]);
+        args.before_context = None;
+        args.context = Some(2);
+        assert_eq!(context_args(&args), ["-C", "2"]);
     }
 }

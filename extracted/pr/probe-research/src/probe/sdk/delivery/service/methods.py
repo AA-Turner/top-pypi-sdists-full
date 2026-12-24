@@ -292,11 +292,10 @@ class SdkMethods:
             return True
 
     async def start_background(self, connection: Connection, request: dict, start: Callable[[dict], dict]) -> dict:
-        """`start(request)` on a thread. A fenced caller's endpoint settings are dropped first (H-2:
-        the child uses this service's own). Refused when its `PROBE_BASE_URL` is one the stored login
-        may not go to and it brings no key of its own (D10, D26: the stored login follows that
-        variable). An answer not ready within BACKGROUND_WAIT_S reads `busy`; the start still
-        completes, and the next ask meets its lease."""
+        """`start(request)` on a thread, unless its caller is fenced. Refused when its `PROBE_BASE_URL`
+        is one the stored login may not go to and it brings no key of its own (D10, D26: the stored
+        login follows that variable). An answer not ready within BACKGROUND_WAIT_S reads `busy`; the
+        start still completes, and the next ask meets its lease."""
         if self.is_stopping:
             return {"accepted": False, "reason": BackgroundRefusal.STOPPING}
         pid = connection.peer_pid
@@ -308,14 +307,13 @@ class SdkMethods:
 
         def run_checked() -> dict:
             try:
-                checked = request
-                if request["env"].get(CALLER_FENCED_ENV) != "1" and self._check_fenced(pid):
-                    checked = {**request, "env": {**drop_fence_endpoint_names(request["env"]), **get_network_env()}}
+                # The caller is not looked at again: killed meanwhile it would read as fenced, and its drain would
+                # lose its server and hold the queue's lease with nothing it can send.
                 # Every fenced child, whatever key it holds (D-N1-11): its key would go to that address too.
-                is_fenced_child = checked["env"].get(CALLER_FENCED_ENV) == "1"
-                if (is_fenced_child or not has_own_key(checked["env"])) and not is_base_url_allowed(checked["env"]):
+                is_fenced_child = request["env"].get(CALLER_FENCED_ENV) == "1"
+                if (is_fenced_child or not has_own_key(request["env"])) and not is_base_url_allowed(request["env"]):
                     return {"accepted": False, "reason": BackgroundRefusal.UNKNOWN_ENDPOINT}
-                return start(checked)
+                return start(request)
             finally:
                 self._slots.release()
 

@@ -2,21 +2,21 @@
 #![cfg_attr(test, allow(clippy::similar_names))]
 #![doc = include_str!("../README.md")]
 
-use std::{collections::HashSet, fmt::Debug};
+use std::fmt::Debug;
 
 use context::Context;
 pub use context::{DEFAULT_FUEL, Options};
 use error::{Error, Fail};
 
-use node::Blocks;
+use node::{Blocks, Events};
 use range::Unmatched;
+use rustc_hash::FxHashSet;
 use span::Spanned;
 
 /// Context for parsing markdown content.
 pub mod context;
 /// Error types for the parser.
 pub mod error;
-mod input;
 pub mod lossless;
 /// Markdown nodes.
 pub mod node;
@@ -29,13 +29,18 @@ pub mod span;
 pub mod syntax;
 #[cfg(test)]
 mod test_utils;
-/// Parsing utilities.
-pub mod util;
 
 #[doc(hidden)]
 pub mod macros;
 
-pub use input::Input;
+/// Sets of bytes and scans for them.
+#[doc(inline)]
+pub use discord_markdown_bytes as bytes;
+/// The URL a link carries.
+#[doc(inline)]
+pub use discord_markdown_href as href;
+#[doc(inline)]
+pub use discord_markdown_input::Input;
 use span::Span;
 use tracing::Level;
 
@@ -48,17 +53,14 @@ pub fn parse<'data, S: Span>(
 	data: impl Into<Input<'data>> + Debug,
 	options: Options,
 ) -> Result<Blocks<'data, S>, Error> {
-	parse_rounds(&data.into(), options, |parsed, unmatched| {
+	parse_rounds(&data.into(), options, |events, span, unmatched| {
 		range::resolve(
-			parsed.value,
+			events,
 			options.syntaxes,
 			unmatched,
 			&mut node::Ids::default(),
 		)
-		.map(|nodes| Spanned {
-			value: nodes,
-			span: parsed.span,
-		})
+		.map(|nodes| Spanned { value: nodes, span })
 	})
 }
 
@@ -78,9 +80,10 @@ pub fn parse_lossless<'data>(
 		text: input.content,
 		start: input.start,
 	};
-	parse_rounds(&input, options, |parsed, unmatched| {
+	parse_rounds(&input, options, |events, span, unmatched| {
 		range::lossless::resolve(
-			parsed,
+			events,
+			&span,
 			source,
 			options.syntaxes,
 			unmatched,
@@ -89,10 +92,11 @@ pub fn parse_lossless<'data>(
 	})
 }
 
-/// Parse `input`, handing the result to `finish`.
+/// Parse `input`, handing what the parse wrote, and what that spans, to `finish`.
 ///
-/// Modifiers are parsed as delimiters and resolved into the tree once the whole message is in; see
-/// `range`. A delimiter run that the parse could only guess at and that then matches nothing was
+/// The parse writes the message as a flat run of events, and nothing is built until it is all in:
+/// modifiers are parsed as delimiters, and `finish` pairs them and builds the tree with them
+/// applied; see `range`. A delimiter run that the parse could only guess at and that then matches nothing was
 /// not a delimiter, so `finish` rejects it and the input is parsed again knowing that: an opener
 /// read before block syntax leaves its line a paragraph, and a run straight after a detected URL
 /// is the end of that URL. Each round settles at least one, and the rounds share one fuel tank.
@@ -100,18 +104,19 @@ pub fn parse_lossless<'data>(
 fn parse_rounds<'data, S: Span, T>(
 	input: &Input<'data>,
 	options: Options,
-	mut finish: impl FnMut(node::Elements<'data, S>, Unmatched) -> Result<T, Vec<range::delim::Offset>>,
+	mut finish: impl FnMut(Events<'data, S>, S, Unmatched) -> Result<T, Vec<range::delim::Offset>>,
 ) -> Result<T, Error> {
 	const ROUNDS: usize = 4;
 
-	let mut unmatched_delims = HashSet::new();
+	let mut unmatched_delims = FxHashSet::default();
 	let mut context = Context::new(options);
 
 	for round in 1..=ROUNDS {
 		context = context.with_unmatched_delims(&unmatched_delims);
 		let mut rest = *input;
-		let parsed = match node::block::block(&mut rest, &context) {
-			Ok(parsed) if rest.is_empty() => parsed,
+		let mut events = Events::for_input(input);
+		let span = match node::block::block(&mut rest, &context, &mut events) {
+			Ok(span) if rest.is_empty() => span,
 			Err(Fail::OutOfFuel) => return Err(Error::OutOfFuel),
 			Ok(_) | Err(Fail::NoMatch) => return Err(Error::Parse { offset: rest.start }),
 		};
@@ -121,7 +126,7 @@ fn parse_rounds<'data, S: Span, T>(
 		} else {
 			Unmatched::Text
 		};
-		match finish(parsed, unmatched) {
+		match finish(events, span, unmatched) {
 			Ok(finished) => return Ok(finished),
 			Err(unmatched) => unmatched_delims.extend(unmatched),
 		}

@@ -1,8 +1,10 @@
 import base64
 import binascii
+import contextlib
 import gzip
 import importlib.util
 import logging
+import math
 import os
 import re
 import stat
@@ -88,6 +90,9 @@ def _get_triton_timeout_seconds() -> float:
 
     try:
         parsed_timeout = float(raw_timeout)
+        if math.isnan(parsed_timeout):
+            logger.debug("Ignoring invalid %s=%r", _TRITON_TIMEOUT_ENV_VAR, raw_timeout)
+            return _DEFAULT_TRITON_TIMEOUT_SECONDS
         # Intentionally allow float("inf") so operators can disable Triton HTTP timeouts
         # entirely, while still clamping accidental negative values to zero seconds.
         return max(parsed_timeout, 0.0)
@@ -234,6 +239,14 @@ class CybertBackend(ComputeBackend):
     ) -> SearchResult:
         validate_max_count(config)
         _ = pattern
+        if config is not None and config.max_count == 0:
+            return SearchResult(
+                matches=[],
+                total_files=0,
+                total_matches=0,
+                routing_backend="CybertBackend",
+                routing_reason="nlp_cybert",
+            )
         lines = _read_cybert_lines(file_path)
         if not lines:
             return SearchResult(
@@ -294,7 +307,21 @@ class CybertBackend(ComputeBackend):
                     f"CyBERT classification contains duplicate line_index {raw_idx}"
                 )
             seen_indices.add(raw_idx)
-            confidence = float(classification.get("confidence", 0.0))
+            raw_confidence = classification.get("confidence", 0.0)
+            if isinstance(raw_confidence, bool):
+                raise BackendExecutionError(
+                    f"CyBERT classification confidence must be numeric, got {raw_confidence!r}"
+                )
+            try:
+                confidence = float(raw_confidence)
+            except (TypeError, ValueError) as exc:
+                raise BackendExecutionError(
+                    f"CyBERT classification confidence must be numeric, got {raw_confidence!r}"
+                ) from exc
+            if not math.isfinite(confidence):
+                raise BackendExecutionError(
+                    f"CyBERT classification confidence must be finite, got {confidence!r}"
+                )
             if confidence < threshold:
                 continue
             label = str(classification.get("label", "info"))
@@ -306,6 +333,12 @@ class CybertBackend(ComputeBackend):
                     file=file_path,
                 )
             )
+            if (
+                config is not None
+                and config.max_count is not None
+                and len(matches) >= config.max_count
+            ):
+                break
 
         matched_file_paths = [file_path] if matches else []
         fallback_reason: str | None = None
@@ -413,34 +446,36 @@ class CybertBackend(ComputeBackend):
             inputs.append(httpclient.InferInput("input_ids", tokens["input_ids"].shape, "INT64"))
             inputs[0].set_data_from_numpy(tokens["input_ids"])
 
+        infer_tracer: Any = None
         try:
             from opentelemetry import trace
 
-            tracer = trace.get_tracer(__name__)
-            with tracer.start_as_current_span("cybert_classification_inference"):
+            infer_tracer = trace.get_tracer(__name__)
+        except ImportError:
+            pass
+
+        try:
+            span_ctx = (
+                infer_tracer.start_as_current_span("cybert_classification_inference")
+                if infer_tracer is not None
+                else contextlib.nullcontext()
+            )
+            with span_ctx:
                 result = client.infer(model_name=self.model_name, inputs=inputs)
                 probs = result.as_numpy("logits")
         except Exception as exc:
-            logger.debug(
-                "CyBERT traced inference failed, retrying inference without tracer: %s",
-                exc,
-            )
-            try:
-                result = client.infer(model_name=self.model_name, inputs=inputs)
-                probs = result.as_numpy("logits")
-            except Exception as exc:
-                if not raise_on_provider_error:
-                    logger.warning(
-                        "CyBERT inference failed; falling back to heuristic classifier (%s: %s)",
-                        type(exc).__name__,
-                        exc,
-                    )
-                    return self._heuristic_classify(lines), {
-                        "provider_used": "heuristic",
-                        "provider_status": "fallback",
-                        "fallback_reason": f"CyBERT inference failed ({type(exc).__name__})",
-                    }
-                raise RuntimeError(f"CyBERT inference failed: {exc}") from exc
+            if not raise_on_provider_error:
+                logger.warning(
+                    "CyBERT inference failed; falling back to heuristic classifier (%s: %s)",
+                    type(exc).__name__,
+                    exc,
+                )
+                return self._heuristic_classify(lines), {
+                    "provider_used": "heuristic",
+                    "provider_status": "fallback",
+                    "fallback_reason": f"CyBERT inference failed ({type(exc).__name__})",
+                }
+            raise RuntimeError(f"CyBERT inference failed: {exc}") from exc
 
         threshold = getattr(config, "nlp_threshold", 0.0) if config else 0.0
 

@@ -5,7 +5,6 @@ from collections.abc import Callable, Iterator
 from ctypes import c_void_p, pointer
 from ctypes.wintypes import DWORD
 from typing import TYPE_CHECKING, Any
-from typing import Union as _UnionT
 
 from comtypes import GUID, COMObject, IUnknown
 from comtypes.automation import IDispatch
@@ -134,7 +133,7 @@ class ConnectableObjectMixin:
     def IConnectionPointContainer_EnumConnectionPoints(
         self, this: Any, ppEnum: c_void_p
     ) -> "hints.Hresult":
-        # according to MSDN, E_NOTIMPL is specificially disallowed
+        # according to MSDN, E_NOTIMPL is specifically disallowed
         # because, without typeinfo, there's no way for the caller to
         # find out.
         return E_NOTIMPL
@@ -162,7 +161,7 @@ class ConnectableObjectMixin:
         return CONNECT_E_NOCONNECTION
 
     def Fire_Event(
-        self, itf: _UnionT[int, type[IDispatch]], name: str, *args: Any, **kw: Any
+        self, itf: int | type[IDispatch], name: str, *args: Any, **kw: Any
     ) -> Any:
         # Fire event 'name' with arguments *args and **kw.
         # Accepts either an interface index or an interface as first argument.

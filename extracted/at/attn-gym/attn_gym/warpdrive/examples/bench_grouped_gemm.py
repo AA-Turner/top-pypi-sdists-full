@@ -5,7 +5,7 @@ grouped GEMM template and FlexGEMM's QUACK backend.
 
 Run under gpu-run. Compilation, Inductor autotuning, allocation, reference checks and capture
 are untimed. Each graph holds ``CALLS_PER_GRAPH`` calls; times are microseconds per call.
-Alternate variant order across rounds and report the minimum round median. Shared-GPU
+Rotate variant order across rounds and report the minimum round median. Shared-GPU
 interference can still affect it. TFLOP/s uses ``2 * sum(size_g) * N * K``.
 
 Print launched kernel names to identify the compiled route: FlexGEMM's TRITON backend without
@@ -29,11 +29,12 @@ from attn_gym.warpdrive import (
     CtaPair,
     StaticPersistent,
 )
-from attn_gym.warpdrive.examples.bench_support import benchmark_cuda_graph_stats, settle
+from attn_gym.warpdrive.examples.bench_support import capture, time_graphs
 from attn_gym.warpdrive.examples.grouped_gemm import (
     GroupedGemm,
     compile_grouped_gemm,
     grouped_gemm_reference,
+    output_tma_slots,
 )
 
 CALLS_PER_GRAPH = 20
@@ -66,9 +67,7 @@ def _identity(acc):
 
 
 def _flex_grouped_mm(a, bt, offs, options):
-    return flex_gemm(
-        F.grouped_mm, (a, bt), _identity, gemm_kwargs={"offs": offs}, kernel_options=options
-    )
+    return flex_gemm(F.grouped_mm, (a, bt), _identity, gemm_kwargs={"offs": offs}, kernel_options=options)
 
 
 def _grouped_mm(a, bt, offs):
@@ -156,9 +155,10 @@ def variants_for(a, b, offsets, labels: list[str]) -> dict:
             fn = compile_grouped_gemm(op)
             out = torch.empty(a.shape[0], b.shape[1], device=a.device, dtype=a.dtype)
             workspace, sms = op.work.launch_args(a.device)
+            slots = output_tma_slots(op, *out.shape, a.device)
 
-            def call(fn=fn, out=out, workspace=workspace, sms=sms):
-                fn(a, b, out, offsets, workspace, sms)
+            def call(fn=fn, out=out, workspace=workspace, slots=slots, sms=sms):
+                fn(a, b, out, offsets, workspace, slots, sms)
                 return out
 
             calls[label] = call
@@ -185,31 +185,15 @@ def run_shape(sizes: list[int], n, k, labels, samples, rounds) -> dict:
         if label.startswith(("flex_", "triton_")):
             kernels[label] = kernels_per_call(call)
             print(f"{label}: kernels {[k[:48] for k in kernels[label]]}", flush=True)
-    graphs = {}
-    for label, call in calls.items():
-        graph = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(graph):
-            for _ in range(CALLS_PER_GRAPH):
-                call()
-        graphs[label] = graph
-        graph.replay()
-    torch.cuda.synchronize()
-    settle(graphs.values(), seconds=2.0)
-    medians = {label: [] for label in calls}
-    for round_idx in range(rounds):
-        order = list(calls) if round_idx % 2 == 0 else list(reversed(calls))
-        for label in order:
-            stats = benchmark_cuda_graph_stats(graphs[label], num_iters=samples, warmup_iters=2)
-            medians[label].append(stats.median_us / CALLS_PER_GRAPH)
+    graphs = {label: capture(call, CALLS_PER_GRAPH) for label, call in calls.items()}
+    medians = time_graphs(graphs, rounds, samples)
     flops = 2 * sum(sizes) * n * k
     best = {label: min(v) for label, v in medians.items()}
     tflops = {label: flops / us / 1e6 for label, us in best.items()}
     shape = f"G={groups} M={tokens} N={n} K={k}"
     print(
         shape,
-        "  ".join(
-            f"{label} {us:.1f} us ({tflops[label]:.0f} TFLOP/s)" for label, us in best.items()
-        ),
+        "  ".join(f"{label} {us:.1f} us ({tflops[label]:.0f} TFLOP/s)" for label, us in best.items()),
         flush=True,
     )
     return {
@@ -226,9 +210,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--shape", type=int, nargs="*", choices=range(len(SHAPES)))
-    workload.add_argument(
-        "--sparse-decode", action="store_true", help="route 32 rows uniformly across 256 experts"
-    )
+    workload.add_argument("--sparse-decode", action="store_true", help="route 32 rows uniformly across 256 experts")
     parser.add_argument(
         "--variants",
         nargs="+",
@@ -250,9 +232,7 @@ def main() -> None:
         cases = [(skewed_sizes(g, m), n, k) for g, m, n, k in shapes]
     results = [run_shape(*case, args.variants, args.samples, args.rounds) for case in cases]
     if args.output is not None:
-        args.output.write_text(
-            json.dumps({"gpu": torch.cuda.get_device_name(), "results": results}, indent=2)
-        )
+        args.output.write_text(json.dumps({"gpu": torch.cuda.get_device_name(), "results": results}, indent=2))
 
 
 if __name__ == "__main__":

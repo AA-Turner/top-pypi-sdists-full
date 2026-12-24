@@ -1,28 +1,30 @@
 //! Link parsing.
 //!
-//! All links are [`url::Url`]s, but are highly restricted to prevent abuse.
+//! All links are URLs, but are highly restricted to prevent abuse. A link carries its URL as an
+//! [`Href`], its serialization.
 
 use std::{
 	borrow::Cow,
 	cell::{Cell, RefMut},
-	collections::{HashMap, HashSet},
 };
 
 use derive_where::derive_where;
 use icu_properties::{CodePointMapData, CodePointMapDataBorrowed, props::GeneralCategory};
-use itertools::Itertools;
+use memchr::memchr_iter;
+use rustc_hash::{FxHashMap, FxHashSet};
 use url::{SyntaxViolation, Url};
 
 use crate::{
 	Input,
+	bytes::{ByteFinder, ByteSet},
 	context::Context,
 	error::{Fail, PResult},
-	input::token,
+	href::{Href, PlainUrl},
 	lossless::TokenKind,
 	node::{Element, Elements, Sequence},
 	range::delim,
 	scope::Scope,
-	span::{Span, Spanned, Trace},
+	span::{InputExt, Span, Spanned, Trace, token},
 };
 
 pub mod auto;
@@ -73,10 +75,11 @@ pub enum PathFilter {
 }
 
 impl PathFilter {
-	/// Whether the path of `url` is one this filter accepts.
+	/// Whether `path`, a URL's path as [`Url::path`] gives it, is one this filter accepts.
 	#[must_use]
-	fn accepts(self, url: &Url) -> bool {
-		let Some(segments) = url.path_segments() else {
+	fn accepts(self, path: &str) -> bool {
+		// as `Url::path_segments`, which has none for a URL that cannot be a base
+		let Some(segments) = path.strip_prefix('/').map(|path| path.split('/')) else {
 			return false;
 		};
 		// A trailing slash and an empty path both yield empty segments.
@@ -251,7 +254,7 @@ pub struct Link<S: Span, N> {
 	pub bracketed: bool,
 	/// The text of the link. Never contains emoji or link elements.
 	pub text: Option<Sequence<S, N>>,
-	pub url: Url, // TODO: serialize this as struct
+	pub url: Href,
 	pub title: Option<String>,
 }
 
@@ -267,7 +270,7 @@ fn is_link_char(ch: char) -> bool {
 /// Whether a character is punctuation that a link can contain but not end with. That includes
 /// modifier delimiters, so `**https://discord.com**` is a bold link, while `foo_bar` and
 /// `Endemic_(epidemiology)` stay inside one.
-fn is_trailing_punctuation(ch: char) -> bool {
+const fn is_trailing_punctuation(ch: char) -> bool {
 	matches!(
 		ch,
 		'.' | ',' | ':' | ';' | '"' | '\'' | ']' | '*' | '_' | '~' | '|'
@@ -281,11 +284,27 @@ fn is_terminal_char(ch: char) -> bool {
 
 /// Whether `byte` is a link character that [`link_chars_run`] takes without a second look: printable
 /// ASCII that cannot end a link, open or close a group, or begin the terminal of any scope.
-fn is_plain_link_byte(byte: u8) -> bool {
+const fn is_plain_link_byte(byte: u8) -> bool {
 	byte.is_ascii_graphic()
-		&& !is_trailing_punctuation(char::from(byte))
+		&& !is_trailing_punctuation(byte as char)
 		&& !matches!(byte, b'<' | b'>' | b'(' | b')' | b'[')
 }
+
+/// Every byte but those of [`is_plain_link_byte`]: where a run of them ends.
+static NOT_PLAIN_LINK_BYTES: ByteFinder = {
+	let mut bytes = ByteSet::new();
+	let mut byte = u8::MIN;
+	loop {
+		if !is_plain_link_byte(byte) {
+			bytes.insert(byte);
+		}
+		if byte == u8::MAX {
+			break;
+		}
+		byte += 1;
+	}
+	ByteFinder::new(bytes)
+};
 
 /// Consume a link character that is not terminal. A balanced `(…)` group is consumed whole by
 /// [`link_chars_run`], so any `)` reaching here is unmatched and belongs to the surrounding text
@@ -375,7 +394,7 @@ fn scan_link_chars(
 	input: &mut Input,
 	context: &Context,
 	reach: usize,
-	mut ends: Option<&mut HashMap<usize, usize>>,
+	mut ends: Option<&mut FxHashMap<usize, usize>>,
 ) -> PResult<()> {
 	// Inside balanced parens, use the stricter variant so ) is never consumed as a link char.
 	// This ensures the group's closing `)` always matches without backtracking. A masked link's
@@ -397,16 +416,13 @@ fn scan_link_chars(
 	let mut suffixes = Vec::new();
 	let mut opens = Vec::new();
 	let mut outermost = *input;
-	let mut unclosed = HashSet::new();
+	let mut unclosed = FxHashSet::default();
 	loop {
 		if opens.is_empty() && input.start >= reach {
 			break;
 		}
 
-		let plain = input
-			.bytes()
-			.take_while(|&byte| is_plain_link_byte(byte))
-			.count();
+		let plain = NOT_PLAIN_LINK_BYTES.find_in(input.as_bytes());
 		if plain > 0 {
 			input.advance(plain);
 			continue;
@@ -492,6 +508,26 @@ fn scan_link_chars(
 	Ok(())
 }
 
+/// What one inline loop has learned about the destinations of the masked links in its input.
+///
+/// Destinations nest, since every `](` inside one opens another, so the masked links a loop tries
+/// read the same text again and again. Everything here is keyed by offset, so it holds for one
+/// input and one enclosing grammar: [`crate::node::inline::inline`] starts each loop with its own,
+/// in [`Context::masked_destinations`].
+///
+/// What it holds is for the parsers of this module alone, which are the ones that keep it. To
+/// anything else it is only something to start empty, with [`Default`], and hand on.
+#[derive(Debug, Default)]
+pub struct MaskedDestinations {
+	/// Where the run of link characters that starts at an offset ends, for the offsets just inside
+	/// a `](`. Kept by the scan itself, in [`link_chars_run`].
+	run_ends: FxHashMap<usize, usize>,
+	/// Whether a link closes at an offset where its destination's run ended: with a `)`, or with
+	/// a title and then one. Every destination left unclosed inside a run ends where that run
+	/// does, so they all ask this of the same offset. Kept by the destination parser in [`masked`].
+	closes: FxHashMap<usize, bool>,
+}
+
 /// Consume a run of link characters, at least one, with any balanced `(…)` groups in it; see
 /// [`scan_link_chars`].
 ///
@@ -570,7 +606,7 @@ fn link_chars<'data>(input: &mut Input<'data>, context: &Context) -> PResult<&'d
 ///
 /// # Errors
 /// If the content does not begin with a valid URL.
-pub fn verify_url(input: &mut Input, context: &Context) -> PResult<Url> {
+pub fn verify_url(input: &mut Input, context: &Context) -> PResult<Href> {
 	let text = link_chars(input, context)?;
 	parse_and_validate_url(text, context.dev_links).ok_or(Fail::NoMatch)
 }
@@ -587,7 +623,7 @@ pub fn verify_url(input: &mut Input, context: &Context) -> PResult<Url> {
 pub fn shown_url<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
-) -> PResult<(Url, Option<Elements<'data, S>>, S::Syntax)> {
+) -> PResult<(Href, Option<Elements<'data, S>>, S::Syntax)> {
 	let start = input.start;
 	let text = link_chars(input, context)?;
 	let url = parse_and_validate_url(text, context.dev_links).ok_or(Fail::NoMatch)?;
@@ -608,6 +644,38 @@ pub fn shown_url<'data, S: Span>(
 	Ok((url, Some(text), S::Syntax::default()))
 }
 
+/// Whether `text` begins as something [`parse_and_validate_url`] accepts has to: with one of
+/// [`SCHEMALESS_DOMAINS`], or with the name of one of [`scheme::ALL`] that `dev_links` permits and
+/// its `:`, once the spaces and controls the URL parser drops from the start are past. Text that
+/// carries on from there may still not be a URL, but text that does not begin so never is, however
+/// it carries on.
+///
+/// That is all it takes to turn away what a `<` begins nearly everywhere it is not an auto link,
+/// like a mention, without reading on to where it ends.
+#[must_use]
+pub fn may_begin_url(text: &str, dev_links: bool) -> bool {
+	let bytes = text.as_bytes();
+	// a domain and a scheme both begin with a letter, which is as far as most text gets
+	if !bytes
+		.first()
+		.is_some_and(|&byte| byte <= b' ' || byte.is_ascii_alphabetic())
+	{
+		return false;
+	}
+	if schemaless_domain(text).is_some() {
+		return true;
+	}
+	// The parser also drops every tab and line ending inside the scheme, but as a syntax
+	// violation, so a scheme only counts written whole.
+	let bytes = &bytes[bytes.iter().take_while(|&&byte| byte <= b' ').count()..];
+	scheme::ALL.iter().any(|scheme| {
+		let name = scheme.name().as_bytes();
+		scheme.allowed_by(dev_links)
+			&& bytes.get(name.len()) == Some(&b':')
+			&& bytes[..name.len()].eq_ignore_ascii_case(name)
+	})
+}
+
 /// Parse text content as a URL, ensuring that the URL is safe.
 ///
 /// Returns [`None`] if the URL is invalid, either because it is not a URL or because it fails
@@ -621,16 +689,86 @@ pub fn shown_url<'data, S: Span>(
 /// The resulting scheme is one of [`scheme::ALL`] that `dev_links` permits. If it is [`scheme::DEV`],
 /// the [`Url::domain`] is one of [`scheme::VALID_DEV_DOMAINS`].
 ///
+/// Nearly every link is a [`PlainUrl`], which is read without the URL parser; see
+/// `plain_validates`. Only the rest are parsed.
+///
 /// # Panics
 /// If a new [`SyntaxViolation`] has been added upstream without updating the internal logic.
 #[must_use]
-pub fn parse_and_validate_url(text: &str, dev_links: bool) -> Option<Url> {
-	// if the text contains any suspicious whitespace, this URL is suspicious
-	if text.is_empty() || text.chars().any(is_suspicious_whitespace) {
+pub fn parse_and_validate_url(text: &str, dev_links: bool) -> Option<Href> {
+	if text.is_empty() {
 		return None;
 	}
 
 	let schemaless = schemaless_domain(text);
+	let plain = match schemaless {
+		Some(_) => PlainUrl::https_implied(text),
+		None => PlainUrl::parse(text),
+	};
+	if let Some(plain) = plain {
+		return plain_validates(&plain, text, schemaless, dev_links).then(|| plain.href());
+	}
+
+	parsed_url_validates(text, schemaless, dev_links).map(Href::from)
+}
+
+/// Whether `plain`, read from `text`, passes [`parse_and_validate_url`]: whether the URL the parser
+/// reads `text` as would pass [`parsed_url_validates`].
+///
+/// A [`PlainUrl`] is printable ASCII, so it has no suspicious whitespace, and it begins with a
+/// letter. The parser reads it without a syntax violation, and with no port or credentials, and
+/// reads its host and path as `plain` does. What is left to check is the rest.
+fn plain_validates(
+	plain: &PlainUrl,
+	text: &str,
+	schemaless: Option<&SchemalessDomain>,
+	dev_links: bool,
+) -> bool {
+	// As `has_percent_encoded_domain` reads it, the host runs to the first `/`, so a query or
+	// fragment straight after the host is taken as part of it. A plain host holds no `%` itself.
+	let after_scheme = match schemaless {
+		Some(_) => text,
+		None => &text[plain.scheme().len() + "://".len()..],
+	};
+	let host_end = after_scheme.find('/').unwrap_or(after_scheme.len());
+	if contains_percent_encoding(&after_scheme[..host_end]) {
+		return false;
+	}
+
+	if let Some(schemaless_domain) = schemaless
+		&& !(schemaless_domain.matches_host(plain.host())
+			&& schemaless_domain.path.accepts(plain.path()))
+	{
+		return false;
+	}
+
+	// `http` and `https` are each a `scheme::Standard`, whose only requirement is a host
+	scheme::ALL
+		.iter()
+		.any(|scheme| scheme.allowed_by(dev_links) && scheme.name() == plain.scheme())
+}
+
+/// [`parse_and_validate_url`], by parsing `text`, which [`schemaless_domain`] gives `schemaless`.
+fn parsed_url_validates(
+	text: &str,
+	schemaless: Option<&SchemalessDomain>,
+	dev_links: bool,
+) -> Option<Url> {
+	// if the text contains any suspicious whitespace, this URL is suspicious
+	if has_suspicious_whitespace(text) {
+		return None;
+	}
+	// A URL begins with its scheme, and a scheme with a letter, once the parser has dropped the
+	// spaces and controls before it. Much of what is tried as a URL is plainly not one, like the
+	// inside of a mention, and this saves parsing it to find that out.
+	if !text
+		.bytes()
+		.find(|&byte| byte > b' ')
+		.is_some_and(|byte| byte.is_ascii_alphabetic())
+	{
+		return None;
+	}
+
 	let text = match schemaless {
 		Some(_) => Cow::Owned(format!("https://{text}")),
 		None => Cow::Borrowed(text),
@@ -680,7 +818,8 @@ pub fn parse_and_validate_url(text: &str, dev_links: bool) -> Option<Url> {
 			// comes from the parsed URL rather than the prefix that matched above, because a prefix
 			// is not a host: `discord.company.com` starts with `discord.com`.
 			if let Some(schemaless_domain) = schemaless
-				&& !(schemaless_domain.is_authority_of(url) && schemaless_domain.path.accepts(url))
+				&& !(schemaless_domain.is_authority_of(url)
+					&& schemaless_domain.path.accepts(url.path()))
 			{
 				return false;
 			}
@@ -705,7 +844,12 @@ pub fn parse_and_validate_url(text: &str, dev_links: bool) -> Option<Url> {
 /// [`scheme::Contact`] reads the path, but never begins a candidate.
 #[must_use]
 fn authority_could_validate(text: &str, dev_links: bool) -> bool {
-	if text.chars().any(is_suspicious_whitespace) {
+	plainly_validates(text) || parsed_authority_could_validate(text, dev_links)
+}
+
+/// [`authority_could_validate`], by parsing `text`.
+fn parsed_authority_could_validate(text: &str, dev_links: bool) -> bool {
+	if has_suspicious_whitespace(text) {
 		return false;
 	}
 
@@ -733,6 +877,45 @@ fn authority_could_validate(text: &str, dev_links: bool) -> bool {
 	scheme::ALL
 		.iter()
 		.any(|scheme| scheme.allowed_by(dev_links) && scheme.validate(&url))
+}
+
+/// Whether `text` is an authority that [`authority_could_validate`] accepts without having to
+/// parse it: `http://` or `https://` and a host, or a schemaless domain alone, where the host is
+/// plainly a domain name.
+///
+/// Nearly every link is written this way, and its authority would otherwise be parsed twice, here
+/// and then with the rest of the URL. This only ever saves the first of those: anything it is not
+/// sure of is left to the parser.
+fn plainly_validates(text: &str) -> bool {
+	match schemaless_domain(text) {
+		Some(domain) => domain.matches_host(text),
+		None => [scheme::HTTPS, scheme::HTTP].iter().any(|scheme| {
+			text.strip_prefix(scheme::Scheme::name(scheme))
+				.and_then(|rest| rest.strip_prefix("://"))
+				.is_some_and(is_plain_domain)
+		}),
+	}
+}
+
+/// Whether `host` is a domain name that the URL parser takes as it is written: labels of lowercase
+/// letters, digits and hyphens, none of them empty, with nothing for the parser to decode or to
+/// read as a number.
+///
+/// The parser reads a host whose last label is a number as an IPv4 address, which can fail, and
+/// decodes a label that begins `xn--` as Punycode, which can too.
+fn is_plain_domain(host: &str) -> bool {
+	let mut labels = host.split('.');
+	let begins_with_a_letter =
+		|label: &str| label.as_bytes().first().is_some_and(u8::is_ascii_lowercase);
+
+	labels.next_back().is_some_and(begins_with_a_letter)
+		&& host.split('.').all(|label| {
+			!label.is_empty()
+				&& !label.starts_with("xn--")
+				&& label
+					.bytes()
+					.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+		})
 }
 
 /// Whether `scheme` is one the URL standard calls special, which ends an authority at `\` as well
@@ -771,9 +954,38 @@ fn has_percent_encoded_domain(scheme: &str, url_str: &str) -> bool {
 
 /// Check whether the string contains any percent-encoded characters.
 fn contains_percent_encoding(s: &str) -> bool {
-	s.chars().tuple_windows().any(|(first, second, third)| {
-		first == '%' && second.is_ascii_hexdigit() && third.is_ascii_hexdigit()
+	let bytes = s.as_bytes();
+	memchr_iter(b'%', bytes).any(|percent| {
+		matches!(
+			bytes.get(percent + 1..percent + 3),
+			Some([first, second]) if first.is_ascii_hexdigit() && second.is_ascii_hexdigit()
+		)
 	})
+}
+
+/// Every byte of a character that might be [`is_suspicious_whitespace`]: the ASCII that is, which
+/// is every control but `\n`, and anything outside ASCII.
+static MAYBE_SUSPICIOUS_WHITESPACE: ByteFinder = {
+	let mut bytes = ByteSet::new();
+	let mut byte = u8::MIN;
+	loop {
+		if !byte.is_ascii() || (byte.is_ascii_control() && byte != b'\n') {
+			bytes.insert(byte);
+		}
+		if byte == u8::MAX {
+			break;
+		}
+		byte += 1;
+	}
+	ByteFinder::new(bytes)
+};
+
+/// Whether any character of `text` is [`is_suspicious_whitespace`].
+fn has_suspicious_whitespace(text: &str) -> bool {
+	// Everything before the first byte that might be is ASCII that is not, so that byte begins
+	// a character, and only the characters from there on need a closer look.
+	let first = MAYBE_SUSPICIOUS_WHITESPACE.find_in(text.as_bytes());
+	text[first..].chars().any(is_suspicious_whitespace)
 }
 
 /// Check whether a character is considered suspicious whitespace. Suspicious whitespace includes
@@ -843,10 +1055,265 @@ mod test {
 	use url::Url;
 
 	use super::parse_and_validate_url;
+	use crate::href::Href;
 
 	/// Validate `s` with every rule allowed.
-	fn validate(s: &str) -> Option<Url> {
+	fn validate(s: &str) -> Option<Href> {
 		parse_and_validate_url(s, true)
+	}
+
+	/// Whatever validates begins the way [`super::may_begin_url`] asks, so turning text away by
+	/// how it begins never loses a link: every start a URL could have, before every way it could
+	/// carry on, with and without dev links.
+	#[test]
+	fn whatever_validates_begins_as_a_url_may() {
+		use super::may_begin_url;
+
+		const STARTS: [&str; 24] = [
+			"",
+			"\u{1}",
+			" ",
+			"\u{1f} \u{0}",
+			"\t",
+			"\u{a0}",
+			"x",
+			"@",
+			"h",
+			"ht\ttp",
+			"HTTPS",
+			"hTtP",
+			"http",
+			"https",
+			"discord",
+			"dev",
+			"DEV",
+			"tel",
+			"sms",
+			"mailto",
+			"ftp",
+			"a",
+			"t",
+			"id",
+		];
+		const RESTS: [&str; 22] = [
+			"",
+			":",
+			"://",
+			"://example.com",
+			"://example.com/a?b#c",
+			"://branch/main",
+			":/example.com",
+			":123",
+			":a@b.co",
+			":home",
+			":name:123",
+			"s://example.com",
+			".gg/abc",
+			".com/invite/abc",
+			"app.com/invite/abc",
+			"discord.gg/abc",
+			"www.discord.gg/abc",
+			"canary.discord.com/channels/1/2",
+			"discord.new/abc",
+			" https://example.com",
+			"\u{1}https://example.com",
+			"x",
+		];
+
+		let mut accepted = 0;
+		for start in STARTS {
+			for rest in RESTS {
+				let s = format!("{start}{rest}");
+				for dev_links in [true, false] {
+					if parse_and_validate_url(&s, dev_links).is_some() {
+						accepted += 1;
+						assert!(may_begin_url(&s, dev_links), "{s:?} with {dev_links}");
+					}
+				}
+			}
+		}
+		assert!(accepted > 40, "only {accepted} validated");
+		// what the URL parser drops from the start does not turn the text away
+		assert!(may_begin_url("\u{1} https://example.com", true));
+		assert!(!may_begin_url("@123", true));
+		assert!(!may_begin_url("a:name:123", true));
+		assert!(!may_begin_url("dev://branch/main", false));
+	}
+
+	/// An authority accepted without parsing it is one that parsing it accepts, so that skipping
+	/// the parse never keeps a candidate the parse would have turned away early.
+	#[test]
+	fn plain_authorities_are_ones_the_parser_accepts() {
+		use super::{
+			SCHEMALESS_DOMAINS, authority_could_validate, parsed_authority_could_validate,
+			plainly_validates,
+		};
+
+		const LABELS: [&str; 22] = [
+			"a",
+			"b9",
+			"example",
+			"com",
+			"gg",
+			"discord",
+			"discordapp",
+			"www",
+			"canary",
+			"ptb",
+			"x-y",
+			"-x",
+			"x-",
+			"--",
+			"9",
+			"999",
+			"0x1f",
+			"0x",
+			"9a",
+			"xn--a",
+			"xn--",
+			"",
+		];
+		const PREFIXES: [&str; 6] = ["https://", "http://", "dev://", "discord://", "ftp://", ""];
+
+		let mut hosts = Vec::new();
+		for first in LABELS {
+			hosts.push(first.to_owned());
+			for second in LABELS {
+				hosts.push(format!("{first}.{second}"));
+				for third in LABELS {
+					hosts.push(format!("{first}.{second}.{third}"));
+				}
+			}
+		}
+
+		let mut plain = 0;
+		for host in &hosts {
+			for prefix in PREFIXES {
+				let text = format!("{prefix}{host}");
+				for dev_links in [false, true] {
+					if plainly_validates(&text) {
+						plain += 1;
+						assert!(parsed_authority_could_validate(&text, dev_links), "{text}");
+					}
+					assert_eq!(
+						authority_could_validate(&text, dev_links),
+						parsed_authority_could_validate(&text, dev_links),
+						"{text}"
+					);
+				}
+			}
+		}
+		assert!(plain > 1_000, "only {plain} authorities were plain");
+
+		// what nearly every link is written with
+		for text in ["https://example.com", "http://a.b9", "https://x-y.gg"] {
+			assert!(plainly_validates(text), "{text}");
+		}
+		for domain in SCHEMALESS_DOMAINS {
+			assert!(plainly_validates(domain.domain), "{}", domain.domain);
+			for subdomain in domain.subdomains {
+				let text = format!("{subdomain}{}", domain.domain);
+				assert!(plainly_validates(&text), "{text}");
+			}
+		}
+		// and what is left to the parser
+		for text in [
+			"https://",
+			"https://1.2.3.4",
+			"https://a.0x1f",
+			"https://xn--a.com",
+			"https://a..b",
+			"https://a.b.",
+			"https://A.b",
+			"https://a:1",
+			"https://a@b",
+			"dev://branch",
+			"discord.gg.a",
+			"example.com",
+		] {
+			assert!(!plainly_validates(text), "{text}");
+		}
+	}
+
+	/// Nothing that begins without a letter is a URL, which is what lets validation turn it away
+	/// unparsed.
+	#[test]
+	fn only_a_letter_begins_a_url() {
+		for first in (0..0x80u8)
+			.map(char::from)
+			.chain(['é', '\u{a0}', '\u{1f44d}'])
+		{
+			for rest in ["https://a.b/c", ":a", "://a.b", "a.b/c", "@a.b", ""] {
+				for padding in ["", " ", "\n", " \n "] {
+					let text = format!("{padding}{first}{rest}");
+					if !first.is_ascii_alphabetic() && first > ' ' {
+						assert!(Url::parse(&text).is_err(), "{text:?}");
+						assert_eq!(validate(&text), None, "{text:?}");
+					}
+				}
+			}
+		}
+		// the parser drops spaces and line endings before a scheme, so validation looks past them
+		for text in [" https://a.b/c", "\nhttps://a.b/c", "  \n https://a.b/c"] {
+			assert!(validate(text).is_some(), "{text:?}");
+		}
+	}
+
+	/// Suspicious whitespace is found wherever it is in the text: among ASCII, and after
+	/// characters outside it.
+	#[test]
+	fn finds_suspicious_whitespace_anywhere() {
+		use super::{
+			MAYBE_SUSPICIOUS_WHITESPACE, has_suspicious_whitespace, is_suspicious_whitespace,
+		};
+
+		for byte in 0..=u8::MAX {
+			assert_eq!(
+				MAYBE_SUSPICIOUS_WHITESPACE.set().contains(byte),
+				!byte.is_ascii() || is_suspicious_whitespace(char::from(byte)),
+				"{byte:#x}"
+			);
+		}
+
+		for ch in [
+			'\0', '\t', '\r', '\u{1b}', '\u{7f}', '\u{a0}', '\u{200b}', '\u{202e}', '\u{3164}',
+		] {
+			assert!(is_suspicious_whitespace(ch), "{ch:?}");
+			for prefix in [
+				"",
+				"abc",
+				"é",
+				"abcdefghijklmnopqrstuvwxyz0123456789",
+				"日本語 text",
+			] {
+				for suffix in ["", "x", "é", "abcdefghijklmnopqrstuvwxyz"] {
+					let text = format!("{prefix}{ch}{suffix}");
+					assert!(has_suspicious_whitespace(&text), "{text:?}");
+				}
+			}
+		}
+		for text in [
+			"",
+			"a b\nc",
+			"https://example.com/a?b=c#d",
+			"é",
+			"日本語 text, and more of it than fits in a chunk",
+		] {
+			assert!(!has_suspicious_whitespace(text), "{text:?}");
+		}
+	}
+
+	/// A percent-encoded character is a `%` and two hex digits, wherever it is.
+	#[test]
+	fn finds_percent_encoding() {
+		use super::contains_percent_encoding;
+
+		for s in ["%41", "a%4a", "a%fFb", "%%41", "é%41", "%4%41"] {
+			assert!(contains_percent_encoding(s), "{s}");
+		}
+		for s in ["", "%", "%4", "a%4", "%4g", "%g4", "100%", "4%é1", "%4é"] {
+			assert!(!contains_percent_encoding(s), "{s}");
+		}
 	}
 
 	#[test]
@@ -943,14 +1410,14 @@ mod test {
 	/// ends given here are not the real ones, so the scan only agrees with them if it never looks.
 	#[test]
 	fn known_run_ends_are_not_read_again() {
-		use std::collections::HashMap;
+		use rustc_hash::FxHashMap;
 
 		use crate::{Input, context::Context, scope::Scope};
 
 		let context = Context::default().with_scope(Scope::MaskedLinkLink);
 		let scan = |text: &'static str, known: (usize, usize)| {
 			let mut input = Input::from(text);
-			let mut ends = HashMap::from([known]);
+			let mut ends = FxHashMap::from_iter([known]);
 			super::scan_link_chars(&mut input, &context, usize::MAX, Some(&mut ends)).unwrap();
 			input.start
 		};
@@ -969,7 +1436,7 @@ mod test {
 	fn valid_url() {
 		let s = "https://wnelson.dev";
 		let res = validate(s);
-		assert_eq!(res, Some(Url::parse(s).unwrap()));
+		assert_eq!(res, Some(Url::parse(s).unwrap().into()));
 	}
 
 	#[test]
@@ -997,7 +1464,7 @@ mod test {
 	#[test]
 	fn dev_domains() {
 		for s in DEV_URLS {
-			assert_eq!(validate(s), Some(Url::parse(s).unwrap()), "{s}");
+			assert_eq!(validate(s), Some(Url::parse(s).unwrap().into()), "{s}");
 		}
 
 		assert_eq!(validate("dev://nonsense/foo"), None);
@@ -1009,7 +1476,7 @@ mod test {
 		assert_eq!(validate("https://wnelson.dev/foo\\bar"), None);
 
 		let s = "dev://branch/foo\\bar";
-		assert_eq!(validate(s), Some(Url::parse(s).unwrap()));
+		assert_eq!(validate(s), Some(Url::parse(s).unwrap().into()));
 	}
 
 	/// A `dev` URL for each surface the client routes.
@@ -1032,11 +1499,11 @@ mod test {
 		// Only `dev` is gated.
 		assert_eq!(
 			parse_and_validate_url("https://wnelson.dev", without_dev),
-			Some(Url::parse("https://wnelson.dev").unwrap())
+			Some(Url::parse("https://wnelson.dev").unwrap().into())
 		);
 		assert_eq!(
 			parse_and_validate_url("mailto:tim@apple.com", without_dev),
-			Some(Url::parse("mailto:tim@apple.com").unwrap())
+			Some(Url::parse("mailto:tim@apple.com").unwrap().into())
 		);
 	}
 
@@ -1058,7 +1525,10 @@ mod test {
 	fn schemaless_domain() {
 		let s = "discord.gg/foo";
 		let res = validate(s);
-		assert_eq!(res, Some(Url::parse("https://discord.gg/foo").unwrap()));
+		assert_eq!(
+			res,
+			Some(Url::parse("https://discord.gg/foo").unwrap().into())
+		);
 	}
 
 	#[test]
@@ -1091,7 +1561,7 @@ mod test {
 		] {
 			assert_eq!(
 				validate(s),
-				Some(Url::parse(&format!("https://{s}")).unwrap()),
+				Some(Url::parse(&format!("https://{s}")).unwrap().into()),
 				"{s}"
 			);
 		}
@@ -1147,7 +1617,7 @@ mod test {
 			"http://discord.com/shopping-cart",
 			"https://discord.company.com/anything",
 		] {
-			assert_eq!(validate(s), Some(Url::parse(s).unwrap()), "{s}");
+			assert_eq!(validate(s), Some(Url::parse(s).unwrap().into()), "{s}");
 		}
 	}
 
@@ -1155,7 +1625,7 @@ mod test {
 	/// able to.
 	#[test]
 	fn plain_link_bytes_end_no_scope() {
-		use crate::{scope::ScopeSet, util::ByteSet};
+		use crate::{bytes::ByteSet, scope::ScopeSet};
 
 		let mut boundaries = ByteSet::default();
 		for scope in ScopeSet::all() {
@@ -1254,13 +1724,13 @@ mod test {
 			"https://example.com/abc||",
 			"https://example.com/a_b_",
 		] {
-			let expected = Inline::Link(Link {
+			let expected = Inline::Link(Box::new(Link {
 				kind: super::LinkKind::Detected,
 				bracketed: false,
 				url: s.parse().unwrap(),
 				text: None,
 				title: None,
-			});
+			}));
 			assert_eq!(inline_content(s), spanned_vec![expected], "{s}");
 		}
 

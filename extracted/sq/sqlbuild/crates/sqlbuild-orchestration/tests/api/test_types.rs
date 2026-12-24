@@ -21,7 +21,7 @@ pub(crate) struct NodeFactsFinishTestCase {
     pub(crate) description: &'static str,
     pub(crate) backend: Backend,
     /// The scope of a person's retry the worker finishes in place of the member's first attempt.
-    pub(crate) retry: Option<crate::runs::models::RetryMemberScope>,
+    pub(crate) retry: Option<crate::run_core::runs::models::RetryMemberScope>,
     /// Pairs of node facts the server takes as the worker derives them: all of them.
     pub(crate) expected_pairs: usize,
 }
@@ -64,6 +64,14 @@ pub(crate) struct WorkerDeadlineTestCase {
     pub(crate) budget: std::time::Duration,
     pub(crate) expected_kind: sqlbuild_recall::store::errors::StoreErrorKind,
     pub(crate) expected_arrival: bool,
+}
+
+pub(crate) struct RecallListingWorkTestCase {
+    pub(crate) description: &'static str,
+    pub(crate) rows_per_invocation: usize,
+    pub(crate) expected_listed: usize,
+    /// The most SQLite VM steps the whole listing may take.
+    pub(crate) expected_steps_at_most: u64,
 }
 
 pub(crate) struct RecallDeliveryTestCase {
@@ -484,7 +492,7 @@ pub(crate) struct OlderNodeReport {
 pub(crate) struct OlderNodeFinished {
     kind: String,
     node_key: String,
-    outcome: crate::runs::models::NodeOutcome,
+    outcome: crate::run_core::runs::models::NodeOutcome,
     rows_affected: Option<i64>,
     error_code: Option<String>,
     skipped_because_of: Option<String>,

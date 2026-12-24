@@ -4,9 +4,12 @@ without it (POST the record, then PATCH the run's env_ref to its hash): asked li
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 from ... import routes
+from ...artifact.kinds import ArtifactKind
 
 #: What `/v1/server/features` declares on a server with the route (review of #6875, B1).
 FEATURE = "run_execution_record"
@@ -78,6 +81,55 @@ def _can_set_env_ref(op_path: Any) -> bool:
     return kind is routes.WriteOp.RUN_PATCH and "env_ref" in body
 
 
+def build_code_lane(run_id: str, snapshot_id: str) -> str:
+    """The lane one snapshot's diffs and then its row ride, apart from the run's own: the row waits for its own diffs
+    alone (`outbox/held`)."""
+    return f"{_get_code_lanes(run_id)}:{snapshot_id}"
+
+
+def _get_code_lanes(run_id: str) -> str:
+    """What the lane of each snapshot of the run starts with; an older release's lane was this alone."""
+    return f"code-diff:{run_id}"
+
+
+def has_queued_code(
+    client: Any, run_id: str, *, snapshot_id: str | None = None, should_count_held: bool = True
+) -> bool:
+    """Whether a diff or a code-snapshot row of this run (of ``snapshot_id``: of that snapshot) still waits in the
+    outbox. ``should_count_held`` False: not one set aside after a failure, which no flush sends."""
+    from ...delivery.outbox.held import held_lanes
+
+    wanted = _get_code_lanes(run_id) if snapshot_id is None else build_code_lane(run_id, snapshot_id)
+    return any(
+        should_count_held or op["lane"] not in held_lanes(op_path.parent.parent)
+        for op_path, op in _read_code_ops(client, run_id, wanted)
+    )
+
+
+def load_queued_row_meta(client: Any, run_id: str, snapshot_id: str) -> dict[str, Any] | None:
+    """The `meta` of this snapshot's row as it waits in the outbox, the newest when it was written again; None when it
+    does not."""
+    if getattr(client, "journal", None) is None:
+        return None
+    bodies = [op.get("body") or {} for _, op in _read_code_ops(client, run_id, build_code_lane(run_id, snapshot_id))]
+    metas = [body["meta"] for body in bodies if body.get("kind") == ArtifactKind.CODE_SNAPSHOT and body.get("meta")]
+    return metas[-1] if metas else None
+
+
+def _read_code_ops(client: Any, run_id: str, wanted: str) -> Iterator[tuple[Path, dict[str, Any]]]:
+    """The run's waiting ops in the lane ``wanted``, or in one below it, oldest first in each queue."""
+    from ...delivery.journal.run_ops import RunOps
+
+    journal = client.journal
+    for op_path in RunOps(journal, run_id, blocking_only=False, queues=journal.namespaces()).pending():
+        try:
+            op = json.loads(op_path.read_text())
+        except (OSError, ValueError):
+            continue  # delivered since the listing
+        if f"{op.get('lane')}:".startswith(f"{wanted}:"):
+            yield op_path, op
+
+
 def deliver_record_old_way(client: Any, path: str, body: dict) -> dict | None:
     """The drain's way for a queued record that met a server without the route (a route-absent 404, B1): the two
     writes of before T9.11, so the record lands rather than being dead-lettered. A fallback record (the hardware
@@ -95,4 +147,4 @@ def deliver_record_old_way(client: Any, path: str, body: dict) -> dict | None:
 
 
 def _to_old_body(body: dict) -> dict:
-    return {key: value for key, value in body.items() if key != "is_fallback"}
+    return {key: value for key, value in body.items() if key not in ("is_fallback", "sections", "writer")}

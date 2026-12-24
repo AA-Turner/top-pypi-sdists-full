@@ -1,6 +1,6 @@
 """Time warpdrive GDN/KDA chained and unchained plans on few-tile shapes.
 
-The evidence behind NOTE [Chain plan cost] (attn_gym/linear/_delta_rule/warpdrive/drivers/
+The evidence behind NOTE [Chain plans] (attn_gym/linear/_delta_rule/warpdrive/drivers/
 plan.py). For each ``NxTxH`` case (N sequences of T tokens, H heads, BF16, ``--dim``, no state) it
 CUDA-graph-times the forward under ``no_grad`` and the backward alone (forward outside the graph)
 with the fused backend, the automatic warpdrive plan, and pinned plans: unchained (the forward's
@@ -28,10 +28,16 @@ from transformer_nuggets.utils.benchmark import benchmark_cuda_graph_stats
 
 from attn_gym.linear import chunk_gdn, chunk_kda
 from attn_gym.linear._delta_rule.warpdrive.drivers import gdn, kda
+from attn_gym.linear._delta_rule.warpdrive.drivers.plan import PieceTable
 from attn_gym.linear._delta_rule.warpdrive.piece_chain import choose_pieces
 
 DRIVERS = {"gdn": gdn, "kda": kda}
 OPS = {"gdn": chunk_gdn, "kda": chunk_kda}
+
+
+def shared_wave(per_sequence: int, num_seqs: int) -> PieceTable | None:
+    """The shared-wave table of ``per_sequence`` pieces per sequence, None for 0 (uncut)."""
+    return PieceTable(per_sequence * num_seqs) if per_sequence else None
 
 
 @contextmanager
@@ -42,15 +48,15 @@ def pinned_pieces(driver, forward: int | None, backward: int | None) -> Iterator
     if forward is not None:
         sms = torch.cuda.get_device_properties().multi_processor_count
 
-        def forward_plan(cls, tokens, num_seqs, heads, dim_v, device):
-            auto = builds[0](tokens, num_seqs, heads, dim_v, device)
+        def forward_plan(cls, tokens, num_seqs, heads, dim_v, *args, **options):
+            auto = builds[0](tokens, num_seqs, heads, dim_v, *args, **options)
             dv = 2 if not forward and dim_v == 128 and num_seqs * heads * 2 <= sms else 1
-            return replace(auto, pieces=forward, tiles_per_head=dv)
+            return replace(auto, chain=shared_wave(forward, num_seqs), tiles_per_head=dv)
 
         driver.ForwardPlan.build = classmethod(forward_plan)
     if backward is not None:
         driver.BackwardPlan.build = classmethod(
-            lambda cls, *args: replace(builds[1](*args), pieces=backward)
+            lambda cls, *args, **options: replace(builds[1](*args, **options), chain=shared_wave(backward, args[1]))
         )
     try:
         yield
@@ -78,9 +84,7 @@ def interleaved_medians(graphs: dict[str, torch.cuda.CUDAGraph], rounds: int) ->
     times = {name: [] for name in graphs}
     for index in range(rounds):
         for name in graphs if index % 2 == 0 else reversed(graphs):
-            stats = benchmark_cuda_graph_stats(
-                graphs[name], num_iters=20, warmup_iters=10, n_resamples=10
-            )
+            stats = benchmark_cuda_graph_stats(graphs[name], num_iters=20, warmup_iters=10, n_resamples=10)
             times[name].append(statistics.median(stats.samples_us))
     return {name: statistics.median(values) for name, values in times.items()}
 
@@ -131,11 +135,7 @@ def measure(family: str, case: str, dim: int, rounds: int) -> dict:
                 else:
                     output = forward(backend)
                     keep.append(output)  # replays read the forward's saved tensors
-                    graphs[name] = capture(
-                        lambda o=output: torch.autograd.grad(
-                            o, leaves, d_output, retain_graph=True
-                        )
-                    )
+                    graphs[name] = capture(lambda o=output: torch.autograd.grad(o, leaves, d_output, retain_graph=True))
         row[f"{direction}_geo_pieces"] = geo
         row[direction] = interleaved_medians(graphs, rounds)
     return row
@@ -149,9 +149,7 @@ def main() -> None:
     parser.add_argument("--dim", type=int, choices=(64, 128), default=128, help="K = V head dim")
     parser.add_argument("--rounds", type=int, default=3)
     args = parser.parse_args()
-    cases = args.cases or [
-        f"1x{t}x{h}" for h, t in itertools.product((2, 8, 32), (1024, 2048, 8192))
-    ]
+    cases = args.cases or [f"1x{t}x{h}" for h, t in itertools.product((2, 8, 32), (1024, 2048, 8192))]
     # Replays run backward graphs captured on a side stream after an eager forward.
     torch.autograd.graph.set_override_stale_capture_stream(True)
     with args.output.open("a") as file, torch.autograd.set_multithreading_enabled(False):

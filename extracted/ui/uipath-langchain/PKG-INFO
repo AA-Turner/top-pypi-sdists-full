@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: uipath-langchain
-Version: 0.22.50
+Version: 0.22.54
 Summary: Python SDK that enables developers to build and deploy LangGraph agents to the UiPath Cloud Platform
 Project-URL: Homepage, https://uipath.com
 Project-URL: Repository, https://github.com/UiPath/uipath-langchain-python
@@ -30,8 +30,9 @@ Requires-Dist: openinference-instrumentation-langchain<0.2.0,>=0.1.69
 Requires-Dist: pillow<14.0.0,>=13.0.0
 Requires-Dist: pydantic-settings>=2.6.0
 Requires-Dist: python-dotenv<2.0.0,>=1.2.2
+Requires-Dist: python-multipart>=0.0.36
 Requires-Dist: rdflib<8.0.0,>=7.0.0
-Requires-Dist: uipath-core<0.7.0,>=0.6.1
+Requires-Dist: uipath-core<0.7.0,>=0.6.2
 Requires-Dist: uipath-langchain-client[openai]<1.25.0,>=1.24.3
 Requires-Dist: uipath-llm-client<1.25.0,>=1.24.3
 Requires-Dist: uipath-platform<0.4.0,>=0.3.48

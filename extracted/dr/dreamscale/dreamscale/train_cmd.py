@@ -716,15 +716,90 @@ def run_deploy(
     region: str | None = None,
     region_fallback: bool | None = None,
     executed: int | None = None,
+    into: str | None = None,
+    note: str | None = None,
     wait: bool = True,
     client_factory: Callable[..., Any] = ControlPlaneClient,
     print_fn: Callable[[str], None] = print,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict:
     """Deploy a checkpoint (default the latest) and follow its GPU check like
-    `deployments create`. ``region_fallback``: whether its server may start in the
-    next-closest region when its own is full (None: the server's default, on). ``executed``:
-    the rows the robot executes per chunk (None: the run's own)."""
+    `deployments create`, or promote it into an existing deployment with ``into``.
+    ``region_fallback``: whether its server may start in the next-closest region when its own is
+    full (None: the server's default, on). ``executed``: the rows the robot executes per chunk
+    (None: the run's own)."""
+    if into is not None:
+        result = call(
+            client_factory,
+            "deploy_training",
+            run_id,
+            step=step,
+            into=into,
+            note=note,
+            **({"executed_actions": executed} if executed is not None else {}),
+        )
+        rev = result.get("revision") or {}
+        deployment = result.get("deployment") or result
+        num = rev.get("revision_number") or rev.get("number")
+        which = f"{run_id} step {step:,}" if step else f"{run_id}'s latest checkpoint"
+        if result.get("instant") or (
+            rev.get("status") in ("ready", "active") and rev.get("is_active")
+        ):
+            print_fn(
+                f"✓ Promoted {which} into {deployment.get('full_slug') or deployment.get('id')} "
+                f"as v{num} (live now)."
+            )
+            return deployment
+        print_fn(
+            f"Building v{num} of "
+            f"{deployment.get('full_slug') or deployment.get('id')} from {which} in the "
+            "background (current revision stays live until ready)."
+        )
+        if wait and num is not None:
+            from dreamscale.checkpoints_cmd import POLL_S
+
+            while rev.get("status") == "building":
+                sleep(POLL_S)
+                listed = call(
+                    client_factory,
+                    "list_deployment_revisions",
+                    deployment.get("id") or into,
+                )
+                matched = next(
+                    (r for r in listed.get("revisions") or []
+                     if (r.get("revision_number") or r.get("number")) == num),
+                    None,
+                )
+                if matched is None:
+                    break
+                rev = matched
+            if rev.get("status") in ("ready", "active"):
+                print_fn(
+                    f"✓ Promoted {deployment.get('full_slug') or into} to v{num}."
+                )
+            elif rev.get("status") == "failed":
+                err = rev.get("error") or {}
+                raise errors.DreamscaleError(
+                    errors.ErrorInfo(
+                        code=str(err.get("code") or "revision_failed"),
+                        problem=str(err.get("message") or f"Revision v{num} failed"),
+                        cause="the revision build failed; your previous revision remains live",
+                        fix=str(
+                            err.get("fix") or "Inspect the checkpoint and try promoting again."
+                        ),
+                    )
+                )
+        elif rev.get("status") == "failed":
+            err = rev.get("error") or {}
+            raise errors.DreamscaleError(
+                errors.ErrorInfo(
+                    code=str(err.get("code") or "revision_failed"),
+                    problem=str(err.get("message") or f"Revision v{num} failed"),
+                    cause="the revision build failed; your previous revision remains live",
+                    fix=str(err.get("fix") or "Inspect the checkpoint and try promoting again."),
+                )
+            )
+        return deployment
     region = parse_region(region)
     if region == AUTO_REGION:
         # The nearest region the run's base serves (None: the server's default).

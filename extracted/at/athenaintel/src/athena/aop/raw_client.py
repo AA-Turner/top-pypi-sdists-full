@@ -374,6 +374,17 @@ class RawAopClient:
                         ),
                     ),
                 )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
                     headers=dict(_response.headers),
@@ -535,6 +546,7 @@ class RawAopClient:
         self,
         *,
         runs: typing.Sequence[AopBatchRunIn],
+        idempotency_key: typing.Optional[str] = None,
         asset_id: typing.Optional[str] = OMIT,
         batch_id: typing.Optional[str] = OMIT,
         dry_run: typing.Optional[bool] = OMIT,
@@ -542,12 +554,15 @@ class RawAopClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[AopBatchExecuteResponseOut]:
         """
-        Start many Agent Operating Procedure (AOP) runs under one batch handle. Each run is queued exactly like `POST /aop/execute-async`; the response returns a `batch_id` so the caller polls `GET /aop/batches/{batch_id}` once per batch instead of once per thread. Pass the `batch_id` back to append more runs to the same batch. Runs are launched independently: a run that fails to launch is reported with an error and does not stop the others. Runs are idempotent within a batch: a run whose `idempotency_key` (or, when omitted, `client_ref`) was already launched into the same batch with the same parameters is not started again; its original outcome is replayed with `deduplicated: true`.
+        Start many Agent Operating Procedure (AOP) runs under one batch handle. Each run is queued exactly like `POST /aop/execute-async`; the response returns a `batch_id` so the caller polls `GET /aop/batches/{batch_id}` once per batch instead of once per thread. Pass the `batch_id` back to append more runs to the same batch. Runs are launched independently: a run that fails to launch is reported with an error and does not stop the others. Runs are idempotent within a batch: a run whose `idempotency_key` (or, when omitted, `client_ref`) was already launched into the same batch with the same parameters is not started again; its original outcome is replayed with `deduplicated: true`. Send an `Idempotency-Key` header to make the request itself safe to retry when its response is lost. Without the header, a request that has no `batch_id` starts a new batch each time, so a retry starts every run again. With the header, the key identifies the batch for your account: the same request sent again returns the same `batch_id` and replays each run that launched. A run that has neither `idempotency_key` nor `client_ref` is then identified by the key and its position in `runs`, so keep the order of `runs` in a retry. Use a new key for each new request: under a key that was used before, a run whose parameters changed is reported with an error and not started, and a run the key has not launched is started in the same batch. If the request is sent again while the first is still launching, a run the first has not finished launching is reported with an error saying it is still being launched and is not started again; send the request again later to get its outcome. Keys are private to your account.
 
         Parameters
         ----------
         runs : typing.Sequence[AopBatchRunIn]
             Runs to launch (1-100 per request). Launch more into the same batch by repeating the call with the returned `batch_id`.
+
+        idempotency_key : typing.Optional[str]
+            Optional caller-chosen key that makes this request safe to retry. A request without `batch_id` sent again with the same key uses the same batch, and each run that launched is replayed instead of started again. Use a new key for each new request.
 
         asset_id : typing.Optional[str]
             Default AOP asset ID for runs that omit their own `asset_id`
@@ -585,6 +600,7 @@ class RawAopClient:
             },
             headers={
                 "content-type": "application/json",
+                "Idempotency-Key": str(idempotency_key) if idempotency_key is not None else None,
             },
             request_options=request_options,
             omit=OMIT,
@@ -749,7 +765,7 @@ class RawAopClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[AopConfigUpdateResponseOut]:
         """
-        Overwrite the configuration of an existing AOP asset. Replaces the entire AOP configuration (prompt, agent config, structured output, etc.) with the provided values. Fields not included in the request body will be reset to their defaults, except user_notification_configs, which is preserved from the existing configuration when omitted; send an explicit null to clear it. The update is rejected with 400 when the configuration would enable more tools at run time than the per-run limit, counting every tool of each toolkit @mentioned in the prompt; the detail names toolkits to remove and the existing configuration is left untouched. The update publishes at once, so an update that would give runs tools the published version does not (resolved as runs resolve them, the assigned agent's tools included) is rejected with 409 and nothing is changed unless confirm_sensitive is true; the detail names the added tools.
+        Overwrite the configuration of an existing AOP asset. Replaces the entire AOP configuration (prompt, agent config, structured output, etc.) with the provided values. Fields not included in the request body will be reset to their defaults, except user_notification_configs, which is preserved from the existing configuration when omitted; send an explicit null to clear it. Parts of the AOP this request has no field for (its checks, for example) are not replaced and stay as they are. The update is rejected with 400 when the configuration would enable more tools at run time than the per-run limit, counting every tool of each toolkit @mentioned in the prompt; the detail names toolkits to remove and the existing configuration is left untouched. A person's update (a signed-in session or the person's own API key) publishes at once, so an update that would give runs tools the published version does not (resolved as runs resolve them, the assigned agent's tools included) is rejected with 409 and nothing is changed unless confirm_sensitive is true; the detail names the added tools. A caller that may not publish (a credential a runtime holds: a computer's, a session VM's, a notebook kernel's, a user interface preview's) gets its update saved as a draft and a 403 whose detail says so; a person publishes the draft from the AOP. For now a staff impersonation (dashboard or in-app) is refused the same way: its update is saved as a draft and the route answers 403, until the central staff-acts-for-customer verdict admits a verified staff impersonation.
 
         Parameters
         ----------
@@ -1234,6 +1250,17 @@ class AsyncRawAopClient:
                         ),
                     ),
                 )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
                     headers=dict(_response.headers),
@@ -1395,6 +1422,7 @@ class AsyncRawAopClient:
         self,
         *,
         runs: typing.Sequence[AopBatchRunIn],
+        idempotency_key: typing.Optional[str] = None,
         asset_id: typing.Optional[str] = OMIT,
         batch_id: typing.Optional[str] = OMIT,
         dry_run: typing.Optional[bool] = OMIT,
@@ -1402,12 +1430,15 @@ class AsyncRawAopClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[AopBatchExecuteResponseOut]:
         """
-        Start many Agent Operating Procedure (AOP) runs under one batch handle. Each run is queued exactly like `POST /aop/execute-async`; the response returns a `batch_id` so the caller polls `GET /aop/batches/{batch_id}` once per batch instead of once per thread. Pass the `batch_id` back to append more runs to the same batch. Runs are launched independently: a run that fails to launch is reported with an error and does not stop the others. Runs are idempotent within a batch: a run whose `idempotency_key` (or, when omitted, `client_ref`) was already launched into the same batch with the same parameters is not started again; its original outcome is replayed with `deduplicated: true`.
+        Start many Agent Operating Procedure (AOP) runs under one batch handle. Each run is queued exactly like `POST /aop/execute-async`; the response returns a `batch_id` so the caller polls `GET /aop/batches/{batch_id}` once per batch instead of once per thread. Pass the `batch_id` back to append more runs to the same batch. Runs are launched independently: a run that fails to launch is reported with an error and does not stop the others. Runs are idempotent within a batch: a run whose `idempotency_key` (or, when omitted, `client_ref`) was already launched into the same batch with the same parameters is not started again; its original outcome is replayed with `deduplicated: true`. Send an `Idempotency-Key` header to make the request itself safe to retry when its response is lost. Without the header, a request that has no `batch_id` starts a new batch each time, so a retry starts every run again. With the header, the key identifies the batch for your account: the same request sent again returns the same `batch_id` and replays each run that launched. A run that has neither `idempotency_key` nor `client_ref` is then identified by the key and its position in `runs`, so keep the order of `runs` in a retry. Use a new key for each new request: under a key that was used before, a run whose parameters changed is reported with an error and not started, and a run the key has not launched is started in the same batch. If the request is sent again while the first is still launching, a run the first has not finished launching is reported with an error saying it is still being launched and is not started again; send the request again later to get its outcome. Keys are private to your account.
 
         Parameters
         ----------
         runs : typing.Sequence[AopBatchRunIn]
             Runs to launch (1-100 per request). Launch more into the same batch by repeating the call with the returned `batch_id`.
+
+        idempotency_key : typing.Optional[str]
+            Optional caller-chosen key that makes this request safe to retry. A request without `batch_id` sent again with the same key uses the same batch, and each run that launched is replayed instead of started again. Use a new key for each new request.
 
         asset_id : typing.Optional[str]
             Default AOP asset ID for runs that omit their own `asset_id`
@@ -1445,6 +1476,7 @@ class AsyncRawAopClient:
             },
             headers={
                 "content-type": "application/json",
+                "Idempotency-Key": str(idempotency_key) if idempotency_key is not None else None,
             },
             request_options=request_options,
             omit=OMIT,
@@ -1609,7 +1641,7 @@ class AsyncRawAopClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[AopConfigUpdateResponseOut]:
         """
-        Overwrite the configuration of an existing AOP asset. Replaces the entire AOP configuration (prompt, agent config, structured output, etc.) with the provided values. Fields not included in the request body will be reset to their defaults, except user_notification_configs, which is preserved from the existing configuration when omitted; send an explicit null to clear it. The update is rejected with 400 when the configuration would enable more tools at run time than the per-run limit, counting every tool of each toolkit @mentioned in the prompt; the detail names toolkits to remove and the existing configuration is left untouched. The update publishes at once, so an update that would give runs tools the published version does not (resolved as runs resolve them, the assigned agent's tools included) is rejected with 409 and nothing is changed unless confirm_sensitive is true; the detail names the added tools.
+        Overwrite the configuration of an existing AOP asset. Replaces the entire AOP configuration (prompt, agent config, structured output, etc.) with the provided values. Fields not included in the request body will be reset to their defaults, except user_notification_configs, which is preserved from the existing configuration when omitted; send an explicit null to clear it. Parts of the AOP this request has no field for (its checks, for example) are not replaced and stay as they are. The update is rejected with 400 when the configuration would enable more tools at run time than the per-run limit, counting every tool of each toolkit @mentioned in the prompt; the detail names toolkits to remove and the existing configuration is left untouched. A person's update (a signed-in session or the person's own API key) publishes at once, so an update that would give runs tools the published version does not (resolved as runs resolve them, the assigned agent's tools included) is rejected with 409 and nothing is changed unless confirm_sensitive is true; the detail names the added tools. A caller that may not publish (a credential a runtime holds: a computer's, a session VM's, a notebook kernel's, a user interface preview's) gets its update saved as a draft and a 403 whose detail says so; a person publishes the draft from the AOP. For now a staff impersonation (dashboard or in-app) is refused the same way: its update is saved as a draft and the route answers 403, until the central staff-acts-for-customer verdict admits a verified staff impersonation.
 
         Parameters
         ----------

@@ -11,7 +11,6 @@ import sys
 import textwrap
 import typing as t
 from pathlib import Path
-from time import perf_counter
 
 import argcomplete
 from pydantic import Field
@@ -20,7 +19,6 @@ from pydantic import create_model
 from idf_build_apps.args import BuildArguments
 from idf_build_apps.args import DumpManifestShaArguments
 from idf_build_apps.args import FindArguments
-from idf_build_apps.args import FindBuildArguments
 from idf_build_apps.args import add_args_to_parser
 from idf_build_apps.args import apply_config_file
 
@@ -33,8 +31,6 @@ from .finder import _find_apps
 from .junit import TestCase
 from .junit import TestReport
 from .junit import TestSuite
-from .log import format_duration
-from .log import print_build_summary
 from .manifest.manifest import DEFAULT_BUILD_TARGETS
 from .manifest.manifest import Manifest
 from .utils import AutocompleteActivationError
@@ -50,7 +46,7 @@ def find_apps(
     paths: t.Union[t.List[str], str, None] = None,
     target: t.Optional[str] = None,
     *,
-    find_arguments: t.Optional[FindBuildArguments] = None,
+    find_arguments: t.Optional[FindArguments] = None,
     config_file: t.Optional[str] = None,
     **kwargs,
 ) -> t.List[App]:
@@ -78,7 +74,6 @@ def find_apps(
             **kwargs,
         )
 
-    start = perf_counter()
     apps: t.Set[App] = set()
     if find_arguments.target == 'all':
         targets = DEFAULT_BUILD_TARGETS.get()
@@ -99,9 +94,9 @@ def find_apps(
                 )
             )
 
-    LOGGER.info('Found %d apps in total in %s', len(apps), format_duration(perf_counter() - start))
+    LOGGER.info('Found %d apps in total', len(apps))
 
-    return sorted(apps, key=lambda app: app._sort_key())
+    return sorted(apps)
 
 
 def build_apps(
@@ -135,7 +130,11 @@ def build_apps(
 
     apps = to_list(apps)
     if apps is None:
-        apps = find_apps(find_arguments=build_arguments)
+        apps = find_apps(
+            find_arguments=FindArguments(
+                **{k: v for k, v in build_arguments.model_dump().items() if k in FindArguments.model_fields}
+            )
+        )
 
     test_suite = TestSuite('build_apps')
 
@@ -169,8 +168,6 @@ def build_apps(
         app.verbose = build_arguments.build_verbose
         app.copy_sdkconfig = build_arguments.copy_sdkconfig
 
-        if index > start:
-            LOGGER.info('', extra={'app_separator': True})
         LOGGER.info('(%d/%d) Building app: %s', index, len(apps), app)
 
         app.build(
@@ -181,11 +178,10 @@ def build_apps(
         )
         test_suite.add_test_case(TestCase.from_app(app))
 
-        duration = format_duration(app._build_duration)
         if app.build_comment:
-            LOGGER.info('  %s (%s, %s)', app.build_status.value, duration, app.build_comment)
+            LOGGER.info('%s (%s)', app.build_status.value, app.build_comment)
         else:
-            LOGGER.info('  %s (%s)', app.build_status.value, duration)
+            LOGGER.info('%s', app.build_status.value)
 
         if build_arguments.collect_app_info:
             with open(build_arguments.collect_app_info, 'a') as fw:
@@ -194,10 +190,10 @@ def build_apps(
 
         if app.build_status == BuildStatus.FAILED:
             if not build_arguments.keep_going:
-                LOGGER.error('  Build failed and keep_going=False, stopping build process')
+                LOGGER.error('Build failed and keep_going=False, stopping build process')
                 return 1
             else:
-                LOGGER.warning('  Build failed but keep_going=True, continuing with next app')
+                LOGGER.warning('Build failed but keep_going=True, continuing with next app')
                 exit_code = 1
         elif app.build_status == BuildStatus.SUCCESS:
             if build_arguments.collect_size_info and app.size_json_path:
@@ -215,6 +211,8 @@ def build_apps(
                             + '\n'
                         )
                     LOGGER.debug('Recorded size info file path: %s', build_arguments.collect_size_info)
+
+        LOGGER.info('')  # add one empty line for separating different builds
 
     if build_arguments.junitxml:
         TestReport([test_suite], build_arguments.junitxml).create_test_report()
@@ -379,9 +377,9 @@ def main():
         sys.exit(0)
 
     kwargs = vars(args)
+    kwargs_without_none = drop_none_kwargs(kwargs)
     action = kwargs.pop('action')
     config_file = kwargs.pop('config_file')
-    kwargs_without_none = drop_none_kwargs(kwargs)
     if config_file:
         apply_config_file(config_file)
 
@@ -393,13 +391,19 @@ def main():
         sys.exit(0)
 
     if action == 'find':
-        arguments: t.Union[FindArguments, BuildArguments] = FindArguments(**kwargs_without_none)
+        arguments = FindArguments(**kwargs_without_none)
+        find_arguments = arguments
     else:
         arguments = BuildArguments(**kwargs_without_none)
+        find_arguments = FindArguments(**kwargs_without_none)
 
     # real call starts here
     # build also needs to find first
-    apps = find_apps(find_arguments=arguments)
+    apps = find_apps(
+        arguments.paths,
+        arguments.target,
+        find_arguments=find_arguments,
+    )
 
     if isinstance(arguments, FindArguments):  # find only
         if arguments.output:
@@ -424,7 +428,29 @@ def main():
 
     ret_code = build_apps(apps, build_arguments=arguments)
 
-    print_build_summary(apps, no_color=arguments.no_color or bool(arguments.log_file))
+    built_apps = [app for app in apps if app.build_status == BuildStatus.SUCCESS]
+    if built_apps:
+        print('Successfully built the following apps:')
+        for app in built_apps:
+            print(f'  {app}')
+
+    skipped_apps = [app for app in apps if app.build_status == BuildStatus.SKIPPED]
+    if skipped_apps:
+        print('Skipped building the following apps:')
+        for app in skipped_apps:
+            print(f'  {app}')
+
+    failed_apps = [app for app in apps if app.build_status == BuildStatus.FAILED]
+    if failed_apps:
+        print('Failed building the following apps:')
+        for app in failed_apps:
+            print(f'  {app}')
+
+    disabled_apps = [app for app in apps if app.build_status == BuildStatus.DISABLED]
+    if disabled_apps:
+        print('Disabled the following apps:')
+        for app in disabled_apps:
+            print(f'  {app}')
 
     if ret_code != 0:
         sys.exit(ret_code)

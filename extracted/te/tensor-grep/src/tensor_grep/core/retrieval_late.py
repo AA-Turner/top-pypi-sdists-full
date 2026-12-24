@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import sys
@@ -288,9 +289,15 @@ def load_late_model(model_dir: str | Path) -> LateModel:
 def _l2_normalize_rows(matrix: np.ndarray) -> np.ndarray:
     import numpy as np
 
-    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    work = np.asarray(matrix, dtype=np.float64)
+    if work.size == 0:
+        return work.astype(np.float32, copy=False)
+    max_abs = np.max(np.abs(work), axis=1, keepdims=True)
+    safe_max = np.where(max_abs == 0.0, 1.0, max_abs)
+    scaled = work / safe_max
+    norms = np.linalg.norm(scaled, axis=1, keepdims=True)
     norms[norms == 0.0] = 1.0
-    return matrix / norms
+    return (scaled / norms).astype(np.float32, copy=False)
 
 
 def _encode_tokens(model: LateModel, text: str, *, is_query: bool) -> np.ndarray:
@@ -329,6 +336,10 @@ def _encode_tokens(model: LateModel, text: str, *, is_query: bool) -> np.ndarray
         raise LateRerankUnavailableError(
             "late rerank unavailable: encoder produced a malformed embedding shape "
             f"{raw.shape} (expected (*, {model.embedding_dim}))"
+        )
+    if not bool(np.all(np.isfinite(raw))):
+        raise BackendExecutionError(
+            f"late rerank encoder produced non-finite embeddings for a {len(text)}-char input"
         )
     return _l2_normalize_rows(raw)
 
@@ -422,7 +433,13 @@ def _download_bounded(url: str, *, max_bytes: int, timeout_s: float) -> bytes:
     cap, or the wall-clock deadline). The caller (:func:`fetch_late_model`) wraps ALL of this
     uniformly into :class:`~tensor_grep.backends.base.BackendExecutionError`.
     """
-    deadline_s = float(os.environ.get("TG_RERANK_FETCH_DEADLINE_S", "300"))
+    raw_deadline = os.environ.get("TG_RERANK_FETCH_DEADLINE_S", "300")
+    try:
+        deadline_s = float(raw_deadline)
+    except (TypeError, ValueError):
+        deadline_s = 300.0
+    if not (math.isfinite(deadline_s) and deadline_s > 0):
+        deadline_s = 300.0
     start = time.monotonic()
     request = urllib.request.Request(url, headers={"User-Agent": "tensor-grep-rerank-fetch"})
     with urllib.request.urlopen(request, timeout=timeout_s) as resp:

@@ -76,7 +76,7 @@ class _Typed_Config_TryGetValue(typing.Generic[QuantConnect_Configuration_Config
         
         :param key: The configuration key
         :param value: The output value. If the key is found and parsed successfully, it will be the parsed value, else default(T).
-        :returns: True on successful parse or if they key is not found. False only when key is found but fails to parse.
+        :returns: True on successful parse or if the key is not found. False only when key is found but fails to parse.
         """
         ...
 
@@ -89,7 +89,7 @@ class _Typed_Config_TryGetValue(typing.Generic[QuantConnect_Configuration_Config
         :param key: The configuration key
         :param default_value: The default value to use on key not found or unsuccessful parse
         :param value: The output value. If the key is found and parsed successfully, it will be the parsed value, else default_value.
-        :returns: True on successful parse or if they key is not found and using default_value. False only when key is found but fails to parse.
+        :returns: True on successful parse or if the key is not found and using default_value. False only when key is found but fails to parse.
         """
         ...
 
@@ -213,7 +213,7 @@ class Config(System.Object):
     @staticmethod
     def set(key: str, value: typing.Any) -> None:
         """
-        Sets a configuration value. This is really only used to help testing. The key heye can be
+        Sets a configuration value. This is really only used to help testing. The key here can be
         specified as {environment}.key to set a value on a specific environment
         
         :param key: The key to be set
@@ -259,7 +259,7 @@ class ApplicationParser(System.Object):
 
     @staticmethod
     def get_parameter_or_default(options_object: typing.Dict[str, System.Object], parameter: str, default_value: str) -> str:
-        """Gets the parameter object from the given parameter. If it does not exists, it returns a default parameter object"""
+        """Gets the parameter object from the given parameter. If it does not exist, it returns a default parameter object"""
         ...
 
     @staticmethod
@@ -276,7 +276,7 @@ class ApplicationParser(System.Object):
         :param application_description: The application description to be shown
         :param application_help_text: The application help text
         :param args: The command line arguments
-        :param options: The applications command line available options
+        :param options: The application's command line available options
         :param no_args_show_help: To show help when no command line arguments were provided
         :returns: The user provided options. Key is option name.
         """

@@ -3,9 +3,9 @@ use std::borrow::Cow;
 use crate::{
 	Input,
 	error::{Fail, PResult},
-	lossless::{QuoteKind, TokenKind},
+	lossless::TokenKind,
 	node::{
-		Element,
+		Element, Events,
 		block::{heading, list, quote, subtext},
 		inline::{
 			code, code_block,
@@ -15,7 +15,7 @@ use crate::{
 			timestamp,
 		},
 	},
-	span::{Span, Trace},
+	span::{InputExt, Span, Trace},
 	syntax::Syntax,
 };
 
@@ -29,11 +29,6 @@ fn atom<'data, S: Span, T>(
 ) -> PResult<(Element<'data, S>, S::Syntax)> {
 	let (value, syntax) = input.with_token::<S, _>(TokenKind::Atom, parser)?;
 	Ok((element(value), syntax))
-}
-
-/// An element whose syntax its own parsers record, in the spans inside it.
-fn block<S: Span>(element: Element<'_, S>) -> (Element<'_, S>, S::Syntax) {
-	(element, S::Syntax::default())
 }
 
 /// Parse `syntax` in `context`: the element, with the syntax it was written with outside its
@@ -60,16 +55,15 @@ pub fn parse<'data, S: Span>(
 			Element::Emoji(Emoji::Unicode(Cow::Borrowed(emoji)))
 		}),
 		Syntax::MaskedLink => link::masked::masked(input, context).map(|masked| match masked {
-			Masked::Link((link, syntax)) => (Element::Link(link), syntax),
+			Masked::Link((link, syntax)) => (Element::Link(Box::new(link)), syntax),
 			Masked::Spoof(source, syntax) => (Element::Text(Cow::Borrowed(source)), syntax),
 		}),
 		Syntax::DetectedLink => link::detection::detection(input, context)
-			.map(|(link, syntax)| (Element::Link(link), syntax)),
-		Syntax::AutoLink => {
-			link::auto::link(input, context).map(|(link, syntax)| (Element::Link(link), syntax))
-		}
+			.map(|(link, syntax)| (Element::Link(Box::new(link)), syntax)),
+		Syntax::AutoLink => link::auto::link(input, context)
+			.map(|(link, syntax)| (Element::Link(Box::new(link)), syntax)),
 		Syntax::ContactLink => link::contact::contact(input, context)
-			.map(|(link, syntax)| (Element::Link(link), syntax)),
+			.map(|(link, syntax)| (Element::Link(Box::new(link)), syntax)),
 		Syntax::UserMention => atom(input, mention::user, |id| {
 			Element::Mention(Mention::User(id))
 		}),
@@ -101,19 +95,14 @@ pub fn parse<'data, S: Span>(
 		Syntax::DoubleCode => {
 			code::double::<S>(input).map(|(code, syntax)| (Element::Code(code.into()), syntax))
 		}
-		Syntax::Heading => {
-			heading::heading(input, context).map(|heading| block(Element::Heading(heading)))
-		}
-		Syntax::List => list::list(input, context).map(|list| block(Element::List(list))),
-		Syntax::Quote => quote::quote_line(input, context)
-			.map(|content| block(Element::Quote(QuoteKind::Line, content))),
-		Syntax::MultilineQuote => quote::quote_rest(input, context)
-			.map(|content| block(Element::Quote(QuoteKind::Rest, content))),
-		Syntax::Subtext => {
-			subtext::subtext(input, context).map(|subtext| block(Element::Subtext(subtext)))
-		}
-		// recorded as delimiters and resolved after the parse; see `crate::range`
-		Syntax::Bold
+		// A block is written as events; see `block`. A modifier is recorded as delimiters and
+		// resolved after the parse; see `crate::range`.
+		Syntax::Heading
+		| Syntax::List
+		| Syntax::Quote
+		| Syntax::MultilineQuote
+		| Syntax::Subtext
+		| Syntax::Bold
 		| Syntax::AsteriskItalic
 		| Syntax::UnderscoreItalic
 		| Syntax::Underline
@@ -123,18 +112,46 @@ pub fn parse<'data, S: Span>(
 	.trace()
 }
 
+/// Parse `syntax`, a block syntax, in `context`, writing the block to `events`.
+///
+/// # Errors
+/// If `syntax` does not begin the input, or is not a block syntax.
+#[tracing::instrument(
+	name = "contextual_block_syntax",
+	level = "trace",
+	skip(context, input, events),
+	fields(ok, output)
+)]
+pub fn block<'data, S: Span>(
+	syntax: Syntax,
+	context: &Context,
+	input: &mut Input<'data>,
+	events: &mut Events<'data, S>,
+) -> PResult<()> {
+	match syntax {
+		Syntax::Heading => heading::heading(input, context, events),
+		Syntax::List => list::list(input, context, events),
+		Syntax::Quote => quote::quote_line(input, context, events),
+		Syntax::MultilineQuote => quote::quote_rest(input, context, events),
+		Syntax::Subtext => subtext::subtext(input, context, events),
+		_ => Err(Fail::NoMatch),
+	}
+	.trace()
+}
+
 #[cfg(test)]
 mod test {
-	use super::parse;
+	use super::{block, parse};
 	use crate::{
 		Input,
 		context::Context,
+		node::Events,
 		syntax::{Syntax, SyntaxSet},
 	};
 
 	/// The first-byte filter in `Context::first_syntax` never skips a syntax that would parse.
 	#[test]
-	fn first_byte_filter_keeps_every_inline_syntax_that_parses() {
+	fn first_byte_filter_keeps_every_syntax_that_parses() {
 		let examples = [
 			(Syntax::CustomEmoji, "<:name:123>"),
 			(Syntax::ColonEmoji, ":smile:"),
@@ -155,24 +172,50 @@ mod test {
 			(Syntax::CodeBlock, "```a```"),
 			(Syntax::Code, "`a`"),
 			(Syntax::DoubleCode, "``a``"),
+			(Syntax::UnicodeEmoji, "1\u{fe0f}\u{20e3}"),
+			(Syntax::UnicodeEmoji, "#\u{fe0f}\u{20e3}"),
+			(Syntax::UnicodeEmoji, "©\u{fe0f}"),
+			(Syntax::Heading, "# a"),
+			(Syntax::Heading, "### a"),
+			(Syntax::List, "- a"),
+			(Syntax::List, "* a"),
+			(Syntax::List, "1. a"),
+			(Syntax::List, "90. a"),
+			(Syntax::List, "  - a"),
+			(Syntax::Quote, "> a"),
+			(Syntax::Quote, ">"),
+			(Syntax::MultilineQuote, ">>> a"),
+			(Syntax::Subtext, "-# a"),
 		];
 		assert_eq!(
 			examples
 				.iter()
 				.map(|&(syntax, _)| syntax)
 				.collect::<SyntaxSet>(),
-			Syntax::INLINE
+			Syntax::INLINE | Syntax::BLOCK
 		);
 
 		for (syntax, s) in examples {
 			let mut input = Input::from(s);
-			assert!(
-				parse::<()>(syntax, &Context::default(), &mut input).is_ok(),
-				"{syntax:?} does not parse {s:?}"
-			);
+			let parses = if Syntax::BLOCK.contains(syntax) {
+				block::<()>(
+					syntax,
+					&Context::default(),
+					&mut input,
+					&mut Events::default(),
+				)
+				.is_ok()
+			} else {
+				parse::<()>(syntax, &Context::default(), &mut input).is_ok()
+			};
+			assert!(parses, "{syntax:?} does not parse {s:?}");
 			assert!(
 				Syntax::may_parse_at(s.as_bytes()[0]).contains(syntax),
 				"{syntax:?} is filtered out of {s:?}"
+			);
+			assert!(
+				!Syntax::OPENED.contains(syntax) || syntax.starts_at(&Input::from(s)),
+				"{syntax:?} does not start at {s:?}"
 			);
 		}
 	}

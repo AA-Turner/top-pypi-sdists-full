@@ -11,11 +11,10 @@ from datetime import datetime, timezone
 from typing import Any
 from ...secret_gate import (
     CredentialBlocked,
-    CredentialInPath,
-    _check_path as _check_upload_path,
     check_upload,
     InspectionResult,
     PreparedUpload)
+from ...keep_secrets import keep_run_text, should_withhold_path
 from ...artifact.storage_handlers import multipart as _multipart
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ..context import context as unit_context
@@ -35,7 +34,7 @@ def _require_upload_source(path: str, *, allow_missing: bool) -> bool:
     """Raise for a mistake in the CALL, before the gate sees the file.
 
     Only what the credential gate refuses about a real file -- over the size
-    limit, a credential in its path, its content, bytes that moved while they
+    limit, a file the block policy holds, bytes that moved while they
     were read -- becomes a pointer row instead of an exception (plan 0.7). A
     typo'd path, a directory, a FIFO or an unreadable file is the caller's to
     fix and raises exactly as before, so it cannot hide behind a warning the
@@ -153,6 +152,7 @@ class FilesMixin:
     """Part of Run: its methods run with `self` the Run; compose() folds them into Run."""
 
     # -- artifacts ----------------------------------------------------------
+    @keep_run_text
     def log_artifact(
         self,
         name: str,
@@ -304,7 +304,7 @@ class FilesMixin:
             is_reference = True
         elif path is not None and uri is None:
             # A REFUSAL by the credential gate -- over the 64 MiB inspection
-            # limit, a credential in the path, the content, bytes that moved
+            # limit, a file the block policy holds, bytes that moved
             # while they were read -- is not the training loop's problem:
             # outside `strict` it becomes a warning and a reference row, like
             # any other upload that did not land (plan 0.7). A mistake in the
@@ -312,12 +312,11 @@ class FilesMixin:
             # file) still raises: see `_require_upload_source`.
             strict_resolved = (not self._client.fail_open) if strict is None else strict
 
-            def refused(reason: str, *, withhold_path: bool = False, missing: bool = False):
+            def refused(reason: str, *, missing: bool = False):
                 return self._record_refused_upload(
                     name,
                     path,
                     reason,
-                    withhold_path=withhold_path,
                     kind=kind,
                     content_type=content_type,
                     span_id=span_id,
@@ -329,13 +328,6 @@ class FilesMixin:
                     sync=sync,
                 )
 
-            # scanning disabled: try:
-                # scanning disabled: # First, and before anything quotes the path.
-                # scanning disabled: _check_upload_path(path)
-            # scanning disabled: except CredentialInPath as exc:
-                # scanning disabled: if strict_resolved:
-                    # scanning disabled: raise
-                # scanning disabled: return refused(str(exc), withhold_path=True)
             if not _require_upload_source(path, allow_missing=allow_missing):
                 # Missing, and the caller said that is expected: the pointer is
                 # what they asked for, so no `strict` raise either.
@@ -345,17 +337,7 @@ class FilesMixin:
                 # that takes multipart uploads gets the file in parts -- staged
                 # now, sent by the outbox in the background. Otherwise (an old
                 # server, an offline run) `check_upload` below refuses it and
-                # 0.7's warning + reference row stands. The path is checked first, as `check_upload` does
-                # below: a staged op keeps it, and a declined upload's pointer row would send it (#6897 R6).
-                try:
-                    _check_upload_path(path)
-                except CredentialInPath as exc:
-                    # Noted as logged, so output capture skips the file too: its big-file and pointer routes would
-                    # send the path at the close (review of #6960).
-                    self._note_logged(path)
-                    if strict_resolved:
-                        raise
-                    return refused(str(exc), withhold_path=True)
+                # 0.7's warning + reference row stands.
                 handled = self._maybe_multipart(
                     name,
                     path,
@@ -441,19 +423,17 @@ class FilesMixin:
                     self._note_logged(path, digest)
                     return uploaded
             except CredentialBlocked as exc:
-                withhold_path = isinstance(exc, CredentialInPath)
-                if withhold_path:
-                    self._note_logged(path)  # as above: capture never sends the path either
                 if strict_resolved:
                     raise
-                return refused(str(exc), withhold_path=withhold_path)
+                return refused(str(exc))
         elif path is not None:
             # A uri AND a local copy: fingerprint for metadata, keep uri as the pointer.
             digest, size = _fingerprint(path)
             self._note_logged(path, digest)
             content_hash = content_hash or digest
             size_bytes = size_bytes if size_bytes is not None else size
-            meta.setdefault("local_path", os.path.abspath(path))
+            if not should_withhold_path(path, run=self.id):
+                meta.setdefault("local_path", os.path.abspath(path))
         artifact = ArtifactCreate(
             kind=kind,
             name=name,

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ....foundation.os_backend import os_backend as oscompat
+from ...keep_secrets import get_keep_reason
 from ...recording_rules import recording_rules as _ignore
 from ....foundation.safe_warn import safe_warn as _diagnostics
 OWNER_ENV = "PROBE_CAPTURE_OWNER"
@@ -101,6 +102,13 @@ def _record_alive(record: dict) -> bool:
 
 def _helper_alive(record: dict) -> bool:
     return _alive(record.get("helper_pid"), record.get("helper_start"))
+
+
+def _is_done_with_folder(record: dict) -> bool:
+    """Is this window past reading its folder? Then a file written there is another run's."""
+    return bool(record.get("is_swept") or record.get("is_planned"))
+
+
 _shared_warned: set[str] = set()
 
 
@@ -207,7 +215,10 @@ class CaptureRegistryMixin:
         shared: list[str] = []
         with file_lock(registry / ".lock"):
             for path, other in _entries():
-                if path == self._entry or not _record_alive(other):
+                if path == self._entry or _is_done_with_folder(other):
+                    continue
+                is_running = _record_alive(other)
+                if not is_running and not _helper_alive(other):
                     continue
                 if not _overlap(self.root, str(other.get("root") or "")):
                     continue
@@ -216,12 +227,15 @@ class CaptureRegistryMixin:
                     # one may write after that one closes -- and the ledger
                     # keeps them from queuing a file twice. The log is per
                     # process, so it needs a name of its own.
-                    if self.log_name == LOG_NAME:
+                    if is_running and self.log_name == LOG_NAME:
                         self.log_name = f"probe/run.{self.pid}.log"
                     continue
                 if not self.sweeps or other.get("sweeps") is False:
                     continue  # a log-only window claims no files
-                shared.append(str(other.get("run_id")))
+                if is_running:
+                    shared.append(str(other.get("run_id")))
+                # Told to a dead run too: a worker of it may still hold its streams, and its files are listed again when
+                # that ends (`logs/handover.py`). By then they are also this run's.
                 mates = other.setdefault("shared_with", [])
                 if isinstance(mates, list) and self.run_id not in mates:
                     mates.append(self.run_id)
@@ -263,9 +277,13 @@ class CaptureRegistryMixin:
                 **({"principal": context["principal"]} if context.get("principal") else {}),
             },
             "shared_with": shared_with,
+            # For the log helper, which lists the folder when this process dies and cannot ask the package.
+            "listing": (self._listing or self._get_rules(self.ignore).describe()) if self.sweeps else None,
             # A recovery in a fresh interpreter excludes what this run did.
             "ignore": _ignore.to_record(self.ignore),
             "writer": self.writer or None,
+            # The run keeps its text: so does what a recovery sends for it.
+            "keep_secrets": get_keep_reason(self.run_id),
         }
 
     def _rewrite_record(self, **fields: Any) -> None:
@@ -302,15 +320,19 @@ class CaptureRegistryMixin:
         self._helper_pid = pid
         self._rewrite_record(helper_pid=pid, helper_start=_process_started(pid))
 
-    def _is_rival(self, path: Path, other: dict) -> bool:
-        """Another run, alive, sweeping a folder that overlaps this one."""
+    def _is_open_here(self, path: Path, other: dict) -> bool:
+        """Another window, its process alive, that still reads a folder overlapping this one."""
         return (
             path != self._entry
-            and other.get("run_id") != self.run_id
             and other.get("sweeps") is not False
+            and not _is_done_with_folder(other)
             and _record_alive(other)
             and _overlap(self.root, str(other.get("root") or ""))
         )
+
+    def _has_run_mate(self) -> bool:
+        """Does another process of this run work in the folder?"""
+        return any(other.get("run_id") == self.run_id and self._is_open_here(path, other) for path, other in _entries())
 
     def _shared_with(self) -> list[str]:
         """Runs that watched an overlapping folder on this host while this one
@@ -324,17 +346,19 @@ class CaptureRegistryMixin:
             except (OSError, ValueError, AttributeError):
                 pass
         for path, other in _entries():
-            if self._is_rival(path, other):
+            if other.get("run_id") != self.run_id and self._is_open_here(path, other):
                 shared.add(str(other.get("run_id")))
         return sorted(shared)
 
     def _unregister(self) -> None:
+        """This window is over: the helper that still watches its record lets go of it (`logs.ClosingRecords`)."""
         markers = (
             list(self._entry.parent.glob(f"{self._entry.name}.writer-*"))
             if self._entry is not None
             else []
         )
-        for path in (self._entry, self._baseline_file, *markers):
+        plan = get_plan_path(self._baseline_file) if self._baseline_file is not None else None
+        for path in (self._entry, self._baseline_file, plan, *markers):
             if path is not None:
                 try:
                     path.unlink(missing_ok=True)
@@ -351,4 +375,5 @@ def _warn_shared(run_id: str, others: list[str], root: str) -> None:
         "their output files cannot be told apart; output capture skipped them (logs are "
         "still saved). Give each run its own folder with probe.init(outputs=...)."
     )
+from probe.sdk.capture.outputs.plan import get_plan_path  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.log import LOG_NAME, _private_dir, _prune  # noqa: E402 -- pieces need each other; the front door loads this one first

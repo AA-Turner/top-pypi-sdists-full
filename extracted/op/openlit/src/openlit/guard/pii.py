@@ -42,12 +42,15 @@ _p("azure-key", r"[0-9a-f]{32}")  # very generic; kept short to reduce FPs
 _p("heroku-api-key", r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 # ---- PII ----
-_p("email", r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z]{2,}")
+_p("email", r"[a-zA-Z0-9_.+-]+@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}")
 _p("phone-us", r"(?<!\d)(?:\+?1[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?)\d{3}[-.\s]?\d{4}(?!\d)")
 _p("ssn", r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)")
 _p(
     "credit-card",
-    r"(?<!\d)(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2}|6(?:011|5\d{2}))[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}(?!\d)",
+    r"(?<!\d)(?:"
+    r"(?:4\d{3}|5[1-5]\d{2}|6(?:011|5\d{2}))[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}"
+    r"|3[47]\d{2}[-\s]?\d{6}[-\s]?\d{5}"  # American Express: 15 digits, 4-6-5
+    r")(?!\d)",
 )
 _p(
     "ipv4",
@@ -57,7 +60,19 @@ _p(
 # ---- Secrets / credentials ----
 _p("bearer-token", r"Bearer\s+[A-Za-z0-9_\-.~+/]+=*", re.IGNORECASE)
 _p("basic-auth", r"Basic\s+[A-Za-z0-9+/]+=*", re.IGNORECASE)
-_p("private-key", r"-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----")
+# The whole block or, if it is cut off, the armor headers and base64 lines after
+# BEGIN; the last one can be short.  Lines may carry a diff or quote prefix.
+_p(
+    "private-key",
+    r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+    r"(?:(?:(?!-----(?:BEGIN|END) )[\s\S])*"
+    r"-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+    r"|(?:(?:\s|\\[rn])+(?:[-+>|#][ \t]*)?"
+    r"(?:(?:Proc-Type|DEK-Info|Version|Comment): [^\r\n\\]*"
+    r"|[A-Za-z0-9+/=]{20,}))*"
+    r"(?:(?<=[A-Za-z0-9+/=]{20})(?:\r?\n|(?:\\r)?\\n)(?:[-+>|#][ \t]*)?"
+    r"[A-Za-z0-9+/]{1,19}={0,2}(?=[ \t]*(?:[\r\n\\\"'`]|\Z)))?)",
+)
 _p("connection-string", r"(?:mongodb(?:\+srv)?|postgres(?:ql)?|mysql|redis|amqp)://\S+")
 _p("env-secret", r"(?i)(?:password|secret|token|api_key|apikey)\s*[=:]\s*\S+")
 
@@ -107,15 +122,33 @@ class PII(Guard):
 
         transformed: Optional[str] = None
         if self._action == GuardAction.REDACT:
-            sorted_matches = sorted(matches, key=lambda x: x[1].start(), reverse=True)
-            result_text = text
-            for label, m in sorted_matches:
-                result_text = (
-                    result_text[: m.start()]
-                    + f"[REDACTED:{label}]"
-                    + result_text[m.end() :]
-                )
-            transformed = result_text
+            # Patterns can match overlapping spans of the same text.  Every
+            # span's offsets refer to the original string, so replacing them
+            # one at a time lets an earlier replacement resize the string out
+            # from under a later one -- the later slice then stops short and
+            # leaves the tail of the value in the output.  Merge overlapping
+            # spans first so each replacement covers a region no other touches.
+            ordered = sorted(
+                enumerate(matches),
+                key=lambda x: (x[1][1].start(), -x[1][1].end(), -x[0]),
+            )
+            spans: List[Tuple[str, int, int]] = []
+            for _, (label, m) in ordered:
+                if spans and m.start() < spans[-1][2]:
+                    prev_label, prev_start, prev_end = spans[-1]
+                    spans[-1] = (prev_label, prev_start, max(prev_end, m.end()))
+                else:
+                    spans.append((label, m.start(), m.end()))
+            # Spans are sorted and merged, so one pass over the original text
+            # avoids rebuilding the whole string for every match.
+            pieces: List[str] = []
+            cursor = 0
+            for label, start, end in spans:
+                pieces.append(text[cursor:start])
+                pieces.append(f"[REDACTED:{label}]")
+                cursor = end
+            pieces.append(text[cursor:])
+            transformed = "".join(pieces)
 
         return GuardResult(
             action=self._action,

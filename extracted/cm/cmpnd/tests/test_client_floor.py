@@ -49,9 +49,8 @@ def test_a_client_below_the_floor_is_told_to_upgrade_once() -> None:
     assert len(caught) == 1
     message = str(caught[0].message)
     assert "0.46.0" in message and "0.47.0" in message and "pip install -U cmpnd" in message
-    # A user who stays on this release on purpose learns from the warning itself
-    # how to silence it.
-    assert "CMPND_NO_UPGRADE_WARNING=1" in message
+    # Upgrading is the only fix, so the warning offers no way to stay on this release.
+    assert "CMPND_NO_UPGRADE_WARNING" not in message
 
 
 def test_the_warning_names_the_callers_line() -> None:

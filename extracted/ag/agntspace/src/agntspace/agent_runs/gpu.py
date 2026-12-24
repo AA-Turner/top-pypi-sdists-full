@@ -11,10 +11,15 @@ Windows 11, 2026-12-21) unless said otherwise:
   Linux each process comes with its GPU memory. On Windows (the WDDM
   driver) NVML lists every process that touches the card, desktop apps
   included (46 on that laptop), and no memory for any of them.
-* **Windows per-process memory** — from Windows' own counter
-  ``\\GPU Process Memory(*)\\Dedicated Usage`` through ``pdh.dll``, which
-  gave Ollama's llama-server 6.6 GB in the same minute. The query is opened
-  once (~0.7 s) and read each heartbeat (~3 ms). Windows names an adapter
+* **Windows per-process memory** — from Windows' own counters
+  ``\\GPU Process Memory(*)\\Dedicated Usage`` and ``Total Committed``
+  through ``pdh.dll``, the smaller of the two per process. Windows can leave
+  ``Dedicated Usage`` far too high: on 2026-12-24 it gave Slack 63 GB on a
+  16 GB card, and every process together 83.5 GB against 15.2 GB in use. A
+  process cannot hold more than is committed to it (114 MB for Slack), and
+  capped that way the processes came to 16.2 GB. ``Local Usage`` is not the
+  answer: it falls to 0 for a loaded model that sits idle, 11 GB still on
+  the card. The query is opened once (~0.7 s) and read each heartbeat. Windows names an adapter
   by LUID and NVML does not, so a card's adapter is the one whose processes
   overlap most with NVML's process list for that card.
 * **Apple silicon (macOS)** — ``ioreg -c IOAccelerator`` carries the GPU's
@@ -249,13 +254,26 @@ def parse_pdh_instances(items: list[tuple[str, float]]) -> dict[str, dict[int, f
     return out
 
 
+def cap_by_committed(
+    used: dict[str, dict[int, float]], committed: dict[str, dict[int, float]]
+) -> dict[str, dict[int, float]]:
+    """Each process's memory, never more than is committed to it. A process
+    with no committed figure keeps its own."""
+    return {
+        luid: {pid: min(mb, committed.get(luid, {}).get(pid, mb)) for pid, mb in by_pid.items()}
+        for luid, by_pid in used.items()
+    }
+
+
 class _PdhQuery:
-    """An open ``\\GPU Process Memory(*)\\Dedicated Usage`` query (Windows)."""
+    """An open query on each process's GPU memory (Windows)."""
 
     _FMT_LARGE = 0x00000400
+    _USED = "\\GPU Process Memory(*)\\Dedicated Usage"  # arch:deterministic — Windows' own counter path
+    _COMMITTED = "\\GPU Process Memory(*)\\Total Committed"  # arch:deterministic — Windows' own counter path
 
-    def __init__(self, pdh: Any, query: Any, counter: Any) -> None:
-        self._pdh, self._query, self._counter = pdh, query, counter
+    def __init__(self, pdh: Any, query: Any, used: Any, committed: Any) -> None:
+        self._pdh, self._query, self._used, self._committed = pdh, query, used, committed
 
     @classmethod
     def open(cls) -> _PdhQuery | None:
@@ -264,18 +282,30 @@ class _PdhQuery:
             from ctypes import wintypes  # noqa: PLC0415
 
             pdh = ctypes.windll.pdh  # type: ignore[attr-defined]
-            query, counter = wintypes.HANDLE(), wintypes.HANDLE()
+            query, used, committed = wintypes.HANDLE(), wintypes.HANDLE(), wintypes.HANDLE()
             if pdh.PdhOpenQueryW(None, None, ctypes.byref(query)) != 0:
                 return None
-            if pdh.PdhAddEnglishCounterW(query, "\\GPU Process Memory(*)\\Dedicated Usage", None, ctypes.byref(counter)) != 0:
+            if (
+                pdh.PdhAddEnglishCounterW(query, cls._USED, None, ctypes.byref(used)) != 0
+                or pdh.PdhAddEnglishCounterW(query, cls._COMMITTED, None, ctypes.byref(committed)) != 0
+            ):
                 pdh.PdhCloseQuery(query)
                 return None
-            return cls(pdh, query, counter)
+            return cls(pdh, query, used, committed)
         except (OSError, AttributeError, ValueError):
             log.debug("gpu: Windows GPU memory counters unavailable", exc_info=True)
             return None
 
     def read(self) -> dict[str, dict[int, float]]:
+        try:
+            if self._pdh.PdhCollectQueryData(self._query) != 0:
+                return {}
+            return cap_by_committed(self._values(self._used), self._values(self._committed))
+        except (OSError, ValueError):
+            log.debug("gpu: reading Windows GPU memory counters failed", exc_info=True)
+            return {}
+
+    def _values(self, counter: Any) -> dict[str, dict[int, float]]:
         import ctypes  # noqa: PLC0415
         from ctypes import wintypes  # noqa: PLC0415
 
@@ -291,21 +321,15 @@ class _PdhQuery:
         class _Item(ctypes.Structure):
             _fields_ = [("szName", ctypes.c_wchar_p), ("FmtValue", _CounterValue)]  # noqa: RUF012 — ctypes layout
 
-        try:
-            if self._pdh.PdhCollectQueryData(self._query) != 0:
-                return {}
-            size, count = wintypes.DWORD(0), wintypes.DWORD(0)
-            self._pdh.PdhGetFormattedCounterArrayW(self._counter, self._FMT_LARGE, ctypes.byref(size), ctypes.byref(count), None)
-            if not size.value:
-                return {}
-            buf = (ctypes.c_byte * size.value)()
-            if self._pdh.PdhGetFormattedCounterArrayW(self._counter, self._FMT_LARGE, ctypes.byref(size), ctypes.byref(count), buf) != 0:
-                return {}
-            items = ctypes.cast(buf, ctypes.POINTER(_Item))
-            return parse_pdh_instances([(items[i].szName or "", float(items[i].FmtValue.value.largeValue)) for i in range(count.value)])
-        except (OSError, ValueError):
-            log.debug("gpu: reading Windows GPU memory counters failed", exc_info=True)
+        size, count = wintypes.DWORD(0), wintypes.DWORD(0)
+        self._pdh.PdhGetFormattedCounterArrayW(counter, self._FMT_LARGE, ctypes.byref(size), ctypes.byref(count), None)
+        if not size.value:
             return {}
+        buf = (ctypes.c_byte * size.value)()
+        if self._pdh.PdhGetFormattedCounterArrayW(counter, self._FMT_LARGE, ctypes.byref(size), ctypes.byref(count), buf) != 0:
+            return {}
+        items = ctypes.cast(buf, ctypes.POINTER(_Item))
+        return parse_pdh_instances([(items[i].szName or "", float(items[i].FmtValue.value.largeValue)) for i in range(count.value)])
 
     def close(self) -> None:
         try:
@@ -412,7 +436,9 @@ def _bounded(value: Any, *, lo: float, hi: float) -> float | None:
 def clean_gpus(raw: Any) -> list[dict[str, Any]]:
     """A heartbeat's GPU list in the ONE shape the server stores. Anything
     that is not a GPU record is dropped, so a malformed or hostile heartbeat
-    cannot break the cards."""
+    cannot break the cards. A process said to hold more memory than its card
+    has was not measured: its memory becomes ``None`` and it sorts last. An
+    older version on another machine can still send such a figure."""
     if not isinstance(raw, list):
         return []
     out: list[dict[str, Any]] = []
@@ -422,6 +448,7 @@ def clean_gpus(raw: Any) -> list[dict[str, Any]]:
         name = item.get("name")
         if not isinstance(name, str) or not name.strip():
             continue
+        total = _bounded(item.get("memory_total_mb"), lo=0, hi=1e7)
         procs: list[dict[str, Any]] = []
         for p in item.get("processes") or []:
             if not isinstance(p, dict):
@@ -430,13 +457,15 @@ def clean_gpus(raw: Any) -> list[dict[str, Any]]:
             if isinstance(pid, bool) or not isinstance(pid, int) or pid < 0:
                 continue
             pname = p.get("name")
+            held = _bounded(p.get("memory_mb"), lo=0, hi=1e7)
             procs.append({
                 "pid": pid,
                 "name": pname.strip()[:80] if isinstance(pname, str) else "",
-                "memory_mb": _bounded(p.get("memory_mb"), lo=0, hi=1e7),
+                "memory_mb": None if held is not None and total and held > total else held,
             })
             if len(procs) >= MAX_PROCESSES:
                 break
+        procs.sort(key=lambda p: p["memory_mb"] is None)
         index = item.get("index")
         vendor = item.get("vendor")
         out.append({
@@ -445,7 +474,7 @@ def clean_gpus(raw: Any) -> list[dict[str, Any]]:
             "vendor": vendor if vendor in ("nvidia", "apple") else "",
             "utilization_percent": _bounded(item.get("utilization_percent"), lo=0, hi=100),
             "memory_used_mb": _bounded(item.get("memory_used_mb"), lo=0, hi=1e7),
-            "memory_total_mb": _bounded(item.get("memory_total_mb"), lo=0, hi=1e7),
+            "memory_total_mb": total,
             "unified_memory": item.get("unified_memory") is True,
             "temperature_c": _bounded(item.get("temperature_c"), lo=-50, hi=200),
             "power_w": _bounded(item.get("power_w"), lo=0, hi=5000),

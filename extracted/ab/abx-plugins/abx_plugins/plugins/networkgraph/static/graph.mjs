@@ -1,7 +1,5 @@
+import { SnapshotGraph } from "./snapshot.mjs";
 import {
-  Sprite,
-  SpriteMaterial,
-  CanvasTexture,
   BufferAttribute,
   BufferGeometry,
   Color,
@@ -9,8 +7,6 @@ import {
   LineBasicMaterial,
   LineSegments,
   Raycaster,
-  TextureLoader,
-  SRGBColorSpace,
   TOUCH,
   Vector2,
   Vector3,
@@ -20,6 +16,7 @@ const $ = (id) => root.querySelector(`#${id}`);
 const snapshot = root.dataset.snapshot;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const sampledCaptures = new Set();
+const neighborhood = snapshot ? new SnapshotGraph() : null;
 const nodes = new Map(),
   links = new Map(),
   pages = new Map(),
@@ -55,7 +52,8 @@ let dimensionality = 2,
   visibleIds = new Set(),
   visibleLinks = [],
   catalogOrder = [],
-  labelNodes = [];
+  labelNodes = [],
+  iconNodes = [];
 const number = new Intl.NumberFormat(undefined, {
   notation: "compact",
   maximumFractionDigits: 1,
@@ -92,71 +90,6 @@ const color = (id) => {
       palette.length
   ];
 };
-const icons = new Map(),
-  iconQueue = [];
-let iconLoading = 0;
-const fallbackCanvas = document.createElement("canvas");
-fallbackCanvas.width = fallbackCanvas.height = 48;
-const ctx = fallbackCanvas.getContext("2d");
-ctx.fillStyle = "#e6eef6";
-ctx.beginPath();
-ctx.roundRect(0, 0, 48, 48, 10);
-ctx.fill();
-ctx.strokeStyle = "#45617c";
-ctx.lineWidth = 2;
-ctx.beginPath();
-ctx.arc(24, 24, 15, 0, Math.PI * 2);
-ctx.moveTo(9, 24);
-ctx.lineTo(39, 24);
-ctx.ellipse(24, 24, 7, 15, 0, 0, Math.PI * 2);
-ctx.stroke();
-const fallback = new CanvasTexture(fallbackCanvas);
-fallback.colorSpace = SRGBColorSpace;
-function loadIcons() {
-  while (iconLoading < 6 && iconQueue.length) {
-    const { url, material } = iconQueue.shift();
-    iconLoading++;
-    new TextureLoader().load(
-      url,
-      (texture) => {
-        texture.colorSpace = SRGBColorSpace;
-        material.map = texture;
-        material.needsUpdate = true;
-        iconLoading--;
-        loadIcons();
-      },
-      undefined,
-      () => {
-        iconLoading--;
-        loadIcons();
-      }
-    );
-  }
-}
-function nodeIcon(n) {
-  // Small low-ranked sites use inexpensive geometry; prominent sites use saved icons.
-  if (!n.favicon || !n.showIcon) return undefined;
-  if (n.sprite && n.spriteUrl === n.favicon) return n.sprite;
-  n.spriteUrl = n.favicon;
-  const key = n.favicon;
-  if (!icons.has(key)) {
-    const material = new SpriteMaterial({
-      map: fallback,
-      transparent: true,
-      depthWrite: false,
-      depthTest: false,
-    });
-    icons.set(key, material);
-    iconQueue.push({ url: key, material });
-  }
-  const sprite = new Sprite(icons.get(key));
-  sprite.renderOrder = 10;
-  const size = (n.radius || 9) * 1.5;
-  sprite.scale.set(size, size, 1);
-  n.sprite = sprite;
-  loadIcons();
-  return sprite;
-}
 let communityLabels = [];
 const workerUrl = new URL("./rank.js", import.meta.url);
 workerUrl.search = new URL(import.meta.url).search;
@@ -176,7 +109,6 @@ worker.onmessage = ({ data }) => {
       community: row.community,
     });
     n.target = { ...row, dimensions: data.dimensions };
-    if (n.sprite) n.sprite.scale.set(row.radius * 1.5, row.radius * 1.5, 1);
     if ((snapshot && !n.placement) || !Number.isFinite(n.x)) {
       n.x = row.x;
       n.y = row.y;
@@ -185,8 +117,9 @@ worker.onmessage = ({ data }) => {
   }
   communityLabels = snapshot ? [] : data.communities;
   layout();
-  if (snapshot && initialFit && catalogDone && !layoutDirty && visible.length) {
-    initialFit = false;
+  if (snapshot && initialFit && visible.length) {
+    // Keep new rings in view until the user takes control of the camera.
+    if (catalogDone && !layoutDirty) initialFit = false;
     let halfWidth = 0, halfHeight = 0;
     for (const node of visible) {
       halfWidth = Math.max(halfWidth, Math.abs(node.target.x) + (node.radius || 0));
@@ -213,7 +146,7 @@ function scheduleLayout() {
     layoutTimer = setTimeout(() => {
       layoutTimer = null;
       if (!drag && !pointerDown && !document.hidden) sendLayout();
-    }, 2000);
+    }, snapshot ? 250 : 2000);
   }
 }
 function requestLayout(urgent = true) {
@@ -225,6 +158,8 @@ function sendLayout() {
   layoutBusy = true;
   layoutDirty = false;
   layoutUrgent = false;
+  // Project once per layout, not once per incoming stream frame.
+  if (neighborhood) snapshotRoot = neighborhood.project(nodes, links, hiddenNodes);
   const activeLinks = graphLinks();
   worker.postMessage({
     nodes: drawableNodes(activeLinks).map((n) => {
@@ -257,14 +192,16 @@ const incident = (l) =>
   end(l.source) === focused().id ||
   end(l.target) === focused().id;
 const linkColor = (l) =>
-  !incident(l)
+  l.same_domain ? "#966931" : !incident(l)
     ? "#cbd7e3"
     : !focused()
     ? color(end(l.source))
     : end(l.target) === focused().id
     ? incomingColor
     : outgoingColor;
-const linkLabel = (l) => `${end(l.source)} → ${end(l.target)} · ${l.value}`;
+const linkLabel = (l) => l.same_domain
+  ? `Same domain · ${end(l.source)} · ${end(l.target)}`
+  : `${end(l.source)} → ${end(l.target)} · ${l.value}`;
 const graph = new window.ForceGraph3D($("graph"), {
   controlType: "orbit",
   rendererConfig: { antialias: false, powerPreference: "high-performance" },
@@ -274,8 +211,6 @@ const graph = new window.ForceGraph3D($("graph"), {
   )
   .numDimensions(2)
   .showNavInfo(false)
-  .nodeThreeObject(nodeIcon)
-  .nodeThreeObjectExtend(true)
   .nodeRelSize(4)
   .nodeResolution(6)
   .nodeVal((n) => ((n.radius || 3) / 4) ** 3)
@@ -293,14 +228,14 @@ const graph = new window.ForceGraph3D($("graph"), {
   )
   .linkResolution(3)
   .linkColor(linkColor)
-  .linkDirectionalArrowLength((l) => (l.emphasized ? 5 : 0))
+  .linkDirectionalArrowLength((l) => (l.emphasized && !l.same_domain ? 5 : 0))
   .linkDirectionalArrowRelPos(0.85)
   .linkCurvature((l) =>
     l.emphasized && links.has(`${end(l.target)}\0${end(l.source)}`) ? 0.14 : 0
   )
   .nodeLabel((n) => {
     const el = document.createElement("span");
-    el.textContent = `${n.id} · ▤ ${n.count ?? "…"} · ↙ ${
+    el.textContent = `${n.id} · ${n.urls ? "URLs" : "Snapshots"} ${n.count ?? "…"} · ↙ ${
       n.incoming || 0
     } · ↗ ${n.outgoing || 0}`;
     return el;
@@ -440,6 +375,7 @@ function stopRenderer() {
   rendering = false;
   graph.pauseAnimation();
 }
+canvas.addEventListener("wheel", () => { initialFit = false; }, { passive: true });
 canvas.addEventListener(
   "pointerdown",
   () => {
@@ -669,7 +605,6 @@ function merge(data, source, catalog = false) {
     if (!n) {
       n = { ...row, captures: new Map() };
       nodes.set(row.id, n);
-      if (snapshot && row.column === 0) snapshotRoot = n;
       changed = true;
     } else {
       if (row.count != null || (row.favicon && row.favicon !== n.favicon))
@@ -677,7 +612,7 @@ function merge(data, source, catalog = false) {
       const count = (n.count || 0) + (row.count || 0),
         size = (n.size || 0) + (row.size || 0);
       Object.assign(n, { ...row, favicon: row.favicon || n.favicon });
-      if (catalog && !snapshot) Object.assign(n, { count, size });
+      if (catalog) Object.assign(n, { count, size });
     }
   }
   for (const edge of (source && linksDone ? [] : data.links) || []) {
@@ -701,8 +636,7 @@ function merge(data, source, catalog = false) {
         source.id,
         (link.previews.get(source.id) || 0) + edge.value
       );
-    } else if (snapshot) link.overview = edge.value;
-    else link.overview += edge.value;
+    } else link.overview += edge.value;
     link.value = Math.max(link.overview, ...(link.previews?.values() || []));
     changed ||= previous !== link.value;
   }
@@ -771,16 +705,28 @@ function layout() {
   for (const l of activeLinks) {
     const a = end(l.source),
       b = end(l.target);
-    nodes.get(a).outgoing++;
-    nodes.get(b).incoming++;
+    if (!l.same_domain) {
+      nodes.get(a).outgoing++;
+      nodes.get(b).incoming++;
+    }
     if (!adjacency.has(a)) adjacency.set(a, new Set());
     if (!adjacency.has(b)) adjacency.set(b, new Set());
     adjacency.get(a).add(b);
     adjacency.get(b).add(a);
   }
-  for (const n of visible) n.showIcon = n === selected;
-  for (const n of ranked.filter((n) => visibleIds.has(n.id)).slice(0, 96))
-    n.showIcon = true;
+  // Replay hosts allow image display but restrict WebGL texture reads. Use
+  // ordinary images in the label layer, keeping the canvas as the click target.
+  iconNodes = visible.filter((n, i) => n.favicon && (i < 96 || n === selected));
+  for (const n of iconNodes) {
+    if (n.icon?.getAttribute("src") === n.favicon) continue;
+    const icon = new Image(20, 20);
+    icon.className = "node-icon";
+    icon.alt = "";
+    icon.hidden = true;
+    icon.onerror = () => { icon.style.display = "none"; };
+    icon.src = n.favicon;
+    n.icon = icon;
+  }
   const emphasized = [];
   const ordinary = [];
   for (const link of visibleLinks)
@@ -791,13 +737,12 @@ function layout() {
   graph
     .nodeVal(graph.nodeVal())
     .nodeColor(graph.nodeColor())
-    .nodeThreeObject(graph.nodeThreeObject())
     .linkColor(graph.linkColor())
     .linkWidth(graph.linkWidth())
     .linkCurvature(graph.linkCurvature())
     .linkDirectionalArrowLength(graph.linkDirectionalArrowLength());
   wakeRenderer(1300);
-  catalogOrder = [...nodes.values()].sort(
+  catalogOrder = [...(neighborhood?.domains || nodes).values()].sort(
     (a, b) => (b.count || 0) - (a.count || 0)
   );
   renderList();
@@ -807,7 +752,7 @@ function layout() {
   root.dataset.linksComplete = String(linksDone);
   root.dataset.rendered = String(visible.length);
   $("node-count").textContent = `${visible.length.toLocaleString()} / ${(
-    nodes.size - hiddenNodes.size
+    snapshot ? nodes.size : nodes.size - hiddenNodes.size
   ).toLocaleString()}`;
   const edgeCount = $("link-count");
   const pendingEdges = visibleLinks.length < activeLinks.length;
@@ -836,13 +781,18 @@ function layout() {
     const n = nodes.get(id);
     const el = document.createElement("button");
     el.className = count ? "node-label community-label" : "node-label";
-    el.textContent = count ? `${id} · ${count.toLocaleString()}` : id;
+    const total = n.urls ? n.count : count;
+    el.textContent = total ? `${id} · ${total.toLocaleString()}` : id;
+    if (n.urls) el.title = `Expand ${id}`;
     el.style.color = color(id);
     el.hidden = true;
     el.onclick = () => select(n);
     return { n, el };
   });
-  $("labels").replaceChildren(...labelNodes.map((l) => l.el));
+  $("labels").replaceChildren(
+    ...iconNodes.map((n) => n.icon),
+    ...labelNodes.map((l) => l.el)
+  );
   const bars = [...ranked]
       .sort((a, b) => (b.count || 0) - (a.count || 0))
       .slice(0, 64),
@@ -860,45 +810,86 @@ function layout() {
     })
   );
 }
+function domainButton(n) {
+  const b = document.createElement("button");
+  b.className = "domain" + (n === selected ? " selected" : "");
+  b.style.setProperty(
+    "--weight",
+    `${Math.min(100, Math.log2(1 + (n.count || 1)) * 8)}%`
+  );
+  const name = document.createElement("span");
+  name.textContent = n.id;
+  const count = document.createElement("output");
+  count.textContent = n.urls ? n.count.toLocaleString() : n.count == null ? "·" : number.format(n.count);
+  if (n.urls) {
+    b.setAttribute("aria-expanded", String(n.expanded));
+    b.title = `${n.expanded ? "Collapse" : "Expand"} ${n.id}`;
+    count.title = "URLs";
+  } else if (snapshot) {
+    b.title = n.id;
+    b.classList.add("url");
+  }
+  const degree = document.createElement("small");
+  degree.textContent = `↙${n.incoming || 0} ↗${n.outgoing || 0}`;
+  if (n.favicon) {
+    const img = document.createElement("img");
+    img.src = n.favicon;
+    img.loading = "lazy";
+    img.width = 18;
+    img.height = 18;
+    img.alt = "";
+    img.onerror = () => {
+      img.hidden = true;
+    };
+    b.append(img);
+  }
+  b.append(name, count);
+  if (!n.expanded && nodes.has(n.id)) b.append(degree);
+  b.onclick = () => select(n, true);
+  return b;
+}
 function renderList() {
   const term = $("search").value.trim().toLowerCase();
   const list = [];
+  const scroll = new Map();
+  const domains = $("domains");
   for (const n of catalogOrder) {
-    if (hiddenNodes.has(n.id) || (term && !n.id.includes(term))) continue;
-    list.push(n);
-    if (list.length === 100) break;
-  }
-  $("domains").replaceChildren(
-    ...list.map((n) => {
-      const b = document.createElement("button");
-      b.className = "domain" + (n === selected ? " selected" : "");
-      b.style.setProperty(
-        "--weight",
-        `${Math.min(100, Math.log2(1 + (n.count || 1)) * 8)}%`
-      );
-      const name = document.createElement("span");
-      name.textContent = n.id;
-      const count = document.createElement("output");
-      count.textContent = n.count == null ? "·" : number.format(n.count);
-      const degree = document.createElement("small");
-      degree.textContent = `↙${n.incoming || 0} ↗${n.outgoing || 0}`;
-      if (n.favicon) {
-        const img = document.createElement("img");
-        img.src = n.favicon;
-        img.loading = "lazy";
-        img.width = 18;
-        img.height = 18;
-        img.alt = "";
-        img.onerror = () => {
-          img.hidden = true;
-        };
-        b.append(img);
+    if (hiddenNodes.has(n.id) || (n.urls && !n.count)) continue;
+    if (!term || n.id.toLowerCase().includes(term)) list.push(domainButton(n));
+    if (n.urls && (n.expanded || term)) {
+      // The canvas shows every member. Page the sidebar separately so a
+      // large domain cannot push the next domain thousands of rows away.
+      const members = document.createElement("div");
+      members.className = "domain-urls";
+      const previous = domains.children[list.length];
+      const preserve = previous?.dataset.domain === n.id && previous.scrollTop > 0;
+      members.dataset.domain = n.id;
+      let i = 0;
+      function appendPage() {
+        const end = members.childElementCount + 100;
+        while (i < n.urls.length && members.childElementCount < end) {
+          const url = n.urls[i++];
+          if (!hiddenNodes.has(url.id) && (!term || url.id.toLowerCase().includes(term)))
+            members.append(domainButton(url));
+        }
       }
-      b.append(name, count, degree);
-      b.onclick = () => select(n, true);
-      return b;
-    })
-  );
+      appendPage();
+      if (!members.childElementCount) continue;
+      members.onscroll = () => {
+        if (members.scrollHeight - members.scrollTop < members.clientHeight * 2)
+          appendPage();
+      };
+      list.push(members);
+      if (preserve) {
+        while (i < n.urls.length && members.childElementCount < previous.childElementCount)
+          appendPage();
+        scroll.set(members, previous.scrollTop);
+      }
+    }
+    if (list.length >= 100) break;
+  }
+  domains.replaceChildren(...list);
+  for (const [members, top] of scroll) members.scrollTop = top;
 }
 function details() {
   const n = selected;
@@ -907,14 +898,14 @@ function details() {
   $("selected-domain").textContent = n.id;
   const captures = [...n.captures.values()],
     size = n.size || captures.reduce((sum, c) => sum + c.size, 0);
-  $("selected-count").textContent = `▤ ${n.count ?? "…"}   ↙ ${
+  $("selected-count").textContent = `Snapshots ${n.count ?? "…"}   ↙ ${
     n.incoming || 0
   }   ↗ ${n.outgoing || 0}`;
   const rank =
     n.rank && (n.incoming || n.outgoing) ? pageRank.format(n.rank) : "—";
-  $("node-metrics").textContent = `PageRank ${rank} · ◫ ${
+  $("node-metrics").textContent = `PageRank ${rank} · ${
     captures.length < (n.count || 0) ? "≥ " : ""
-  }${bytes(size)}   ✓ ${captures.filter((c) => c.downloaded).length}   ◷ ${
+  }${bytes(size)}   ✓ ${captures.filter((c) => c.downloaded).length} · ${
     captures.length
       ? new Date(captures.at(-1).created).toLocaleDateString()
       : "·"
@@ -936,8 +927,10 @@ function details() {
       const b = document.createElement("button");
       const incoming = end(l.target) === n.id;
       const target = nodes.get(incoming ? end(l.source) : end(l.target));
-      b.textContent = `${incoming ? "↙" : "↗"} ${target.id} · ${l.value}`;
-      b.style.color = incoming ? incomingColor : outgoingColor;
+      b.textContent = l.same_domain
+        ? `Same domain · ${target.id}`
+        : `${incoming ? "↙" : "↗"} ${target.id} · ${l.value}`;
+      b.style.color = linkColor(l);
       b.onclick = () => select(target, true);
       return b;
     })
@@ -953,7 +946,7 @@ function details() {
         const icon = c.downloaded
           ? "✓"
           : c.status === "started"
-          ? "◌"
+          ? "…"
           : c.status === "failed"
           ? "×"
           : "○";
@@ -966,6 +959,24 @@ function details() {
 }
 function select(n, locate = false) {
   if (hiddenNodes.has(n.id)) return;
+  if (n.urls) {
+    if (drag) finishDrag();
+    n.expanded = !n.expanded;
+    selected = pendingLocate = null;
+    $("selection").hidden = true;
+    // The expansion can change the radius by hundreds of nodes.
+    initialFit = true;
+    requestLayout();
+    return;
+  }
+  if (neighborhood && !nodes.has(n.id)) {
+    // A URL search can find a member of a collapsed domain.
+    neighborhood.domains.get(n.domain).expanded = true;
+    selected = pendingLocate = n;
+    initialFit = false;
+    requestLayout();
+    return;
+  }
   if (selected === n && !locate) return;
   initialFit = false;
   selected = n;
@@ -994,12 +1005,17 @@ async function streamSnapshot() {
   if (!response.ok || !response.body) throw new Error(String(response.status));
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
-  const accept = (line) => {
+  const accept = async (line) => {
+    // A proxy may deliver many NDJSON frames at once. Yield between batches
+    // so input and rendering can run before consuming the next one.
+    await new Promise(requestAnimationFrame);
+    while (loadingPaused)
+      await new Promise((resume) => { resumeSnapshot = resume; });
     const data = JSON.parse(line);
     for (const capture of data.captures) sampledCaptures.add(capture.id);
     sampled = sampledCaptures.size;
-    merge(data, null, true);
-    requestLayout(nodes.size === 1);
+    neighborhood.merge(data);
+    requestLayout(neighborhood.urls.size === 1);
   };
   try {
     for (;;) {
@@ -1008,12 +1024,11 @@ async function streamSnapshot() {
       buffer += value;
       let newline;
       while ((newline = buffer.indexOf("\n")) >= 0) {
-        if (loadingPaused) await new Promise((resume) => { resumeSnapshot = resume; });
-        accept(buffer.slice(0, newline));
+        await accept(buffer.slice(0, newline));
         buffer = buffer.slice(newline + 1);
       }
     }
-    if (buffer) accept(buffer);
+    if (buffer) await accept(buffer);
     catalogDone = linksDone = true;
     root.dataset.complete = root.dataset.linksComplete = "true";
     requestLayout();
@@ -1104,7 +1119,7 @@ async function step() {
     indicator.title = indicator.ariaLabel;
     loadingPaused = true;
     $("play").hidden = false;
-    $("play").textContent = "▶";
+    $("play").classList.add("paused");
     $("play").ariaLabel = "Resume loading";
     $("play").title = "Resume loading";
     console.error(error);
@@ -1115,7 +1130,7 @@ async function step() {
 }
 function togglePause() {
   loadingPaused = !loadingPaused;
-  $("play").textContent = loadingPaused ? "▶" : "Ⅱ";
+  $("play").classList.toggle("paused", loadingPaused);
   $("play").ariaLabel = loadingPaused ? "Resume loading" : "Pause loading";
   $("play").title = $("play").ariaLabel;
   if (!loadingPaused) {
@@ -1167,12 +1182,12 @@ $("search").oninput = renderList;
 $("search").onkeydown = (e) => {
   if (e.key !== "Enter") return;
   const value = $("search").value.trim().toLowerCase();
-  const exact = nodes.get(value);
+  const exact = neighborhood?.domains.get(value) || nodes.get(value);
   const n =
     exact && !hiddenNodes.has(value)
       ? exact
-      : [...nodes.values()].find(
-          (n) => !hiddenNodes.has(n.id) && n.id.includes(value)
+      : [...(neighborhood?.urls || nodes).values()].find(
+          (n) => !hiddenNodes.has(n.id) && n.id.toLowerCase().includes(value)
         );
   if (n) select(n, true);
 };
@@ -1196,7 +1211,7 @@ $("hide").onclick = () => {
 function resize() {
   graph
     .width(root.clientWidth > 760 ? root.clientWidth - 260 : root.clientWidth)
-    .height(root.clientHeight);
+    .height($("graph").clientHeight);
   wakeRenderer();
 }
 new ResizeObserver(resize).observe(root);
@@ -1253,6 +1268,18 @@ function positionLabels() {
   const camera = graph.camera();
   const width = graph.width(),
     height = graph.height();
+  // Scale each favicon with its node, including when orbiting in 3D.
+  for (const n of iconNodes) {
+    projected.set(n.x, n.y, n.z).applyMatrix4(camera.matrixWorldInverse);
+    const diameter = n.radius * height * camera.projectionMatrix.elements[5] / -projected.z;
+    projected.applyMatrix4(camera.projectionMatrix);
+    const icon = n.icon;
+    icon.hidden = projected.z < -1 || projected.z > 1 || diameter < 5;
+    if (icon.hidden) continue;
+    const x = (projected.x + 1) * width / 2;
+    const y = (1 - projected.y) * height / 2;
+    icon.style.transform = `translate(${x - 10}px,${y - 10}px) scale(${Math.min(2, diameter / 24)})`;
+  }
   const placed = snapshot ? [] : null;
   for (const label of labelNodes) {
     const { n, el } = label;
@@ -1264,7 +1291,7 @@ function positionLabels() {
       projected.z > 1 ||
       x < 0 ||
       x > width ||
-      y < 65 ||
+      y < (snapshot && root.clientWidth <= 760 ? 4 : 65) ||
       y > height - 30;
     if (el.hidden) continue;
     if (placed) {

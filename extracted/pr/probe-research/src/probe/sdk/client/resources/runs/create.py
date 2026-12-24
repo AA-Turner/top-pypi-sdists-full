@@ -14,6 +14,7 @@ from probe.generated.enums import OnSlugTaken
 
 from .... import agent_session, errors
 from ....delivery.transport.failures import outcome_unknown
+from ....keep_secrets import use_run_reason
 from ....delivery.transport.deadlines import wait_out_retry_after
 
 
@@ -320,7 +321,8 @@ class RunCreateMixin:
         self._last_run_create = record
 
         def attempt(replay: bool) -> Any:
-            created = send(replay)
+            with use_run_reason(None, surface=self.transport.surface):  # a direct `create_run` in a job
+                created = send(replay)
             if record is not None:
                 record["landed"] = True
             return created

@@ -34,7 +34,7 @@ class DebuggerHelper(System.Object):
         """
         Python Tool for Visual Studio Debugger for remote python debugging.
         Language.PYTHON. Deprecated, routes to DebugPy which
-        is it's replacement. Used in the same way.
+        is its replacement. Used in the same way.
         """
 
         DEBUG_PY = 3
@@ -55,9 +55,9 @@ class DebuggerHelper(System.Object):
         """
         Will start a new debugging session
         
-        :param language: The algorithms programming language
+        :param language: The algorithm's programming language
         :param workers_initialization_callback: Optionally, the debugging method will set an action which the data stack workers should execute
-        so we can debug code executed by them, this is specially important for python.
+        so we can debug code executed by them, this is especially important for python.
         """
         ...
 

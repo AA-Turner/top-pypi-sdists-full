@@ -396,32 +396,32 @@ class Interpolator(Generic[AnyColor], metaclass=ABCMeta):
 
         from .linear import Linear
 
-        # Get the discrete steps for the new discrete interpolation
-        colors: list[AnyColor] = self.steps(steps, max_steps, max_delta_e, delta_e, delta_e_args)
+        # Get the discrete steps for the new discrete interpolation.
+        # Steps are returned in the output space, but the new interpolation needs them in the interpolation space.
+        out_space = self._out_space
+        self._out_space = self.space
+        try:
+            colors: list[AnyColor] = self.steps(steps, max_steps, max_delta_e, delta_e, delta_e_args)
+        finally:
+            self._out_space = out_space
 
         if not colors:
             raise ValueError('Discrete interpolation requires at least 1 discrete step.')
 
-        # Calculate new coordinate list and discrete stops
+        # Calculate new coordinate list and discrete stops.
+        # Include the ends, 0 and 1, so the first and last step are constant, even when extrapolating.
         total = len(colors)
-        coords = []
-        stops = {}
-        count = 0
+        coords = [colors[0][:]]
+        stops = {0: 0.0}
+        count = 1
         for r in range(1, total):
-            pre = r - 1
-            nxt = r
-            step1 = colors[pre][:]
-            step2 = colors[nxt][:]
             stp = r / total
             stops[count] = stp
             stops[count + 1] = stp
-            coords.extend([step1, step2])
+            coords.extend([colors[r - 1][:], colors[r][:]])
             count += 2
-
-        if total == 1:
-            coords.extend([colors[-1][:], colors[-1][:]])
-            stops[0] = 0.0
-            stops[1] = 1.0
+        coords.append(colors[-1][:])
+        stops[count] = 1.0
 
         return Linear().interpolator(
             coordinates=coords,

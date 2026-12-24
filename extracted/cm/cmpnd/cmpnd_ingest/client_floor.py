@@ -2,14 +2,14 @@
 
 The server names the oldest cmpnd release it supports on every API answer, in
 the ``X-Cmpnd-Minimum-Client-Version`` header. A client older than that may
-still work, and the server refuses nothing for it, but the server promises
-nothing either. So the first answer that names a floor above this client's
+still work where the server still has the routes it calls, but the server
+promises nothing. So the first answer that names a floor above this client's
 version raises an :class:`UpgradeRequiredWarning` that says how to upgrade. It
 appears once per process, beside whatever the call then does.
 
-A user who stays on an older release on purpose silences the warning with
-``CMPND_NO_UPGRADE_WARNING=1`` in the environment, or in code with
-``warnings.filterwarnings("ignore", category=cmpnd.UpgradeRequiredWarning)``.
+``CMPND_NO_UPGRADE_WARNING=1`` in the environment silences the warning, as does
+``warnings.filterwarnings("ignore", category=cmpnd.UpgradeRequiredWarning)`` in
+code. The warning does not mention either, because the only fix is to upgrade.
 
 The check runs as an httpx response hook (:func:`event_hooks`) on every client
 the SDK builds, so no call site has to remember it. It compares against the
@@ -97,7 +97,7 @@ def check_client_floor(response: httpx.Response) -> None:
         _warned.add(floor)
     warnings.warn(
         f"cmpnd {mine} is older than the oldest release this server supports ({floor.strip()}). "
-        f"Upgrade with: pip install -U cmpnd (or set {SILENCE_ENV}=1 to stay on this release quietly)",
+        "You must upgrade to the latest release: pip install -U cmpnd",
         UpgradeRequiredWarning,
         stacklevel=caller_frame.stacklevel(),
     )

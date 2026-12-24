@@ -2,14 +2,13 @@
  * Records a help video: runs help/<name>/video.mjs against the real app,
  * films it, and puts the narration under it.
  *
- *   node help/tools/record.mjs getting-started            -> out/help/getting-started.mp4 (+ .srt, -chapters.txt)
+ *   node help/tools/record.mjs getting-started            -> out/help/getting-started_4k.mp4 (+ _4k.srt, _4k-chapters.txt), 3840x2160.
+ *                                                            4K is filmed 3x slower and played back at speed (--slow N to change).
  *   node help/tools/record.mjs getting-started --draft    -> out/help/getting-started-draft.mp4, silent,
  *                                                            timed from each line's estimate (no voice needed)
  *   node help/tools/record.mjs getting-started --stills   -> also out/help/getting-started-stills/<beat>.jpg
- *   node help/tools/record.mjs getting-started --scale 3  -> 3840x2160 (4K) from the same 1280x720 layout; 1.5 (1080p) by default.
- *                                                            4K is filmed 3x slower and played back at speed (--slow N to change).
- *                                                            Its files are named getting-started_4k.mp4, _4k.srt, _4k-chapters.txt
- *                                                            (another non-default scale by its height: _1440p, _720p)
+ *   node help/tools/record.mjs getting-started --scale 1.5 -> 1920x1080, from the same 1280x720 layout: getting-started.mp4, not to
+ *                                                            publish. Another scale is named by its height (_1440p, _720p)
  *
  * Without --draft it times the beats from help/<name>/audio/timings.json, so
  * run `python tools/audio.py --script help/<name>/script.json voice` first.
@@ -33,10 +32,10 @@ if (!name || !fs.existsSync(path.join(VIDEO, "help", name, "video.mjs"))) {
   process.exit(2);
 }
 const draft = args.includes("--draft");
-const scale = args.includes("--scale") ? Number(args[args.indexOf("--scale") + 1]) : SCALE;
+const scale = args.includes("--scale") ? Number(args[args.indexOf("--scale") + 1]) : draft ? SCALE : 3;
 // Chrome films 1080p live at about 40 frames a second but 4K at about 12, so above 1080p the
 // recording is filmed three times slower and played back at speed (Studio's `slow`).
-// What the files are called: the default (1080p) keeps the plain name, any other size says which it is.
+// What the files are called: 1080p, a draft's size, keeps the plain name, any other size says which it is.
 const height = Math.round(720 * scale);
 const suffix = scale === SCALE ? "" : height === 2160 ? "_4k" : `_${height}p`;
 const base = `${name}${suffix}`;
@@ -67,19 +66,23 @@ fs.mkdirSync(stage, { recursive: true });
 const { default: film } = await import(pathToFileURL(path.join(dir, "video.mjs")).href); // a URL: on Windows a path is no module specifier
 // Headless Chrome's screencast sends frames at the layout's size (1280x720) whatever the page's
 // device scale factor, unless the whole browser is told the scale: hence the flag.
-const browser = await launch({ args: [`--force-device-scale-factor=${scale}`] });
+// The title card reads the dots of a live app from the site's folder, file to file.
+const browser = await launch({ args: [`--force-device-scale-factor=${scale}`, "--allow-file-access-from-files"] });
 const studio = new Studio({ browser, script, timings, frames, scale, slow });
 await studio.open();
 let failed = null;
+let end = 0;
 try {
   await film(studio, { stage, draft });
   await studio.wait(script.tail ?? 1.5);
 } catch (error) {
   failed = error;
 } finally {
+  end = studio.now();
+  studio.endCard();
   studio.close();
 }
-const end = studio.now();
+await studio.drawCards({ fps: draft ? 12 : 30 });
 await new Promise((resolve) => setTimeout(resolve, 500)); // the last frames to reach the disk
 await browser.close();
 if (failed) {
@@ -88,7 +91,13 @@ if (failed) {
 }
 
 // The frames as the camera saw them, each held until the next: a concat list, made constant-rate by ffmpeg.
-const list = studio.frames.filter(([t]) => t >= 0).sort((a, b) => a[0] - b[0]);
+// The video shows 30 frames a second. In a stretch played fast the camera takes hundreds, and ffmpeg would read every one:
+// of those within a 60th of a second, only the last is kept.
+const slot = ([t]) => Math.floor(t * 60);
+const list = studio.frames
+  .filter(([t]) => t >= 0)
+  .sort((a, b) => a[0] - b[0])
+  .filter((frame, i, all) => i === all.length - 1 || slot(all[i + 1]) !== slot(frame));
 if (!list.length) process.exit(1);
 const lines = ["ffconcat version 1.0"];
 for (let i = 0; i < list.length; i++) {

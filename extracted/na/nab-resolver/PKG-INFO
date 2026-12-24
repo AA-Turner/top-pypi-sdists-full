@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: nab-resolver
-Version: 0.0.34
+Version: 0.0.35
 Summary: Generic PubGrub dependency-resolver core
 Project-URL: Homepage, https://github.com/notatallshaw/nab
 Project-URL: Documentation, https://nab.readthedocs.io/
@@ -51,7 +51,7 @@ version you tested.
 | `nab_resolver.ranges`      | `Range`, `IntegerRangeMembership`                                                                                            |
 | `nab_resolver.types`       | `RootRequirement`, `Term`, `Incompatibility`, `IncompatibilityCause`, `RangeFactory`, `RangeProtocol`, `DecisionPriority`    |
 | `nab_resolver.proofs`      | `DependencyCause`, `dependency_terms`, `external_clauses`, `select_dependency_causes`                                        |
-| `nab_resolver.result`      | `IncompleteSelectionError`, `walk_selected`                                                                                  |
+| `nab_resolver.result`      | `IncompleteSelectionError`, `dependency_origins`, `walk_selected`                                                            |
 | `nab_resolver.errors`      | `ResolutionError`, `ResolutionTerminatedError`, `ResolutionLimitError`, `ResolutionInvariantError`, `ResolutionStalledError` |
 | `nab_resolver.diagnostics` | `DiagnosticMessage`, `Suggestion`, `error_message`, `suggestion_lines`                                                       |
 | `nab_resolver.testing`     | `ProviderScenario`, `ProviderConformanceError`, `check_provider`, `check_provider_scenarios`                                 |

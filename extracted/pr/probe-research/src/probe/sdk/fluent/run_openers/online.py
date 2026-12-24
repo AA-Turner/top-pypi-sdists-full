@@ -34,6 +34,7 @@ def _open_and_bind(
     # The caller's error, if init runs inside its `except`: the offline fallback below opens the
     # run inside init's own `except`, where `sys.exc_info()` names the API failure instead.
     caller_in_flight = sys.exc_info()[1]
+    kw = {name: value for name, value in kw.items() if name != "keep_secrets"}  # on already (`init`)
     owned: Client | None = None
     if client is None:
         client = Client()

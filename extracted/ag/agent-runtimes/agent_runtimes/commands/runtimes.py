@@ -3,7 +3,7 @@
 
 """Agent runtimes on Datalayer: `agent runtimes …`.
 
-``create``, ``ls``, ``get``, ``say``, ``pause``, ``resume``, ``delete``,
+``create``, ``ls``, ``get``, ``say``, ``pause``, ``resume``, ``rm``,
 ``update``, ``inspect`` and ``health`` drive an agent's runtime
 end to end without a person at the keyboard: every input is a flag or an
 argument, a missing one is a one-sentence refusal (never a prompt), and
@@ -35,13 +35,13 @@ What each calls, through Runtimes (which proxies the Operator):
   ``--wait`` reads the phase until ``running`` (``pause.failed`` the same way,
   the runtime left ``paused``). A light resume assigns a new pod, which runs
   under a uid of its own: the paused uid stays its handle (``get``,
-  ``pause``, ``delete`` take it) and every session keeps its address, but the
+  ``pause``, ``rm`` take it) and every session keeps its address, but the
   runtime lists under the new uid, said as it is (`MOVED`).
 - ``say``: the runtime's own session API under its agent's ULID — ``POST
   /api/v1/agents/{agent_uid}/sessions`` ``{opener}`` opens a session with its
   first turn, ``POST …/sessions/{session_uid}/messages`` ``{text}`` is the next
   turn of one (`RuntimePlace.say`).
-- ``delete``: ``DELETE /api/runtimes/v1/runtimes/{uid}``, running or paused:
+- ``rm``: ``DELETE /api/runtimes/v1/runtimes/{uid}``, running or paused:
   the only real end. Every stop is a pause; a delete ends each open session
   with its export first, so its conversation is kept as ended history
   (readable, never resumed), then removes the runtime.
@@ -51,6 +51,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import re
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
@@ -252,6 +254,16 @@ def sessions_count_of(record: Mapping[str, Any]) -> int:
         return int(sessions or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def refusal_of(message: str) -> str:
+    """What Runtimes said in refusing, as its ``detail`` says it when the
+    client's message carries the body; the message itself otherwise.
+    """
+    found = re.search(r'"detail":\s*"((?:[^"\\]|\\.)*)"', message)
+    said = json.loads(f'"{found.group(1)}"') if found else message
+    said = said.strip() or "no answer"
+    return said if said.endswith(".") else f"{said}."
 
 
 def pause_of(record: Mapping[str, Any]) -> Dict[str, Any]:
@@ -797,10 +809,17 @@ def _transition(
         return
     try:
         client = _make_client(token=token, iam_url=iam_url, runtimes_url=runtimes_url)
-        answer = getattr(client.runtimes, verb)(uid, **body)
+        # The client logs what was refused; the refusal below says it once.
+        said_by_client = logging.getLogger("agent_runtimes.runtimes.client")
+        level = said_by_client.level
+        said_by_client.setLevel(logging.CRITICAL)
+        try:
+            answer = getattr(client.runtimes, verb)(uid, **body)
+        finally:
+            said_by_client.setLevel(level)
         if not isinstance(answer, Mapping) or not answer.get("success", True):
             raise RuntimesRefused(
-                f"Runtime {uid} was not {verb}d: {(answer or {}).get('message') or 'no answer'}."
+                f"Runtime {uid} was not {verb}d: {refusal_of(str((answer or {}).get('message') or ''))}"
             )
         phase = str(
             answer.get("phase") or ("pausing" if verb == "pause" else "resuming")
@@ -816,7 +835,7 @@ def _transition(
         _refuse(refused)
         return
     # A light resume runs on a new pod, which has a uid of its own: the uid
-    # asked stays its handle (`get`, `pause`, `delete` take it), and the
+    # asked stays its handle (`get`, `pause`, `rm` take it), and the
     # sessions keep their addresses, but the runtime lists under the new one.
     now = row_of(record)["uid"] if record else ""
     moved = bool(now) and now.lower() != uid.lower()
@@ -865,9 +884,10 @@ def pause(
     iam_url: Optional[str] = _IAM_URL,
     runtimes_url: Optional[str] = _RUNTIMES_URL,
 ) -> None:
-    """Pause a runtime: its conversations kept, its pod removed, the uid kept.
+    """Pause a runtime: every session on it paused, its pod removed, the uid kept.
 
-    The platform keeps its sessions' conversations while it has no pod; it
+    To pause one session and leave its agent running, with its other
+    sessions: `agent sessions pause <address>`. The platform keeps its sessions' conversations while it has no pod; it
     is listed paused under the same uid until it is resumed or deleted.
     Every stop is a pause: leaving `agent`, the reservation running out,
     idleness and spent credits pause it too.
@@ -906,7 +926,7 @@ def resume(
     iam_url: Optional[str] = _IAM_URL,
     runtimes_url: Optional[str] = _RUNTIMES_URL,
 ) -> None:
-    """Resume a paused runtime, every session address kept.
+    """Resume a paused runtime, every session address kept, each session as it was.
 
     A new pod is assigned, its agents made again with their ULIDs and their
     conversations given back. The new pod runs under a uid of its own, said
@@ -1031,8 +1051,8 @@ def say(
         _refuse(said["failure_cause"] or "The turn failed.")
 
 
-@app.command(name="delete")
-def delete(
+@app.command(name="rm")
+def rm(
     uid: Optional[str] = typer.Argument(
         None, help="The runtime's uid, running or paused."
     ),
@@ -1041,7 +1061,7 @@ def delete(
     iam_url: Optional[str] = _IAM_URL,
     runtimes_url: Optional[str] = _RUNTIMES_URL,
 ) -> None:
-    """Delete a runtime, running or paused: the only real end.
+    """Remove a runtime, running or paused: the only real end.
 
     Each open session ends first, its conversation kept as ended history
     (readable 30 days, never resumed), then the runtime is removed. To keep
@@ -1049,7 +1069,7 @@ def delete(
     """
     if not uid:
         _refuse(
-            "Name the runtime: agent runtimes delete <uid> (`agent runtimes ls` lists them)."
+            "Name the runtime: agent runtimes rm <uid> (`agent runtimes ls` lists them)."
         )
         return
     try:

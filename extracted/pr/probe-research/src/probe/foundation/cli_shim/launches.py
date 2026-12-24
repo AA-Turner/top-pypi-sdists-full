@@ -18,6 +18,7 @@ import socket
 import subprocess
 import time
 
+from probe.foundation.os_backend.ended_child import has_child_ended, load_cgroup
 from probe.foundation.service_api.env import SERVICE_OWNED_ENV
 
 #: While the program outlives the service: these reach it from the terminal already (its own
@@ -40,6 +41,8 @@ class ProgramLauncher:
         #: let go at the command's first message, else a reply to a command gone blocks for good.
         self.held: socket.socket | None = held
         self.program: subprocess.Popen | None = None
+        #: The cgroup it died in (`/proc/<pid>/cgroup`), read before it was reaped.
+        self._ended_cgroup: str | None = None
         #: A program was started: the command's job ran, whatever happens to it after.
         self.has_launched = False
         self._buffer = b""
@@ -83,7 +86,7 @@ class ProgramLauncher:
         for name in PASSED_ON:
             with contextlib.suppress(Exception):
                 signal.signal(getattr(signal, name), lambda number, _frame: program.send_signal(number))
-        while program.poll() is None:
+        while not self._has_ended(program):
             if not self.is_open:
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     program.wait(timeout=ALONE_POLL_S)
@@ -112,11 +115,20 @@ class ProgramLauncher:
                 self.receive()
 
     def report_exit(self) -> None:
-        """The program ended: its status goes to the command."""
-        if self.program is None or self.program.poll() is None:
+        """The program ended: its status goes to the command, with the cgroup it died in (`OomCounter`)."""
+        if self.program is None or not self._has_ended(self.program):
             return
-        self._send({"exit": self.program.returncode})
-        self.program = None
+        self._send({"exit": self.program.returncode, "cgroup": self._ended_cgroup})
+        self.program = self._ended_cgroup = None
+
+    def _has_ended(self, program: subprocess.Popen) -> bool:
+        if program.returncode is None:
+            has_ended = has_child_ended(program.pid)
+            if has_ended is False:
+                return False
+            if has_ended:
+                self._ended_cgroup = load_cgroup(program.pid)
+        return program.poll() is not None
 
     def _start(self, request: dict) -> None:
         named = request.get("fds") or []

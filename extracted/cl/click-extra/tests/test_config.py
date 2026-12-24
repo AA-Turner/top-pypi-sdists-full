@@ -106,6 +106,15 @@ FULL_SEARCH_FLAGS = (
 NO_DOTGLOB_FLAGS = FULL_SEARCH_FLAGS & ~glob.DOTGLOB
 """``FULL_SEARCH_FLAGS`` minus ``DOTGLOB``, to exercise the dotfile warnings."""
 
+UNREADABLE_FILE_MARKS = (
+    skip_windows(reason="Windows ignores the mode that denies reading a file."),
+    pytest.mark.skipif(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        reason="Root reads a file whatever its mode.",
+    ),
+)
+"""Marks of a test case that needs a file the process cannot read."""
+
 TOML_FILE, TOML_DATA = (
     dedent(
         """
@@ -763,19 +772,24 @@ def test_conf_empty_directory(invoke, simple_config_cli, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "content",
+    ("content", "mode"),
     [
-        pytest.param(b"{{{{ not valid anything >>>", id="garbage"),
-        pytest.param(TOML_FILE.encode("UTF-16"), id="utf-16"),
+        pytest.param(b"{{{{ not valid anything >>>", 0o644, id="garbage"),
+        pytest.param(TOML_FILE.encode("UTF-16"), 0o644, id="utf-16"),
+        pytest.param(
+            TOML_FILE.encode("UTF-8"), 0, id="unreadable", marks=UNREADABLE_FILE_MARKS
+        ),
     ],
 )
-def test_conf_unparsable(invoke, simple_config_cli, tmp_path, content):
+def test_conf_unparsable(invoke, simple_config_cli, tmp_path, content, mode):
     """Explicit --config pointing to a file that no format parses.
 
-    A valid document that is not UTF-8 fails the same way.
+    A valid document that is not UTF-8, or that the process cannot read, fails the
+    same way.
     """
     conf_path = tmp_path / "garbage.toml"
     conf_path.write_bytes(content)
+    conf_path.chmod(mode)
     result = invoke(
         simple_config_cli,
         "--config",
@@ -888,22 +902,33 @@ valid UTF-8.
 
 @pytest.mark.parametrize("explicit", [True, False], ids=["explicit", "autodiscovery"])
 @pytest.mark.parametrize(
-    ("filename", "content"),
+    ("filename", "content", "mode"),
     [
-        pytest.param("._b.toml", APPLEDOUBLE_HEADER, id="appledouble"),
-        pytest.param("a.toml", "[orchard]\napples = 7\n".encode("UTF-16"), id="utf-16"),
+        pytest.param("._b.toml", APPLEDOUBLE_HEADER, 0o644, id="appledouble"),
+        pytest.param(
+            "a.toml", "[orchard]\napples = 7\n".encode("UTF-16"), 0o644, id="utf-16"
+        ),
+        pytest.param(
+            "a.toml",
+            b"[orchard]\napples = 7\n",
+            0,
+            id="unreadable",
+            marks=UNREADABLE_FILE_MARKS,
+        ),
     ],
 )
-def test_conf_undecodable_file_never_shadows_a_configuration(
-    invoke, tmp_path, explicit, filename, content
+def test_conf_unreadable_file_never_shadows_a_configuration(
+    invoke, tmp_path, explicit, filename, content, mode
 ):
-    """A file that is not UTF-8 loses to a configuration the same pattern matches.
+    """A file the search cannot read loses to a configuration the same pattern matches.
 
     The search never reads a hidden file, like the AppleDouble `._*` file that macOS
     adds next to a copied file: no file format pattern matches its name. A file
-    that matches a pattern but is not UTF-8 is skipped like a file no format parses.
+    that matches a pattern but is not UTF-8, or that the process cannot read, is
+    skipped like a file no format parses.
     """
     (tmp_path / filename).write_bytes(content)
+    (tmp_path / filename).chmod(mode)
     (tmp_path / "b.toml").write_text("[orchard]\napples = 42\n", encoding="UTF-8")
     pattern = str(tmp_path / "*.toml")
 
@@ -944,6 +969,26 @@ def test_conf_named_pipe(invoke, simple_config_cli, tmp_path):
         "dummy_flag = True\nmy_list = ('pip', 'npm', 'gem')\nint_parameter = 3\n"
     )
     assert result.exit_code == 0
+
+
+@skip_windows(reason="os.mkfifo() does not exist on Windows.")
+def test_conf_named_pipe_not_utf8(invoke, simple_config_cli, tmp_path):
+    """A named pipe that is not UTF-8 fails like such a file, with no traceback."""
+    pipe = tmp_path / "configuration.toml"
+    os.mkfifo(pipe)
+    # A UTF-16 file, as some Windows editors save one, opens on a byte that UTF-8
+    # rejects.
+    writer = threading.Thread(
+        target=pipe.write_bytes,
+        args=(TOML_FILE.encode("UTF-16"),),
+        daemon=True,
+    )
+    writer.start()
+    result = invoke(simple_config_cli, "--config", str(pipe), "default", color=False)
+    writer.join(timeout=10)
+    assert not result.stdout
+    assert "critical: Error parsing file as" in result.stderr
+    assert result.exit_code == 2
 
 
 def test_no_config_option(invoke, simple_config_cli, create_config):

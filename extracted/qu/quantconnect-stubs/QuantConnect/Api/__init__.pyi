@@ -130,6 +130,15 @@ class _ApiConnection_TryRequestAsync:
 class ApiConnection(System.Object, System.IDisposable):
     """API Connection and Hash Manager"""
 
+    VERSION_HEADER: str = "version"
+    """Name of the request header reporting the Lean version, see Globals.version"""
+
+    ENVIRONMENT_HEADER: str = "environment"
+    """
+    Name of the request header reporting the environment the job was deployed from, see Globals.environment.
+    Set it in the default headers of a connection to report another one
+    """
+
     @property
     def client(self) -> typing.Any:
         """
@@ -432,7 +441,7 @@ class Grid(System.Object):
 
     @property
     def xs(self) -> typing.List[QuantConnect.Api.GridChart]:
-        """List of chart in the xs (Extra small) position"""
+        """List of charts in the xs (Extra small) position"""
         ...
 
     @xs.setter
@@ -441,7 +450,7 @@ class Grid(System.Object):
 
     @property
     def sm(self) -> typing.List[QuantConnect.Api.GridChart]:
-        """List of chart in the sm (Small) position"""
+        """List of charts in the sm (Small) position"""
         ...
 
     @sm.setter
@@ -450,7 +459,7 @@ class Grid(System.Object):
 
     @property
     def md(self) -> typing.List[QuantConnect.Api.GridChart]:
-        """List of chart in the md (Medium) position"""
+        """List of charts in the md (Medium) position"""
         ...
 
     @md.setter
@@ -459,7 +468,7 @@ class Grid(System.Object):
 
     @property
     def lg(self) -> typing.List[QuantConnect.Api.GridChart]:
-        """List of chart in the lg (Large) position"""
+        """List of charts in the lg (Large) position"""
         ...
 
     @lg.setter
@@ -468,7 +477,7 @@ class Grid(System.Object):
 
     @property
     def xl(self) -> typing.List[QuantConnect.Api.GridChart]:
-        """List of chart in the xl (Extra large) position"""
+        """List of charts in the xl (Extra large) position"""
         ...
 
     @xl.setter
@@ -512,7 +521,7 @@ class Collaborator(System.Object):
 
     @property
     def live_control(self) -> bool:
-        """Indicate if the user have live control"""
+        """Indicate if the user has live control"""
         ...
 
     @live_control.setter
@@ -698,7 +707,7 @@ class Project(QuantConnect.Api.RestResponse):
 
     @property
     def owner_id(self) -> int:
-        """The projects owner id"""
+        """The project's owner id"""
         ...
 
     @owner_id.setter
@@ -851,7 +860,7 @@ class Project(QuantConnect.Api.RestResponse):
 
     @property
     def lean_environment(self) -> int:
-        """LEAN environment of the project running on"""
+        """LEAN environment the project is running on"""
         ...
 
     @lean_environment.setter
@@ -984,7 +993,7 @@ class NodePrices(System.Object):
 
     @property
     def yearly(self) -> int:
-        """The yearly prices of the node in US dollars"""
+        """The yearly price of the node in US dollars"""
         ...
 
     @yearly.setter
@@ -1001,7 +1010,7 @@ class Node(System.Object):
 
     @property
     def speed(self) -> float:
-        """The nodes cpu clock speed in GHz."""
+        """The node's cpu clock speed in GHz."""
         ...
 
     @speed.setter
@@ -1536,7 +1545,7 @@ class Backtest(QuantConnect.Api.BasicBacktest):
 
     @property
     def has_initialize_error(self) -> bool:
-        """Indicates if the backtest has error during initialization"""
+        """Indicates if the backtest has an error during initialization"""
         ...
 
     @has_initialize_error.setter
@@ -1572,7 +1581,7 @@ class Backtest(QuantConnect.Api.BasicBacktest):
 
     @property
     def out_of_sample_days(self) -> typing.Optional[int]:
-        """Number of days of out of sample days"""
+        """Number of out of sample days"""
         ...
 
     @out_of_sample_days.setter
@@ -1643,7 +1652,7 @@ class BacktestSummary(QuantConnect.Api.BasicBacktest):
 
     @property
     def alpha(self) -> typing.Optional[float]:
-        """Algorithm "Alpha" statistic - abnormal returns over the risk free rate and the relationshio (beta) with the benchmark returns"""
+        """Algorithm "Alpha" statistic - abnormal returns over the risk free rate and the relationship (beta) with the benchmark returns"""
         ...
 
     @alpha.setter
@@ -2021,7 +2030,7 @@ class CreateLiveAlgorithmResponse(QuantConnect.Api.BaseLiveAlgorithm):
 
     @property
     def version_id(self) -> int:
-        """The version of the Lean used to run the algorithm"""
+        """The version of Lean used to run the algorithm"""
         ...
 
     @version_id.setter
@@ -2079,7 +2088,7 @@ class LiveAlgorithmSummary(QuantConnect.Api.BaseLiveAlgorithm):
 
     @property
     def stopped(self) -> typing.Optional[datetime.datetime]:
-        """Datetime the algorithm was stopped in UTC, null if its still running."""
+        """Datetime the algorithm was stopped in UTC, null if it's still running."""
         ...
 
     @stopped.setter
@@ -2305,7 +2314,7 @@ class PriceEntry(System.Object):
 
     @property
     def type(self) -> str:
-        """The type associated to this price entry if any"""
+        """The type associated with this price entry if any"""
         ...
 
     @type.setter
@@ -2447,7 +2456,7 @@ class Account(QuantConnect.Api.RestResponse):
 
     @property
     def card(self) -> QuantConnect.Api.Card:
-        """The current organizations credit card"""
+        """The current organization's credit card"""
         ...
 
     @card.setter
@@ -2694,7 +2703,7 @@ class BaseOptimization(QuantConnect.Api.RestResponse):
 
     @property
     def out_of_sample_days(self) -> int:
-        """Number of days of out of sample days"""
+        """Number of out of sample days"""
         ...
 
     @out_of_sample_days.setter
@@ -2743,7 +2752,7 @@ class OptimizationSummary(QuantConnect.Api.BaseOptimization):
 
     @property
     def psr(self) -> typing.Optional[float]:
-        """Price-sales ratio stastic"""
+        """Price-sales ratio statistic"""
         ...
 
     @psr.setter
@@ -2770,7 +2779,7 @@ class OptimizationSummary(QuantConnect.Api.BaseOptimization):
 
     @property
     def clone_id(self) -> typing.Optional[int]:
-        """ID of project, were this current project was originally cloned"""
+        """ID of project, where this current project was originally cloned from"""
         ...
 
     @clone_id.setter
@@ -3089,7 +3098,7 @@ class SummaryObjectStore(QuantConnect.Api.BasicObjectStore):
 
 
 class ListObjectStoreResponse(QuantConnect.Api.RestResponse):
-    """Response received containing a list of stored objects metadata, as well as the total size of all of them."""
+    """Response received containing a list of stored objects' metadata, as well as the total size of all of them."""
 
     @property
     def path(self) -> str:
@@ -3265,10 +3274,10 @@ class Api(System.Object, QuantConnect.Interfaces.IApi, QuantConnect.Interfaces.I
                                 "id": "Binance", "binance-api-secret": "123ABC", "binance-api-key": "ABC123"}. It is worth saying,
                                 that this dictionary must always contain an entry whose key is "id" and its value is the name of the brokerage
                                 (see Brokerages.BrokerageName)
-        :param version_id: The version of the Lean used to run the algorithm.
+        :param version_id: The version of Lean used to run the algorithm.
                                 -1 is master, however, sometimes this can create problems with live deployments.
-                                If you experience problems using, try specifying the version of Lean you would like to use.
-        :param data_providers: Python Dictionary with data providers credentials. Each data provider requires certain credentials
+                                If you experience problems using it, try specifying the version of Lean you would like to use.
+        :param data_providers: Python Dictionary with data providers' credentials. Each data provider requires certain credentials
                                 in order to retrieve data from their API. Each key in this dictionary describes a data provider name
                                 and its corresponding value is another dictionary with the required key-value pairs of credential
                                 names and values. For example: "data_providers: { "InteractiveBrokersBrokerage" : { "id": 12345, "environment" : "paper",
@@ -3291,10 +3300,10 @@ class Api(System.Object, QuantConnect.Interfaces.IApi, QuantConnect.Interfaces.I
                                 "id": "Binance", "binance-api-secret": "123ABC", "binance-api-key": "ABC123"}. It is worth saying,
                                 that this dictionary must always contain an entry whose key is "id" and its value is the name of the brokerage
                                 (see Brokerages.BrokerageName)
-        :param version_id: The version of the Lean used to run the algorithm.
+        :param version_id: The version of Lean used to run the algorithm.
                                 -1 is master, however, sometimes this can create problems with live deployments.
-                                If you experience problems using, try specifying the version of Lean you would like to use.
-        :param data_providers: Dictionary with data providers credentials. Each data provider requires certain credentials
+                                If you experience problems using it, try specifying the version of Lean you would like to use.
+        :param data_providers: Dictionary with data providers' credentials. Each data provider requires certain credentials
                                 in order to retrieve data from their API. Each key in this dictionary describes a data provider name
                                 and its corresponding value is another dictionary with the required key-value pairs of credential
                                 names and values. For example: "data_providers: { "InteractiveBrokersBrokerage" : { "id": 12345, "environment" : "paper",
@@ -3514,8 +3523,8 @@ class Api(System.Object, QuantConnect.Interfaces.IApi, QuantConnect.Interfaces.I
         """
         List all the backtest summaries for a project
         
-        :param project_id: Project id we'd like to get a list of backtest for
-        :param include_statistics: True for include statistics in the response, false otherwise
+        :param project_id: Project id we'd like to get a list of backtests for
+        :param include_statistics: True to include statistics in the response, false otherwise
         :returns: BacktestList.
         """
         ...
@@ -3648,7 +3657,7 @@ class Api(System.Object, QuantConnect.Interfaces.IApi, QuantConnect.Interfaces.I
         Read a compile packet job result.
         
         :param project_id: Project id we sent for compile
-        :param compile_id: Compile id return from the creation request
+        :param compile_id: Compile id returned from the creation request
         :returns: Compile.
         """
         ...
@@ -3963,7 +3972,7 @@ class LiveResultsData(System.Object):
 
     @property
     def results(self) -> QuantConnect.Packets.LiveResult:
-        """Class to represent the data groups results return from the Api"""
+        """Class to represent the data groups results returned from the Api"""
         ...
 
     @results.setter
@@ -4045,7 +4054,7 @@ class LiveAlgorithmApiSettingsWrapper(System.Object):
                                 that this dictionary must always contain an entry whose key is "id" and its value is the name of the brokerage
                                 (see Brokerages.BrokerageName)
         :param version: The version identifier
-        :param data_providers: Dictionary with data providers credentials. Each data provider requires certain credentials
+        :param data_providers: Dictionary with data providers' credentials. Each data provider requires certain credentials
                                 in order to retrieve data from their API. Each key in this dictionary describes a data provider name
                                 and its corresponding value is another dictionary with the required key-value pairs of credential
                                 names and values. For example: "data_providers: {InteractiveBrokersBrokerage : { "id": 12345, "environment" : "paper",
@@ -4140,7 +4149,7 @@ class BacktestTags(QuantConnect.Api.RestResponse):
 
 class CreatedNode(QuantConnect.Api.RestResponse):
     """
-    Rest api response wrapper for node/create, reads in the nodes information into a
+    Rest api response wrapper for node/create, reads in the node's information into a
     node object
     """
 

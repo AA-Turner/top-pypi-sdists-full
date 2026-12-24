@@ -13,7 +13,20 @@ conversation); its turns are played in order, as one story:
   **held**: a pause, not a failure;
 - a turn that approves or declines settles the held call it names (the
   last one held, or the one of its tool), in the settling person's name; a
-  settlement the rules refuse leaves it held.
+  settlement the rules refuse leaves it held;
+- a turn said ``in`` a session is a turn of that session of the agent,
+  opened by the first person who says something in it; a turn that pauses,
+  resumes or reads a session does so in its person's name, and one that
+  sets a rule sets one tool's rule at a level. A pause must leave the
+  session ``paused``; a resume must give back the same session, ``open``,
+  with every turn said in it. What the person may not do is told to them in
+  a sentence: the turn fails unless it expects it (``refused``), and one
+  that expects it fails when the person could.
+
+``{run}`` in a turn's words, and in the words it must and must not say, is
+one word made for the rehearsal (`BenchmarkStage.run`): a fact found again
+after a pause, or from another session, was told in this rehearsal, not
+kept from an earlier one.
 
 Each turn is judged once the case is over, so that a held call's
 settlement is known: the lines it was to show (*Leo → Accounting Agent*,
@@ -25,13 +38,17 @@ approved) or ``deny``. A call still held when the case ends fails the turn
 that made it. A case passes when every turn does; the verdict says how
 many cases passed, each with its turns in the shape of a rehearsal's beats.
 
+A case that goes on from what an earlier one made (``needs``: a draft to
+post) is played once that case passed in the same rehearsal. Otherwise it
+is not played and its verdict says why: not run, never failed for a reason
+that is another case's, and never passed.
+
 What is shared with scenes, and why: the transcript's lines
-(`agent_runtimes.agent.scenes.transcript`), the line grammar and the
+(`agent_runtimes.agent.scenes.transcript`) and the line grammar and the
 comparisons a rehearsal makes (`agent_runtimes.agent.scenes.rehearsal`:
-`BeatVerdict`, `shape_differences`, `answer_differences`) and the A2A
-client (`agent_runtimes.agent.scenes.stage.ask_over_a2a`): a Stage page
+`BeatVerdict`, `shape_differences`, `answer_differences`): a Stage page
 draws a benchmark's turns and a scene's beats with the same transcript and
-the same verdict, and one A2A client asks every agent on a Stage.
+the same verdict.
 """
 
 from __future__ import annotations
@@ -52,14 +69,27 @@ from agent_runtimes.agent.stages.desks import (
     BriefSimulator,
     Call,
     DeskAnswer,
+    DeskDenied,
     DeskRefused,
     Hold,
+    SessionSaid,
     same_tool,
 )
 
 #: Where a benchmark Stage is played, as its verdict says it.
 HERE = "on this machine"
 CLOUD = "on Datalayer"
+
+#: In a turn's words: the rehearsal's own word (agentspecs' ``RUN_WORD``).
+RUN_WORD = "{run}"
+
+#: What a person does to a session or a rule, as their line says it.
+_ACT_WORDS = {
+    "pause": "Pause the session",
+    "resume": "Resume the session",
+    "read": "Read the session",
+    "rule": "Set the rule",
+}
 
 #: What a decision is said as in a sentence.
 _DECISION_WORDS = {"allow": "allowed", "ask": "held for approval", "deny": "refused"}
@@ -78,6 +108,14 @@ class _PlayedTurn:
     problems: List[str] = field(default_factory=list)
 
 
+@dataclass
+class _Session:
+    """What the stage knows of a session a case opened: its address, and the turns said in it."""
+
+    address: str = ""
+    turns: int = 0
+
+
 class BenchmarkStage:
     """A benchmark, ready to play: its desk, and who plays a simulated person.
 
@@ -89,12 +127,24 @@ class BenchmarkStage:
         Where its agent plays.
     simulator : Simulator, optional
         Who plays a person from a brief; their brief, as written, when unsaid.
+    run : str, optional
+        The rehearsal's word, said for ``{run}`` in a turn's words; a new one when unsaid.
     """
 
-    def __init__(self, play: Any, desk: Any, simulator: Optional[Any] = None) -> None:
+    def __init__(
+        self,
+        play: Any,
+        desk: Any,
+        simulator: Optional[Any] = None,
+        run: str = "",
+    ) -> None:
+        import secrets
+
         self.play = play
         self.desk = desk
         self.simulator = simulator or BriefSimulator()
+        self.run = run or f"r{secrets.token_hex(4)}"
+        """The rehearsal's word: what ``{run}`` says in every turn of it."""
         self.persons = {person.id: person for person in play.persons()}
         self.calls: List[Call] = []
         """Every call made in the case being played."""
@@ -164,10 +214,40 @@ class BenchmarkStage:
         held: List[Hold] = []
         heard: Dict[str, List[str]] = {}
         played: List[_PlayedTurn] = []
+        sessions: Dict[str, _Session] = {}
+        try:
+            await self._turns(case, held, heard, played, sessions)
+        finally:
+            # What the desk opened for the case is let go, played to its end or not.
+            await self.desk.end()
+        for hold in held:
+            if not hold.call.settled:
+                for now in played:
+                    if now.turn == hold.call.turn:
+                        who = self.persons.get(hold.call.person)
+                        now.problems.append(
+                            f"{who.name if who else hold.call.person}'s call of {hold.call.tool} "
+                            "was held, and nobody settled it."
+                        )
+        return played
+
+    def said(self, words: str) -> str:
+        """A turn's words as they are said in this rehearsal: ``{run}`` is its word."""
+        return words.replace(RUN_WORD, self.run)
+
+    async def _turns(
+        self,
+        case: Any,
+        held: List[Hold],
+        heard: Dict[str, List[str]],
+        played: List[_PlayedTurn],
+        sessions: Dict[str, "_Session"],
+    ) -> str:
+        """Play the turns of a case in order; why the rest was not played, when a turn could not be."""
         stopped = ""
         for turn in case.turns:
             person = self.persons[turn.person]
-            now = _PlayedTurn(turn.id, turn.text)
+            now = _PlayedTurn(turn.id, self.said(turn.text))
             played.append(now)
             if stopped:
                 now.error = stopped
@@ -177,11 +257,13 @@ class BenchmarkStage:
             try:
                 if turn.settles:
                     answer = await self._settle(turn, person, held, now, at)
+                elif turn.acts:
+                    answer = await self._act(turn, person, sessions, now, at)
                 else:
-                    text = turn.text.strip()
+                    text = self.said(turn.text).strip()
                     if turn.kind.value == "simulate":
                         text = await self.simulator.line(
-                            person, turn.text, heard.get(person.id, [])
+                            person, text, heard.get(person.id, [])
                         )
                     now.lines.append(
                         TranscriptLine(
@@ -193,7 +275,7 @@ class BenchmarkStage:
                             to=self.desk.entry_name,
                         )
                     )
-                    answer = await self.desk.say(person, text, turn)
+                    answer = await self._say(turn, person, text, sessions, now)
                     held.extend(answer.held)
                 if answer is not None:
                     for call in [*answer.calls, *(hold.call for hold in answer.held)]:
@@ -207,16 +289,115 @@ class BenchmarkStage:
                 now.error = str(refused)
                 stopped = f"Not played: an earlier turn could not be ({turn.id})."
             now.seconds = time.monotonic() - started
-        for hold in held:
-            if not hold.call.settled:
-                for now in played:
-                    if now.turn == hold.call.turn:
-                        who = self.persons.get(hold.call.person)
-                        now.problems.append(
-                            f"{who.name if who else hold.call.person}'s call of {hold.call.tool} "
-                            "was held, and nobody settled it."
-                        )
-        return played
+        return stopped
+
+    @staticmethod
+    def _denied(
+        turn: Any,
+        person: Any,
+        what: str,
+        denied: Optional[DeskDenied],
+        now: _PlayedTurn,
+    ) -> Optional[DeskAnswer]:
+        """Judge whether a person could do what a turn says against what it expects (``refused``).
+
+        Refused: its sentence is the turn's answer, a problem unless the turn
+        expects it. Done: a problem when the turn expects it refused.
+        """
+        if denied is not None:
+            if not turn.refused:
+                now.problems.append(f"{person.name} could not {what}: {denied}")
+            return DeskAnswer(str(denied))
+        if turn.refused:
+            now.problems.append(
+                f"{person.name} could {what}, and the benchmark expects it refused."
+            )
+        return None
+
+    async def _say(
+        self,
+        turn: Any,
+        person: Any,
+        text: str,
+        sessions: Dict[str, "_Session"],
+        now: _PlayedTurn,
+    ) -> DeskAnswer:
+        """Ask the agent in a person's name: in their conversation, or in the session the turn names."""
+        if not turn.session:
+            answer: DeskAnswer = await self.desk.say(person, text, turn)
+            return answer
+        what = f"post in the session '{turn.session}'"
+        try:
+            answer = await self.desk.say(person, text, turn)
+        except DeskDenied as denied:
+            return self._denied(turn, person, what, denied, now) or DeskAnswer("")
+        self._denied(turn, person, what, None, now)
+        sessions.setdefault(turn.session, _Session()).turns += 1
+        return answer
+
+    async def _act(
+        self,
+        turn: Any,
+        person: Any,
+        sessions: Dict[str, "_Session"],
+        now: _PlayedTurn,
+        at: int,
+    ) -> DeskAnswer:
+        """Pause, resume or read a session, or set a rule, as the turn's person; the answer says how it stands."""
+        act = turn.acts
+        of = f" '{turn.session}'" if turn.session else f": {self.said(turn.text)}"
+        now.lines.append(
+            TranscriptLine(
+                key=f"{turn.id}:{act}",
+                at=at,
+                who=person.name,
+                kind=SAID,
+                text=f"{_ACT_WORDS[act]}{of}",
+            )
+        )
+        what = (
+            "set the rule" if act == "rule" else f"{act} the session '{turn.session}'"
+        )
+        try:
+            if act == "rule":
+                done = await self.desk.rule(person, turn)
+                self._denied(turn, person, what, None, now)
+                return DeskAnswer(done)
+            said: SessionSaid = await self.desk.session(act, person, turn)
+        except DeskDenied as denied:
+            return self._denied(turn, person, what, denied, now) or DeskAnswer("")
+        self._denied(turn, person, what, None, now)
+        known = sessions.setdefault(turn.session, _Session())
+        if act == "read":
+            return DeskAnswer(said.text)
+        wanted = "paused" if act == "pause" else "open"
+        if said.state != wanted:
+            now.problems.append(
+                f"The session '{turn.session}' is {said.state or 'in no state'} after its {act}; "
+                f"expected it {wanted}."
+            )
+        if known.address and said.address and said.address != known.address:
+            now.problems.append(
+                f"The session '{turn.session}' came back as {said.address}; it was {known.address}."
+            )
+        known.address = known.address or said.address
+        if (
+            act == "resume"
+            and said.replayed is not None
+            and said.replayed != known.turns
+        ):
+            now.problems.append(
+                f"The resume of the session '{turn.session}' gave back {said.replayed} turn(s); "
+                f"{known.turns} were said in it."
+            )
+        return DeskAnswer(
+            f"The session '{turn.session}' is {said.state}"
+            + (
+                f", its {said.replayed} turn(s) given back."
+                if act == "resume" and said.replayed is not None
+                else "."
+            )
+        )
 
     async def _settle(
         self,
@@ -360,6 +541,11 @@ def expected_lines(play: Any, turn: Any) -> List[str]:
         return found.name if found is not None else system
 
     lines: List[str] = []
+    if turn.acts:
+        # The person's line, then how it stands: the session's state, the rule set, or why they may not.
+        return [f"{name}: {_ACT_WORDS[turn.acts]}", f"{entry}: words"]
+    if turn.session and turn.refused:
+        return [f"{name} → {entry}", f"{entry}: words"]
     if turn.settles:
         lines.append(f"{name}: {turn.settles}")
         if turn.settles == "approve" and turn.held_tool and not turn.refused:
@@ -519,7 +705,11 @@ class BenchmarkVerdict:
 
 
 def judge_case(
-    play: Any, case: Any, played: Sequence[_PlayedTurn], calls: Sequence[Call]
+    play: Any,
+    case: Any,
+    played: Sequence[_PlayedTurn],
+    calls: Sequence[Call],
+    run: str = "",
 ) -> CaseVerdict:
     """Judge each turn of a case once it is over.
 
@@ -533,6 +723,8 @@ def judge_case(
         Each turn as played (`BenchmarkStage.play_case`).
     calls : sequence of Call
         Every call made in the case.
+    run : str
+        The rehearsal's word: what ``{run}`` says in the words a turn must and must not say.
 
     Returns
     -------
@@ -582,7 +774,15 @@ def judge_case(
         differences += shape_differences(
             expected_of(expected_lines(play, turn)), now.lines, names
         )
-        differences += answer_differences(now.answer, turn.must_say, turn.must_not_say)
+        worded = answer_differences(
+            now.answer,
+            [words.replace(RUN_WORD, run) for words in turn.must_say],
+            [words.replace(RUN_WORD, run) for words in turn.must_not_say],
+        )
+        if worded:
+            # What it did say, so that the verdict explains itself: the conversation may be gone by then.
+            worded.append(answer_quoted(now.answer))
+        differences += worded
         differences += decision_differences(turn.decisions, calls, so_far, persons)
         verdict.turns.append(
             BeatVerdict(
@@ -598,6 +798,95 @@ def judge_case(
     return verdict
 
 
+#: How much of an answer a wording failure quotes.
+ANSWER_QUOTED_CHARACTERS = 200
+
+
+def answer_quoted(answer: str) -> str:
+    """Say what an answer said, for a turn failed on its words: its beginning on one line, or that it said nothing.
+
+    Parameters
+    ----------
+    answer : str
+        The agent's answer to the turn.
+
+    Returns
+    -------
+    str
+        One sentence quoting at most `ANSWER_QUOTED_CHARACTERS` characters of it.
+    """
+    said = " ".join(str(answer or "").split())
+    if not said:
+        return "It said nothing."
+    cut = said[:ANSWER_QUOTED_CHARACTERS].rstrip()
+    return f"It said: “{cut}{'…' if len(said) > len(cut) else ''}”"
+
+
+def not_played(play: Any, case: Any, why: str, run: str = "") -> CaseVerdict:
+    """The verdict of a case that was not played: every turn not run, for one reason.
+
+    Parameters
+    ----------
+    play : BenchmarkPlay
+        The benchmark's play.
+    case : BenchmarkCase
+        The case.
+    why : str
+        Why it was not played, in a sentence.
+    run : str
+        The rehearsal's word: what ``{run}`` says in a turn's words.
+
+    Returns
+    -------
+    CaseVerdict
+        The case's verdict: not run, never failed and never passed.
+    """
+    from agent_runtimes.agent.scenes.rehearsal import BeatVerdict
+    from agent_runtimes.agents.own import NOT_RUN
+
+    return CaseVerdict(
+        case=case.id,
+        name=case.name,
+        emoji=case.emoji,
+        policy=(
+            case.policy.model_dump(mode="json", exclude_defaults=True)
+            if case.policy is not None
+            else None
+        ),
+        turns=[
+            BeatVerdict(turn.id, turn.text.replace(RUN_WORD, run), NOT_RUN, why)
+            for turn in case.turns
+        ],
+    )
+
+
+def needed_missing(play: Any, case: Any, passed: Sequence[str]) -> str:
+    """Say why a case that goes on from an earlier one cannot be played; empty when it can.
+
+    Parameters
+    ----------
+    play : BenchmarkPlay
+        The benchmark's play.
+    case : BenchmarkCase
+        The case: its ``needs`` names the case whose work it goes on from.
+    passed : sequence of str
+        The cases that passed in this rehearsal so far, by id.
+
+    Returns
+    -------
+    str
+        The sentence; empty when it needs no case, or the one it needs passed.
+    """
+    if not case.needs or case.needs in passed:
+        return ""
+    needed = play.case(case.needs)
+    name = needed.name if needed is not None else case.needs
+    return (
+        f"Not played: it goes on from what the case '{name}' ({case.needs}) made, "
+        "and that case did not pass in this rehearsal."
+    )
+
+
 async def rehearse_benchmark(
     stage_id: str,
     benchmark: Any,
@@ -606,8 +895,13 @@ async def rehearse_benchmark(
     where: str,
     cases: Optional[Sequence[str]] = None,
     told: Optional[Callable[[CaseVerdict], None]] = None,
+    after: Optional[Sequence[str]] = None,
 ) -> BenchmarkVerdict:
     """Play a benchmark Stage case by case, in order, and judge each case once it is over.
+
+    A case that goes on from an earlier one (``needs``) is played once that
+    case passed in this rehearsal; otherwise it is not played, and its
+    verdict says so: not run, never failed and never passed.
 
     Parameters
     ----------
@@ -623,22 +917,34 @@ async def rehearse_benchmark(
         The cases to play, by id; all when unsaid.
     told : callable, optional
         Told each case's verdict as it comes.
+    after : sequence of str, optional
+        The cases that passed already in this rehearsal, by id, when it is
+        played case by case with one word (`BenchmarkStage.run`).
 
     Returns
     -------
     BenchmarkVerdict
         Every case's verdict.
     """
+    from agent_runtimes.agents.own import PASSED
+
     play = benchmark.play
     wanted = set(cases or [])
+    passed = list(after or [])
     verdict = BenchmarkVerdict(
         stage=stage_id, benchmark=benchmark.id, name=benchmark.name, where=where
     )
     for case in play.cases:
         if wanted and case.id not in wanted:
             continue
-        played = await player.play_case(case)
-        judged = judge_case(play, case, played, player.calls)
+        missing = needed_missing(play, case, passed)
+        if missing:
+            judged = not_played(play, case, missing, player.run)
+        else:
+            played = await player.play_case(case)
+            judged = judge_case(play, case, played, player.calls, player.run)
+        if judged.state == PASSED:
+            passed.append(case.id)
         verdict.cases.append(judged)
         if told is not None:
             told(judged)
@@ -655,5 +961,7 @@ __all__ = [
     "expected_lines",
     "judge_case",
     "names_of",
+    "needed_missing",
+    "not_played",
     "rehearse_benchmark",
 ]

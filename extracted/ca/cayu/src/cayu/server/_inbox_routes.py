@@ -19,7 +19,7 @@ import base64
 import binascii
 import hashlib
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
@@ -28,6 +28,7 @@ from fastapi import APIRouter, Header, HTTPException, Path, Query, Response
 from pydantic import ValidationError
 
 from cayu._application_provider_registry import ProviderNotRegistered
+from cayu._command_summary import merged_command_summary, stored_command_summary
 from cayu._event_schema import private_event_linkage_value
 from cayu.approvals.actors import (
     RESOLUTION_DECISION_DIGEST_FIELD,
@@ -36,7 +37,7 @@ from cayu.approvals.actors import (
     resolution_actor_payload,
     resolution_decision_digest,
 )
-from cayu.approvals.review import HumanReviewDenied
+from cayu.approvals.review import HumanReviewContext, HumanReviewDenied
 from cayu.approvals.revisions import approval_revision_metadata
 from cayu.approvals.tools import (
     ToolApprovalDecision,
@@ -58,6 +59,7 @@ from cayu.execution_profiles import (
     ExecutionProfileAdoptionIntent,
     ExecutionProfileComponentClass,
 )
+from cayu.knowledge._approved_call_check import KnowledgeChangedSinceSeen
 from cayu.knowledge.activation_contracts import KnowledgeActivationConflict
 from cayu.knowledge.corrections import knowledge_correction_target, proposed_edit_record
 from cayu.knowledge.publication_contracts import KnowledgePublicationConflict
@@ -72,6 +74,7 @@ from cayu.runtime._session_abandonment import (
     abandoned_after_failure,
     abandoned_session_failure_payload,
     abandoned_session_from_checkpoint,
+    abandonment_settles,
     stranded_approval_denial,
 )
 from cayu.runtime._tool_effect_state import ToolEffectRecord, ToolEffectStateOwner
@@ -93,15 +96,20 @@ from cayu.runtime.tool_effects import (
 )
 from cayu.server._artifact_query import read_titles
 from cayu.server._inbox_access import PENDING_KINDS, InboxAccessGate, has_full_access
+from cayu.server._inbox_ask import InboxAsk
 from cayu.server._inbox_counts import conditional_counts, count_inbox
 from cayu.server._inbox_cursor import InboxCursorSeal
 from cayu.server._inbox_reliance import inbox_knowledge_reliance, with_approver_access
+from cayu.server._inbox_review_lines import review_context, with_review
 from cayu.server._kept_knowledge import KNOWLEDGE_REVIEWER_VERSION, settle_kept_correction
 from cayu.server._knowledge_preview import INBOX_DETAIL_CHARS, knowledge_excerpt
 from cayu.server.contracts import ApiErrorResponse
 from cayu.server.inbox import (
     INBOX_DECISIONS,
     InboxApproval,
+    InboxAskConversation,
+    InboxAskRequest,
+    InboxCommandSummary,
     InboxConflict,
     InboxConflictCode,
     InboxConflictResponse,
@@ -129,6 +137,7 @@ from cayu.sessions._inbox_item_ids import (
     INBOX_ITEM_ID_VERSION,
     INBOX_ITEM_KIND_CODES,
     encode_inbox_id,
+    inbox_knowledge_item_id,
     inbox_notice_item_id,
     inbox_session_item_id,
 )
@@ -300,10 +309,7 @@ def _session_item_id(locator: _SessionLocator) -> str:
 
 
 def _knowledge_item_id(locator: _KnowledgeLocator) -> str:
-    return _encode(
-        _ITEM_ID_PREFIX,
-        [_LOCATOR_VERSION, _KIND_CODES["knowledge"], locator.entry_id, locator.revision],
-    )
+    return inbox_knowledge_item_id(locator.entry_id, locator.revision)
 
 
 def _decode_item_id(
@@ -446,34 +452,6 @@ def _receipt_evidence(value: object) -> InboxSettlementEvidence | None:
         return None
 
 
-def _abandons_call(payload: dict[str, Any], reference: HumanAttentionReference) -> bool:
-    """Whether a ``session.failed`` payload abandoned the session with this call unknown."""
-
-    unknown = payload.get("tool_effect_outcome_unknown")
-    return (
-        payload.get("error_type") == "SessionAbandoned"
-        and isinstance(unknown, list)
-        and any(
-            isinstance(call, dict)
-            and call.get("tool_round_id") == reference.round_id
-            and call.get("tool_call_id") == reference.tool_call_id
-            for call in unknown
-        )
-    )
-
-
-def _closes_action(payload: dict[str, Any], item: _SessionItem) -> bool:
-    """Whether a ``session.failed`` payload closed the session while it waited on this item."""
-
-    field = _ACTION_LINKAGE.get(item.kind)
-    return (
-        field is not None
-        and payload.get("error_type") == "SessionAbandoned"
-        and payload.get("closed") is True
-        and payload.get(field) == item.reference.action_id
-    )
-
-
 def _knowledge_decider(annotations: dict[str, Any], identity: str) -> InboxDecider:
     """Recover the reviewer that the protected HTTP attribution recorded for a keep."""
 
@@ -581,6 +559,8 @@ def _refused_settlement(
     cause = exc.__cause__
     if isinstance(cause, ProviderNotRegistered):
         return "not_settleable", str(exc.detail)
+    if isinstance(cause, KnowledgeChangedSinceSeen):
+        return "knowledge_changed", str(cause)
     # A run-settings mismatch is the same refusal with a narrower cause.
     if not isinstance(cause, ExecutionProfileMismatchError) or type(cause) not in (
         ExecutionProfileMismatchError,
@@ -823,6 +803,8 @@ class InboxOperations:
     state: Callable[[str, AuthContext | None], Awaitable[InboxItemState]]
     settle: Callable[[str, InboxSettleRequest, AuthContext | None], Awaitable[InboxSettleResponse]]
     pending_item: Callable[..., InboxItem]
+    ask: Callable[[str, str, AuthContext | None], Awaitable[InboxAskConversation]]
+    conversation: Callable[[str, AuthContext | None], Awaitable[InboxAskConversation]]
 
 
 def inbox_operations(
@@ -927,6 +909,47 @@ def inbox_operations(
                 route = None
             recovery = None if route is None else route.offer
         return pending_item(kind, action, titles, recovery)
+
+    async def recovery_command_summary(action: PendingActionRecord) -> InboxCommandSummary | None:
+        """What the call's runner commands ran, from their ``runner.exec.started`` events.
+
+        The newest starts of the tool are read back to the call's own
+        ``tool.call.started``, so the read stays bounded however long the session is.
+        """
+
+        try:
+            records = await session_store.query_events(
+                EventQuery(
+                    session_id=action.session.id,
+                    event_types=(EventType.TOOL_CALL_STARTED, EventType.RUNNER_EXEC_STARTED),
+                    tool_name=action.tool_name,
+                    order_by=EventOrder.SEQUENCE_DESC,
+                    limit=_PENDING_SCAN_LIMIT,
+                )
+            )
+        except (RuntimeError, TypeError, ValueError):
+            return None
+        summaries = []
+        reached_start = False
+        for record in records:
+            payload = record.event.payload
+            if (
+                payload.get("tool_call_id") != action.tool_call_id
+                or payload.get("tool_round_id") != action.round_id
+            ):
+                continue
+            if record.event.type is EventType.TOOL_CALL_STARTED:
+                reached_start = True
+                break
+            summary = stored_command_summary(payload.get("command"))
+            if summary is not None:
+                summaries.append(summary)
+        if not reached_start and (summaries or len(records) >= _PENDING_SCAN_LIMIT):
+            # Earlier commands of the call may lie past the rows read back: their
+            # names are withheld and the class can't be narrower than unknown.
+            summaries.append({"programs": [], "effect_class": "unknown", "programs_withheld": True})
+        merged = merged_command_summary(summaries[::-1])
+        return None if merged is None else InboxCommandSummary.model_validate(merged)
 
     def retains_paused_round(checkpoint: dict[str, Any] | None) -> bool:
         """Whether the checkpoint keeps a paused round recovery can continue: one that
@@ -1254,11 +1277,7 @@ def inbox_operations(
                 payload = record.event.payload
                 decision: InboxSettledDecision | None = None
                 if record.event.type is EventType.SESSION_FAILED:
-                    if (
-                        _closes_action(payload, item)
-                        if item.kind in _CLOSABLE_KINDS
-                        else _abandons_call(payload, reference)
-                    ):
+                    if abandonment_settles(payload, reference):
                         decision = "dismiss"
                 elif item.kind == "approval" and payload.get("approval_id") == reference.action_id:
                     if payload.get("expired") is True:
@@ -1324,7 +1343,7 @@ def inbox_operations(
         if (
             record is None
             or not abandoned_after_failure(record)
-            or not _abandons_call(abandoned_session_failure_payload(record), item.reference)
+            or not abandonment_settles(abandoned_session_failure_payload(record), item.reference)
         ):
             return None
         metadata = record["metadata"]
@@ -1370,7 +1389,12 @@ def inbox_operations(
             "expired": "expire",
         }
         if observation.state in observed:
-            return state("settled", InboxSettlement(decision=observed[observation.state]))
+            # It may have settled after the first read, which says who decided and how.
+            settlement = await claimed_settlement(item)
+            return state(
+                "settled",
+                settlement or InboxSettlement(decision=observed[observation.state]),
+            )
         if observation.state == "superseded":
             return state("superseded")
         return state("unavailable")
@@ -1539,12 +1563,14 @@ def inbox_operations(
         if isinstance(request, ToolApprovalRequest):
             request = with_approver_access(
                 request,
+                app=cayu_app,
                 person=auth_context,
                 gate=inbox_gate,
                 workflow=(
                     None if knowledge_review_workflow is None else knowledge_review_workflow()
                 ),
                 roles=control_plane_roles,
+                seen=body.knowledge_seen,
             )
         stream = (
             controlled_inbox_continuation(cayu_app, request, item.reference)
@@ -2058,7 +2084,7 @@ def inbox_operations(
             and accepted["reason"] == _DISMISSAL_REASON
             and accepted["metadata"]
             == cayu_app.redact_json({"reason": body.reason, "resolved_by": resolved_by})
-            and _abandons_call(abandoned_session_failure_payload(accepted), item.reference)
+            and abandonment_settles(abandoned_session_failure_payload(accepted), item.reference)
         )
         if item.pending is not None or retry:
             try:
@@ -2131,7 +2157,7 @@ def inbox_operations(
             and accepted["reason"] == SESSION_CLOSED_REASON
             and accepted["metadata"]
             == cayu_app.redact_json({"reason": body.reason, "resolved_by": resolved_by})
-            and _closes_action(abandoned_session_failure_payload(accepted), item)
+            and abandonment_settles(abandoned_session_failure_payload(accepted), item.reference)
         )
         if item.pending is not None or retry:
             try:
@@ -2399,6 +2425,7 @@ def inbox_operations(
         query: PendingActionQuery,
         filters: list[str | None],
         q: str | None,
+        reviewer: HumanReviewContext | None = None,
     ) -> tuple[list[InboxItem], list[InboxIssue], str | None]:
         """One page of session items: items, issues, and the cursor that continues
         them, ``None`` once the page ended the session items.
@@ -2414,17 +2441,27 @@ def inbox_operations(
             after = inbox_cursor.open(
                 "actions", after, {**principal(auth_context), "filters": filters}
             )
+
+        async def matching(actions: Iterable[PendingActionRecord]) -> list[InboxItem]:
+            """The items ``q`` keeps; a review is read, and audited, only for those."""
+
+            actions = list(actions)
+            titles = await session_titles(actions)
+            items = []
+            for action in actions:
+                if (kind := _listed_kind(action)) is None:
+                    continue
+                item = await listed_item(kind, action, titles)
+                if _inbox_item_matches_query(item, q):
+                    items.append(await with_review(cayu_app, item, action, reviewer))
+            return items
+
         try:
             if inbox_gate.applies(auth_context):
                 permitted = await inbox_gate.scan_pending(
                     auth_context, query.model_copy(update={"cursor": after, "limit": limit})
                 )
-                titles = await session_titles(permitted.actions)
-                items = [
-                    await listed_item(kind, action, titles)
-                    for action in permitted.actions
-                    if (kind := _listed_kind(action)) is not None
-                ]
+                items = await matching(permitted.actions)
                 if permitted.next_cursor is not None:
                     next_cursor = _encode_cursor(
                         "actions", _serialize_session_cursor(cayu_app, permitted.next_cursor)
@@ -2441,11 +2478,7 @@ def inbox_operations(
                     )
                 else:
                     next_cursor = None
-                return (
-                    [item for item in items if _inbox_item_matches_query(item, q)],
-                    [],
-                    next_cursor,
-                )
+                return items, [], next_cursor
             page = await session_store.query_pending_actions(
                 query.model_copy(update={"cursor": after, "limit": limit})
             )
@@ -2453,12 +2486,7 @@ def inbox_operations(
             raise HTTPException(status_code=409, detail=exc.safe_evidence()) from exc
         except PendingActionResultTooLarge as exc:
             raise HTTPException(status_code=413, detail=str(exc)) from exc
-        titles = await session_titles(page.actions)
-        items = [
-            await listed_item(kind, action, titles)
-            for action in page.actions
-            if (kind := _listed_kind(action)) is not None
-        ]
+        items = await matching(page.actions)
         issues = [
             InboxIssue(
                 code=issue.code.value,
@@ -2483,7 +2511,7 @@ def inbox_operations(
             if page.has_more and page.next_cursor is not None
             else None
         )
-        return [item for item in items if _inbox_item_matches_query(item, q)], issues, next_cursor
+        return items, issues, next_cursor
 
     async def knowledge_items(
         auth_context: AuthContext | None,
@@ -2702,6 +2730,7 @@ def inbox_operations(
         agent_name: str | None,
         kind: InboxItemKind | None,
         q: str | None,
+        review_purpose: str | None = None,
     ) -> InboxPage:
         public_session = _clean_optional_query_value(session_id, "session_id")
         agent_name = _clean_optional_query_value(agent_name, "agent_name")
@@ -2750,7 +2779,14 @@ def inbox_operations(
                 items, next_cursor = [], None
             else:
                 items, issues, next_cursor = await session_items(
-                    auth_context, after, sealed, limit, query, filters, q
+                    auth_context,
+                    after,
+                    sealed,
+                    limit,
+                    query,
+                    filters,
+                    q,
+                    review_context(auth_context, review_purpose),
                 )
             following = tails
         for tail in following:
@@ -2849,6 +2885,22 @@ def inbox_operations(
             )
             if relied is not None:
                 state = state.model_copy(update={"knowledge_relied_on": relied})
+        if (
+            isinstance(source, _SessionItem)
+            and source.kind == "recovery"
+            and source.pending is not None
+            and source.pending.round_id is not None
+            and source.pending.tool_call_id is not None
+            and state.item is not None
+        ):
+            # Only here, one item at a time: the list never reads the session's events.
+            command_summary = await recovery_command_summary(source.pending)
+            if command_summary is not None:
+                state = state.model_copy(
+                    update={
+                        "item": state.item.model_copy(update={"command_summary": command_summary})
+                    }
+                )
         return state
 
     async def settle(
@@ -2870,6 +2922,7 @@ def inbox_operations(
         else:
             workflow, locator = source
             answer = await settle_knowledge_item(workflow, locator, state, body, auth_context)
+            cayu_app._knowledge_decided()
         if answer.item.status != "settled" or answer.item.settlement is None:
             # A settle answers success only with the item settled: one still pending
             # was not decided, so it is refused with its state rather than reported done.
@@ -2939,7 +2992,34 @@ def inbox_operations(
             raise _state_conflict(shown)
         return InboxSettleResponse(replayed=True, item=shown)
 
+    asking = InboxAsk(
+        cayu_app=cayu_app,
+        session_store=session_store,
+    )
+
+    async def ask(
+        item_id: str, question: str, auth_context: AuthContext | None
+    ) -> InboxAskConversation:
+        state, source = await visible_item(item_id, auth_context)
+        if not isinstance(source, _SessionItem) or source.kind not in ("approval", "question"):
+            raise _conflict("not_settleable", f"A {state.kind} has no agent to ask.", state)
+        if state.item is None or source.pending is None:
+            raise _state_conflict(state)
+        return await asking.ask(
+            source.session, state.item, source.reference.attention_id, auth_context, question
+        )
+
+    async def conversation(item_id: str, auth_context: AuthContext | None) -> InboxAskConversation:
+        _state, source = await visible_item(item_id, auth_context)
+        if not isinstance(source, _SessionItem):
+            return InboxAskConversation(item_id=item_id)
+        return await asking.conversation(
+            source.session, item_id, source.reference.attention_id, auth_context
+        )
+
     return InboxOperations(
+        ask=ask,
+        conversation=conversation,
         page=inbox_page,
         counts=counts,
         state=item_state,
@@ -2974,7 +3054,9 @@ def register_inbox_routes(
             "proposals on their own pages. A "
             "configured inbox access rule hides items the caller may not see and settle, "
             "here and on every other route that lists or settles them. Follow "
-            "`next_cursor` until it is null."
+            "`next_cursor` until it is null. With `review_purpose`, each approval's `review` "
+            "says in one line what it is about, as the caller's own human review for that "
+            "purpose shows it."
         ),
     )
     async def list_inbox(
@@ -2985,10 +3067,13 @@ def register_inbox_routes(
         agent_name: Annotated[str | None, Query(max_length=4096)] = None,
         kind: InboxItemKind | None = None,
         q: Annotated[str | None, Query(max_length=4096)] = None,
+        review_purpose: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
         auth_context: AuthContext | None = inbox_auth_context,
     ) -> InboxPage:
         response.headers.update(_NO_STORE)
-        return await operations.page(auth_context, limit, cursor, session_id, agent_name, kind, q)
+        return await operations.page(
+            auth_context, limit, cursor, session_id, agent_name, kind, q, review_purpose
+        )
 
     @router.get(
         "/inbox/counts",
@@ -3061,5 +3146,47 @@ def register_inbox_routes(
     ) -> InboxSettleResponse:
         response.headers.update(_NO_STORE)
         return await operations.settle(item_id, body, auth_context)
+
+    @router.get(
+        "/inbox/{item_id}/ask",
+        response_model=InboxAskConversation,
+        responses={404: {"model": ApiErrorResponse}},
+        description=(
+            "Read what the caller asked the agent about this item, and its answers. It can "
+            "still be read once the item is settled."
+        ),
+    )
+    async def get_inbox_conversation(
+        item_id: ItemIdPath,
+        response: Response,
+        auth_context: AuthContext | None = inbox_auth_context,
+    ) -> InboxAskConversation:
+        response.headers.update(_NO_STORE)
+        return await operations.conversation(item_id, auth_context)
+
+    @bounded_router.post(
+        "/inbox/{item_id}/ask",
+        response_model=InboxAskConversation,
+        responses={
+            404: {"model": ApiErrorResponse},
+            409: {"model": ApiErrorResponse | InboxConflictResponse},
+            422: {"model": ApiErrorResponse, "description": "The question is blank."},
+        },
+        description=(
+            "Ask the agent about an approval or question it is waiting on. The question goes "
+            "to a side conversation, a fork of the paused session without tools; the item "
+            "stays as it is and can be decided at any point. Returns once the question was "
+            "accepted, with `answering: true`: read the conversation for the answer. Refused "
+            "with 409 once the item is settled, or while the last answer is on its way."
+        ),
+    )
+    async def ask_about_inbox_item(
+        item_id: ItemIdPath,
+        body: InboxAskRequest,
+        response: Response,
+        auth_context: AuthContext | None = inbox_auth_context,
+    ) -> InboxAskConversation:
+        response.headers.update(_NO_STORE)
+        return await operations.ask(item_id, body.question, auth_context)
 
     return operations

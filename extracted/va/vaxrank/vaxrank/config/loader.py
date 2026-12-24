@@ -298,13 +298,18 @@ def load_vaxrank_config(
     expr_overrides: list[str] | None = None,
     ordered_overrides: list[tuple[str, str]] | None = None,
     base_config: dict | None = None,
+    state: Any = None,
 ) -> dict[str, Any]:
     if args is not None:
         config_path = getattr(args, "config", config_path)
         set_overrides = getattr(args, "config_set_overrides", set_overrides)
         expr_overrides = getattr(args, "config_expr_overrides", expr_overrides)
         ordered_overrides = getattr(args, "config_overrides", ordered_overrides)
-        base_config = getattr(args, '_saved_construct_config', base_config)
+        if base_config is None:
+            if state is not None and state.saved_construct_config is not None:
+                base_config = state.saved_construct_config
+            else:
+                base_config = getattr(args, '_saved_construct_config', base_config)
 
     raw = _deep_merge(deepcopy(base_config or {}), _read_config_files(config_path))
     if "schema_version" in raw:
@@ -376,10 +381,10 @@ def load_vaxrank_config(
     return resolved
 
 
-def configuration_provenance(args):
+def configuration_provenance(args, *, state=None):
     """Describe YAML derivation without mutating the caller's namespace."""
     from ..selection_policy import canonical_digest
-    resolved = load_vaxrank_config(args)
+    resolved = load_vaxrank_config(args, state=state)
     paths = getattr(args, 'config', None) or []
     if isinstance(paths, str):
         paths = [paths]
@@ -437,6 +442,7 @@ _VACCINE_CONFIG_MAPPING: list[tuple[str, str]] = [
     ("vaccine_peptides.require_target_epitopes_in_variant",
      "require_target_epitopes_in_variant"),
     ("vaccine_peptides.shared_sequence_rna_policy", "shared_sequence_rna_policy"),
+    ("vaccine_peptides.min_proxy_expression_tpm", "min_proxy_expression_tpm"),
 ]
 
 

@@ -128,6 +128,7 @@ from cayu.cli._cloud_gateway_delegations import DelegationError
 from cayu.cli._cloud_gateway_providers import WRITES as GATEWAY_PROVIDER_WRITES
 from cayu.cli._cloud_hosts import add_hosts_parser, hosts_command
 from cayu.cli._cloud_inbox import DECISIONS as INBOX_DECISIONS
+from cayu.cli._cloud_inbox import MARKS as INBOX_MARKS
 from cayu.cli._cloud_inbox import add_inbox_parser, inbox_command
 from cayu.cli._cloud_kept_changes import (
     KeptChangeRefusalError,
@@ -298,6 +299,8 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("console", "deploy"): "agent_slug",
     # A decision on an inbox item acts on the Agent whose item it is.
     **{("inbox", action): "agent" for action in INBOX_DECISIONS},
+    # The person's own marks, in the Inbox of the Organization acted in.
+    **{("inbox", action): "organization" for action in INBOX_MARKS},
     ("eval", "run"): "agent",
     ("eval", "runs", "cancel"): "agent",
     ("eval", "baseline"): "agent",
@@ -3206,15 +3209,11 @@ def _client_command(
             caller_id=caller_id,
         )
     if arguments.command == "gateway":
-        return gateway_command(
-            arguments,
-            client=client,
-            application_id=(
-                _application_id(client, arguments.application)
-                if getattr(arguments, "application", None)
-                else None
-            ),
-        )
+        application = getattr(arguments, "application", None)
+        # A change's Agent is already resolved, and checked, by `_changed_agent`.
+        if application and getattr(arguments, "_application_reference", None) is None:
+            application = _application_id(client, application)
+        return gateway_command(arguments, client=client, application_id=application or None)
     if arguments.command == "connectors":
         return connectors_command(arguments, client)
     if arguments.command == "connections":
@@ -5123,6 +5122,17 @@ def _deploy(
         replaced=selected_before != deployment.get("id"),
     )
     warnings.extend(_tool_guard_warnings(result))
+    if wait_live and service is not None and service.get("deployment_id") == deployment.get("id"):
+        from cayu.cli._cloud_gateway_agent_models import unapproved_model_warnings
+
+        warnings.extend(
+            unapproved_model_warnings(
+                client,
+                application_id=str(application["id"]),
+                service=service,
+                suggestion=_suggestion_prefix(arguments),
+            )
+        )
     if warnings:
         response["warnings"] = warnings
     try:
@@ -6607,6 +6617,7 @@ def _service(
             _raise_paused_without_service(exc, arguments, application_id)
             raise
         _service_status(result)
+        from cayu.cli._cloud_gateway_agent_models import unapproved_model_warnings
         from cayu.cli._cloud_worker_handoff import (
             drain_warnings,
             worker_exits_report,
@@ -6630,6 +6641,12 @@ def _service(
                     fenced_tasks_warning(result, application_id),
                 )
                 if warning is not None
+            ),
+            *unapproved_model_warnings(
+                client,
+                application_id=application_id,
+                service=result,
+                suggestion=_suggestion_prefix(arguments),
             ),
         ]
         if warnings:

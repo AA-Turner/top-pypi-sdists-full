@@ -10,6 +10,7 @@ from ..exceptions import (
     GarminConnectAuthenticationError,
     GarminConnectConnectionError,
     GarminConnectTooManyRequestsError,
+    _LoginInterruptedError,
 )
 from ._base import _ClientState
 from .constants import (
@@ -23,6 +24,18 @@ from .tokens import _build_basic_auth
 from .transport import _native_headers, _sanitize_exception_text
 
 _LOGGER = logging.getLogger(__name__)
+
+# Statuses with which the token endpoint refuses a refresh token for good, as
+# opposed to a network error or a 5xx, after which the same token may work.
+_REFRESH_REJECTED_STATUSES = frozenset({400, 401, 403})
+
+
+class _RefreshRejectedError(GarminConnectAuthenticationError):
+    """Garmin refused the refresh token; only a new login helps."""
+
+    def __init__(self, status_code: int) -> None:
+        super().__init__(f"DI token refresh failed: {status_code}")
+        self.status_code = status_code
 
 
 def _jwt_web_from_cookies(cookies: Any) -> str | None:
@@ -114,6 +127,15 @@ class SessionMixin(_ClientState):
                 return False
             _LOGGER.debug("Token validation inconclusive (kept): %s", msg)
             return True
+        except GarminConnectAuthenticationError as e:
+            # The API answered 401 and the refresh token was refused too.
+            self._last_rejection_status = 401
+            _LOGGER.warning(
+                "%s: %s",
+                self._token_rejected_message("Token rejected by API tier"),
+                e,
+            )
+            return False
         except Exception as e:
             _LOGGER.debug(
                 "Token validation inconclusive (kept): %s",
@@ -131,10 +153,18 @@ class SessionMixin(_ClientState):
         """Consume a CAS service ticket — DI token exchange first,
         fall back to JWT_WEB cookie auth.
         """
+        outage: str | None = None
         try:
             self._exchange_service_ticket(ticket, service_url=service_url)
             return
         except Exception as e:
+            if isinstance(e, GarminConnectTooManyRequestsError):
+                outage = "HTTP 429"
+            elif isinstance(e, GarminConnectConnectionError):
+                outage = str(e)
+            elif not isinstance(e, GarminConnectAuthenticationError):
+                # Type only: the text can hold the request URL.
+                outage = type(e).__name__
             _LOGGER.warning(
                 "DI token exchange failed (%s), falling back to JWT_WEB",
                 _sanitize_exception_text(e),
@@ -157,12 +187,22 @@ class SessionMixin(_ClientState):
             # embeds that URL in its exception text. Neither the raw text nor
             # the exception chain (``from e``) may reach logs or callers, so
             # re-raise a redacted error with the chain suppressed.
-            raise GarminConnectConnectionError(
-                f"JWT_WEB ticket consumption failed: {_sanitize_exception_text(e)}"
-            ) from None
+            reason = f"JWT_WEB ticket consumption failed: {_sanitize_exception_text(e)}"
+            if outage is not None:
+                # Both ways to get a token are down, for every strategy.
+                raise _LoginInterruptedError(
+                    "Garmin accepted the login, but its token service did not "
+                    f"issue a token ({outage}); try again later. {reason}"
+                ) from None
+            raise GarminConnectConnectionError(reason) from None
 
         jwt_web = _jwt_web_from_cookies(self.cs.cookies)
         if not jwt_web:
+            if outage is not None:
+                raise _LoginInterruptedError(
+                    "Garmin accepted the login, but its token service did not "
+                    f"issue a token ({outage}); try again later"
+                )
             raise GarminConnectAuthenticationError(
                 "JWT_WEB cookie not set after ticket consumption"
             )
@@ -210,6 +250,9 @@ class SessionMixin(_ClientState):
         di_token = None
         di_refresh = None
         di_client_id = None
+        # A 5xx or an unreadable answer says nothing about the ticket, so it
+        # must not be reported as an authentication error.
+        outage_status: int | None = None
 
         for client_id in DI_CLIENT_IDS:
             r = self._di_token_post(
@@ -232,6 +275,8 @@ class SessionMixin(_ClientState):
                 _LOGGER.debug(
                     "DI exchange failed for %s: HTTP %s", client_id, r.status_code
                 )
+                if r.status_code >= 500:
+                    outage_status = r.status_code
                 continue
             try:
                 data = r.json()
@@ -241,9 +286,14 @@ class SessionMixin(_ClientState):
                 break
             except Exception as e:
                 _LOGGER.debug("DI token parse failed for %s: %s", client_id, e)
+                outage_status = r.status_code
                 continue
 
         if not di_token:
+            if outage_status is not None:
+                raise GarminConnectConnectionError(
+                    f"DI token exchange failed: HTTP {outage_status}"
+                )
             raise GarminConnectAuthenticationError(
                 "DI token exchange failed for all client IDs"
             )
@@ -271,11 +321,10 @@ class SessionMixin(_ClientState):
                 },
             )
             if not r.ok:
-                _LOGGER.debug(
-                    "DI token refresh failed: status=%s body=%r",
-                    r.status_code,
-                    r.text[:200],
-                )
+                # Status only: the error body is not needed and is never logged.
+                _LOGGER.debug("DI token refresh failed: status=%s", r.status_code)
+                if r.status_code in _REFRESH_REJECTED_STATUSES:
+                    raise _RefreshRejectedError(r.status_code)
                 raise GarminConnectAuthenticationError(
                     f"DI token refresh failed: {r.status_code}"
                 )
@@ -293,13 +342,31 @@ class SessionMixin(_ClientState):
             with contextlib.suppress(Exception):
                 self.dump(self._tokenstore_path)
 
-    def _refresh_session(self) -> None:
-        """Refresh auth — DI token refresh or legacy JWT_WEB CAS refresh."""
+    def _refresh_session(self, *, raise_on_rejection: bool = False) -> None:
+        """Refresh auth — DI token refresh or legacy JWT_WEB CAS refresh.
+
+        Failures are logged and the current token is kept, so a refresh made
+        ahead of expiry never breaks a token that still works. With
+        ``raise_on_rejection`` (used after the API answered 401), a refresh
+        token Garmin refuses raises ``GarminConnectAuthenticationError``
+        instead: the session cannot recover without a new login.
+        """
         with self._token_lock:
             if self.di_token:
                 try:
                     self._refresh_di_token()
                     self._persist_tokens()
+                except _RefreshRejectedError as err:
+                    _LOGGER.debug("DI token refresh rejected: %s", err.status_code)
+                    if raise_on_rejection:
+                        raise GarminConnectAuthenticationError(
+                            f"Garmin rejected the token refresh (HTTP "
+                            f"{err.status_code}), so the saved refresh token is "
+                            "no longer valid. This happens when another process "
+                            "using the same tokens refreshed them. Log in again, "
+                            "or call login() with the token store to load tokens "
+                            "another process saved."
+                        ) from err
                 except Exception as err:
                     _LOGGER.debug(
                         "DI token refresh failed: %s", _sanitize_exception_text(err)

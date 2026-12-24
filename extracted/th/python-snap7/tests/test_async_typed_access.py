@@ -144,11 +144,12 @@ async def test_connect_routed() -> None:
     srv.start(tcp_port=11103)
     try:
         c = AsyncClient()
-        result = await c.connect_routed(ip, 0, 2, subnet=0x0001, dest_rack=0, dest_slot=3, port=11103)
+        result = await c.connect_routed(ip, 0, 2, subnet="0152-0013", dest_rack=0, dest_slot=3, port=11103, dest_address=2)
         assert result is c
         assert c.is_alive
         assert c.connection is not None
         assert c.connection._routing_tsap == 0x0100 | (0 << 5) | 3
+        assert c.connection._subnet_id == (0x0152, 0x0013)
         assert len(await c.db_read(1, 0, 10)) == 10
         await c.disconnect()
     finally:
@@ -159,18 +160,22 @@ async def test_connect_routed() -> None:
 async def test_connect_routed_failure_raises(server: Server) -> None:
     c = AsyncClient()
     with pytest.raises(S7Error):
-        await c.connect_routed(ip, 0, 2, subnet=1, dest_rack=0, dest_slot=3, port=11104, timeout=1.0)
+        await c.connect_routed(ip, 0, 2, subnet=1, dest_rack=0, dest_slot=3, port=11104, timeout=1.0, dest_address=2)
     assert not c.is_alive
 
 
 async def test_read_diagnostic_buffer(client: AsyncClient) -> None:
-    entry = struct.pack(">H", 0x4302) + bytes([0x26, 0x10, 0x07, 0x12, 0x30, 0x45, 0x00, 0x00]) + bytes(10)
+    # Event ID, then 10 bytes of event information, then the DATE_AND_TIME time stamp.
+    info = bytes([0xFF, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01])
+    entry = struct.pack(">H", 0x4302) + info + bytes([0x26, 0x10, 0x07, 0x12, 0x30, 0x45, 0x00, 0x02])
+    # As read_szl() returns it: the partial-list header (LENTHDR 20, N_DR 2), then the records.
+    payload = struct.pack(">HH", 20, 2) + entry * 2
     szl = S7SZL()
-    szl.Header.LengthDR = len(entry) * 2
-    for i, b in enumerate(entry * 2):
+    szl.Header.LengthDR = len(payload)
+    for i, b in enumerate(payload):
         szl.Data[i] = b
     with patch.object(client, "read_szl", AsyncMock(return_value=szl)):
         entries = await client.read_diagnostic_buffer()
     assert [e["event_id"] for e in entries] == [0x4302, 0x4302]
     assert entries[0]["timestamp"] == datetime(2026, 10, 7, 12, 30, 45)
-    assert entries[0]["info"] == bytes(10).hex()
+    assert entries[0]["info"] == info.hex()

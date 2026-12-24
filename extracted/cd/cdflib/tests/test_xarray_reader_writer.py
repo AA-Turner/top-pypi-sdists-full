@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from cdflib import CDF
+from cdflib import CDF, cdfwrite
 from cdflib.xarray import cdf_to_xarray, xarray_to_cdf
 
 # To run these tests use `pytest --remote-data`
@@ -550,9 +550,42 @@ def test_xarray_to_cdf_preserves_istp_float_epoch_attributes(tmp_path):
     assert round_trip["epoch"].attrs["VALIDMAX"] == np.float32(1e38)
 
 
+def test_cdf_to_xarray_out_of_range_time_attributes(tmp_path, caplog):
+    pytest.importorskip("xarray")
+
+    # Time attributes that do not fit in datetime64[ns] should not prevent the file from being read (issue 353)
+    file_path = tmp_path / "out_of_range_time_attributes.cdf"
+    var_spec = {"Variable": "epoch", "Data_Type": 31, "Num_Elements": 1, "Rec_Vary": True, "Dim_Sizes": []}
+    var_attrs = {
+        "FILLVAL": [315569347199999.0, "CDF_EPOCH"],  # 9999-12-29T23:59:59.999
+        "VALIDMIN": [63429523200000.0, "CDF_EPOCH"],  # 2010-01-01
+        "VALIDMAX": [94670899200000.0, "CDF_EPOCH"],  # 3000-01-01
+    }
+    with cdfwrite.CDF(file_path) as cdf:
+        cdf.write_var(var_spec, var_attrs=var_attrs, var_data=np.array([63745056000000.0, 63745056004000.0]))
+
+    epoch = cdf_to_xarray(file_path, to_datetime=True)["epoch"]
+
+    expected = np.array(["2020-01-01T00:00:00", "2020-01-01T00:00:04"], dtype="datetime64[ns]")
+    np.testing.assert_array_equal(epoch.values, expected)
+    assert np.isnat(epoch.attrs["FILLVAL"])
+    assert epoch.attrs["VALIDMIN"] == np.datetime64("2010-01-01", "ns")
+    assert np.isnat(epoch.attrs["VALIDMAX"])
+    # Only VALIDMAX is worth a warning, the year 9999 is a fill value
+    assert "94670899200000.0" in caplog.text
+    assert "315569347199999.0" not in caplog.text
+
+
 def test_smoke(cdf_path, tmp_path):
     a = cdf_to_xarray(cdf_path, fillval_to_nan=True)
     xarray_to_cdf(a, tmp_path / cdf_path.name)
+
+
+def test_open_cdf_matches_path(cdf_path):
+    xr.testing.assert_identical(
+        cdf_to_xarray(CDF(cdf_path, string_encoding="latin-1")),
+        cdf_to_xarray(cdf_path),
+    )
 
 
 def test_datetime64_conversion():
@@ -586,6 +619,64 @@ def test_datetime64_conversion_odd_units():
     x = cdf_to_xarray("hello.cdf", to_datetime=True)
     assert x["epoch"][1] == np.datetime64("2000-01-02")
     os.remove("hello.cdf")
+
+
+@pytest.mark.parametrize(
+    "times",
+    [
+        ["NaT"],
+        ["NaT", "NaT"],
+        ["2020-01-01T01:02:03.123456789", "NaT", "2021-01-01"],
+    ],
+)
+@pytest.mark.parametrize(
+    "cdf_type, fillval, precision",
+    [
+        ("CDF_EPOCH", -1.0e31, "ms"),
+        ("CDF_EPOCH16", complex(-1.0e31, -1.0e31), "ns"),
+        ("CDF_TIME_TT2000", -9223372036854775808, "ns"),
+    ],
+)
+def test_xarray_to_cdf_writes_nat_as_fillval(tmp_path, cdf_type, fillval, precision, times):
+    times = np.array(times, dtype="datetime64[ns]")
+    file_path = tmp_path / "nat.cdf"
+    ds = xr.Dataset(coords={"epoch": ("epoch", times, {"CDF_DATA_TYPE": cdf_type})})
+    xarray_to_cdf(ds, file_path)
+
+    raw = np.atleast_1d(CDF(file_path).varget("epoch"))
+    np.testing.assert_array_equal(raw == fillval, np.isnat(times))
+
+    round_trip = cdf_to_xarray(file_path, to_datetime=True)
+    expected = times.astype(f"datetime64[{precision}]").astype("datetime64[ns]")
+    np.testing.assert_array_equal(round_trip["epoch"].values, expected)
+
+
+@pytest.mark.parametrize(
+    "cdf_type, fillval",
+    [
+        ("CDF_EPOCH", -1.0e31),
+        ("CDF_EPOCH16", complex(-1.0e31, -1.0e31)),
+        ("CDF_TIME_TT2000", -9223372036854775808),
+    ],
+)
+def test_xarray_to_cdf_writes_nat_attributes_as_fillval(tmp_path, cdf_type, fillval):
+    file_path = tmp_path / "nat_attributes.cdf"
+    attrs = {"CDF_DATA_TYPE": cdf_type, "FILLVAL": np.datetime64("NaT", "ns")}
+    ds = xr.Dataset(coords={"epoch": ("epoch", np.array(["2020-01-01"], dtype="datetime64[ns]"), attrs)})
+    xarray_to_cdf(ds, file_path)
+
+    assert CDF(file_path).varattsget("epoch")["FILLVAL"] == fillval
+    assert np.isnat(cdf_to_xarray(file_path, to_datetime=True)["epoch"].attrs["FILLVAL"])
+
+
+def test_xarray_to_cdf_sets_tt2000_fillval_attribute(tmp_path):
+    # When FILLVAL is missing it is added automatically, as NaT for CDF_TIME_TT2000
+    file_path = tmp_path / "automatic_fillval.cdf"
+    attrs = {"VAR_TYPE": "support_data"}
+    ds = xr.Dataset(coords={"epoch": ("epoch", np.array(["2020-01-01"], dtype="datetime64[ns]"), attrs)})
+    xarray_to_cdf(ds, file_path)
+
+    assert CDF(file_path).varattsget("epoch")["FILLVAL"] == -9223372036854775808
 
 
 def test_numpy_string_array():

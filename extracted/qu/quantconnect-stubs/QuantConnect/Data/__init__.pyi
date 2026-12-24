@@ -294,7 +294,7 @@ class SubscriptionDataConfig(System.Object, System.IEquatable[QuantConnect_Data_
         :param resolution: Resolution of the asset we're requesting
         :param data_time_zone: The time zone the raw data is time stamped in
         :param exchange_time_zone: Specifies the time zone of the exchange for the security this subscription is for. This
-        is this output time zone, that is, the time zone that will be used on BaseData instances
+        is the output time zone, that is, the time zone that will be used on BaseData instances
         :param fill_forward: Fill in gaps with historical data
         :param extended_hours: Equities only - send in data from 4am - 8pm
         :param is_internal_feed: Set to true if this subscription is added for the sole purpose of providing currency conversion rates,
@@ -314,13 +314,13 @@ class SubscriptionDataConfig(System.Object, System.IEquatable[QuantConnect_Data_
         """
         Copy constructor with overrides
         
-        :param config: The config to copy, then overrides are applied and all option
+        :param config: The config to copy, then overrides are applied and all optional
         :param object_type: Type of the data objects.
         :param symbol: Symbol of the asset we're requesting
         :param resolution: Resolution of the asset we're requesting
         :param data_time_zone: The time zone the raw data is time stamped in
         :param exchange_time_zone: Specifies the time zone of the exchange for the security this subscription is for. This
-        is this output time zone, that is, the time zone that will be used on BaseData instances
+        is the output time zone, that is, the time zone that will be used on BaseData instances
         :param fill_forward: Fill in gaps with historical data
         :param extended_hours: Equities only - send in data from 4am - 8pm
         :param is_internal_feed: Set to true if this subscription is added for the sole purpose of providing currency conversion rates,
@@ -332,7 +332,7 @@ class SubscriptionDataConfig(System.Object, System.IEquatable[QuantConnect_Data_
         :param data_mapping_mode: The contract mapping mode to use for the security
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 (default) will use the front month, 1 will use the back month contract
-        :param mapped_config: True if this is created as a mapped config. This is useful for continuous contract at live trading
+        :param mapped_config: True if this is created as a mapped config. This is useful for continuous contracts in live trading
         where we subscribe to the mapped symbol but want to preserve uniqueness
         """
         ...
@@ -492,7 +492,7 @@ class DataQueueHandlerSubscriptionManager(System.Object, System.IDisposable, met
 
     def is_subscribed(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], tick_type: QuantConnect.TickType) -> bool:
         """
-        Checks if there is existing subscriber for current channel
+        Checks if there is an existing subscriber for current channel
         
         :param symbol: Symbol
         :param tick_type: Type of tick data
@@ -542,7 +542,7 @@ class DataQueueHandlerSubscriptionManager(System.Object, System.IDisposable, met
         
         :param symbols: Symbols to unsubscribe
         :param tick_type: Type of tick data
-        :returns: Returns true if unsubsribed; otherwise false.
+        :returns: Returns true if unsubscribed; otherwise false.
         """
         ...
 
@@ -590,7 +590,7 @@ class EventBasedDataQueueHandlerSubscriptionManager(QuantConnect.Data.DataQueueH
         This Class is protected.
         
         :param tick_type: Type of tick data
-        :returns: Returns Socket channel name corresponding tick_type.
+        :returns: Returns Socket channel name corresponding to tick_type.
         """
         ...
 
@@ -828,7 +828,7 @@ class BaseData(System.Object, QuantConnect.Data.IBaseData, metaclass=abc.ABCMeta
 
     OPTION_RESOLUTIONS: typing.List[QuantConnect.Resolution] = ...
     """
-    A list of resolutions support by Options
+    A list of resolutions supported by Options
     
     
     This Field is protected.
@@ -896,7 +896,7 @@ class BaseData(System.Object, QuantConnect.Data.IBaseData, metaclass=abc.ABCMeta
         ...
 
     def __init__(self) -> None:
-        """Constructor for initialising the dase data class"""
+        """Constructor for initialising the base data class"""
         ...
 
     @overload
@@ -1343,7 +1343,7 @@ class DividendYieldProvider(System.Object, QuantConnect.Data.IDividendYieldModel
         """
         Get dividend yield by a given date of a given symbol.
         It will get the dividend yield at the time of the most recent dividend since no price is provided.
-        In order to get more accurate dividend yield, provide the security price at the given date to
+        In order to get a more accurate dividend yield, provide the security price at the given date to
         the get_dividend_yield(DateTime, decimal) or get_dividend_yield(IBaseData) methods.
         
         :param date: The date
@@ -1403,7 +1403,7 @@ class _Typed_Slice_Get(typing.Generic[QuantConnect_Data_Slice_Get_T]):
         """
         Gets the data of the specified symbol and type.
         
-        :param symbol: The specific symbol was seek
+        :param symbol: The specific symbol we seek
         :returns: The data for the requested symbol.
         """
         ...
@@ -1418,7 +1418,7 @@ class _Slice_Get:
         Gets the data of the specified symbol and type.
         
         :param type: The type of data we seek
-        :param symbol: The specific symbol was seek
+        :param symbol: The specific symbol we seek
         :returns: The data point for the requested symbol.
         """
         ...
@@ -1509,7 +1509,7 @@ class Slice(QuantConnect.ExtendedDictionary[QuantConnect.Symbol, typing.Any], ty
 
     @property
     def all_data(self) -> typing.Iterable[QuantConnect.Data.BaseData]:
-        """All the data hold in this slice"""
+        """All the data held in this slice"""
         ...
 
     @property
@@ -1643,7 +1643,7 @@ class Slice(QuantConnect.ExtendedDictionary[QuantConnect.Symbol, typing.Any], ty
         be returned, otherwise, it will be the subscribed type, for example, TradeBar
         or event UnlinkedData for custom data.
         
-        :param symbol: The data's symbols
+        :param symbol: The data's symbol
         :returns: The data for the specified symbol.
         """
         ...
@@ -1691,7 +1691,7 @@ class Slice(QuantConnect.ExtendedDictionary[QuantConnect.Symbol, typing.Any], ty
         :param data: The raw data in this slice
         :param trade_bars: The trade bars for this slice
         :param quote_bars: The quote bars for this slice
-        :param ticks: This ticks for this slice
+        :param ticks: The ticks for this slice
         :param option_chains: The option chains for this slice
         :param futures_chains: The futures chains for this slice
         :param splits: The splits for this slice
@@ -1718,7 +1718,7 @@ class Slice(QuantConnect.ExtendedDictionary[QuantConnect.Symbol, typing.Any], ty
         be returned, otherwise, it will be the subscribed type, for example, TradeBar
         or event UnlinkedData for custom data.
         
-        :param symbol: The data's symbols
+        :param symbol: The data's symbol
         :returns: The data for the specified symbol.
         """
         ...
@@ -1757,7 +1757,7 @@ class Slice(QuantConnect.ExtendedDictionary[QuantConnect.Symbol, typing.Any], ty
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 
@@ -1771,7 +1771,7 @@ class Slice(QuantConnect.ExtendedDictionary[QuantConnect.Symbol, typing.Any], ty
 
     def merge_slice(self, input_slice: QuantConnect.Data.Slice) -> None:
         """
-        Merge two slice with same Time
+        Merge two slices with same Time
         
         :param input_slice: slice instance
         """
@@ -1804,7 +1804,7 @@ class Slice(QuantConnect.ExtendedDictionary[QuantConnect.Symbol, typing.Any], ty
         """
         Pushes the value of each symbol in the specified slice into the handler, the last data point when the value is a list
         
-        :param handler: Delegate handles each data piece from the slice
+        :param handler: Delegate that handles each data piece from the slice
         """
         ...
 
@@ -1869,7 +1869,7 @@ class _Typed_SliceExtensions_Get(typing.Generic[QuantConnect_Data_SliceExtension
     @overload
     def __call__(self, data_dictionaries: typing.List[QuantConnect.Data.Market.DataDictionary[QuantConnect_Data_SliceExtensions_Get_T]], symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security]) -> typing.Sequence[QuantConnect_Data_SliceExtensions_Get_T]:
         """
-        Gets an enumerable of T for the given symbol. This method does not vify
+        Gets an enumerable of T for the given symbol. This method does not verify
         that the specified symbol points to a T
         
         :param data_dictionaries: The data dictionary enumerable to access
@@ -1935,7 +1935,7 @@ class _SliceExtensions_Get:
         
         :param slices: The enumerable of slice
         :param symbol: The symbol to retrieve
-        :returns: An enumerable of TradeBar for the matching symbol, of no TradeBar found for symbol, empty enumerable is returned.
+        :returns: An enumerable of TradeBar for the matching symbol, if no TradeBar is found for symbol, empty enumerable is returned.
         """
         ...
 
@@ -1947,7 +1947,7 @@ class _SliceExtensions_Get:
         
         :param slices: The enumerable of slice
         :param symbol: The symbol to retrieve
-        :param field: The field selector used to access the dats
+        :param field: The field selector used to access the data
         :returns: An enumerable of decimal.
         """
         ...
@@ -2017,7 +2017,7 @@ class SliceExtensions(System.Object):
         easily warm up indicators from a history call that returns slice objects.
         
         :param slices: The data to send into the consolidators, likely result of a history request
-        :param handler: Delegate handles each data piece from the slice
+        :param handler: Delegate that handles each data piece from the slice
         :param data_type: Defines the type of the data that should be pushed
         """
         ...
@@ -2029,7 +2029,7 @@ class SliceExtensions(System.Object):
         Pushes the value of each symbol in the specified slice into the handler, the last data point when the value is a list
         
         :param slice: The data to send into the handler
-        :param handler: Delegate handles each data piece from the slice
+        :param handler: Delegate that handles each data piece from the slice
         """
         ...
 
@@ -2093,7 +2093,7 @@ class IndicatorHistory(QuantConnect.Data.DataHistory[QuantConnect.Indicators.Ind
 
     @property
     def current(self) -> typing.List[QuantConnect.Indicators.IndicatorDataPoint]:
-        """The indicators historical values"""
+        """The indicator's historical values"""
         ...
 
     def __getitem__(self, name: str) -> typing.List[QuantConnect.Indicators.IndicatorDataPoint]:
@@ -2104,8 +2104,8 @@ class IndicatorHistory(QuantConnect.Data.DataHistory[QuantConnect.Indicators.Ind
         """
         Creates a new instance
         
-        :param indicators_data_points_by_time: Indicators data points by time
-        :param indicators_data_point_per_property: Indicators data points by property name
+        :param indicators_data_points_by_time: Indicator's data points by time
+        :param indicators_data_point_per_property: Indicator's data points by property name
         :param dataframe: The lazy data frame constructor
         """
         ...
@@ -2291,7 +2291,7 @@ class BaseDataRequest(System.Object, metaclass=abc.ABCMeta):
         This Class is protected.
         
         :param start_time_utc: The start time for this request,
-        :param end_time_utc: The start time for this request
+        :param end_time_utc: The end time for this request
         :param exchange_hours: The exchange hours for this request
         :param tick_type: The tick type of this request
         :param is_custom_data: True if this subscription is for custom data
@@ -2411,7 +2411,7 @@ class HistoryRequest(QuantConnect.Data.BaseDataRequest):
         :param include_extended_market_hours: True to include data from pre/post market hours
         :param is_custom_data: True for custom user data, false for normal QC data
         :param data_normalization_mode: Specifies normalization mode used for this subscription
-        :param tick_type: The tick type used to created the SubscriptionDataConfig for the retrieval of history data
+        :param tick_type: The tick type used to create the SubscriptionDataConfig for the retrieval of history data
         :param data_mapping_mode: The contract mapping mode to use for the security
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 will use the front month, 1 will use the back month contract
@@ -2443,7 +2443,7 @@ class HistoryRequest(QuantConnect.Data.BaseDataRequest):
 
     def split_history_request_with_updated_mapped_symbol(self, map_file_provider: QuantConnect.Interfaces.IMapFileProvider) -> typing.Sequence[QuantConnect.Data.HistoryRequest]:
         """
-        Split HistoryRequest on several request with update mapped symbol.
+        Split HistoryRequest into several requests with updated mapped symbols.
         
         :param map_file_provider: Provides instances of MapFileResolver at run time
         :returns: Return HistoryRequests with different BaseDataRequest.start_time_utc - BaseDataRequest.end_time_utc range
@@ -2638,7 +2638,7 @@ class DownloaderExtensions(System.Object):
         
         :param data_downloader_parameter: Generated class in "Lean.Engine.DataFeeds.DownloaderDataProvider"
         :param map_file_provider: Provides instances of MapFileResolver at run time
-        :param exchange_time_zone: Provides the time zone this exchange
+        :param exchange_time_zone: Provides the time zone of this exchange
         :returns: Return DataDownloaderGetParameters with different
         DataDownloaderGetParameters.start_utc - DataDownloaderGetParameters.end_utc range
         and Symbol.
@@ -2688,7 +2688,7 @@ class HistoryRequestFactory(System.Object):
         :param data_time_zone: The time zone in which data are stored
         :param data_type: The data type to request
         :param extended_market_hours: True to include extended market hours data, false otherwise.
-        If not passed, the config will be used to determined whether to include extended market hours.
+        If not passed, the config will be used to determine whether to include extended market hours.
         :returns: The start time that would provide the specified number of bars ending at the algorithm's current time.
         """
         ...
@@ -2706,7 +2706,7 @@ class HistoryRequestFactory(System.Object):
         :param data_time_zone: The time zone in which data are stored
         :param data_type: The data type to request
         :param extended_market_hours: True to include extended market hours data, false otherwise.
-        If not passed, the config will be used to determined whether to include extended market hours.
+        If not passed, the config will be used to determine whether to include extended market hours.
         :returns: The start time that would provide the specified number of bars ending at the algorithm's current time.
         """
         ...
@@ -2758,11 +2758,11 @@ class SubscriptionManager(System.Object):
         """
         Add Market Data Required (Overloaded method for backwards compatibility).
         
-        :param symbol: Symbol of the asset we're like
+        :param symbol: Symbol of the asset we'd like
         :param resolution: Resolution of Asset Required
         :param time_zone: The time zone the subscription's data is time stamped in
         :param exchange_time_zone: Specifies the time zone of the exchange for the security this subscription is for. This
-            is this output time zone, that is, the time zone that will be used on BaseData instances
+            is the output time zone, that is, the time zone that will be used on BaseData instances
         :param is_custom_data: True if this is custom user supplied data, false for normal QC data
         :param fill_forward: when there is no data pass the last tradebar forward
         :param extended_market_hours: Request premarket data as well when true
@@ -2777,11 +2777,11 @@ class SubscriptionManager(System.Object):
         
         :param data_type: Set the type of the data we're subscribing to.
         :param tick_type: Tick type for the subscription.
-        :param symbol: Symbol of the asset we're like
+        :param symbol: Symbol of the asset we'd like
         :param resolution: Resolution of Asset Required
         :param data_time_zone: The time zone the subscription's data is time stamped in
         :param exchange_time_zone: Specifies the time zone of the exchange for the security this subscription is for. This
-            is this output time zone, that is, the time zone that will be used on BaseData instances
+            is the output time zone, that is, the time zone that will be used on BaseData instances
         :param is_custom_data: True if this is custom user supplied data, false for normal QC data
         :param fill_forward: when there is no data pass the last tradebar forward
         :param extended_market_hours: Request premarket data as well when true
@@ -2842,7 +2842,7 @@ class SubscriptionManager(System.Object):
         
         :param symbol_security_type: The SecurityType used to determine the types
         :param resolution: The resolution of the data requested
-        :param is_canonical: Indicates whether the security is Canonical (future and options)
+        :param is_canonical: Indicates whether the security is Canonical (futures and options)
         :returns: Types that should be added to the SubscriptionDataConfig.
         """
         ...
@@ -2952,12 +2952,12 @@ class IndexedBaseData(QuantConnect.Data.BaseData, metaclass=abc.ABCMeta):
 
 
 class HistoryExtensions(System.Object):
-    """Helper extension methods for objects related with Histotical data"""
+    """Helper extension methods for objects related to Historical data"""
 
     @staticmethod
     def split_history_request_with_updated_mapped_symbol(request: QuantConnect.Data.HistoryRequest, map_file_provider: QuantConnect.Interfaces.IMapFileProvider) -> typing.Sequence[QuantConnect.Data.HistoryRequest]:
         """
-        Split HistoryRequest on several request with update mapped symbol.
+        Split HistoryRequest into several requests with updated mapped symbols.
         
         :param request: Represents historical data requests
         :param map_file_provider: Provides instances of MapFileResolver at run time
@@ -3006,7 +3006,7 @@ class DiskDataCacheProvider(System.Object, QuantConnect.Interfaces.IDataCachePro
         Fetch data from the cache
         
         :param key: A string representing the key of the cached data
-        :returns: An Stream of the cached data.
+        :returns: A Stream of the cached data.
         """
         ...
 
@@ -3026,7 +3026,7 @@ class DiskDataCacheProvider(System.Object, QuantConnect.Interfaces.IDataCachePro
 
 class SubscriptionDataConfigExtensions(System.Object):
     """
-    Helper methods used to determine different configurations properties
+    Helper methods used to determine different configuration properties
     for a given set of SubscriptionDataConfig
     """
 
@@ -3053,7 +3053,7 @@ class SubscriptionDataConfigExtensions(System.Object):
         Will determine if splits and dividends should be used for this subscription configuration
         
         :param config: The subscription data configuration we are processing
-        :returns: True if this configuration requires split and divided handling.
+        :returns: True if this configuration requires split and dividend handling.
         """
         ...
 
@@ -3113,7 +3113,7 @@ class SubscriptionDataConfigExtensions(System.Object):
         Will determine if price scaling should be used for this subscription configuration
         
         :param config: The subscription data configuration we are processing
-        :param live_mode: True, is this is a live mode data stream
+        :param live_mode: True, if this is a live mode data stream
         :returns: True if ticker prices should be scaled.
         """
         ...
@@ -3205,7 +3205,7 @@ class DataHistory(typing.Generic[QuantConnect_Data_DataHistory_T], System.Object
 
     @property
     def data_frame(self) -> typing.Any:
-        """This data pandas data frame"""
+        """This data's pandas data frame"""
         ...
 
     def __init__(self, data: typing.List[QuantConnect_Data_DataHistory_T], dataframe: System.Lazy[typing.Any]) -> None:
@@ -3256,7 +3256,7 @@ class DynamicData(QuantConnect.Data.BaseData, IDynamicMetaObjectProvider, metacl
         Gets the storage dictionary
         Python algorithms need this information since DynamicMetaObject does not work
         
-        :returns: Dictionary that stores the parameters names and values.
+        :returns: Dictionary that stores the parameters' names and values.
         """
         ...
 

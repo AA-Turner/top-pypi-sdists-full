@@ -2,10 +2,27 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "base64",
+    "datetime",
+    "logging",
+    "math",
+    "requests",
+    "requests.adapters",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers._util",
+    "singer_sdk.streams.rest",
+    "types",
+    "urllib.parse",
+    "urllib3",
+    "warnings",
+}
+
 import base64
-import datetime
+import datetime as dt
 import logging
 import math
+import sys
 import typing as t
 import warnings
 from types import MappingProxyType
@@ -15,11 +32,23 @@ import requests
 import requests.adapters
 import urllib3
 
+from singer_sdk.exceptions import AuthenticationError
 from singer_sdk.helpers._compat import SingerSDKDeprecationWarning, deprecated
 from singer_sdk.helpers._util import utc_now
 
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
+
 if t.TYPE_CHECKING:
     from singer_sdk.streams.rest import _HTTPStream
+
+# Seconds before a token's stated expiry at which it is treated as expired and
+# refreshed. Using a token in the final moments of its life races clock skew and
+# network latency against the API's own expiry check. The margin is capped at half
+# of the token's lifetime.
+_DEFAULT_TOKEN_EXPIRY_MARGIN = 300
 
 
 def _add_parameters(initial_url: str, extra_parameters: dict) -> str:
@@ -62,7 +91,8 @@ class SingletonMeta(type):
         cls.__single_instance = None
         super().__init__(name, bases, dic)
 
-    def __call__(cls, *args: t.Any, **kwargs: t.Any) -> t.Any:  # noqa: ANN401
+    @override
+    def __call__(cls, *args: t.Any, **kwargs: t.Any) -> t.Any:
         """Create or reuse the singleton.
 
         Args:
@@ -72,12 +102,9 @@ class SingletonMeta(type):
         Returns:
             A singleton instance of the derived class.
         """
-        if cls.__single_instance:
-            return cls.__single_instance  # type: ignore[unreachable]
-        single_obj = cls.__new__(cls, None)  # type: ignore[call-overload]
-        single_obj.__init__(*args, **kwargs)
-        cls.__single_instance = single_obj
-        return single_obj
+        if cls.__single_instance is None:
+            cls.__single_instance = super().__call__(*args, **kwargs)
+        return cls.__single_instance
 
 
 def _get_stream_param(*args: t.Any, **kwargs: t.Any) -> _HTTPStream | None:
@@ -156,11 +183,7 @@ class APIAuthenticatorBase:
         category=SingerSDKDeprecationWarning,
     )
     def config(self) -> t.Mapping[str, t.Any]:
-        """Get stream or tap config.
-
-        Returns:
-            A frozen (read-only) config dictionary map.
-        """
+        """Stream or tap configuration dictionary."""
         return MappingProxyType(self._config)
 
     def authenticate_request(
@@ -459,6 +482,7 @@ class OAuthAuthenticator(APIAuthenticatorBase):
         oauth_headers: dict | None = None,
         client_id: str | None = None,
         client_secret: str | None = None,
+        token_expiry_margin: int | None = None,
         **kwargs: t.Any,
     ) -> None:
         """Create a new authenticator.
@@ -472,7 +496,12 @@ class OAuthAuthenticator(APIAuthenticatorBase):
             oauth_headers: An optional dict of headers required to get a token.
             client_id: The client ID to use in authentication.
             client_secret: The client secret to use in authentication.
+            token_expiry_margin: Seconds before expiry at which to refresh the
+                token. Defaults to 5 minutes.
             **kwargs: Keyword arguments.
+
+        .. versionadded:: 0.55.0
+          The ``token_expiry_margin`` parameter.
         """
         if stream := _get_stream_param(*args, **kwargs):
             _warn_stream_param_deprecation()
@@ -492,13 +521,18 @@ class OAuthAuthenticator(APIAuthenticatorBase):
 
         self._auth_endpoint = auth_endpoint
         self._default_expiration = default_expiration
+        self._token_expiry_margin = (
+            _DEFAULT_TOKEN_EXPIRY_MARGIN
+            if token_expiry_margin is None
+            else token_expiry_margin
+        )
         self._oauth_scopes = oauth_scopes
         self._oauth_headers = oauth_headers or {}
 
         # Initialize internal tracking attributes
         self.access_token: str | None = None
         self.refresh_token: str | None = None
-        self.last_refreshed: datetime.datetime | None = None
+        self.last_refreshed: dt.datetime | None = None
         self.expires_in: int | None = None
         self._session = requests.Session()
         self._session.mount(
@@ -511,6 +545,7 @@ class OAuthAuthenticator(APIAuthenticatorBase):
             ),
         )
 
+    @override
     def authenticate_request(
         self,
         request: requests.PreparedRequest,
@@ -531,10 +566,7 @@ class OAuthAuthenticator(APIAuthenticatorBase):
 
     @property
     def auth_endpoint(self) -> str:
-        """Get the authorization endpoint.
-
-        Returns:
-            The API authorization endpoint if it is set.
+        """The API authorization endpoint.
 
         Raises:
             ValueError: If the endpoint is not set.
@@ -546,25 +578,17 @@ class OAuthAuthenticator(APIAuthenticatorBase):
 
     @property
     def oauth_scopes(self) -> str | None:
-        """Get OAuth scopes.
-
-        Returns:
-            String of OAuth scopes, or None if not set.
-        """
+        """OAuth scopes as a string, or None."""
         return self._oauth_scopes
 
     @property
     def oauth_request_payload(self) -> dict:
-        """Get request body.
-
-        Returns:
-            A plain (OAuth) or encrypted (JWT) request body.
-        """
+        """A plain (OAuth) or encrypted (JWT) request body."""
         return self.oauth_request_body
 
     @property
     def oauth_request_body(self) -> dict:
-        """Get formatted body of the OAuth authorization request.
+        """Formatted body of the OAuth authorization request.
 
         Sample implementation:
 
@@ -590,24 +614,19 @@ class OAuthAuthenticator(APIAuthenticatorBase):
 
     @property
     def client_id(self) -> str | None:
-        """Get client ID string to be used in authentication.
-
-        Returns:
-            Optional client secret from stream config if it has been set.
-        """
+        """Client ID string to be used in authentication."""
         return self._client_id
 
     @property
     def client_secret(self) -> str | None:
-        """Get client secret to be used in authentication.
-
-        Returns:
-            Optional client secret from stream config if it has been set.
-        """
+        """Client secret to be used in authentication."""
         return self._client_secret
 
     def is_token_valid(self) -> bool:
         """Check if token is valid.
+
+        The token is treated as expired ``token_expiry_margin`` seconds before its
+        stated expiry, so it is refreshed before the API starts rejecting it.
 
         Returns:
             True if the token is valid (fresh).
@@ -616,14 +635,16 @@ class OAuthAuthenticator(APIAuthenticatorBase):
             return False
         if not self.expires_in:
             return True
-        return self.expires_in > (utc_now() - self.last_refreshed).total_seconds()
+        margin = max(0, min(self._token_expiry_margin, self.expires_in / 2))
+        elapsed = (utc_now() - self.last_refreshed).total_seconds()
+        return self.expires_in - margin > elapsed
 
     # Authentication and refresh
     def update_access_token(self) -> None:
-        """Update `access_token` along with: `last_refreshed` and `expires_in`.
+        """Update tokens along with: `last_refreshed` and `expires_in`.
 
         Raises:
-            RuntimeError: When OAuth login fails.
+            AuthenticationError: When OAuth login fails.
         """
         self.logger.info("Requesting new access token")
         request_time = utc_now()
@@ -647,12 +668,14 @@ class OAuthAuthenticator(APIAuthenticatorBase):
                 status_code=status_code,
             )
             msg = f"Failed to update access token (status={status_code or 'Unknown'})"
-            raise RuntimeError(msg) from ex
+            raise AuthenticationError(msg) from ex
 
         self.logger.debug("OAuth authorization attempt was successful")
 
         token_json = token_response.json()
         self.access_token = token_json["access_token"]
+        if refresh_token := token_json.get("refresh_token"):
+            self.refresh_token = refresh_token
         expiration = token_json.get("expires_in", self._default_expiration)
         self.expires_in = int(expiration) if expiration else None
         if self.expires_in is None:
@@ -708,25 +731,18 @@ class OAuthJWTAuthenticator(OAuthAuthenticator):
 
     @property
     def private_key(self) -> str | None:
-        """Return the private key to use in encryption.
-
-        Returns:
-            Private key from stream config.
-        """
+        """The private key to use in encryption."""
         return self._private_key
 
     @property
     def private_key_passphrase(self) -> str | None:
-        """Return the private key passphrase to use in encryption.
-
-        Returns:
-            Passphrase for private key from stream config.
-        """
+        """The private key passphrase to use in encryption."""
         return self._private_key_passphrase
 
     @property
+    @override
     def oauth_request_body(self) -> dict:
-        """Return request body for OAuth request.
+        """Request body for the OAuth request.
 
         Returns:
             Request body mapping for OAuth.
@@ -736,19 +752,17 @@ class OAuthJWTAuthenticator(OAuthAuthenticator):
             "iss": self.client_id,
             "scope": self.oauth_scopes,
             "aud": self.auth_endpoint,
-            "exp": math.floor((request_time + datetime.timedelta(hours=1)).timestamp()),
+            "exp": math.floor((request_time + dt.timedelta(hours=1)).timestamp()),
             "iat": math.floor(request_time.timestamp()),
         }
 
     @property
+    @override
     def oauth_request_payload(self) -> dict:
-        """Return request payload for OAuth request.
-
-        Returns:
-            Payload object for OAuth.
+        """Request payload for the OAuth request.
 
         Raises:
-            RuntimeError: If the JWT dependencies are not installed.
+            AuthenticationError: If the JWT dependencies are not installed.
             ValueError: If the private key is not set.
         """
         try:
@@ -757,7 +771,7 @@ class OAuthJWTAuthenticator(OAuthAuthenticator):
             from cryptography.hazmat.primitives import serialization  # noqa: PLC0415
         except ModuleNotFoundError as ex:  # pragma: no cover
             msg = "Install singer-sdk[jwt] to use OAuthJWTAuthenticator."
-            raise RuntimeError(msg) from ex
+            raise AuthenticationError(msg) from ex
 
         if not self.private_key:  # pragma: no cover
             msg = "Missing 'private_key' property for OAuth payload."

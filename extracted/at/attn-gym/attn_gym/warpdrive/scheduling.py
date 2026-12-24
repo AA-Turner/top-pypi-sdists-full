@@ -11,7 +11,7 @@ grid and the distribution:
   ==================================  ======================================  =====================
   ``OneShot()``                       none (one item per CTA)                 ``total`` (see below)
   ``StaticPersistent()``              ``index + gridDim.x``                   ``min(total, max)``
-  ``TilePersistent(axis)``            ``coordinate + gridDim[axis]``          tiles, axis capped
+  ``TilePersistent(axis)``            ``coordinate + units along axis``       tiles, axis capped
   ``AtomicPersistent(stages)``        ``gridDim.x + atomicAdd(counter, 1)``   ``min(total, max)``
   ``ClusterLaunchControl(stages)``    ``clusterlaunchcontrol.try_cancel``     ``total``
   ==================================  ======================================  =====================
@@ -42,7 +42,7 @@ grid and the distribution:
   Claimed indices (``AtomicPersistent``, ``ClusterLaunchControl``) are claimed by a layer-owned
   scheduler warp, decoded once, and broadcast as ``[index, item words]`` over a ``Ring`` whose
   consumers are every role that takes a ``WorkCursor``. The layer derives the ring's arrival
-  counts, payload and fences, and the scheduler's warp (the lowest warp no role claims).
+  counts, buffers and fences, and the scheduler's warp (the lowest warp no role claims).
 
 Wherever decoding happens, the stream first runs its readiness hook once (``ready=PdlWait()``)
 and steps past items the mapping drops, so every role sees the same item sequence. Only valid
@@ -66,15 +66,17 @@ Clusters (``CtaPair``, ``Cluster``): a work item belongs to a cluster of ``cs`` 
 count clusters (``blockIdx.x // cs``, ``gridDim.x // cs``), and the grid launches ``cs``
 consecutive CTAs per cluster (launch cluster ``(cs, 1, 1)``). Local schedules compute the same
 sequence in every CTA. Broadcast schedules claim on cluster rank 0 only (a pair's leader): its
-scheduler warp publishes each decoded item into the work-ring slot of every CTA with
-``st.async``, whose bytes complete each CTA's full barrier, and the consumers in every CTA
-release rank 0's empty barrier. CLC cancels whole clusters, so its response decodes to
-``ctaid.x // cs``.
+scheduler warp writes rank 0's CTA-local ``work_ring`` directly and ``st.async``s each peer CTA's
+cluster-scoped ``work_cluster`` relay ring; the same scheduler warp in each peer CTA (otherwise
+idle) relays items into that CTA's local ``work_ring`` and releases rank 0's empty barrier,
+keeping cluster-scope releases off the worker roles. CLC cancels whole clusters, so its response
+decodes to ``ctaid.x // cs``.
 
 Counter lifetime (``AtomicPersistent``): the workspace holds ``[claims, finished]``. Each work
 unit's scheduler reports once after its last claim, and the last one to report zeroes both
-words. Launches ordered on one stream, including CUDA-graph replays, therefore reuse one
-workspace with no host reset. Concurrently running launches must not share a workspace.
+words. Eager launches ordered on one stream can reuse that workspace without another reset.
+During graph capture, ``launch_args`` records a zero-fill of a private workspace: replay order
+need not follow capture order. Concurrent launches must not share mutable scheduler counters.
 
 Custom schedules subclass the public protocols the built-ins use: ``IndexSchedule`` (next
 index), ``WorkMap`` (index -> ``(keep, item)``) and ``Readiness`` (a wait before the first
@@ -91,21 +93,24 @@ import re
 from dataclasses import dataclass, field, fields, is_dataclass
 
 import cutlass
-from cutlass import Int32, Int64, Uint32, cute
+from cutlass import Boolean, Int32, Int64, Uint32, cute
 from cutlass._mlir.dialects import llvm
 
-from attn_gym.warpdrive.channels import Ring, Slots, Threads, Tma
+from attn_gym.warpdrive.channels import Ring, Slots, Threads, Tma, Warps
 from attn_gym.warpdrive.compat import dsl_user_op, store_async_dsmem
 from attn_gym.warpdrive.protocol import (
     Lineage,
     ProtocolError,
     RoleTrace,
     current_block,
+    parent_block,
     user_site,
 )
+from attn_gym.warpdrive.storage import SmemPlan
 from attn_gym.warpdrive.tracing import pop_if, push_if
 
-AXES = ("m", "n", "l")
+# TilePersistent.axis: the launch-grid dimension carrying the space's first, second or third extent.
+GRID_AXES = ("x", "y", "z")
 INT32_MAX = 2**31 - 1
 MAX_GRID_YZ = 65535  # gridDim.y and gridDim.z limit
 
@@ -267,11 +272,13 @@ class Raster(WorkMap):
         static = [e for e in space if isinstance(e, int)]
         if static and min(static) <= 0:  # statically empty: the same rule on the host
             return (1, 1, 0)
+        if any(e > INT32_MAX for e in static):
+            raise ValueError(f"Raster extents must fit Int32, got {space!r}")
         if len(static) == 3:
-            return tuple(min(e, INT32_MAX) for e in space)
+            return tuple(space)
         # Static tile extents stay constants (positive, checked above). l is never a divisor,
         # so it is always a runtime value that can carry the emptiness of the space.
-        *tiles, el = (min(e, INT32_MAX) if isinstance(e, int) else Int32(e) for e in space)
+        *tiles, el = (e if isinstance(e, int) else Int32(e) for e in space)
         el = Int32(el)
         runtime = [e for e in tiles if not isinstance(e, int)] + [el]
         # INT32_MAX when every runtime extent is positive, else 0 (clamping the runtime tile
@@ -365,8 +372,9 @@ class Limit:
     (each role of a local schedule, ``single_item``, a plain kernel's cursor), after the
     readiness hook and before the first decode, and returns an Int32. Every site ends its
     stream at ``min(total, max(read(), 0))`` in the schedule's index order: indices at or past it
-    are terminal, are never decoded, and ``single_item()`` reports them invalid. A limit of 0 (or
-    below) runs no item; one at or past ``total`` changes nothing.
+    are terminal and ``single_item()`` reports them invalid. A ``decodes_any_index`` mapping
+    may still compute unused words there. A limit of 0 (or below) runs no item; one at or past
+    ``total`` changes nothing.
 
     Roles read the limit separately, so ``read()`` must return the same value in every role
     and CTA: it may read only memory written before the launch, or before ``ready`` returns,
@@ -436,8 +444,10 @@ class IndexSchedule:
       ``first_index``/``next_index``. ``True`` claims them with ``claim_next`` on a layer-owned
       scheduler warp, on cluster rank 0 only, and broadcasts the decoded items. The layer owns
       the ring, its counts, the drain, and publication to every CTA of a cluster.
-    * ``stages``: work-ring depth of a broadcast schedule, the decoded items buffered ahead of
-      the slowest role; a positive int.
+    * ``stages``: work-ring depth of a broadcast schedule (a positive int). In a single CTA this
+      bounds decoded items buffered ahead of the slowest role; in a cluster, ``work_ring`` and
+      ``work_cluster`` each hold ``stages`` slots so a peer relay may buffer up to ``stages``
+      additional items ahead of its local ring.
     * ``uses_max_ctas``: ``launch_units`` reads the ``max_ctas`` cap, so ``BoundWork.grid``
       requires one.
     * ``uses_workspace``: device code reads ``problem.workspace``, the int32 tensor from
@@ -455,8 +465,10 @@ class IndexSchedule:
       digits and underscores. The default, the lowercased class name, ``stages`` and each other
       dataclass field as ``_<name><value>``, needs overriding when a value is not a short
       token. Also ``describe()``.
-    * ``fetch_channels()`` (broadcast): ``{name: Channel}`` of extra layer-owned channels whose
+    * ``fetch_channels(plan, name)`` (broadcast): ``{key: Channel}`` of extra layer-owned channels whose
       producer and consumer ends the scheduler warp both hold (CLC's response slot).
+      Declare any SMEM in ``plan``, prefixing names with the stream name, and supply its
+      layouts in ``fetch_layouts(name)`` at kernel entry.
 
     Device methods (``problem`` is the kernel's ``BoundWork``: ``total``, ``space``,
     ``workspace``, ``cs``, ``units()``, ``first_unit()``):
@@ -468,7 +480,7 @@ class IndexSchedule:
       function in every role.
     * ``claim_next(fetch, problem, index)`` (broadcast): claim the next index on the scheduler
       warp. ``index`` is the unit's previous index, valid or skipped; ``fetch`` maps each
-      ``fetch_channels`` name to its ``(producer end, consumer end)``. Called only when a ring
+      ``fetch_channels`` key to its ``(producer end, consumer end)``. Called only when a ring
       slot is free and the previous claim was valid.
     * ``close_claims(fetch, problem)`` (broadcast): runs once, after the unit's last claim, and
       closes claim state only (``AtomicPersistent`` reports and resets its counter). Roles may
@@ -516,8 +528,15 @@ class IndexSchedule:
     def describe(self) -> str:
         return type(self).__name__ + (f"(stages={self.stages})" if self.broadcast else "()")
 
-    def fetch_channels(self) -> dict:
-        """Extra layer-owned channels the scheduler warp holds both ends of."""
+    def fetch_channels(self, plan: SmemPlan, name: str) -> dict:
+        """Return channels by short key (e.g. ``"clc"``). The scheduler warp holds both ends.
+
+        Declare buffers in ``plan`` with the stream prefix and supply their layouts in ``fetch_layouts``.
+        """
+        return {}
+
+    def fetch_layouts(self, name: str) -> dict:
+        """Return layouts by full buffer name from ``fetch_channels`` (e.g. ``f"{name}_clc"``)."""
         return {}
 
     def first_index(self, problem):
@@ -547,8 +566,7 @@ class IndexSchedule:
         mapping = stream.mapping
         if self.broadcast:
             raise ValueError(
-                f"{self.describe()} claims indices at run time; only a local schedule has a "
-                "host-side assignment"
+                f"{self.describe()} claims indices at run time; only a local schedule has a host-side assignment"
             )
         space = mapping.bind(space)
         count = int(mapping.count64(space))
@@ -736,16 +754,21 @@ class StaticPersistent(IndexSchedule):
 
 @dataclass(frozen=True)
 class TilePersistent(IndexSchedule):
-    """Persistent along one ``axis`` of a plain ``Raster()`` tile space, the other two fixed per
-    CTA.
+    """Persistent along one grid ``axis`` of a plain ``Raster()`` tile space, the other two
+    fixed per CTA.
 
-    The launch grid is the tile space with ``axis`` capped at ``max_ctas`` units:
-    ``(min(m_tiles, max_ctas), n_tiles, l)`` for ``axis="m"``, and likewise for ``"n"`` (on
-    ``gridDim.y``) and ``"l"`` (``gridDim.z``). A CTA reads the two other coordinates from
-    ``blockIdx`` with no division, so address arithmetic on them keeps compile-time strides, and
-    walks its axis coordinate ``c = blockIdx[axis], c + gridDim[axis], ...``. ``max_ctas``
-    therefore caps the units along ``axis`` (per slice of the other two axes), not the total
-    CTA count; it is a runtime value, so changing it does not recompile.
+    ``axis`` names the launch-grid dimension that carries the walked coordinate: ``"x"``,
+    ``"y"`` or ``"z"``, for the space's first, second or third extent (``m_tiles``, ``n_tiles``,
+    ``l``). The launch grid is the tile space with that extent capped at ``max_ctas`` units:
+    ``(min(m_tiles, max_ctas), n_tiles, l)`` for ``axis="x"``, and likewise for ``"y"`` and
+    ``"z"``. A CTA reads the two other coordinates from ``blockIdx`` with no division, so
+    address arithmetic on them keeps compile-time strides, and walks its axis coordinate
+    ``c = blockIdx[axis], c + gridDim[axis], ...``. ``max_ctas`` therefore caps the units along
+    ``axis`` (per slice of the other two axes), not the total CTA count; it is a runtime value,
+    so changing it does not recompile. On a cluster of ``cs`` CTAs (``axis="x"`` only) a unit is
+    a cluster: the grid's x extent is ``min(m_tiles, max(1, max_ctas // cs)) * cs``, every CTA
+    of a cluster walks the same coordinates, from ``blockIdx.x // cs`` in steps of
+    ``gridDim.x // cs``.
 
     ``units`` (a positive int) instead fixes the axis extent of the grid at compile time and makes
     the stride that constant; CTAs past the axis extent run no item, and ``max_ctas`` is not read.
@@ -754,20 +777,23 @@ class TilePersistent(IndexSchedule):
 
     The stream's index is that axis coordinate, and ``total`` is the axis extent (0 for an empty
     space), so a ``Limit`` bounds the coordinate. Items are decoded without division: the words
-    are ``blockIdx`` with the axis coordinate replaced. Needs the plain ``Raster()`` mapping, a
-    single-CTA cluster; ``n_tiles`` and ``l`` must fit ``gridDim.y``/``z`` unless that axis is
-    the capped one.
+    are ``blockIdx`` with the axis coordinate replaced. Needs the plain ``Raster()`` mapping;
+    ``"y"`` and ``"z"`` also need a single-CTA cluster and cap workers at 65535. ``n_tiles`` and ``l`` must fit
+    ``gridDim.y``/``z`` unless that axis is the capped one.
     """
 
-    axis: str = "m"
+    axis: str = "x"
     units: int | None = None
 
     def __post_init__(self):
-        if self.axis not in AXES:
-            raise ValueError(f"TilePersistent.axis must be one of {AXES}, got {self.axis!r}")
+        if self.axis not in GRID_AXES:
+            raise ValueError(
+                f"TilePersistent.axis must be one of {GRID_AXES} (the grid dimension of the space's "
+                f"m, n or l extent), got {self.axis!r}"
+            )
         if self.units is not None and (type(self.units) is not int or self.units < 1):
             raise ValueError(f"TilePersistent.units must be a positive int, got {self.units!r}")
-        if self.units is not None and self.axis != "m" and self.units > MAX_GRID_YZ:
+        if self.units is not None and self.axis != "x" and self.units > MAX_GRID_YZ:
             raise ValueError(
                 f"TilePersistent(axis={self.axis!r}) launches units on gridDim.y/z, limited to "
                 f"{MAX_GRID_YZ}; got units={self.units}"
@@ -788,15 +814,20 @@ class TilePersistent(IndexSchedule):
     def launch_units(self, total, max_units):
         if self.units is not None:
             return self.units
-        return super().launch_units(total, max_units)
+        units = super().launch_units(total, max_units)
+        return units if self.axis == "x" else cutlass.min(units, MAX_GRID_YZ)
 
     def first_index(self, problem):
-        return cute.arch.block_idx()[AXES.index(self.axis)]
+        if self.axis == "x":
+            return problem.first_unit()
+        return cute.arch.block_idx()[GRID_AXES.index(self.axis)]
 
     def next_index(self, index, problem):
         if self.units is not None:
             return index + self.units
-        return index + cute.arch.grid_dim()[AXES.index(self.axis)]
+        if self.axis == "x":
+            return index + problem.units()
+        return index + cute.arch.grid_dim()[GRID_AXES.index(self.axis)]
 
     def _check_stream(self, stream):
         if not _plain_raster(stream.mapping):
@@ -808,38 +839,42 @@ class TilePersistent(IndexSchedule):
     def _assignment(self, stream, space, max_ctas, decode) -> list[list[tuple]]:
         if decode is not None:
             raise ValueError(f"{self.describe()} reads items from blockIdx; drop decode")
-        _check_single_cta(stream, stream.cluster_size)
+        if self.axis != "x":
+            _check_single_cta(stream, stream.cluster_size)
         bound = BoundWork(stream, stream.mapping.bind(space), None, max_ctas)
         total = bound.total
-        k = AXES.index(self.axis)
-        units = _launch_units(self, total, bound.max_ctas, bound.cs)
+        k = GRID_AXES.index(self.axis)
+        cs = bound.cs
+        units = int(_launch_units(self, total, bound.max_ctas, cs))
         dims = self._grid(bound, units)
+        if self.index_limit(int(bound.count64), units, cs) > INT32_MAX:
+            raise ValueError(f"the space's {int(bound.count64)} items exceed what a launch indexes in Int32")
         rows = []
         for z, y, x in itertools.product(*(range(d) for d in reversed(dims))):  # x fastest
-            block = (x, y, z)
-            rows.append(
-                [(c, block[:k] + (c,) + block[k + 1 :]) for c in range(block[k], total, units)]
-            )
+            block = (x // cs, y, z)
+            rows.append([(c, block[:k] + (c,) + block[k + 1 :]) for c in range(block[k], total, units)])
         return rows
 
     def _index_count(self, count64, space):
         # The stream's index is the axis coordinate; an empty space has none.
-        extent = space[AXES.index(self.axis)]
+        extent = space[GRID_AXES.index(self.axis)]
         if isinstance(count64, int):
             return extent if count64 > 0 else 0
         return cutlass.select_(count64 > 0, Int64(extent), Int64(0))
 
     def _grid(self, problem, units):
-        _check_single_cta(problem.stream, problem.cs)
-        return _tile_persistent_dims(problem.space, self.axis, units)
+        if self.axis != "x":
+            _check_single_cta(problem.stream, problem.cs)
+        return _tile_persistent_dims(problem.space, self.axis, units, problem.cs)
 
     def _first_words(self, problem):
-        _check_single_cta(problem.stream, problem.cs)
-        return tuple(Int32(b) for b in cute.arch.block_idx())
+        if self.axis != "x":
+            _check_single_cta(problem.stream, problem.cs)
+        return tuple(Int32(b) for b in cute.arch.block_idx())  # _decode replaces the axis word
 
     def _decode(self, index, problem, state):
         # blockIdx with the axis coordinate replaced: no division
-        axis = AXES.index(self.axis)
+        axis = GRID_AXES.index(self.axis)
         words = problem.first_words
         return words[:axis] + (Int32(index),) + words[axis + 1 :], state
 
@@ -931,14 +966,18 @@ class ClusterLaunchControl(IndexSchedule):
     def index_limit(self, total, units, cs: int):
         return total * cs  # the grid; a failed cancel returns the terminal index ``total``
 
-    def fetch_channels(self) -> dict:
+    def fetch_channels(self, plan: SmemPlan, name: str) -> dict:
         # The scheduler's private response slot: try_cancel completes 16 bytes on the full
         # barrier, like a TMA load. The response is read through the generic proxy and the next
         # try_cancel overwrites it through the async proxy, so the release is fenced: the
         # release_fence a Tma-filled channel derives for thread consumers.
-        clc = Slots(1, Tma(16), Threads, payload=(Int32, (4,)))
+        response = plan.buffer(f"{name}_clc", Int32)
+        clc = Slots(1, Tma(16), Threads, buffer=response)
         clc.internal = True  # completed by try_cancel, not by TMA copies
         return {"clc": clc}
+
+    def fetch_layouts(self, name: str) -> dict:
+        return {f"{name}_clc": cute.make_layout((4, 1))}
 
     def claim_next(self, fetch, problem, index):
         prod, cons = fetch["clc"]
@@ -977,13 +1016,15 @@ class WorkStream:
     ready: Readiness | None = None
     scheduler_warp: int | None = None
     name: str = field(default="", init=False)
-    # Its users in warp order, then its scheduler (set by the layer; describe() lists them).
+    # Its users in warp order, then its scheduler and optional peer relay (set by the layer; describe() lists them).
     roles: list = field(default_factory=list, init=False)
     # The declaring kernel (set on attribute assignment); its cluster fixes CTAs per work unit.
     owner: object = field(default=None, init=False, repr=False, compare=False)
     # This trace's problem, handed over by the owner's begin_roles; single_item() reads it.
     _bound: BoundWork | None = field(default=None, init=False, repr=False, compare=False)
     _workspaces: dict = field(default_factory=dict, init=False, repr=False)
+    # Peer-CTA relay placement set by the layer ("peers", "peer_leaders", or None if local-only).
+    _peer_placement: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         for arg, value, protocol, names in (
@@ -1000,22 +1041,16 @@ class WorkStream:
         needed = "claim_next" if self.schedule.broadcast else "next_index"
         if getattr(schedule, needed) is getattr(IndexSchedule, needed):
             mode = "broadcast" if self.schedule.broadcast else "local"
-            raise TypeError(
-                f"{schedule.__name__} is a {mode} schedule but does not define {needed}()"
-            )
+            raise TypeError(f"{schedule.__name__} is a {mode} schedule but does not define {needed}()")
         if type(self.mapping.words) is not int or self.mapping.words < 1:
             raise ValueError("work items need at least one word (a positive int)")
         if self.scheduler_warp is not None and (
             type(self.scheduler_warp) is not int or not 0 <= self.scheduler_warp < 32
         ):
-            raise ValueError(
-                f"WorkStream.scheduler_warp must be an int in [0, 32), got {self.scheduler_warp!r}"
-            )
+            raise ValueError(f"WorkStream.scheduler_warp must be an int in [0, 32), got {self.scheduler_warp!r}")
         if not self.schedule.broadcast:
             self.scheduler_warp = None
-        if self.schedule.broadcast and (
-            type(self.schedule.stages) is not int or self.schedule.stages <= 0
-        ):
+        if self.schedule.broadcast and (type(self.schedule.stages) is not int or self.schedule.stages <= 0):
             raise ValueError("broadcast schedule stages must be a positive int")
         self.schedule._check_stream(self)
 
@@ -1030,35 +1065,67 @@ class WorkStream:
         return 1 if self.owner is None else self.owner.cluster.size
 
     @property
-    def payload_words(self) -> int:
-        """Broadcast payload per stage: ``[index, item words]`` padded to 16 bytes."""
+    def stage_words(self) -> int:
+        """Broadcast words per stage: ``[index, item words]`` padded to 16 bytes."""
         return -(-(1 + self.mapping.words) // 4) * 4
 
     @staticmethod
     def _channel_name(name: str, key: str) -> str:
         return f"{name}_{key}"
 
-    def channel(self) -> Ring:
-        """The broadcast work ring.
+    def scheduler_layouts(self) -> dict:
+        ring = self._channel_name(self.name, "ring")
+        extra = self.schedule.fetch_layouts(self.name)
+        cluster_ring = self._channel_name(self.name, "cluster")
+        if ring in extra:
+            raise ProtocolError(f"layout {ring} is reserved for the work ring")
+        if cluster_ring in extra:
+            raise ProtocolError(f"layout {cluster_ring} is reserved for the cluster work relay")
+        layout = cute.make_layout((self.stage_words, self.schedule.stages))
+        out = {ring: layout}
+        if self._peer_placement is not None:
+            out[cluster_ring] = layout
+        return {**out, **extra}
 
-        In a cluster, rank 0's scheduler fills every CTA's slot with ``st.async``, which is
-        TMA-like: one armed arrival plus payload bytes per CTA. The consumers' releases then
-        publish nothing, so the ring derives ``remote_scope="cta"``; a cluster-scope release per
-        receiving thread is measurably slower (docs/warpdrive/examples.md).
+    def channel(self, plan: SmemPlan) -> Ring:
+        """The CTA-local broadcast work ring.
+
+        Every CTA has its own local ring so worker roles never pay cross-CTA cluster releases.
+        In a cluster with peer consumers, rank 0's scheduler writes rank 0's local ring directly
+        and publishes to peer CTAs over ``relay_channel``; each peer's idle scheduler warp relays
+        from that cluster ring into its own CTA-local ring.
         """
-        payload = (Int32, (self.payload_words,))
-        if self.cluster_size == 1:
-            return Ring(self.schedule.stages, Threads, Threads, payload=payload)
-        # st.async writes through the generic proxy (PTX ISA, st.async), so unlike a TMA fill
-        # it needs no proxy fence after the consumers' reads.
+        items = plan.buffer(self._channel_name(self.name, "ring"), Int32)
+        ring = Ring(self.schedule.stages, Threads, Threads, buffer=items)
+        if self._peer_placement is not None:
+            ring.local_only = True
+        return ring
+
+    def relay_channel(self, plan: SmemPlan) -> Ring:
+        """The cross-CTA work relay ring for clustered broadcast schedules.
+
+        Rank 0's scheduler fills each peer CTA's slot with ``st.async`` (one armed arrival plus
+        work-item bytes per peer CTA). Each peer CTA's relay warp waits with cluster-scope
+        acquire, republishes into its CTA-local ``work_ring``, then releases rank 0's empty
+        barrier with one elected cluster-scope release (PTX ISA 9.5 §9.7.15.16.19 Example 4),
+        keeping ``MEMBAR.ALL.GPU`` off the worker roles' critical path.
+        """
+        items = plan.buffer(self._channel_name(self.name, "cluster"), Int32)
+        # st.async writes through the generic proxy (PTX ISA 9.5 §9.7.9.12), so unlike a TMA
+        # fill it needs no proxy fence after the relay warp's reads.
+        # scope.tail is False: peer relays drain through the terminal sentinel and release
+        # rank 0's EMPTY barrier (Warps, one elected cluster release) before the kernel's
+        # cluster exit barrier (cluster_arrive()/cluster_wait()). Revisit if a future
+        # schedule adds a TMA/UMMA consumer or drops the sentinel drain.
         ring = Ring(
             self.schedule.stages,
-            Tma(4 * self.payload_words),
-            Threads,
-            payload=payload,
+            Tma(4 * self.stage_words),
+            Warps,
+            buffer=items,
             release_fence=(),
+            remote_scope="cluster",
         )
-        ring.internal = True  # leader-only producer filling consumer CTAs (no multicast TMA)
+        ring.internal = True  # rank-0 producer filling peer CTAs with explicit st.async
         return ring
 
     def describe(self) -> str:
@@ -1081,13 +1148,10 @@ class WorkStream:
         if workspace is None and self.schedule.uses_workspace:
             raise ValueError(f"{self.schedule.describe()} needs a workspace tensor")
         if limit is not None and not isinstance(limit, Limit):
-            raise TypeError(
-                f"WorkStream.bind(limit=...) takes a Limit, got {type(limit).__name__}"
-            )
+            raise TypeError(f"WorkStream.bind(limit=...) takes a Limit, got {type(limit).__name__}")
         if limit is not None and self.schedule.broadcast:
             raise ValueError(
-                f"{self.schedule.describe()} claims indices on a scheduler warp; a Limit bounds "
-                "local schedules only"
+                f"{self.schedule.describe()} claims indices on a scheduler warp; a Limit bounds local schedules only"
             )
         return BoundWork(self, self.mapping.bind(space), workspace, max_ctas, limit=limit)
 
@@ -1106,10 +1170,7 @@ class WorkStream:
         """
         _check_single_item(self)
         if self._bound is None:
-            raise ProtocolError(
-                f"WorkStream {self.name or '?'}: call single_item() inside a role, after "
-                "begin_roles()"
-            )
+            raise ProtocolError(f"WorkStream {self.name or '?'}: call single_item() inside a role, after begin_roles()")
         return _single_item(self, self._bound)
 
     # ---- host, plain Python ------------------------------------------------ #
@@ -1117,9 +1178,11 @@ class WorkStream:
     def launch_args(self, device, max_ctas: int | None = None):
         """``(workspace, max_ctas)`` for the compiled entry point.
 
-        One workspace is cached per (device, current stream): launches on one stream run in
-        order, so they may share it. A schedule that reads no workspace gets one placeholder per
-        device, which the kernel never reads or writes.
+        Eager launches reuse one workspace per (device, current stream). During CUDA graph
+        capture, each call allocates its own workspace and records its zero-fill: graphs
+        captured on the same stream can replay independently. A workspace obtained before
+        capture still requires ordered reuse. Schedules that read no workspace share one
+        untouched placeholder per device instead.
 
         ``max_ctas`` defaults to the CTAs of every cluster that can be resident at once (the SM
         count for one CTA; fewer for clusters that do not tile the GPCs), so a persistent grid
@@ -1142,6 +1205,9 @@ class WorkStream:
                 new = torch.empty if capturing else torch.zeros
                 ws = self._workspaces[device] = new(words, dtype=torch.int32, device=device)
             return ws, max_ctas or sms
+        with torch.cuda.device(index):
+            if torch.cuda.is_current_stream_capturing():
+                return torch.zeros(words, dtype=torch.int32, device=device), max_ctas or sms
         stream = torch.cuda.current_stream(device).cuda_stream
         ws = self._workspaces.get((device, stream))
         if ws is None:
@@ -1399,9 +1465,7 @@ def _keep_words(mapping, index, space, state):
     keep, words, next_state = result
     words = tuple(Int32(w) for w in words)
     if len(words) != mapping.words:
-        raise ProtocolError(
-            f"{name}.decode returned {len(words)} words; its words is {mapping.words}"
-        )
+        raise ProtocolError(f"{name}.decode returned {len(words)} words; its words is {mapping.words}")
     if not mapping.skips and keep is not True:
         raise ProtocolError(
             f"{name}.decode returned keep={keep!r}; a mapping that drops items "
@@ -1474,6 +1538,10 @@ def _unsigned_raster_words(mapping, index, space):
     decode's instructions. Only ``OneShot(grid="1d")`` decodes this way; the other schedules
     use the signed decode.
     """
+    em, en, _ = space
+    if isinstance(em, int) and isinstance(en, int) and em * en > INT32_MAX:
+        # Only a runtime-empty layer count can launch. Avoid a wrapped divisor in the idle CTA.
+        return Int32(0), Int32(0), Int32(0)
     _, words, _ = mapping.decode(Uint32(index), tuple(Uint32(e) for e in space), None)
     return tuple(Int32(w) for w in words)
 
@@ -1549,9 +1617,7 @@ class _CursorRecord:
         conditions = [
             (cond, value)
             for cond, value in self.valid_reads
-            if op.name == "scf.while"
-            and block == op.regions[1].blocks[0]
-            and cond == op.regions[0].blocks[0]
+            if op.name == "scf.while" and block == op.regions[1].blocks[0] and cond == op.regions[0].blocks[0]
         ]
         if not conditions:
             raise ProtocolError(
@@ -1656,18 +1722,23 @@ def _grid_item(mapping, space, m, n, li):
 def _check_single_cta(stream, cs: int):
     if cs != 1:
         raise ProtocolError(
-            f"{stream.schedule.describe()} launches single CTAs; a cluster of {cs} CTAs needs "
-            "a 1-D schedule"
+            f"{stream.schedule.describe()} launches single CTAs; a cluster of {cs} CTAs needs a "
+            "1-D schedule or TilePersistent('x')"
         )
 
 
-def _tile_persistent_dims(space, axis: str, units):
+def _tile_persistent_dims(space, axis: str, units, cs: int):
     """Launch grid of ``TilePersistent(axis)``: the tile space with ``axis`` replaced by
-    ``units``, or one CTA for an empty space. Static extents past the y/z limit raise; DSL ones
-    are launched as they are, which CUDA rejects."""
-    k = AXES.index(axis)
+    ``units`` (scaled by ``cs`` on ``x``), or one unit for an empty space. Static extents
+    past the y/z limit, or fixed units past Int32 CTAs along x, raise; DSL ones are launched as
+    they are, which CUDA rejects."""
+    k = GRID_AXES.index(axis)
     dims = list(space)
-    dims[k] = units
+    dims[k] = units * cs if k == 0 else units
+    if k == 0 and isinstance(units, int) and units * cs > INT32_MAX:
+        raise ValueError(
+            f"TilePersistent(axis='x', units={units}) launches {units * cs} CTAs on gridDim.x, limited to {INT32_MAX}"
+        )
     # A static y/z extent past the limit raises whatever the other extents are (the axis is
     # capped by its units, checked where they are chosen).
     if any(isinstance(d, int) and d > MAX_GRID_YZ for j, d in enumerate(dims[1:], 1) if j != k):
@@ -1675,11 +1746,12 @@ def _tile_persistent_dims(space, axis: str, units):
             f"TilePersistent(axis={axis!r}) cannot launch the space {tuple(space)}: "
             f"gridDim.y/z are limited to {MAX_GRID_YZ}"
         )
+    empty = (cs, 1, 1)
     if all(isinstance(e, int) for e in (*space, units)):
-        return (1, 1, 1) if min(space) <= 0 else tuple(dims)
+        return empty if min(space) <= 0 else tuple(dims)
     em, en, el = (Int32(e) for e in space)
     nonempty = (em > 0) & (en > 0) & (el > 0)
-    return tuple(Int32(cutlass.select_(nonempty, Int32(d), Int32(1))) for d in dims)
+    return tuple(Int32(cutlass.select_(nonempty, Int32(d), Int32(e))) for d, e in zip(dims, empty))
 
 
 def _tile_grid(stream) -> bool:
@@ -1736,9 +1808,7 @@ class WorkCursor:
         if end is None:
             cur._problem, cur.index, cur._words, cur._state = _local_start(stream, first, problem)
         elif not _publishes_first(stream):
-            cur._words, state = stream.schedule._decode(
-                first, problem, _start(stream.mapping, problem.space)
-            )
+            cur._words, state = stream.schedule._decode(first, problem, _start(stream.mapping, problem.space))
             if scheduler:
                 cur._state = state
         elif scheduler:
@@ -1815,8 +1885,7 @@ class WorkCursor:
                     "iteration "
                     f"at {user_site()}; read the current item before advancing"
                 )
-            owner = block.owner
-            block = owner.operation.block if owner.name != "builtin.module" else None
+            block = parent_block(block, stop_at="builtin.module")
         return self._stream.mapping.unpack(self._words)
 
     def advance(self):
@@ -1839,9 +1908,7 @@ class WorkCursor:
             self.index = Int32(stream.schedule.next_index(self.index, problem))
             # A non-persistent stream has ended: keep the words, nothing past the end is decoded.
             if stream.schedule.persistent:
-                self.index, self._words, self._state = _local_item(
-                    stream, self.index, problem, self._state
-                )
+                self.index, self._words, self._state = _local_item(stream, self.index, problem, self._state)
         else:
             self._receive()
         self._enter_item()
@@ -1943,21 +2010,12 @@ class _Fetch:
         self._schedule.close_claims(self._ends, self._problem)
 
 
-def _publish(h, index, words, total):
-    targets = h._transaction_ctas
-    if targets is not None:  # a cluster's ring: the bytes complete each full barrier
-        _publish_cluster(h.data.iterator, h.barrier, [index, *words], targets)
-    else:
-        _publish_local(h, index, words, total)
-
-
 @cute.jit
-def _publish_local(h, index, words, total):
+def _publish_local(h, index, words):
     with cute.arch.elect_one():
         h.data[0] = index
-        if index < total:
-            for i in cutlass.range_constexpr(len(words)):
-                h.data[1 + i] = words[i]
+        for i in cutlass.range_constexpr(len(words)):
+            h.data[1 + i] = words[i]
 
 
 @cute.jit
@@ -1974,32 +2032,34 @@ def _publish_cluster(slot_ptr, full, values, targets: cutlass.Constexpr):
 
 
 @cute.jit
-def _publish_kept(h, fetch, stream, problem, index, state):
-    """Publish into ``h`` the first kept item at or after ``index``, claiming past dropped
-    ones. Returns ``(fetch, state)``: the skip loop rebinds both, so the caller must take them
-    back."""
+def _publish_kept(h, fetch, stream, problem, index, state, peer=None):
+    """Publish into ``h`` (and peer relay ``peer`` when clustered) the first kept item at or
+    after ``index``, claiming past dropped ones. Returns ``(fetch, state)``: the skip loop
+    rebinds both, so the caller must take them back."""
     mapping = stream.mapping
     if cutlass.const_expr(mapping.skips):
         dropped, words, state = _decode_kept(mapping, index, problem.total, problem.space, state)
         while dropped:
             index = fetch.claim_next(index)
-            dropped, words, state = _decode_kept(
-                mapping, index, problem.total, problem.space, state
-            )
+            dropped, words, state = _decode_kept(mapping, index, problem.total, problem.space, state)
     else:
         words, state = stream.schedule._decode(index, problem, state)
-    _publish(h, index, words, problem.total)
+    if cutlass.const_expr(peer is not None):
+        _publish_cluster(peer.data.iterator, peer.barrier, [index, *words], peer._transaction_ctas)
+    _publish_local(h, index, words)
     return fetch, state
 
 
 @cute.jit
-def scheduler_role(kernel, ring, cursor: WorkCursor, fetch: _Fetch):
+def scheduler_role(kernel, ring, cursor: WorkCursor, fetch: _Fetch, peer_ring=None):
     """Layer-owned scheduler warp for broadcast schedules: claim, decode, publish, repeat.
 
-    A claim is made only once a ring slot is free, so a CTA reserves at most ``stages`` items
-    beyond what its slowest role has started, and only after the previous claim came back valid
-    (CLC forbids querying after a failed query). The scheduler consumes its own ring like every
-    other role, which keeps it in step with the CTA.
+    A claim is made only once rank 0's ring slot (and, when clustered, a ``work_cluster`` relay
+    slot) is free, and only after the previous claim came back valid (CLC forbids querying after
+    a failed query). On rank 0 this bounds claims to at most ``stages`` items beyond rank 0's
+    slowest role; peer CTAs may additionally buffer up to ``stages`` items in ``work_cluster``
+    ahead of their local ``work_ring``. The scheduler consumes its own ring like every other
+    role, which keeps it in step with the CTA.
     """
     stream = cursor._stream
     problem = cursor._problem
@@ -2011,14 +2071,64 @@ def scheduler_role(kernel, ring, cursor: WorkCursor, fetch: _Fetch):
         if cutlass.const_expr(stream.ready is not None):
             stream.ready.wait()
         state = _start(stream.mapping, problem.space)
-        with ring.produce() as h0:
-            fetch, state = _publish_kept(h0, fetch, stream, problem, cursor.index, state)
+        if cutlass.const_expr(peer_ring is None):
+            with ring.produce() as h0:
+                fetch, state = _publish_kept(h0, fetch, stream, problem, cursor.index, state)
+        else:
+            with ring.produce() as h0, peer_ring.produce() as hp0:
+                fetch, state = _publish_kept(h0, fetch, stream, problem, cursor.index, state, peer=hp0)
         cursor._receive()
         cursor._enter_item()
     while cursor.valid:
-        with ring.produce() as h:
-            index = fetch.claim_next(cursor.index)
-            fetch, state = _publish_kept(h, fetch, stream, problem, index, state)
+        if cutlass.const_expr(peer_ring is None):
+            with ring.produce() as h:
+                index = fetch.claim_next(cursor.index)
+                fetch, state = _publish_kept(h, fetch, stream, problem, index, state)
+        else:
+            with ring.produce() as h, peer_ring.produce() as hp:
+                index = fetch.claim_next(cursor.index)
+                fetch, state = _publish_kept(h, fetch, stream, problem, index, state, peer=hp)
         cursor.advance()
     fetch.close_claims()
-    return ring, cursor
+    if cutlass.const_expr(peer_ring is None):
+        return ring, cursor
+    return ring, peer_ring, cursor
+
+
+@cute.jit
+def relay_role(kernel, peer_ring, ring, relay):
+    """Peer-CTA work-ring relay: receive each item from rank 0 over the cluster-scoped relay
+    ring, republish into this CTA's local work ring, then release the cluster slot.
+
+    Runs on the scheduler warp in ranks ``1..cluster_size-1`` (idle under rank-0 scheduling),
+    so worker roles never execute cross-CTA cluster releases. Emits one trace range per valid
+    work item so peer captures join ``plan_from_warpdrive(op, cta=peer)``.
+    """
+    stream, problem, trace = relay
+    ranges = trace.ranges
+    publishes_first = _publishes_first(stream)
+    if cutlass.const_expr(publishes_first):
+        alive = Boolean(True)
+        cur = Int32(0)
+    else:
+        cur = Int32(stream.schedule.first_index(problem))
+        alive = cur < problem.total
+    while alive:
+        if cutlass.const_expr(ranges is not None and not publishes_first):
+            ranges.push(trace.role_name)
+        h_in = peer_ring.wait()
+        index = Int32(h_in.data[0])
+        words = tuple(Int32(h_in.data[1 + i]) for i in range(stream.mapping.words))
+        if cutlass.const_expr(ranges is not None and publishes_first):
+            push_if(ranges, index < problem.total, trace.role_name)
+        with ring.produce() as h_out:
+            _publish_local(h_out, index, words)
+        h_in.release()
+        if cutlass.const_expr(ranges is not None):
+            if cutlass.const_expr(publishes_first):
+                pop_if(ranges, index < problem.total, trace.role_name, index)
+            else:
+                ranges.pop(trace.role_name, cur)
+                cur = index
+        alive = index < problem.total
+    return peer_ring, ring

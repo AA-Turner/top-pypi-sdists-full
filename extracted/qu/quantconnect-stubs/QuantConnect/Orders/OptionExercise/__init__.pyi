@@ -17,7 +17,7 @@ class IOptionExerciseModel(metaclass=abc.ABCMeta):
         """
         Model the option exercise
         
-        :param option: Option we're trading this order
+        :param option: Option we're trading with this order
         :param order: Order to update
         :returns: Order fill information detailing the average price and quantity filled.
         """
@@ -39,7 +39,7 @@ class OptionExerciseModelPythonWrapper(QuantConnect.Python.BasePythonWrapper[Qua
         """
         Performs option exercise for the option security class.
         
-        :param option: Option we're trading this order
+        :param option: Option we're trading with this order
         :param order: Order to update
         """
         ...
@@ -52,7 +52,7 @@ class DefaultExerciseModel(System.Object, QuantConnect.Orders.OptionExercise.IOp
         """
         Default option exercise model for the basic equity/index option security class.
         
-        :param option: Option we're trading this order
+        :param option: Option we're trading with this order
         :param order: Order to update
         """
         ...

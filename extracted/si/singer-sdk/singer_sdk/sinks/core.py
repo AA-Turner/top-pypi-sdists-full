@@ -2,26 +2,45 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "copy",
+    "datetime",
+    "itertools",
+    "jsonschema",
+    "logging",
+    "singer_sdk",
+    "singer_sdk.batch",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers._batch",
+    "singer_sdk.helpers._compat",
+    "singer_sdk.helpers._typing",
+    "singer_sdk.helpers.conform",
+    "singer_sdk.singerlib.types",
+    "singer_sdk.target_base",
+    "singer_sdk.typing",
+    "types",
+}
+
 import abc
 import copy
-import datetime
-import importlib.util
+import datetime as dt
+import itertools
 import sys
 import time
 import typing as t
 from functools import cached_property
-from gzip import open as gzip_open
 from types import MappingProxyType
 
 import jsonschema
 
 from singer_sdk import metrics
+from singer_sdk.batch import BaseBatchReader
 from singer_sdk.exceptions import (
     InvalidJSONSchema,
     InvalidRecord,
     MissingKeyPropertiesError,
 )
-from singer_sdk.helpers._batch import BatchConfig, BatchFileFormat, StorageTarget
+from singer_sdk.helpers._batch import BatchConfig, StorageTarget
 from singer_sdk.helpers._compat import (
     date_fromisoformat,
     datetime_fromisoformat,
@@ -32,7 +51,6 @@ from singer_sdk.helpers._typing import (
     handle_invalid_timestamp_in_record,
 )
 from singer_sdk.helpers.conform import DatetimeErrorTreatmentEnum
-from singer_sdk.singerlib.json import deserialize_json
 from singer_sdk.typing import DEFAULT_JSONSCHEMA_VALIDATOR
 
 if sys.version_info >= (3, 12):
@@ -41,10 +59,10 @@ else:
     from typing_extensions import override
 
 if t.TYPE_CHECKING:
-    from gzip import GzipFile
     from logging import Logger
 
     from singer_sdk.helpers._batch import BaseBatchFileEncoding
+    from singer_sdk.singerlib.types import KeyProperties
     from singer_sdk.target_base import Target
 
 
@@ -117,12 +135,30 @@ class JSONSchemaValidator(BaseJSONSchemaValidator):
             record: Record message to validate.
 
         Raises:
-            InvalidRecord: If the record is invalid.
-        """
-        try:
-            self.validator.validate(record)
-        except jsonschema.ValidationError as e:
-            raise InvalidRecord(e.message, record) from e
+            InvalidRecord: If the record is invalid. The exception message
+                aggregates every schema violation found in the record, so a
+                record with multiple problems reports them all at once instead
+                of stopping at the first failure.
+        """  # noqa: DOC502
+        errors = sorted(
+            self.validator.iter_errors(record),
+            key=lambda error: (error.json_path, error.message),
+        )
+        if errors:
+            if sys.version_info >= (3, 11):
+                exc = InvalidRecord(
+                    f"{len(errors)} schema validation error(s)",
+                    record,
+                )
+                for error in errors:
+                    exc.add_note(f"{error.json_path}: {error.message}")
+            else:
+                details = "\n".join(f"{e.json_path}: {e.message}" for e in errors)
+                exc = InvalidRecord(
+                    f"{len(errors)} schema validation error(s)\n{details}",
+                    record,
+                )
+            raise exc from errors[0]
 
 
 class Sink(abc.ABC):  # noqa: PLR0904
@@ -145,7 +181,7 @@ class Sink(abc.ABC):  # noqa: PLR0904
         target: Target,
         stream_name: str,
         schema: dict,
-        key_properties: t.Sequence[str] | None,
+        key_properties: KeyProperties | None,
     ) -> None:
         """Initialize target sink.
 
@@ -193,25 +229,17 @@ class Sink(abc.ABC):  # noqa: PLR0904
         self._warned_missing_fields: set[str] = set()
 
         self._validator: BaseJSONSchemaValidator | None = self.get_validator()
-        self._record_counter: metrics.Counter = self.get_sink_record_counter()
+        self._record_counter = self.get_sink_record_counter()
         self._batch_timer = self.get_batch_processing_timer()
 
     @property
     def record_counter_metric(self) -> metrics.Counter:
-        """Get the record counter for this sink.
-
-        Returns:
-            The Meter instance for the record counter.
-        """
+        """Record counter for this sink."""
         return self._record_counter
 
     @property
     def batch_processing_timer(self) -> metrics.Timer:
-        """Get the batch processing timer for this sink.
-
-        Returns:
-            The Meter instance for the batch processing timer.
-        """
+        """Batch processing timer for this sink."""
         return self._batch_timer
 
     def get_sink_record_counter(self) -> metrics.Counter:
@@ -312,37 +340,27 @@ class Sink(abc.ABC):  # noqa: PLR0904
 
     @property
     def current_size(self) -> int:
-        """Get current batch size.
-
-        Returns:
-            The number of records to drain.
-        """
+        """Current record batch size."""
         return self._batch_records_read
 
     @property
     def is_full(self) -> bool:
-        """Check against the batch size limit.
-
-        Returns:
-            True if the sink needs to be drained.
-        """
+        """True if the sink needs to be drained."""
         return self.current_size >= self.max_size
 
     @property
     def batch_size_rows(self) -> int | None:
         """The maximum number of rows a batch can accumulate before being processed.
 
-        Returns:
-            The max number of rows or None if not set.
+        Or None if not set.
         """
         return self._batch_size_rows
 
     @property
     def max_size(self) -> int:
-        """Get max batch size.
+        """Max record batch size.
 
-        Returns:
-            Max number of records to batch before `is_full=True`
+        The number of records to batch before `is_full=True`
 
         .. versionchanged:: 0.36.0
            This property now takes into account the
@@ -375,12 +393,16 @@ class Sink(abc.ABC):  # noqa: PLR0904
 
         This method is called automatically by the SDK after
         :meth:`~singer_sdk.Sink.process_record()`
-        or :meth:`~singer_sdk.Sink.process_batch()`.
+        or :meth:`~singer_sdk.Sink.process_batch()`. It also advances the
+        :attr:`~singer_sdk.Sink.record_counter_metric`, so the emitted
+        ``record_count`` metric reflects records that have actually been
+        processed (on a best-effort basis) rather than merely received.
 
         Args:
             count: Number to increase record count by.
         """
         self._total_records_written += count
+        self.record_counter_metric.increment(count)
 
     @t.final
     def tally_duplicate_merged(self, count: int = 1) -> None:
@@ -398,59 +420,39 @@ class Sink(abc.ABC):  # noqa: PLR0904
 
     @property
     def config(self) -> t.Mapping[str, t.Any]:
-        """Get plugin configuration.
-
-        Returns:
-            A frozen (read-only) config dictionary map.
-        """
+        """Plugin configuration."""
         return MappingProxyType(self._config)
 
-    @property
+    @cached_property
     def batch_config(self) -> BatchConfig | None:
-        """Get batch configuration.
-
-        Returns:
-            A frozen (read-only) config dictionary map.
-        """
-        raw = self.config.get("batch_config")
-        return BatchConfig.from_dict(raw) if raw else None
+        """Batch configuration."""
+        if self.config.get("batch_config"):  # pragma: no cover
+            self.logger.warning(
+                "batch_config is not currently supported in targets, ignoring"
+            )
+        return None
 
     @property
     def include_sdc_metadata_properties(self) -> bool:
-        """Check if metadata columns should be added.
-
-        Returns:
-            True if metadata columns should be added.
-        """
+        """True if metadata columns should be added."""
         return self.config.get("add_record_metadata", False)  # type: ignore[no-any-return]
 
     @property
     def process_activate_version_messages(self) -> bool:
-        """Check if activate version messages should be processed.
-
-        Returns:
-            True if activate version messages should be processed.
-        """
+        """True if activate version messages should be processed."""
         return self.config.get("process_activate_version_messages", True)  # type: ignore[no-any-return]
 
     @property
     def datetime_error_treatment(self) -> DatetimeErrorTreatmentEnum:
-        """Return a treatment to use for datetime parse errors: ERROR. MAX, or NULL.
-
-        Returns:
-            TODO
-        """
+        """Treatment to use for datetime parse errors: ERROR. MAX, or NULL."""
         return DatetimeErrorTreatmentEnum.ERROR
 
     @property
-    def key_properties(self) -> t.Sequence[str]:
-        """Return key properties.
+    def key_properties(self) -> KeyProperties:
+        """Key properties.
 
         Override this method to return a list of key properties in a format that is
         compatible with the target.
-
-        Returns:
-            A list of stream key properties.
         """
         return self._key_properties
 
@@ -473,12 +475,11 @@ class Sink(abc.ABC):  # noqa: PLR0904
             context: Stream partition or context dictionary.
         """
         record["_sdc_extracted_at"] = message.get("time_extracted")
-        record["_sdc_received_at"] = datetime.datetime.now(
-            tz=datetime.timezone.utc,
+        record["_sdc_received_at"] = dt.datetime.now(
+            tz=dt.timezone.utc,
         ).isoformat()
         record["_sdc_batched_at"] = (
-            context.get("batch_start_time")
-            or datetime.datetime.now(tz=datetime.timezone.utc)
+            context.get("batch_start_time") or dt.datetime.now(tz=dt.timezone.utc)
         ).isoformat()
         record["_sdc_deleted_at"] = record.get("_sdc_deleted_at")
         record["_sdc_sequence"] = round(time.time() * 1000)
@@ -621,7 +622,7 @@ class Sink(abc.ABC):  # noqa: PLR0904
 
             if datelike_type := get_datelike_property_type(schema["properties"][key]):
                 date_val = value
-                try:
+                try:  # noqa: PLW0717
                     if value is not None:
                         if datelike_type == "time":
                             date_val = time_fromisoformat(date_val)
@@ -629,11 +630,11 @@ class Sink(abc.ABC):  # noqa: PLR0904
                             date_val = date_fromisoformat(date_val)
                         else:
                             date_val = datetime_fromisoformat(date_val)
-                except ValueError as ex:
+                except (ValueError, TypeError) as ex:
                     date_val = handle_invalid_timestamp_in_record(
                         record,
                         [key],
-                        date_val,  # ty: ignore[invalid-argument-type]
+                        date_val,
                         datelike_type,
                         ex,
                         treatment,
@@ -694,7 +695,7 @@ class Sink(abc.ABC):  # noqa: PLR0904
         return self._context_draining
 
     @abc.abstractmethod
-    def process_batch(self, context: dict) -> None:
+    def process_batch(self, context: dict) -> int | None:
         """Process all records per the batch's `context` dictionary.
 
         If duplicates are merged, these can optionally be tracked via
@@ -743,15 +744,21 @@ class Sink(abc.ABC):  # noqa: PLR0904
         """
         self.logger.debug("Setting up %s", self.stream_name)
 
-    def clean_up(self) -> None:
-        """Perform any clean up actions required at end of a stream.
-
-        Implementations should ensure that clean up does not affect resources
-        that may be in use from other instances of the same sink. Stream name alone
-        should not be relied on, it's recommended to use a uuid as well.
-        """
+    @t.final
+    def _clean_up(self) -> None:
+        """Perform any clean up actions required at end of a stream."""
         self.logger.debug("Cleaning up %s", self.stream_name)
         self.record_counter_metric.exit()
+        self.clean_up()
+
+    def clean_up(self) -> None:  # ruff:ignore[no-self-use]
+        """Override this method to perform clean up actions.
+
+        This will be called when a stream is finalized. Implementations should ensure
+        that clean up does not affect resources that may be in use from other instances
+        of the same sink.
+        """
+        return
 
     def process_batch_files(
         self,
@@ -760,47 +767,33 @@ class Sink(abc.ABC):  # noqa: PLR0904
     ) -> None:
         """Process a batch file with the given batch context.
 
-        For JSONL-encoded batch files, expects raw JSON records (one per line),
-        not Singer protocol messages.
+        Files are decoded with the :class:`~singer_sdk.batch.BaseBatchReader`
+        registered for the encoding format. For JSONL-encoded batch files, expects
+        raw JSON records (one per line), not Singer protocol messages.
+
+        Records are read incrementally and passed to
+        :meth:`~singer_sdk.Sink.process_batch` in chunks of at most
+        :attr:`~singer_sdk.Sink.max_size` records, so memory use doesn't scale with
+        the size of the file.
 
         Args:
             encoding: The batch file encoding.
             files: The batch files to process.
-
-        Raises:
-            NotImplementedError: If the batch file encoding is not supported.
         """
-        file: GzipFile | t.IO
         storage = self.batch_config.storage if self.batch_config else None
+        reader = BaseBatchReader.from_encoding(encoding)
 
         for path in files:
             head, tail = StorageTarget.split_url(path)
             file_storage = storage or StorageTarget.from_url(head)
 
-            if encoding.format == BatchFileFormat.JSONL:
-                with file_storage.open(tail, mode="rb") as file:
-                    if encoding.compression == "gzip":
-                        with gzip_open(file) as context_file:
-                            context = {
-                                "records": [
-                                    deserialize_json(line) for line in context_file
-                                ]
-                            }
-                    else:
-                        context = {"records": [deserialize_json(line) for line in file]}
-                    self.record_counter_metric.increment(len(context["records"]))
-                    self.process_batch(context)
-            elif (
-                importlib.util.find_spec("pyarrow")
-                and encoding.format == BatchFileFormat.PARQUET
-            ):
-                import pyarrow.parquet as pq  # noqa: PLC0415
-
-                with file_storage.open(tail, mode="rb") as file:
-                    table = pq.read_table(file)
-                    context = {"records": table.to_pylist()}
-                    self.record_counter_metric.increment(len(context["records"]))
-                    self.process_batch(context)
-            else:
-                msg = f"Unsupported batch encoding format: {encoding.format}"
-                raise NotImplementedError(msg)
+            with file_storage.open(tail, mode="rb") as file:
+                records = iter(reader.read(file))
+                while chunk := list(itertools.islice(records, self.max_size)):
+                    context = {"records": chunk}
+                    count = self.process_batch(context)
+                    self.tally_record_written(
+                        count  # Only when count is not None
+                        if count is not None
+                        else len(chunk)
+                    )

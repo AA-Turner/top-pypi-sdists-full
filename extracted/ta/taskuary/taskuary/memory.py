@@ -125,7 +125,8 @@ def _add(store, kind, text, subject, people=(), scope='global', key='', ev=(), c
 
 
 def _down(store, rid, status, by=None):
-    store._exec('UPDATE memory_line SET Status=?, ReplacedBy=?, UpdatedAt=? WHERE Id=?', (status, by, _now(), int(rid)))
+    "A line in the memory taken out of it. One already out keeps what took it: his Wrong is never written over."
+    store._exec("UPDATE memory_line SET Status=?, ReplacedBy=?, UpdatedAt=? WHERE Id=? AND Status='live'", (status, by, _now(), int(rid)))
 
 
 # ── what he said ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -267,6 +268,32 @@ def distinct(store, evs, but=()) -> list:
     return out
 
 
+def _sender(scope, key, people=()):
+    if scope == 'sender': return str(key or '').strip().lower()
+    # Reflection records whom the lesson concerns in People, without a sender scope.
+    if scope == 'global' and len(people) == 1: return next(iter(people)).strip().lower()
+    return ''
+
+
+def _apart(r, scope, key, people=()) -> bool:
+    "A general lesson and a sender's own rule cannot share evidence, even when their subjects match."
+    return _sender(r['Scope'], r['ScopeKey'], r['people']) != _sender(scope, key, people)
+
+
+def _anothers(r, scope, key) -> bool:
+    """Whether a line is another sender's own than the one this is about. Only a line kept for a sender is: whom a general one names may be who
+    handles the work ("you leave invoices to Omar"), and that bears on every sender's mail."""
+    return scope == r['Scope'] == 'sender' and _apart(r, scope, key)
+
+
+def rejected(store, scope: str = 'global', key: str = '') -> list:
+    "The learned lines he marked Wrong that bear on this sender or topic, oldest first - none that was only ever about another sender."
+    q, args = "SELECT * FROM memory_line WHERE Kind=? AND Status='wrong'", [INFERRED]
+    if until := getattr(store, 'memory_until', None): q += ' AND At<?'; args.append(until)
+    return [r for r in map(_row, store._rows(q + ' ORDER BY UpdatedAt, Id', tuple(args)))
+            if not _anothers(r, scope, key)]
+
+
 # ── what was inferred ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 def infer(store, text: str, subject: str, ev=(), people=(), scope: str = 'global', key: str = '', source: str = 'learn',
           confirmed: bool = False) -> dict:
@@ -277,18 +304,29 @@ def infer(store, text: str, subject: str, ev=(), people=(), scope: str = 'global
     t = ' '.join(str(text or '').split()).lstrip('-* ').strip()
     sk, ev = subject_of(subject), distinct(store, [e for e in (str(e).strip() for e in ev or ()) if e])
     if not t or not sk or len(t.split()) > MAX_WORDS: return {}
-    if store._one("SELECT 1 x FROM memory_line WHERE Kind=? AND Status='wrong' AND (Subject=? OR lower(Text)=?)", (INFERRED, sk, t.lower())): return {}
-    if any(r['Kind'] == SAID and subject_of(r['Subject']) == sk for r in rows(store, SAID)): return {}
-    ppl = set(people or ()) | names(t) | ({key.lower()} if scope == 'sender' and key else set())
+    # Read live candidates first. A Wrong between reads must still veto a fresh copy.
     have = rows(store, INFERRED)
-    hit = next((r for r in have if subject_of(r['Subject']) == sk), None) or next((r for r in have if _same(r['Text'], t)
+    about = {str(p).strip().lower() for p in people or ()} | names(t)
+    ppl = about | ({_sender(scope, key)} if scope == 'sender' and key else set())
+    for r in rejected(store, scope, key):
+        person = _sender(r['Scope'], r['ScopeKey'], r['people'])
+        same = _same(r['Text'], t)
+        # The sender of the new mail says nothing about who handles the work in an identical general rule.
+        if same and r['Scope'] == 'global' and scope == 'sender': return {}
+        if person and ppl and person not in ppl: continue
+        if subject_of(r['Subject']) == sk or same: return {}
+    if any(r['Kind'] == SAID and subject_of(r['Subject']) == sk for r in rows(store, SAID)): return {}
+    # ...the line on this subject about the same one; naming nobody, the only general line there is on it is meant, whomever that names
+    on = [r for r in have if subject_of(r['Subject']) == sk]
+    have = [r for r in have if not _apart(r, scope, key, about)]
+    hit = next((r for r in on if r in have), on[0] if len(on) == 1 and not ppl and on[0]['Scope'] == 'global' else None) or next((r for r in have if _same(r['Text'], t)
                and not (pressed(r) or source.startswith('verdict:')) and (r['Scope'], r['ScopeKey'] or '') == (scope or 'global', key or '')), None)
     if hit:
         more = distinct(store, ev, [*hit['ev'], *hit['against']])
         if not more and (hit['Confirmed'] or not confirmed): return hit
         allev, used = hit['ev'] + more, hit['Confirmed'] or confirmed or hit['N'] + len(more) >= AUTO_AT
         better = not hit['Confirmed'] or (hit['Confirmed'] != OWNER_KEPT and source == 'reflect' and len(more) >= REWORD_AT)
-        store._exec('UPDATE memory_line SET Text=?, Ev=?, N=N+?, Confirmed=?, People=?, UpdatedAt=? WHERE Id=?',
+        store._exec("UPDATE memory_line SET Text=?, Ev=?, N=N+?, Confirmed=?, People=?, UpdatedAt=? WHERE Id=? AND Status='live'",
                     (t if better else hit['Text'], ','.join(allev), len(more), int(used),
                      ','.join(sorted(set(hit['people']) | ppl)), _now(), hit['Id']))
         return _settled(store, hit['Id'])
@@ -329,12 +367,14 @@ def _trim(store) -> int:
     return n
 
 
-def weaken(store, subject: str, ev=(), press: bool = False) -> dict:
+def weaken(store, subject: str, ev=(), press: bool = False, scope: str = 'global', key: str = '') -> dict:
     """Acts of his that go against a learned line (the model reads that they do, and names the line's subject): one less behind it for each
     decision among them, once - below AUTO_AT it is out of use until his acts bear it out again, at none it is gone. Kept on the line with
     whether it was in use, so an Undo puts it back as it was (withdraw). Never his own line, nor one he said to Keep; and a line his
     presses made is lowered only by a `press` of his, never by what a reflection read. {} when none was lowered."""
-    r = next((r for r in rows(store, INFERRED) if subject_of(r['Subject']) == subject_of(subject)), None)
+    on = [r for r in rows(store, INFERRED) if subject_of(r['Subject']) == subject_of(subject) and not _anothers(r, scope, key)]
+    # ...its own line on the subject, else the only one there is: a press on one sender's mail can go against a general line
+    r = next((r for r in on if not _apart(r, scope, key)), on[0] if len(on) == 1 else None)
     if not r or r['Confirmed'] == OWNER_KEPT or (pressed(r) and not press): return {}
     new = distinct(store, [e for e in ([ev] if isinstance(ev, str) else ev) if e], [*r['ev'], *r['against']])
     if not new: return {}
@@ -348,7 +388,7 @@ def weaken(store, subject: str, ev=(), press: bool = False) -> dict:
 
 
 def withdraw(store, ev: str) -> int:
-    """A verdict undone, or the line it taught put down, takes back what it fed: its id leaves every learned line's evidence, for it or
+    """A verdict undone takes back what it fed: its id leaves every learned line's evidence, for it or
     against it (a line it had put out of use, or down, stands again as it was), a line with none left goes unless he said to Keep it, and the correction triage reads as evidence of the same press goes with it. Returns the lines touched."""
     ev = str(ev or '').strip()
     if not ev: return 0
@@ -366,14 +406,14 @@ def withdraw(store, ev: str) -> int:
                         (','.join(rest), confirmed, _now(), r['Id']))
         else: _down(store, r['Id'], 'forgotten')
         n += 1
-    live = {subject_of(r['Subject']) for r in rows(store, INFERRED)}
+    live = rows(store, INFERRED)
     for r in rows(store, INFERRED, live=False):
         if ev not in r['against'] or r['Status'] not in (LIVE, 'dropped'): continue
-        if r['Status'] != LIVE and (r['N'] or subject_of(r['Subject']) in live): continue      # ...fell to the caps, or learned afresh since
+        if r['Status'] != LIVE and (r['N'] or any(subject_of(o['Subject']) == subject_of(r['Subject']) and not _apart(o, r['Scope'], r['ScopeKey'], r['people']) for o in live)): continue      # ...fell to the caps, or learned afresh since
         was = int(r['against'].pop(ev))
-        store._exec('UPDATE memory_line SET N=N+1, Confirmed=?, Against=?, Status=?, UpdatedAt=? WHERE Id=?',
+        store._exec('UPDATE memory_line SET N=N+1, Confirmed=?, Against=?, Status=?, UpdatedAt=? WHERE Id=? AND Status=?',
                     (max(was, int(r['N'] + 1 >= AUTO_AT)) if not r['against'] or r['N'] + 1 >= AUTO_AT else r['Confirmed'],
-                     ','.join(f'{e}:{w}' for e, w in r['against'].items()), LIVE, _now(), r['Id']))
+                     ','.join(f'{e}:{w}' for e, w in r['against'].items()), LIVE, _now(), r['Id'], r['Status']))
         n += 1
     if n: render(store)
     return n
@@ -393,24 +433,49 @@ def lessons(store, since: str = '') -> list:
 # ── the owner's hand: Keep, Wrong, Forget, No longer true ────────────────────────────────────────────────────────────────────────────
 def mark(store, key, how: str) -> dict:
     """keep (he said a learned line is right - in use from now on; nothing asks him to), wrong (it was never true - never learned again), forget (out for now),
-    ended (it was true and stopped: kept as history). His own line takes forget and ended only. ValueError in plain words; LookupError
+    ended (it was true and stopped: kept as history). THAT LINE ONLY: the acts it was read from still stand behind any other line and as
+    triage's corrections - an act is taken back by its own Undo (withdraw). His own line takes forget and ended only. ValueError in plain words; LookupError
     when the line is not there. {ok, key, how, text}."""
     how = {'confirm': 'keep', 'adopt': 'keep'}.get(how, how)
     if how not in ('keep', 'wrong', 'forget', 'ended'): raise ValueError(f'say keep, wrong, forget or ended - not {how!r}')
     if str(key) == 'signature': return _forget_signature(store, how)
-    r = get(store, key)
-    if not r: raise LookupError(GONE)
-    if r['Kind'] == SAID and how in ('keep', 'wrong'):
-        if how == 'keep': return {'ok': True, 'key': r['key'], 'how': how, 'text': r['Text'], 'already': True}
-        raise ValueError(YOURS)
-    if how == 'keep': store._exec('UPDATE memory_line SET Confirmed=?, UpdatedAt=? WHERE Id=?', (OWNER_KEPT, _now(), r['Id']))
-    else:
-        _down(store, r['Id'], {'wrong': 'wrong', 'forget': 'forgotten', 'ended': 'closed'}[how])
-        if r['Kind'] == INFERRED and how in ('wrong', 'forget'):
-            for e in r['ev']:
-                if re.fullmatch(r'(msg|task)\d+', e): withdraw(store, e)
+    with store.lock:
+        r = get(store, key)
+        if not r or r['Status'] != LIVE: raise LookupError(GONE)
+        if r['Kind'] == SAID and how in ('keep', 'wrong'):
+            if how == 'keep': return {'ok': True, 'key': r['key'], 'how': how, 'text': r['Text'], 'already': True}
+            raise ValueError(YOURS)
+        if how == 'keep': store._exec('UPDATE memory_line SET Confirmed=?, UpdatedAt=? WHERE Id=?', (OWNER_KEPT, _now(), r['Id']))
+        else:
+            _down(store, r['Id'], {'wrong': 'wrong', 'forget': 'forgotten', 'ended': 'closed'}[how])
     render(store)
     return {'ok': True, 'key': r['key'], 'how': how, 'text': r['Text']}
+
+
+def named(store, tid: int, said) -> list:
+    """The lines in use an agent on task `tid` named by their words, as owner_memory reads them out: [{key, text}] - what a card to forget
+    them shows and its press takes out. ValueError naming each that is not one of them, or is more than one."""
+    if isinstance(said, (str, dict)): said = [said]
+    mine, out, bad = list(_task_lines(store, tid, in_use(store))), [], []
+    for w in (str(x.get('text') or '') if isinstance(x, dict) else str(x) for x in said or ()):
+        hit = [r for r in mine if any(_same(x, w) for x in (said_line(r), said_line(r, True)))] or [r for r in mine if _same(r['Text'], w)]
+        if not hit or len({said_line(r) for r in hit}) > 1: bad.append(f'"{w[:120]}" ' + ('is more than one memory: give its (about: ...) too' if hit else 'is not a memory in use'))
+        else: out += [{'key': r['key'], 'text': said_line(r)[2:]} for r in hit]
+    if bad: raise ValueError('; '.join(bad))
+    if not out: raise ValueError('no memory was named')
+    return list({x['key']: x for x in out}.values())
+
+
+def forget_shown(store, lines) -> dict:
+    "His press on a card of `named` lines: each forgotten (mark) where it still reads as shown; one that changed or went since is left, and said."
+    gone, left = [], []
+    for x in lines:
+        with store.lock:
+            r = next((r for r in in_use(store) if r['key'] == str(x['key'])), None)
+            if r and said_line(r)[2:] == x['text']: mark(store, x['key'], 'forget'); gone.append(x['text'])
+            else: left.append(x['text'])
+    return {'forgotten': gone, 'left': left, 'performed': f"{len(gone)} of {len(lines)} taken out of your memory"
+            + (f". Changed or gone since this card was shown, so left alone: {'; '.join(left)}" if left else '')}
 
 
 def _forget_signature(store, how):
@@ -909,7 +974,8 @@ def his_presses(store) -> int:
         gone, aud, n = _gone_by_itself(store), _audit_presses(store), 0
         for h in gone:
             subj = _key(h['text']) + (f" · {h['key']}" if h['key'] else '')
-            if len(h['text'].split()) > MAX_WORDS or any(_same(r['Text'], h['text']) or subject_of(r['Subject']) == subject_of(subj) for r in every()): continue
+            if len(h['text'].split()) > MAX_WORDS or any(not _apart(r, h['scope'], h['key']) and
+                    (_same(r['Text'], h['text']) or subject_of(r['Subject']) == subject_of(subj)) for r in every()): continue
             rid = _add(store, INFERRED, h['text'], subj, names(h['text']) | ({h['key']} if h['scope'] == 'sender' else set()), h['scope'], h['key'],
                        h['ev'], False, h['source'])
             _down(store, rid, 'dropped')            # ...as the app left it: the pass below is the one road back
@@ -917,19 +983,20 @@ def his_presses(store) -> int:
         for r in every():
             if not pressed(r): continue
             topic = r['Scope'] == 'subject' and r['ScopeKey']
-            groups.setdefault((r['Source'], subject_of(r['ScopeKey'])) if topic else ('', subject_of(r['Subject'])), []).append(r)
+            groups.setdefault((r['Source'], subject_of(r['ScopeKey'])) if topic else (_sender(r['Scope'], r['ScopeKey'], r['people']), subject_of(r['Subject'])), []).append(r)
         for rs in groups.values():
             if any(r['Status'] == 'wrong' for r in rs) or any(subject_of(r['Subject']) in said for r in rs): continue
             up = [r for r in rs if r['Status'] in (LIVE, 'dropped')]
             if not up: continue
             keep = next((r for r in reversed(up) if r['Status'] == LIVE), up[-1])
-            ev = [e for r in up for e in r['ev']] + [e for h in gone if any(_same(r['Text'], h['text']) for r in up) for e in h['ev']]
+            ev = [e for r in up for e in r['ev']] + [e for h in gone if not _apart(keep, h['scope'], h['key'])
+                                                    and any(_same(r['Text'], h['text']) for r in up) for e in h['ev']]
             if keep['Source'] in NOT_MINE and keep['Scope'] != 'global': ev += aud.get((keep['Scope'], subject_of(keep['ScopeKey'])), [])
             ev = list(dict.fromkeys(ev))
             cnt = max(keep['N'], len(ev))
             if keep['Status'] == LIVE and cnt == keep['N'] and len(up) == 1: continue
-            store._exec('UPDATE memory_line SET Ev=?, N=?, Confirmed=?, Status=?, UpdatedAt=? WHERE Id=?',
-                        (','.join(ev), cnt, int(keep['Confirmed'] or cnt >= AUTO_AT), LIVE, _now(), keep['Id']))
+            store._exec('UPDATE memory_line SET Ev=?, N=?, Confirmed=?, Status=?, UpdatedAt=? WHERE Id=? AND Status=?',
+                        (','.join(ev), cnt, int(keep['Confirmed'] or cnt >= AUTO_AT), LIVE, _now(), keep['Id'], keep['Status']))
             for r in up:
                 if r['Id'] != keep['Id'] and r['Status'] == LIVE: _down(store, r['Id'], 'replaced', keep['Id'])
             n += 1

@@ -61,6 +61,7 @@ if t.TYPE_CHECKING:
     from atproto_client.models.app.bsky.feed import get_likes as AppBskyFeedGetLikes
     from atproto_client.models.app.bsky.feed import get_list_feed as AppBskyFeedGetListFeed
     from atproto_client.models.app.bsky.feed import get_post_thread as AppBskyFeedGetPostThread
+    from atproto_client.models.app.bsky.feed import get_post_versions as AppBskyFeedGetPostVersions
     from atproto_client.models.app.bsky.feed import get_posts as AppBskyFeedGetPosts
     from atproto_client.models.app.bsky.feed import get_quotes as AppBskyFeedGetQuotes
     from atproto_client.models.app.bsky.feed import get_reposted_by as AppBskyFeedGetRepostedBy
@@ -72,6 +73,7 @@ if t.TYPE_CHECKING:
     from atproto_client.models.app.bsky.feed import repost as AppBskyFeedRepost
     from atproto_client.models.app.bsky.feed import search_posts as AppBskyFeedSearchPosts
     from atproto_client.models.app.bsky.feed import search_posts_v2 as AppBskyFeedSearchPostsV2
+    from atproto_client.models.app.bsky.feed import search_topics as AppBskyFeedSearchTopics
     from atproto_client.models.app.bsky.feed import send_interactions as AppBskyFeedSendInteractions
     from atproto_client.models.app.bsky.feed import threadgate as AppBskyFeedThreadgate
     from atproto_client.models.app.bsky.graph import block as AppBskyGraphBlock
@@ -136,6 +138,9 @@ if t.TYPE_CHECKING:
     from atproto_client.models.app.bsky.richtext import facet as AppBskyRichtextFacet
     from atproto_client.models.app.bsky.unspecced import defs as AppBskyUnspeccedDefs
     from atproto_client.models.app.bsky.unspecced import get_age_assurance_state as AppBskyUnspeccedGetAgeAssuranceState
+    from atproto_client.models.app.bsky.unspecced import (
+        get_atmosphere_activity_recommendations as AppBskyUnspeccedGetAtmosphereActivityRecommendations,
+    )
     from atproto_client.models.app.bsky.unspecced import get_atmosphere_apps as AppBskyUnspeccedGetAtmosphereApps
     from atproto_client.models.app.bsky.unspecced import (
         get_atmosphere_explore_article_recommendations as AppBskyUnspeccedGetAtmosphereExploreArticleRecommendations,
@@ -144,16 +149,22 @@ if t.TYPE_CHECKING:
         get_atmosphere_explore_gallery_recommendations as AppBskyUnspeccedGetAtmosphereExploreGalleryRecommendations,
     )
     from atproto_client.models.app.bsky.unspecced import (
+        get_atmosphere_explore_publication_recommendations as AppBskyUnspeccedGetAtmosphereExplorePublicationRecommendations,
+    )
+    from atproto_client.models.app.bsky.unspecced import (
         get_atmosphere_explore_tab as AppBskyUnspeccedGetAtmosphereExploreTab,
+    )
+    from atproto_client.models.app.bsky.unspecced import (
+        get_atmosphere_recommendations as AppBskyUnspeccedGetAtmosphereRecommendations,
+    )
+    from atproto_client.models.app.bsky.unspecced import (
+        get_atmosphere_recommended_activity as AppBskyUnspeccedGetAtmosphereRecommendedActivity,
     )
     from atproto_client.models.app.bsky.unspecced import (
         get_atmosphere_record_view as AppBskyUnspeccedGetAtmosphereRecordView,
     )
     from atproto_client.models.app.bsky.unspecced import (
         get_atmosphere_record_views as AppBskyUnspeccedGetAtmosphereRecordViews,
-    )
-    from atproto_client.models.app.bsky.unspecced import (
-        get_atmosphere_timeline as AppBskyUnspeccedGetAtmosphereTimeline,
     )
     from atproto_client.models.app.bsky.unspecced import (
         get_atmosphere_timeline_v2 as AppBskyUnspeccedGetAtmosphereTimelineV2,
@@ -327,8 +338,17 @@ if t.TYPE_CHECKING:
     from atproto_client.models.com.atproto.label import subscribe_labels as ComAtprotoLabelSubscribeLabels
     from atproto_client.models.com.atproto.lexicon import resolve_lexicon as ComAtprotoLexiconResolveLexicon
     from atproto_client.models.com.atproto.lexicon import schema as ComAtprotoLexiconSchema
+    from atproto_client.models.com.atproto.managedspace import check_access as ComAtprotoManagedspaceCheckAccess
+    from atproto_client.models.com.atproto.managedspace import policy as ComAtprotoManagedspacePolicy
+    from atproto_client.models.com.atproto.memberspace import defs as ComAtprotoMemberspaceDefs
+    from atproto_client.models.com.atproto.memberspace import list_members as ComAtprotoMemberspaceListMembers
+    from atproto_client.models.com.atproto.memberspace import member as ComAtprotoMemberspaceMember
+    from atproto_client.models.com.atproto.memberspace import policy as ComAtprotoMemberspacePolicy
+    from atproto_client.models.com.atproto.memberspace import put_members as ComAtprotoMemberspacePutMembers
+    from atproto_client.models.com.atproto.memberspace import remove_members as ComAtprotoMemberspaceRemoveMembers
     from atproto_client.models.com.atproto.moderation import create_report as ComAtprotoModerationCreateReport
     from atproto_client.models.com.atproto.moderation import defs as ComAtprotoModerationDefs
+    from atproto_client.models.com.atproto.personalspace import policy as ComAtprotoPersonalspacePolicy
     from atproto_client.models.com.atproto.repo import apply_writes as ComAtprotoRepoApplyWrites
     from atproto_client.models.com.atproto.repo import create_record as ComAtprotoRepoCreateRecord
     from atproto_client.models.com.atproto.repo import defs as ComAtprotoRepoDefs
@@ -367,10 +387,43 @@ if t.TYPE_CHECKING:
     )
     from atproto_client.models.com.atproto.server import request_email_update as ComAtprotoServerRequestEmailUpdate
     from atproto_client.models.com.atproto.server import request_password_reset as ComAtprotoServerRequestPasswordReset
+    from atproto_client.models.com.atproto.server import reserve_kem_key as ComAtprotoServerReserveKemKey
     from atproto_client.models.com.atproto.server import reserve_signing_key as ComAtprotoServerReserveSigningKey
     from atproto_client.models.com.atproto.server import reset_password as ComAtprotoServerResetPassword
     from atproto_client.models.com.atproto.server import revoke_app_password as ComAtprotoServerRevokeAppPassword
     from atproto_client.models.com.atproto.server import update_email as ComAtprotoServerUpdateEmail
+    from atproto_client.models.com.atproto.space import apply_writes as ComAtprotoSpaceApplyWrites
+    from atproto_client.models.com.atproto.space import authorize_space_sync as ComAtprotoSpaceAuthorizeSpaceSync
+    from atproto_client.models.com.atproto.space import clear_records as ComAtprotoSpaceClearRecords
+    from atproto_client.models.com.atproto.space import confirm_registration as ComAtprotoSpaceConfirmRegistration
+    from atproto_client.models.com.atproto.space import create_record as ComAtprotoSpaceCreateRecord
+    from atproto_client.models.com.atproto.space import create_space as ComAtprotoSpaceCreateSpace
+    from atproto_client.models.com.atproto.space import defs as ComAtprotoSpaceDefs
+    from atproto_client.models.com.atproto.space import delete_record as ComAtprotoSpaceDeleteRecord
+    from atproto_client.models.com.atproto.space import delete_space as ComAtprotoSpaceDeleteSpace
+    from atproto_client.models.com.atproto.space import export_space_meta as ComAtprotoSpaceExportSpaceMeta
+    from atproto_client.models.com.atproto.space import get_blob as ComAtprotoSpaceGetBlob
+    from atproto_client.models.com.atproto.space import get_delegation_token as ComAtprotoSpaceGetDelegationToken
+    from atproto_client.models.com.atproto.space import get_latest_commit as ComAtprotoSpaceGetLatestCommit
+    from atproto_client.models.com.atproto.space import get_record as ComAtprotoSpaceGetRecord
+    from atproto_client.models.com.atproto.space import get_repo as ComAtprotoSpaceGetRepo
+    from atproto_client.models.com.atproto.space import get_space as ComAtprotoSpaceGetSpace
+    from atproto_client.models.com.atproto.space import import_repo as ComAtprotoSpaceImportRepo
+    from atproto_client.models.com.atproto.space import import_space_meta as ComAtprotoSpaceImportSpaceMeta
+    from atproto_client.models.com.atproto.space import list_blobs as ComAtprotoSpaceListBlobs
+    from atproto_client.models.com.atproto.space import list_records as ComAtprotoSpaceListRecords
+    from atproto_client.models.com.atproto.space import list_repo_ops as ComAtprotoSpaceListRepoOps
+    from atproto_client.models.com.atproto.space import list_spaces as ComAtprotoSpaceListSpaces
+    from atproto_client.models.com.atproto.space import list_writers as ComAtprotoSpaceListWriters
+    from atproto_client.models.com.atproto.space import (
+        notify_credentials_revoked as ComAtprotoSpaceNotifyCredentialsRevoked,
+    )
+    from atproto_client.models.com.atproto.space import notify_repo_update as ComAtprotoSpaceNotifyRepoUpdate
+    from atproto_client.models.com.atproto.space import notify_space_update as ComAtprotoSpaceNotifySpaceUpdate
+    from atproto_client.models.com.atproto.space import policy as ComAtprotoSpacePolicy
+    from atproto_client.models.com.atproto.space import put_record as ComAtprotoSpacePutRecord
+    from atproto_client.models.com.atproto.space import remove_writer as ComAtprotoSpaceRemoveWriter
+    from atproto_client.models.com.atproto.space import update_space as ComAtprotoSpaceUpdateSpace
     from atproto_client.models.com.atproto.sync import defs as ComAtprotoSyncDefs
     from atproto_client.models.com.atproto.sync import get_blob as ComAtprotoSyncGetBlob
     from atproto_client.models.com.atproto.sync import get_blocks as ComAtprotoSyncGetBlocks
@@ -403,6 +456,9 @@ if t.TYPE_CHECKING:
     )
     from atproto_client.models.com.germnetwork import declaration as ComGermnetworkDeclaration
     from atproto_client.models.internal.bsky.actor import get_profiles as InternalBskyActorGetProfiles
+    from atproto_client.models.internal.bsky.contact import send_notification as InternalBskyContactSendNotification
+    from atproto_client.models.internal.bsky.feed import get_posts as InternalBskyFeedGetPosts
+    from atproto_client.models.internal.bsky.moderation import defs as InternalBskyModerationDefs
     from atproto_client.models.network.bsky.jetstream import get_block as NetworkBskyJetstreamGetBlock
     from atproto_client.models.network.bsky.jetstream import get_segment as NetworkBskyJetstreamGetSegment
     from atproto_client.models.network.bsky.jetstream import (
@@ -434,13 +490,18 @@ if t.TYPE_CHECKING:
     from atproto_client.models.tools.ozone.communication import list_templates as ToolsOzoneCommunicationListTemplates
     from atproto_client.models.tools.ozone.communication import update_template as ToolsOzoneCommunicationUpdateTemplate
     from atproto_client.models.tools.ozone.hosting import get_account_history as ToolsOzoneHostingGetAccountHistory
+    from atproto_client.models.tools.ozone.inbox import ack_push_notifications as ToolsOzoneInboxAckPushNotifications
     from atproto_client.models.tools.ozone.inbox import appeal_actioned_subject as ToolsOzoneInboxAppealActionedSubject
+    from atproto_client.models.tools.ozone.inbox import (
+        claim_push_notifications as ToolsOzoneInboxClaimPushNotifications,
+    )
     from atproto_client.models.tools.ozone.inbox import defs as ToolsOzoneInboxDefs
     from atproto_client.models.tools.ozone.inbox import get_account_status as ToolsOzoneInboxGetAccountStatus
     from atproto_client.models.tools.ozone.inbox import get_actioned_subject as ToolsOzoneInboxGetActionedSubject
     from atproto_client.models.tools.ozone.inbox import (
         get_notification_preferences as ToolsOzoneInboxGetNotificationPreferences,
     )
+    from atproto_client.models.tools.ozone.inbox import get_push_preference as ToolsOzoneInboxGetPushPreference
     from atproto_client.models.tools.ozone.inbox import get_report as ToolsOzoneInboxGetReport
     from atproto_client.models.tools.ozone.inbox import get_unread_count as ToolsOzoneInboxGetUnreadCount
     from atproto_client.models.tools.ozone.inbox import list_actioned_subjects as ToolsOzoneInboxListActionedSubjects
@@ -455,6 +516,7 @@ if t.TYPE_CHECKING:
     )
     from atproto_client.models.tools.ozone.moderation import defs as ToolsOzoneModerationDefs
     from atproto_client.models.tools.ozone.moderation import emit_event as ToolsOzoneModerationEmitEvent
+    from atproto_client.models.tools.ozone.moderation import emit_events as ToolsOzoneModerationEmitEvents
     from atproto_client.models.tools.ozone.moderation import (
         get_account_preferences as ToolsOzoneModerationGetAccountPreferences,
     )
@@ -493,8 +555,12 @@ if t.TYPE_CHECKING:
     from atproto_client.models.tools.ozone.report import get_latest_report as ToolsOzoneReportGetLatestReport
     from atproto_client.models.tools.ozone.report import get_live_stats as ToolsOzoneReportGetLiveStats
     from atproto_client.models.tools.ozone.report import get_report as ToolsOzoneReportGetReport
+    from atproto_client.models.tools.ozone.report import get_stat_group_details as ToolsOzoneReportGetStatGroupDetails
     from atproto_client.models.tools.ozone.report import list_activities as ToolsOzoneReportListActivities
     from atproto_client.models.tools.ozone.report import query_activities as ToolsOzoneReportQueryActivities
+    from atproto_client.models.tools.ozone.report import (
+        query_moderator_activity as ToolsOzoneReportQueryModeratorActivity,
+    )
     from atproto_client.models.tools.ozone.report import query_reports as ToolsOzoneReportQueryReports
     from atproto_client.models.tools.ozone.report import reassign_queue as ToolsOzoneReportReassignQueue
     from atproto_client.models.tools.ozone.report import refresh_stats as ToolsOzoneReportRefreshStats
@@ -605,6 +671,7 @@ __all__ = [
     'AppBskyFeedGetLikes',
     'AppBskyFeedGetListFeed',
     'AppBskyFeedGetPostThread',
+    'AppBskyFeedGetPostVersions',
     'AppBskyFeedGetPosts',
     'AppBskyFeedGetQuotes',
     'AppBskyFeedGetRepostedBy',
@@ -616,6 +683,7 @@ __all__ = [
     'AppBskyFeedRepost',
     'AppBskyFeedSearchPosts',
     'AppBskyFeedSearchPostsV2',
+    'AppBskyFeedSearchTopics',
     'AppBskyFeedSendInteractions',
     'AppBskyFeedThreadgate',
     'AppBskyGraphBlock',
@@ -670,13 +738,16 @@ __all__ = [
     'AppBskyRichtextFacet',
     'AppBskyUnspeccedDefs',
     'AppBskyUnspeccedGetAgeAssuranceState',
+    'AppBskyUnspeccedGetAtmosphereActivityRecommendations',
     'AppBskyUnspeccedGetAtmosphereApps',
     'AppBskyUnspeccedGetAtmosphereExploreArticleRecommendations',
     'AppBskyUnspeccedGetAtmosphereExploreGalleryRecommendations',
+    'AppBskyUnspeccedGetAtmosphereExplorePublicationRecommendations',
     'AppBskyUnspeccedGetAtmosphereExploreTab',
+    'AppBskyUnspeccedGetAtmosphereRecommendations',
+    'AppBskyUnspeccedGetAtmosphereRecommendedActivity',
     'AppBskyUnspeccedGetAtmosphereRecordView',
     'AppBskyUnspeccedGetAtmosphereRecordViews',
-    'AppBskyUnspeccedGetAtmosphereTimeline',
     'AppBskyUnspeccedGetAtmosphereTimelineV2',
     'AppBskyUnspeccedGetConfig',
     'AppBskyUnspeccedGetOnboardingSuggestedStarterPacks',
@@ -805,8 +876,17 @@ __all__ = [
     'ComAtprotoLabelSubscribeLabels',
     'ComAtprotoLexiconResolveLexicon',
     'ComAtprotoLexiconSchema',
+    'ComAtprotoManagedspaceCheckAccess',
+    'ComAtprotoManagedspacePolicy',
+    'ComAtprotoMemberspaceDefs',
+    'ComAtprotoMemberspaceListMembers',
+    'ComAtprotoMemberspaceMember',
+    'ComAtprotoMemberspacePolicy',
+    'ComAtprotoMemberspacePutMembers',
+    'ComAtprotoMemberspaceRemoveMembers',
     'ComAtprotoModerationCreateReport',
     'ComAtprotoModerationDefs',
+    'ComAtprotoPersonalspacePolicy',
     'ComAtprotoRepoApplyWrites',
     'ComAtprotoRepoCreateRecord',
     'ComAtprotoRepoDefs',
@@ -841,10 +921,41 @@ __all__ = [
     'ComAtprotoServerRequestEmailConfirmation',
     'ComAtprotoServerRequestEmailUpdate',
     'ComAtprotoServerRequestPasswordReset',
+    'ComAtprotoServerReserveKemKey',
     'ComAtprotoServerReserveSigningKey',
     'ComAtprotoServerResetPassword',
     'ComAtprotoServerRevokeAppPassword',
     'ComAtprotoServerUpdateEmail',
+    'ComAtprotoSpaceApplyWrites',
+    'ComAtprotoSpaceAuthorizeSpaceSync',
+    'ComAtprotoSpaceClearRecords',
+    'ComAtprotoSpaceConfirmRegistration',
+    'ComAtprotoSpaceCreateRecord',
+    'ComAtprotoSpaceCreateSpace',
+    'ComAtprotoSpaceDefs',
+    'ComAtprotoSpaceDeleteRecord',
+    'ComAtprotoSpaceDeleteSpace',
+    'ComAtprotoSpaceExportSpaceMeta',
+    'ComAtprotoSpaceGetBlob',
+    'ComAtprotoSpaceGetDelegationToken',
+    'ComAtprotoSpaceGetLatestCommit',
+    'ComAtprotoSpaceGetRecord',
+    'ComAtprotoSpaceGetRepo',
+    'ComAtprotoSpaceGetSpace',
+    'ComAtprotoSpaceImportRepo',
+    'ComAtprotoSpaceImportSpaceMeta',
+    'ComAtprotoSpaceListBlobs',
+    'ComAtprotoSpaceListRecords',
+    'ComAtprotoSpaceListRepoOps',
+    'ComAtprotoSpaceListSpaces',
+    'ComAtprotoSpaceListWriters',
+    'ComAtprotoSpaceNotifyCredentialsRevoked',
+    'ComAtprotoSpaceNotifyRepoUpdate',
+    'ComAtprotoSpaceNotifySpaceUpdate',
+    'ComAtprotoSpacePolicy',
+    'ComAtprotoSpacePutRecord',
+    'ComAtprotoSpaceRemoveWriter',
+    'ComAtprotoSpaceUpdateSpace',
     'ComAtprotoSyncDefs',
     'ComAtprotoSyncGetBlob',
     'ComAtprotoSyncGetBlocks',
@@ -871,6 +982,9 @@ __all__ = [
     'ComAtprotoTempRevokeAccountCredentials',
     'ComGermnetworkDeclaration',
     'InternalBskyActorGetProfiles',
+    'InternalBskyContactSendNotification',
+    'InternalBskyFeedGetPosts',
+    'InternalBskyModerationDefs',
     'NetworkBskyJetstreamGetBlock',
     'NetworkBskyJetstreamGetSegment',
     'NetworkBskyJetstreamGetZstdDictionary',
@@ -900,11 +1014,14 @@ __all__ = [
     'ToolsOzoneCommunicationListTemplates',
     'ToolsOzoneCommunicationUpdateTemplate',
     'ToolsOzoneHostingGetAccountHistory',
+    'ToolsOzoneInboxAckPushNotifications',
     'ToolsOzoneInboxAppealActionedSubject',
+    'ToolsOzoneInboxClaimPushNotifications',
     'ToolsOzoneInboxDefs',
     'ToolsOzoneInboxGetAccountStatus',
     'ToolsOzoneInboxGetActionedSubject',
     'ToolsOzoneInboxGetNotificationPreferences',
+    'ToolsOzoneInboxGetPushPreference',
     'ToolsOzoneInboxGetReport',
     'ToolsOzoneInboxGetUnreadCount',
     'ToolsOzoneInboxListActionedSubjects',
@@ -915,6 +1032,7 @@ __all__ = [
     'ToolsOzoneModerationCancelScheduledActions',
     'ToolsOzoneModerationDefs',
     'ToolsOzoneModerationEmitEvent',
+    'ToolsOzoneModerationEmitEvents',
     'ToolsOzoneModerationGetAccountPreferences',
     'ToolsOzoneModerationGetAccountTimeline',
     'ToolsOzoneModerationGetEvent',
@@ -947,8 +1065,10 @@ __all__ = [
     'ToolsOzoneReportGetLatestReport',
     'ToolsOzoneReportGetLiveStats',
     'ToolsOzoneReportGetReport',
+    'ToolsOzoneReportGetStatGroupDetails',
     'ToolsOzoneReportListActivities',
     'ToolsOzoneReportQueryActivities',
+    'ToolsOzoneReportQueryModeratorActivity',
     'ToolsOzoneReportQueryReports',
     'ToolsOzoneReportReassignQueue',
     'ToolsOzoneReportRefreshStats',
@@ -1066,6 +1186,7 @@ class _Ids(_PermissionSetIds):
     AppBskyFeedGetLikes: str = 'app.bsky.feed.getLikes'
     AppBskyFeedGetListFeed: str = 'app.bsky.feed.getListFeed'
     AppBskyFeedGetPostThread: str = 'app.bsky.feed.getPostThread'
+    AppBskyFeedGetPostVersions: str = 'app.bsky.feed.getPostVersions'
     AppBskyFeedGetPosts: str = 'app.bsky.feed.getPosts'
     AppBskyFeedGetQuotes: str = 'app.bsky.feed.getQuotes'
     AppBskyFeedGetRepostedBy: str = 'app.bsky.feed.getRepostedBy'
@@ -1077,6 +1198,7 @@ class _Ids(_PermissionSetIds):
     AppBskyFeedRepost: str = 'app.bsky.feed.repost'
     AppBskyFeedSearchPosts: str = 'app.bsky.feed.searchPosts'
     AppBskyFeedSearchPostsV2: str = 'app.bsky.feed.searchPostsV2'
+    AppBskyFeedSearchTopics: str = 'app.bsky.feed.searchTopics'
     AppBskyFeedSendInteractions: str = 'app.bsky.feed.sendInteractions'
     AppBskyFeedThreadgate: str = 'app.bsky.feed.threadgate'
     AppBskyGraphBlock: str = 'app.bsky.graph.block'
@@ -1131,6 +1253,9 @@ class _Ids(_PermissionSetIds):
     AppBskyRichtextFacet: str = 'app.bsky.richtext.facet'
     AppBskyUnspeccedDefs: str = 'app.bsky.unspecced.defs'
     AppBskyUnspeccedGetAgeAssuranceState: str = 'app.bsky.unspecced.getAgeAssuranceState'
+    AppBskyUnspeccedGetAtmosphereActivityRecommendations: str = (
+        'app.bsky.unspecced.getAtmosphereActivityRecommendations'
+    )
     AppBskyUnspeccedGetAtmosphereApps: str = 'app.bsky.unspecced.getAtmosphereApps'
     AppBskyUnspeccedGetAtmosphereExploreArticleRecommendations: str = (
         'app.bsky.unspecced.getAtmosphereExploreArticleRecommendations'
@@ -1138,10 +1263,14 @@ class _Ids(_PermissionSetIds):
     AppBskyUnspeccedGetAtmosphereExploreGalleryRecommendations: str = (
         'app.bsky.unspecced.getAtmosphereExploreGalleryRecommendations'
     )
+    AppBskyUnspeccedGetAtmosphereExplorePublicationRecommendations: str = (
+        'app.bsky.unspecced.getAtmosphereExplorePublicationRecommendations'
+    )
     AppBskyUnspeccedGetAtmosphereExploreTab: str = 'app.bsky.unspecced.getAtmosphereExploreTab'
+    AppBskyUnspeccedGetAtmosphereRecommendations: str = 'app.bsky.unspecced.getAtmosphereRecommendations'
+    AppBskyUnspeccedGetAtmosphereRecommendedActivity: str = 'app.bsky.unspecced.getAtmosphereRecommendedActivity'
     AppBskyUnspeccedGetAtmosphereRecordView: str = 'app.bsky.unspecced.getAtmosphereRecordView'
     AppBskyUnspeccedGetAtmosphereRecordViews: str = 'app.bsky.unspecced.getAtmosphereRecordViews'
-    AppBskyUnspeccedGetAtmosphereTimeline: str = 'app.bsky.unspecced.getAtmosphereTimeline'
     AppBskyUnspeccedGetAtmosphereTimelineV2: str = 'app.bsky.unspecced.getAtmosphereTimelineV2'
     AppBskyUnspeccedGetConfig: str = 'app.bsky.unspecced.getConfig'
     AppBskyUnspeccedGetOnboardingSuggestedStarterPacks: str = 'app.bsky.unspecced.getOnboardingSuggestedStarterPacks'
@@ -1274,8 +1403,17 @@ class _Ids(_PermissionSetIds):
     ComAtprotoLabelSubscribeLabels: str = 'com.atproto.label.subscribeLabels'
     ComAtprotoLexiconResolveLexicon: str = 'com.atproto.lexicon.resolveLexicon'
     ComAtprotoLexiconSchema: str = 'com.atproto.lexicon.schema'
+    ComAtprotoManagedspaceCheckAccess: str = 'com.atproto.managedspace.checkAccess'
+    ComAtprotoManagedspacePolicy: str = 'com.atproto.managedspace.policy'
+    ComAtprotoMemberspaceDefs: str = 'com.atproto.memberspace.defs'
+    ComAtprotoMemberspaceListMembers: str = 'com.atproto.memberspace.listMembers'
+    ComAtprotoMemberspaceMember: str = 'com.atproto.memberspace.member'
+    ComAtprotoMemberspacePolicy: str = 'com.atproto.memberspace.policy'
+    ComAtprotoMemberspacePutMembers: str = 'com.atproto.memberspace.putMembers'
+    ComAtprotoMemberspaceRemoveMembers: str = 'com.atproto.memberspace.removeMembers'
     ComAtprotoModerationCreateReport: str = 'com.atproto.moderation.createReport'
     ComAtprotoModerationDefs: str = 'com.atproto.moderation.defs'
+    ComAtprotoPersonalspacePolicy: str = 'com.atproto.personalspace.policy'
     ComAtprotoRepoApplyWrites: str = 'com.atproto.repo.applyWrites'
     ComAtprotoRepoCreateRecord: str = 'com.atproto.repo.createRecord'
     ComAtprotoRepoDefs: str = 'com.atproto.repo.defs'
@@ -1310,10 +1448,41 @@ class _Ids(_PermissionSetIds):
     ComAtprotoServerRequestEmailConfirmation: str = 'com.atproto.server.requestEmailConfirmation'
     ComAtprotoServerRequestEmailUpdate: str = 'com.atproto.server.requestEmailUpdate'
     ComAtprotoServerRequestPasswordReset: str = 'com.atproto.server.requestPasswordReset'
+    ComAtprotoServerReserveKemKey: str = 'com.atproto.server.reserveKemKey'
     ComAtprotoServerReserveSigningKey: str = 'com.atproto.server.reserveSigningKey'
     ComAtprotoServerResetPassword: str = 'com.atproto.server.resetPassword'
     ComAtprotoServerRevokeAppPassword: str = 'com.atproto.server.revokeAppPassword'
     ComAtprotoServerUpdateEmail: str = 'com.atproto.server.updateEmail'
+    ComAtprotoSpaceApplyWrites: str = 'com.atproto.space.applyWrites'
+    ComAtprotoSpaceAuthorizeSpaceSync: str = 'com.atproto.space.authorizeSpaceSync'
+    ComAtprotoSpaceClearRecords: str = 'com.atproto.space.clearRecords'
+    ComAtprotoSpaceConfirmRegistration: str = 'com.atproto.space.confirmRegistration'
+    ComAtprotoSpaceCreateRecord: str = 'com.atproto.space.createRecord'
+    ComAtprotoSpaceCreateSpace: str = 'com.atproto.space.createSpace'
+    ComAtprotoSpaceDefs: str = 'com.atproto.space.defs'
+    ComAtprotoSpaceDeleteRecord: str = 'com.atproto.space.deleteRecord'
+    ComAtprotoSpaceDeleteSpace: str = 'com.atproto.space.deleteSpace'
+    ComAtprotoSpaceExportSpaceMeta: str = 'com.atproto.space.exportSpaceMeta'
+    ComAtprotoSpaceGetBlob: str = 'com.atproto.space.getBlob'
+    ComAtprotoSpaceGetDelegationToken: str = 'com.atproto.space.getDelegationToken'
+    ComAtprotoSpaceGetLatestCommit: str = 'com.atproto.space.getLatestCommit'
+    ComAtprotoSpaceGetRecord: str = 'com.atproto.space.getRecord'
+    ComAtprotoSpaceGetRepo: str = 'com.atproto.space.getRepo'
+    ComAtprotoSpaceGetSpace: str = 'com.atproto.space.getSpace'
+    ComAtprotoSpaceImportRepo: str = 'com.atproto.space.importRepo'
+    ComAtprotoSpaceImportSpaceMeta: str = 'com.atproto.space.importSpaceMeta'
+    ComAtprotoSpaceListBlobs: str = 'com.atproto.space.listBlobs'
+    ComAtprotoSpaceListRecords: str = 'com.atproto.space.listRecords'
+    ComAtprotoSpaceListRepoOps: str = 'com.atproto.space.listRepoOps'
+    ComAtprotoSpaceListSpaces: str = 'com.atproto.space.listSpaces'
+    ComAtprotoSpaceListWriters: str = 'com.atproto.space.listWriters'
+    ComAtprotoSpaceNotifyCredentialsRevoked: str = 'com.atproto.space.notifyCredentialsRevoked'
+    ComAtprotoSpaceNotifyRepoUpdate: str = 'com.atproto.space.notifyRepoUpdate'
+    ComAtprotoSpaceNotifySpaceUpdate: str = 'com.atproto.space.notifySpaceUpdate'
+    ComAtprotoSpacePolicy: str = 'com.atproto.space.policy'
+    ComAtprotoSpacePutRecord: str = 'com.atproto.space.putRecord'
+    ComAtprotoSpaceRemoveWriter: str = 'com.atproto.space.removeWriter'
+    ComAtprotoSpaceUpdateSpace: str = 'com.atproto.space.updateSpace'
     ComAtprotoSyncDefs: str = 'com.atproto.sync.defs'
     ComAtprotoSyncGetBlob: str = 'com.atproto.sync.getBlob'
     ComAtprotoSyncGetBlocks: str = 'com.atproto.sync.getBlocks'
@@ -1340,6 +1509,9 @@ class _Ids(_PermissionSetIds):
     ComAtprotoTempRevokeAccountCredentials: str = 'com.atproto.temp.revokeAccountCredentials'
     ComGermnetworkDeclaration: str = 'com.germnetwork.declaration'
     InternalBskyActorGetProfiles: str = 'internal.bsky.actor.getProfiles'
+    InternalBskyContactSendNotification: str = 'internal.bsky.contact.sendNotification'
+    InternalBskyFeedGetPosts: str = 'internal.bsky.feed.getPosts'
+    InternalBskyModerationDefs: str = 'internal.bsky.moderation.defs'
     NetworkBskyJetstreamGetBlock: str = 'network.bsky.jetstream.getBlock'
     NetworkBskyJetstreamGetSegment: str = 'network.bsky.jetstream.getSegment'
     NetworkBskyJetstreamGetZstdDictionary: str = 'network.bsky.jetstream.getZstdDictionary'
@@ -1369,11 +1541,14 @@ class _Ids(_PermissionSetIds):
     ToolsOzoneCommunicationListTemplates: str = 'tools.ozone.communication.listTemplates'
     ToolsOzoneCommunicationUpdateTemplate: str = 'tools.ozone.communication.updateTemplate'
     ToolsOzoneHostingGetAccountHistory: str = 'tools.ozone.hosting.getAccountHistory'
+    ToolsOzoneInboxAckPushNotifications: str = 'tools.ozone.inbox.ackPushNotifications'
     ToolsOzoneInboxAppealActionedSubject: str = 'tools.ozone.inbox.appealActionedSubject'
+    ToolsOzoneInboxClaimPushNotifications: str = 'tools.ozone.inbox.claimPushNotifications'
     ToolsOzoneInboxDefs: str = 'tools.ozone.inbox.defs'
     ToolsOzoneInboxGetAccountStatus: str = 'tools.ozone.inbox.getAccountStatus'
     ToolsOzoneInboxGetActionedSubject: str = 'tools.ozone.inbox.getActionedSubject'
     ToolsOzoneInboxGetNotificationPreferences: str = 'tools.ozone.inbox.getNotificationPreferences'
+    ToolsOzoneInboxGetPushPreference: str = 'tools.ozone.inbox.getPushPreference'
     ToolsOzoneInboxGetReport: str = 'tools.ozone.inbox.getReport'
     ToolsOzoneInboxGetUnreadCount: str = 'tools.ozone.inbox.getUnreadCount'
     ToolsOzoneInboxListActionedSubjects: str = 'tools.ozone.inbox.listActionedSubjects'
@@ -1384,6 +1559,7 @@ class _Ids(_PermissionSetIds):
     ToolsOzoneModerationCancelScheduledActions: str = 'tools.ozone.moderation.cancelScheduledActions'
     ToolsOzoneModerationDefs: str = 'tools.ozone.moderation.defs'
     ToolsOzoneModerationEmitEvent: str = 'tools.ozone.moderation.emitEvent'
+    ToolsOzoneModerationEmitEvents: str = 'tools.ozone.moderation.emitEvents'
     ToolsOzoneModerationGetAccountPreferences: str = 'tools.ozone.moderation.getAccountPreferences'
     ToolsOzoneModerationGetAccountTimeline: str = 'tools.ozone.moderation.getAccountTimeline'
     ToolsOzoneModerationGetEvent: str = 'tools.ozone.moderation.getEvent'
@@ -1416,8 +1592,10 @@ class _Ids(_PermissionSetIds):
     ToolsOzoneReportGetLatestReport: str = 'tools.ozone.report.getLatestReport'
     ToolsOzoneReportGetLiveStats: str = 'tools.ozone.report.getLiveStats'
     ToolsOzoneReportGetReport: str = 'tools.ozone.report.getReport'
+    ToolsOzoneReportGetStatGroupDetails: str = 'tools.ozone.report.getStatGroupDetails'
     ToolsOzoneReportListActivities: str = 'tools.ozone.report.listActivities'
     ToolsOzoneReportQueryActivities: str = 'tools.ozone.report.queryActivities'
+    ToolsOzoneReportQueryModeratorActivity: str = 'tools.ozone.report.queryModeratorActivity'
     ToolsOzoneReportQueryReports: str = 'tools.ozone.report.queryReports'
     ToolsOzoneReportReassignQueue: str = 'tools.ozone.report.reassignQueue'
     ToolsOzoneReportRefreshStats: str = 'tools.ozone.report.refreshStats'

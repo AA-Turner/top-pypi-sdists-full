@@ -735,6 +735,8 @@ def _business_process_main(
                 background_thread = threading.Thread(
                     target=background, daemon=True
                 )
+            # 订阅需要访问事件监听器和后台任务实际更新的那份状态。
+            executor.business_controller = controller
         if background_thread is not None:
             runtime.threads.append(background_thread)
             background_thread.start()

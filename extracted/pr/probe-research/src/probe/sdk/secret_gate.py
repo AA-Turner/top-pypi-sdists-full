@@ -39,8 +39,9 @@ never rewrites a researcher's data. See `_findings`.
 
 WHAT STILL REFUSES
 ------------------
-Resource limits, an unreadable source, and a credential in the SOURCE PATH --
-a path is echoed into rows, logs and errors, and there is nothing to rewrite.
+Resource limits and an unreadable source. A credential in the source PATH does
+not (agent feedback FO, C1): the bytes go up, the callers leave the local path
+out of the row, and the server masks the name.
 
 HOW MUCH OF THIS RUNS HERE
 --------------------------
@@ -54,7 +55,8 @@ background (`Journal.promote_waiting`), never on the caller's thread.
 
 `PROBE_ARTIFACT_OPAQUE_POLICY=block` (`strict_policy`) keeps the FULL
 inspection on this machine, synchronously, as before: every encoding decoded
-and redacted, and anything opaque refused. Every refusal here is value-free:
+and redacted, and anything opaque refused (`OpaqueUpload`), one file at a time,
+unless the write keeps its text (`is_text_kept`). Every refusal here is value-free:
 no matched text, no file bytes, no key material in any message.
 """
 
@@ -79,7 +81,7 @@ from collections import OrderedDict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..foundation.transcripts.credential_scan.credential_scan import redact, scan
@@ -92,6 +94,11 @@ try:
     from .errors import RosError as _RefusalBase
 except ImportError:  # the vendored server/engine copies carry no SDK error tree
     _RefusalBase = Exception
+try:
+    from .keep_secrets import is_text_kept
+except ImportError:  # nor the SDK's keep-secrets switch
+    def is_text_kept() -> bool:
+        return False
 
 
 class CredentialBlocked(_RefusalBase):
@@ -105,11 +112,18 @@ class CredentialBlocked(_RefusalBase):
     (``journal.classify``, output capture) test for this class by name, ahead
     of any ``RosError`` clause."""
 
+    #: The rule that refused it, in plain words (the message without its lead and its advice).
+    rule = ""
 
-class CredentialInPath(CredentialBlocked):
-    """The PATH, not the content, is credential-shaped. Its own type because a
-    caller that falls back to recording a path (a pointer) must never do it for
-    this one, and a message is no contract to branch on."""
+
+#: What sends a file the block policy holds.
+SEND_AS_IS = ("To send it as it is: --keep-secrets \"<why>\" on the command, or PROBE_KEEP_SECRETS=\"<why>\" on the "
+              "job")
+
+
+class OpaqueUpload(CredentialBlocked):
+    """`PROBE_ARTIFACT_OPAQUE_POLICY=block` holds this one file: the check cannot
+    read all of it. Sent as it is when its write keeps its text."""
 
 
 class SourceUnreadable(CredentialBlocked):
@@ -204,7 +218,9 @@ def policy() -> ScanPolicy:
 
 def _refuse(reason: str) -> None:
     # Never interpolate a filename, content, archive member, or exception value.
-    raise CredentialBlocked("Artifact upload refused: " + reason) from None
+    refusal = CredentialBlocked("Artifact upload refused: " + reason)
+    refusal.rule = reason
+    raise refusal from None
 
 
 def _refuse_unreadable() -> None:
@@ -398,7 +414,9 @@ def _inspect_bytes(raw: bytes, limits: ScanPolicy, accel=None) -> InspectionResu
 
     def incomplete(reason: str) -> None:
         if not limits.allow_opaque:
-            _refuse(reason)
+            refusal = OpaqueUpload(f"Artifact upload refused: {reason}. {SEND_AS_IS}")
+            refusal.rule = reason
+            raise refusal from None
         if reason not in incomplete_reasons:
             incomplete_reasons.append(reason)
 
@@ -762,8 +780,21 @@ def redact_quick_bytes(raw: bytes) -> tuple[bytes, InspectionResult]:
 def strict_policy() -> bool:
     """`PROBE_ARTIFACT_OPAQUE_POLICY=block`: the opt-in policy that refuses what
     it cannot fully read. It keeps the full inspection on this machine, on the
-    caller's thread."""
-    return not policy().allow_opaque
+    caller's thread. Off for a write that keeps its text."""
+    return not policy().allow_opaque and not is_text_kept()
+
+
+def find_hold_rule(raw: bytes, *, depth: int) -> str | None:
+    """The rule `PROBE_ARTIFACT_OPAQUE_POLICY=block` holds this one file by, or None (always, with the policy off).
+    ``depth``: how many containers it goes up inside, which the upload's own check opens first."""
+    if not strict_policy():
+        return None
+    limits = policy()
+    try:
+        inspect_bytes(raw, scan_policy=replace(limits, max_depth=limits.max_depth - depth))
+    except CredentialBlocked as refusal:
+        return refusal.rule
+    return None
 
 
 def _read_checked(stream, *, scan_policy: ScanPolicy | None = None) -> bytes:
@@ -795,22 +826,15 @@ def read_upload(path, *, scan_policy: ScanPolicy | None = None) -> bytes:
 
 
 def read_source(path) -> bytes:
-    """The file's bytes with the path and size checks and NO content scan: for
+    """The file's bytes with the size check and NO content scan: for
     a digest of the file as it sits, or bytes already redacted upstream."""
     return _read_source(path, inspect=False)
 
 
 def has_credential_in_path(path) -> bool:
     """Whether the path itself looks like it holds a credential: a caller that
-    stores a path it did not upload (a skipped file's name) asks this first."""
+    sends a path (a pointer, a skipped file's name) asks this first."""
     return any(_findings(os.fspath(path)))
-
-
-def _check_path(path) -> None:
-    # A path is not content: it is echoed in rows, logs and errors, and there
-    # is nothing to rewrite. This stays a refusal.
-    if has_credential_in_path(path):
-        raise CredentialInPath("Artifact upload refused: credential detected in source path") from None
 
 
 def _check_source(info: os.stat_result, scan_policy: ScanPolicy | None = None) -> None:
@@ -821,7 +845,6 @@ def _check_source(info: os.stat_result, scan_policy: ScanPolicy | None = None) -
 
 
 def _read_source(path, *, scan_policy: ScanPolicy | None = None, inspect: bool) -> bytes:
-    _check_path(path)
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
         with os.fdopen(fd, "rb") as stream:
@@ -984,8 +1007,8 @@ def prepare_upload(path, *, is_reference: bool = False, verbatim: bool = False):
 
 
 def check_upload(path, *, force: bool = False, is_reference: bool = False) -> None:
-    """The checks that must answer before a call returns: a credential in the
-    path, a source that is not a regular file, a file over the limit. The
+    """The checks that must answer before a call returns: a source that is not
+    a regular file, a file over the limit. The
     CONTENT is scanned once, where it is redacted (`prepare_upload`, or the
     outbox's promotion of a queued upload) -- not here as well."""
     if path is None or is_reference:
@@ -994,7 +1017,6 @@ def check_upload(path, *, force: bool = False, is_reference: bool = False) -> No
         # force is intentionally unable to waive a credential finding.
         read_upload(path)
         return
-    _check_path(path)
     try:
         info = os.stat(path)
     except OSError:

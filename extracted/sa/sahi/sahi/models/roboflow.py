@@ -114,6 +114,8 @@ class RoboflowDetectionModel(DetectionModel):
             **kwargs: Additional keyword arguments.
         """
         self.model = model
+        # the model runs at its own resolution, image_size changes it only when it is set later
+        self._loaded_image_size = self.image_size
 
     def load_model(self) -> None:
         """Load detection model from Roboflow.
@@ -153,10 +155,9 @@ class RoboflowDetectionModel(DetectionModel):
 
             # deprecated rfdetr classes are wrapped, so match by name rather than isinstance(model, type)
             if callable(model) and getattr(model, "__name__", None) in model_names:
-                model_params = dict(
-                    device=self._device,
-                    num_classes=len(self.category_mapping.keys()) if self.category_mapping else None,
-                )
+                model_params: dict[str, Any] = dict(device=self._device)
+                if self.category_mapping:
+                    model_params["num_classes"] = len(self.category_mapping)
                 if model_path:
                     model_params["pretrain_weights"] = model_path
                     if self.image_size:
@@ -188,7 +189,9 @@ class RoboflowDetectionModel(DetectionModel):
         if self._use_universe:
             self._original_predictions = self.model.infer(image, confidence=self.confidence_threshold)
         else:
-            self._original_predictions = [self.model.predict(image, threshold=self.confidence_threshold)]
+            changed = self.image_size is not None and self.image_size != self._loaded_image_size
+            shape = (int(self.image_size), int(self.image_size)) if changed else None
+            self._original_predictions = [self.model.predict(image, threshold=self.confidence_threshold, shape=shape)]
 
     @property
     def has_mask(self) -> bool:
@@ -293,11 +296,14 @@ class RoboflowDetectionModel(DetectionModel):
                 shift_amount_list_typed,
                 full_shape_list_typed or [],
             ):
-                for xyxy, mask, confidence, class_id in zip_longest(
+                # rfdetr >= 1.7 names each detection, for pretrained COCO and fine-tuned models alike
+                class_names = original_detection.data.get("class_name")
+                for xyxy, mask, confidence, class_id, class_name in zip_longest(
                     original_detection.xyxy,
                     original_detection.mask if original_detection.mask is not None else [],
                     original_detection.confidence,
                     original_detection.class_id,
+                    class_names if class_names is not None else [],
                 ):
                     segmentation = get_coco_segmentation_from_bool_mask(mask) if mask is not None else None
 
@@ -305,7 +311,7 @@ class RoboflowDetectionModel(DetectionModel):
                         bbox=xyxy,
                         segmentation=segmentation,
                         category_id=int(class_id),
-                        category_name=category_names.get(str(int(class_id))),
+                        category_name=category_names.get(str(int(class_id))) if category_names else class_name,
                         score=float(confidence),
                         shift_amount=shift_amount,
                         full_shape=full_shape,

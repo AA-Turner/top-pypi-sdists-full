@@ -15,6 +15,10 @@ from . import launch as _launch
 from . import preempt as _preempt
 from . import program as _program
 from .oom import OomCounter
+from ..closing.drain import THROWAWAY_WAIT_SECONDS
+from ..closing.pod_spill import is_outbox_throwaway
+from ...capture.code.hand_set import NamedCode
+from ...capture.logs import early as _early
 from ...capture.logs import stream as _logstream
 from ...capture import outputs as _outputs
 from ....foundation.safe_warn import safe_warn as _diagnostics
@@ -40,6 +44,9 @@ SUBMITTER_ROLE = "submitter"
 JOB_ROLE = "job"
 #: How long a launch waits on its code snapshot before it says so on stderr (one line).
 SNAPSHOT_NOTICE_AFTER_S = 2.0
+#: `_settle_captured` gives up after this long with no answer from Probe, and after twice this long with nothing sent.
+CAPTURED_OUTAGE_SECONDS = 10.0
+CAPTURED_STALL_SECONDS = 30.0
 
 
 class ExecuteMixin:
@@ -55,6 +62,10 @@ class ExecuteMixin:
         outputs: str | os.PathLike | None = None,
         capture_outputs: bool | None = None,
         venv: str | None = None,
+        git: str | None = None,
+        repo: str | None = None,
+        commit: str | None = None,
+        path: str | None = None,
     ) -> subprocess.CompletedProcess:
         """Run a local command with deterministic run/process correlation.
 
@@ -74,7 +85,8 @@ class ExecuteMixin:
         (``PROBE_CAPTURE_OWNER``/``_ROOT`` for the folder,
         ``PROBE_CAPTURE_LOG_OWNER`` for its output) so a ``probe.init()`` inside
         it does not capture the same thing twice. ``env`` sets variables in the
-        child's environment; a None value removes one.
+        child's environment; a None value removes one. ``git``, or ``repo``, ``commit`` and ``path``, say where the
+        folder's code is in git when the folder itself is not (`Run.snapshot`).
         """
         if not argv:
             raise ValueError("argv must not be empty")
@@ -85,18 +97,19 @@ class ExecuteMixin:
         # the raw one. The raw argv is kept only for the actual subprocess
         # invocation and for `snapshot(argv=argv)` below, which scrubs
         # internally and needs the raw form for entrypoint detection.
-        scrubbed_argv, _ = _launch.scrub_argv(list(argv))
+        scrubbed_argv, _ = _launch.to_recorded_argv(list(argv), run=self.id)
         # Every executed run snapshots by default (design D3). detect_venv=True
         # because THIS interpreter is the launcher, not the environment being
         # recorded -- see Run.snapshot's docstring. Failure never blocks the
         # child: capture is never a gate, opt-in or otherwise (maintainer
         # decision 2026-08-06) -- it only ever warns.
+        named = {"git": git, "repo": repo, "commit": commit, "path": path}
+        is_named = NamedCode.parse(**named) is not None  # a wrong one raises here, before the command starts
         code_snapshot = None
-        if os.environ.get("PROBE_AUTO_SNAPSHOT", "1") != "0":
-            self._listed_file_count = None
+        if is_named or os.environ.get("PROBE_AUTO_SNAPSHOT", "1") != "0":
             # A venv that cannot list its packages costs the environment only, never the code.
             code_snapshot = LaunchSnapshot(
-                self, cwd=cwd, venv=venv, detect_venv=True, argv=argv, is_env_optional=True
+                self, cwd=cwd, venv=venv, detect_venv=True, argv=argv, is_env_optional=True, **named
             ).start()
             if finalize:
                 # A local run waits: the code recorded is the code that starts. A hand-off
@@ -184,6 +197,10 @@ class ExecuteMixin:
         else:
             process_env.pop("PROBE_RUN_EPOCH", None)
         process_env.pop(UNJOINED_RUN_ENV, None)
+        if self._has_recorded_commit and not self._has_unread_changes:  # known only for a command this launcher waited to start
+            process_env[LAUNCH_CODE_ENV] = build_attempt(self)
+        else:
+            process_env.pop(LAUNCH_CODE_ENV, None)
         # What the child reads (lineage). This process cannot see a child's
         # opens, so a Python child gets a small stdlib hook through an injected
         # `sitecustomize` and spools them; this launcher hashes and sends them
@@ -239,13 +256,14 @@ class ExecuteMixin:
         oom = None
         process_env.pop(_preempt.EXIT_NOTE_ENV, None)
         if finalize:
-            oom = OomCounter()
+            oom = OomCounter(_program.get_starter_pid())
             try:
                 note_folder = tempfile.mkdtemp(prefix="probe-exit-")
                 process_env[_preempt.EXIT_NOTE_ENV] = note_folder
             except OSError:
                 note_folder = None
         log_stats = None
+        started_pids: list[int] = []
         spawned_at = time.monotonic()
         try:
             if log_path is not None:
@@ -263,10 +281,15 @@ class ExecuteMixin:
                     # Only once the tee is live: a child told its output is
                     # logged, when it is not, would keep no log at all.
                     teed_env={_outputs.LOG_OWNER_ENV: socket.gethostname()},
+                    on_start=started_pids.append,
+                    on_end=oom.note_end if oom is not None else None,
                 )
             else:
                 # Here, or by the `probe` shim when this runs in the service (T42).
-                result = _program.run_program(argv, cwd=cwd, env=process_env)
+                result = _program.run_program(
+                    argv, cwd=cwd, env=process_env, on_start=started_pids.append,
+                    on_end=oom.note_end if oom is not None else None,
+                )
         except BaseException as exc:
             _remove_folder(note_folder)
             if code_snapshot is not None and not isinstance(exc, KeyboardInterrupt):
@@ -309,16 +332,16 @@ class ExecuteMixin:
             raise
         self._job_ran_seconds = time.monotonic() - spawned_at  # `probe exec`'s "never joined" advice reads it
         if code_snapshot is not None:
-            code_snapshot.wait()  # a hand-off's: its record lands before this launcher exits
+            code_snapshot.finish()  # a hand-off's: its record is on its way before this launcher exits
         # The job's end, stamped as it exits: a close queued for Probe lands later (`OfflineRun.set_status`).
         self._job_ended_at = job_ended_at = _now()
         verdict = _read_exit_verdict(result.returncode, note_folder, oom)
         _remove_folder(note_folder)
         stopped = verdict == "canceled" and result.returncode < 0
-        if finalize and stopped:
+        if finalize and stopped and started_pids:
             # Before the sweep: a killed SDK child's own lease, reported gone by the watcher,
             # would count `crashed` over this verdict (`_release_dead_writer`).
-            self._release_dead_writer(verdict)
+            self._release_dead_writer(verdict, started_pids[0])
         attributes = {
             "argv": scrubbed_argv,
             "cwd": cwd or os.getcwd(),
@@ -387,6 +410,8 @@ class ExecuteMixin:
             # the child's exit code.
             if finalize:
                 self.set_status(verdict, only_if_running=True)
+        if enqueued:
+            self._settle_captured(can_wait=timeout is None)
         return result
 
     def _finalize_child_reads(self, *, interrupted: bool = False) -> None:
@@ -408,7 +433,8 @@ class ExecuteMixin:
     def _deliver_captured(self, deadline: float | None) -> None:
         """Try to deliver captured outputs before the terminal status, like
         finish(), within what is left of the close's deadline. They are
-        non-blocking: whatever does not land is left to the detached drainer."""
+        non-blocking: whatever does not land is left to the detached drainer
+        (`_settle_captured` on a throwaway disk)."""
         if getattr(self._client, "_drains_by_hand", False):
             return  # an offline run: only `probe sync` delivers its queue, nothing here can
         while deadline is None or time.monotonic() < deadline:
@@ -424,6 +450,38 @@ class ExecuteMixin:
                 self._client.hand_off_delivery()
         except Exception:  # noqa: BLE001
             pass
+
+    def _settle_captured(self, *, can_wait: bool) -> None:
+        """On a throwaway disk, wait while the worker sends what is left of the captured files: the machine may end with
+        this launcher (DESIGN.md, "Captured files on a throwaway disk"). A job that closed its run itself left its
+        launcher nothing else to wait for. Never while the machine is being stopped, nor long with nobody answering. Then
+        say what of the run is still here."""
+        if getattr(self._client, "_drains_by_hand", False):
+            return
+        try:
+            if not is_outbox_throwaway(self):
+                return
+            if can_wait and _preempt.ending() is None and self._queued_ops_any(self._client.journal.pending()):
+                self._wait_for_worker(
+                    time.monotonic() + THROWAWAY_WAIT_SECONDS,
+                    outage_limit=CAPTURED_OUTAGE_SECONDS, stall_limit=CAPTURED_STALL_SECONDS,
+                )
+            self._say_unsent()
+        except Exception:  # noqa: BLE001 -- the child's exit code is recorded and returned regardless
+            pass
+
+    def _say_unsent(self) -> None:
+        from ...delivery.outbox.waiter import render_drain_command
+        from ...delivery.outbox.waiter.scan import count_run, worker_queues
+
+        journal = self._client.journal
+        left = count_run(worker_queues(journal), self.id, min_epoch=self.write_epoch, lock_timeout=5.0).to_send
+        if left:
+            _early.print_status(
+                f"probe: run {self.id}: {left} write(s) are not sent yet. They are in "
+                f"{journal.outbox_root}, which goes with this machine. To send them before it does: "
+                f"`{render_drain_command(self._client, self.id)}`."
+            )
 
 
 class LaunchSnapshot:
@@ -450,9 +508,20 @@ class LaunchSnapshot:
         finally:
             self._notice.cancel()
 
+    def finish(self) -> None:
+        """The program ended: nothing of the snapshot is queued after this, and what is still queued is handed to
+        the Probe service when this client sends nothing by itself."""
+        self.wait()
+        self._run._settle_open_snapshot()
+        client = self._run._client
+        if not client.async_writes and not getattr(client, "_drains_by_hand", False):
+            client._kick_drainer(force=True)
+
     def _capture(self) -> None:
+        run = self._run
         try:
-            self._run.snapshot(**self._snapshot_kw)
+            # A strict client asked for its writes in hand; else they are in the outbox before the command starts.
+            (run._snapshot_at_launch if run._client.fail_open else run.snapshot)(**self._snapshot_kw)
         except Exception as exc:  # noqa: BLE001
             # Not `warnings.warn`: under `-W error` that raised here and aborted the launch.
             _diagnostics.warn(f"auto-snapshot failed; run continues uncaptured: {exc}")
@@ -462,10 +531,8 @@ class LaunchSnapshot:
     def _say_still_capturing(self) -> None:
         if self._done.is_set():
             return
-        count = getattr(self._run, "_listed_file_count", None)
-        what = f"{count} files" if isinstance(count, int) else "listing files"
         try:
-            print(f"probe: capturing code snapshot ({what})…", file=sys.stderr, flush=True)
+            print("probe: reading the code and packages this run starts from…", file=sys.stderr, flush=True)
         except Exception:  # noqa: BLE001 -- a progress line, never a failure
             pass
 
@@ -485,5 +552,6 @@ def _remove_folder(folder: str | None) -> None:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+from probe.sdk.run.files.job_record import LAUNCH_CODE_ENV, build_attempt  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.closing.status import _status_for_exit  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.metrics.values import _now  # noqa: E402 -- pieces need each other; the front door loads this one first

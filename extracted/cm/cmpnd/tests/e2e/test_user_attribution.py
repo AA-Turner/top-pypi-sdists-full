@@ -9,6 +9,7 @@ import dspy
 import pytest
 
 import cmpnd
+from cmpnd_ingest.endpoints import Endpoints
 from tests.e2e.conftest import CMPND_E2E_API_KEY, E2E_ENDPOINT, flush_and_wait
 
 pytestmark = pytest.mark.e2e
@@ -104,7 +105,7 @@ def test_legacy_api_key_produces_null_user_id(trace_capture):
         import httpx
 
         r = httpx.get(
-            f"{endpoint}/api/v1/traces/{trace_capture.last_trace_id}",
+            Endpoints(endpoint, legacy_key).url("GET", f"/api/v1/traces/{trace_capture.last_trace_id}"),
             headers={"X-API-Key": legacy_key},
         )
         r.raise_for_status()

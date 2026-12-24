@@ -145,6 +145,17 @@ def _targets(status: dict[str, Any], model_id: str) -> list[tuple[str, str, str,
     return sorted(rows)
 
 
+def _regions(model: dict[str, Any]) -> str | Text:
+    regions = model.get("regions")
+    if not isinstance(regions, list) or not regions:
+        return tables.none()
+    if len(regions) >= 6:
+        return f"global ({len(regions)})"
+    if len(regions) <= 3:
+        return ", ".join(str(r) for r in regions)
+    return f"{', '.join(str(r) for r in regions[:2])} +{len(regions) - 2}"
+
+
 def _format_table(
     models: list[dict], *, color: bool | None, status: dict[str, Any] | None = None,
     width: int | None = None,
@@ -152,6 +163,7 @@ def _format_table(
     columns = [
         tables.Column("MODEL", style="bold"),
         tables.Column("RUNS ON", drop=3),
+        tables.Column("REGIONS", drop=5, style=tables.DIM),
         tables.Column("TYPE", drop=4, style=tables.DIM),
         tables.Column("PRICE", drop=2, justify="right"),
         tables.Column("STATE"),
@@ -161,7 +173,8 @@ def _format_table(
     rows, sections = [], []
     for index, model in enumerate(models):
         rows.append([
-            public_model(model["id"]), _runs_on(model), model.get("type"), _price(model),
+            public_model(model["id"]), _runs_on(model), _regions(model), model.get("type"),
+            _price(model),
             _state(model.get("state")),
             Text("beta", style="magenta") if model.get("beta") else Text(""),
         ])
@@ -172,7 +185,7 @@ def _format_table(
             serves = provider if variant == "default" else f"{provider} · {variant}"
             rows.append([Text(f"  {branch} {region}", style=f"not bold {tables.DIM}"),
                          tables.dim(serves),
-                         Text(""), Text(""), _state(state), Text("")])
+                         Text(""), Text(""), Text(""), _state(state), Text("")])
         following = models[index + 1] if index + 1 < len(models) else None
         if following is not None and _group(following) != _group(model):
             sections.append(len(rows) - 1)

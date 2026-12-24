@@ -49,7 +49,7 @@ class NotificationManager(System.Object):
         :param subject: Subject of the email
         :param message: Message body, up to 10kb
         :param data: Data attachment (optional)
-        :param address: Email address to send to, if null will default to users email
+        :param address: Email address to send to, if null will default to user's email
         :param headers: Optional email headers to use
         """
         ...
@@ -62,7 +62,7 @@ class NotificationManager(System.Object):
         :param subject: Subject of the email
         :param message: Message body, up to 10kb
         :param data: Data attachment (optional)
-        :param address: Email address to send to, if null will default to users email
+        :param address: Email address to send to, if null will default to user's email
         :param headers: Optional email headers to use
         """
         ...
@@ -70,7 +70,7 @@ class NotificationManager(System.Object):
     @overload
     def ftp(self, hostname: str, username: str, password: str, file_path: str, file_content: typing.List[int], port: typing.Optional[int] = None) -> bool:
         """
-        Send a file to the FTP specified server using password authentication over insecure FTP.
+        Send a file to the specified FTP server using password authentication over insecure FTP.
         
         :param hostname: FTP server hostname
         :param username: The FTP server username
@@ -84,7 +84,7 @@ class NotificationManager(System.Object):
     @overload
     def ftp(self, hostname: str, username: str, password: str, file_path: str, file_content: str, port: typing.Optional[int] = None) -> bool:
         """
-        Send a file to the FTP specified server using password authentication over insecure FTP.
+        Send a file to the specified FTP server using password authentication over insecure FTP.
         
         :param hostname: FTP server hostname
         :param username: The FTP server username
@@ -98,7 +98,7 @@ class NotificationManager(System.Object):
     @overload
     def sftp(self, hostname: str, username: str, password: str, file_path: str, file_content: typing.List[int], port: typing.Optional[int] = None) -> bool:
         """
-        Send a file to the FTP specified server using password authentication over SFTP.
+        Send a file to the specified FTP server using password authentication over SFTP.
         
         :param hostname: FTP server hostname
         :param username: The FTP server username
@@ -112,7 +112,7 @@ class NotificationManager(System.Object):
     @overload
     def sftp(self, hostname: str, username: str, password: str, file_path: str, file_content: str, port: typing.Optional[int] = None) -> bool:
         """
-        Send a file to the FTP specified server using password authentication over SFTP.
+        Send a file to the specified FTP server using password authentication over SFTP.
         
         :param hostname: FTP server hostname
         :param username: The FTP server username
@@ -126,7 +126,7 @@ class NotificationManager(System.Object):
     @overload
     def sftp(self, hostname: str, username: str, private_key: str, private_key_passphrase: str, file_path: str, file_content: typing.List[int], port: typing.Optional[int] = None) -> bool:
         """
-        Send a file to the FTP specified server using password authentication over SFTP using SSH keys.
+        Send a file to the specified FTP server using password authentication over SFTP using SSH keys.
         
         :param hostname: FTP server hostname
         :param username: The FTP server username
@@ -142,7 +142,7 @@ class NotificationManager(System.Object):
     @overload
     def sftp(self, hostname: str, username: str, private_key: str, private_key_passphrase: str, file_path: str, file_content: str, port: typing.Optional[int] = None) -> bool:
         """
-        Send a file to the FTP specified server using password authentication over SFTP using SSH keys.
+        Send a file to the specified FTP server using password authentication over SFTP using SSH keys.
         
         :param hostname: FTP server hostname
         :param username: The FTP server username
@@ -363,7 +363,7 @@ class NotificationEmail(QuantConnect.Notifications.Notification):
         """
         Default constructor for sending an email notification
         
-        :param address: Address to send to, if null will default to users email. Will throw ArgumentException if invalid
+        :param address: Address to send to, if null will default to user's email. Will throw ArgumentException if invalid
         Validate.EmailAddress
         :param subject: Subject of the email. Will set to string.Empty if null
         :param message: Message body of the email. Will set to string.Empty if null
@@ -412,7 +412,7 @@ class NotificationTelegram(QuantConnect.Notifications.Notification):
         or group ID. Note: The bot must have an open chat with the user or be
         added to the group for messages to deliver.
         
-        :param id: User Id or Group Id to send the message too
+        :param id: User Id or Group Id to send the message to
         :param message: Message to send
         :param token: Bot token to use, if null defaults to "telegram-token"
         in config on send
@@ -471,7 +471,7 @@ class NotificationFtp(QuantConnect.Notifications.Notification):
     @overload
     def __init__(self, hostname: str, username: str, password: str, file_path: str, file_content: typing.List[int], secure: bool = True, port: typing.Optional[int] = None) -> None:
         """
-        Constructor for a notification to sent as a file to an FTP server using password authentication.
+        Constructor for a notification to be sent as a file to an FTP server using password authentication.
         
         :param hostname: FTP server hostname
         :param username: The FTP server username
@@ -486,7 +486,7 @@ class NotificationFtp(QuantConnect.Notifications.Notification):
     @overload
     def __init__(self, hostname: str, username: str, private_key: str, private_key_passphrase: str, file_path: str, file_content: typing.List[int], port: typing.Optional[int] = None) -> None:
         """
-        Constructor for a notification to sent as a file to an FTP server over SFTP using SSH keys.
+        Constructor for a notification to be sent as a file to an FTP server over SFTP using SSH keys.
         
         :param hostname: FTP server hostname
         :param username: The FTP server username
@@ -502,7 +502,7 @@ class NotificationFtp(QuantConnect.Notifications.Notification):
     @overload
     def __init__(self, hostname: str, username: str, password: str, file_path: str, file_content: str, secure: bool = True, port: typing.Optional[int] = None) -> None:
         """
-        Constructor for a notification to sent as a file to an FTP server using password authentication.
+        Constructor for a notification to be sent as a file to an FTP server using password authentication.
         
         :param hostname: FTP server hostname
         :param username: The FTP server username
@@ -517,7 +517,7 @@ class NotificationFtp(QuantConnect.Notifications.Notification):
     @overload
     def __init__(self, hostname: str, username: str, private_key: str, private_key_passphrase: str, file_path: str, file_content: str, port: typing.Optional[int] = None) -> None:
         """
-        Constructor for a notification to sent as a file to an FTP server over SFTP using SSH keys.
+        Constructor for a notification to be sent as a file to an FTP server over SFTP using SSH keys.
         
         :param hostname: FTP server hostname
         :param username: The FTP server username

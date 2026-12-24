@@ -1,5 +1,6 @@
 """waiter/: one waiter for every caller that waits on the worker (`finish()`, `probe run end`, R15)."""
 
+from probe.sdk.delivery.outbox.waiter.drain_command import render_drain_command
 from probe.sdk.delivery.outbox.waiter.incomplete import DeliveryIncomplete, describe, get_recovery_server
 from probe.sdk.delivery.outbox.waiter.marks import (
     MARK_STALE_SECONDS,
@@ -34,6 +35,7 @@ __all__ = [
     "find_unsent",
     "get_recovery_server",
     "mark_waiting",
+    "render_drain_command",
     "touch_mark",
     "waited_runs",
 ]

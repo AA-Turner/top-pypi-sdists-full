@@ -82,6 +82,7 @@ __all__ = [
     "ApiKey",
     "ApiKeyList",
     "ApplyAdvanceParams",
+    "ApplyAdvanceParamsAdditionalAdvancesItem",
     "ApplyAdvanceParamsRemainder",
     "ApplyChartTemplateParams",
     "ApplyEntryTemplateParams",
@@ -146,6 +147,7 @@ __all__ = [
     "BacktestRuleParams",
     "Balance",
     "BalanceAutoRecharge",
+    "BalanceCfdiStorage",
     "BalanceLowEvent",
     "BalancePacksItem",
     "BalancePlanTimbres",
@@ -296,6 +298,8 @@ __all__ = [
     "ComparativeStatementsIncomeStatementYearToDateSectionsItemLinesItem",
     "ComparativeStatementsIncomeStatementYearToDateSectionsItemTotal",
     "CompareSuaCedulaParams",
+    "CompleteCrmTaskParams",
+    "CompleteCrmTaskParamsNextTask",
     "CompleteProductionOrderParams",
     "CompleteProductionOrderParamsOtherCostsItem",
     "ComplianceOpinion",
@@ -362,6 +366,11 @@ __all__ = [
     "CreateCostCenterParams",
     "CreateCostOfSalesParams",
     "CreateCreditNoteParams",
+    "CreateCrmActivityParams",
+    "CreateCrmActivityParamsNextTask",
+    "CreateCrmOpportunityParams",
+    "CreateCrmOpportunityParamsContact",
+    "CreateCrmOpportunityParamsNextTask",
     "CreateCustomerDataRequestParams",
     "CreateCustomerGroupParams",
     "CreateCustomerParams",
@@ -390,6 +399,8 @@ __all__ = [
     "CreateInvoiceBatchParams",
     "CreateInvoiceBatchParamsInvoicesItem",
     "CreateInvoiceShareLinkParams",
+    "CreateInvoiceUploadParams",
+    "CreateInvoiceUploadParamsFilesItem",
     "CreateIssuerOnboardingLinkParams",
     "CreateIssuerParams",
     "CreateIssuerParamsDonationAuthorization",
@@ -584,6 +595,16 @@ __all__ = [
     "CreateVatRefundRequestParamsInformationRequestsItem",
     "CreateWarehouseParams",
     "CreateWebhookEndpointParams",
+    "CrmActivity",
+    "CrmOpportunity",
+    "CrmOpportunityAccount",
+    "CrmOpportunityDetail",
+    "CrmOpportunityDetailAccount",
+    "CrmOpportunityDetailContactsItem",
+    "CrmOpportunityList",
+    "CrmStage",
+    "CrmStageList",
+    "CrmTask",
     "CrossCheckCfdi",
     "CrossCheckCfdiCfdiItem",
     "CrossCheckCfdiExplanation",
@@ -936,8 +957,12 @@ __all__ = [
     "InvitePortalSupplierParams",
     "Invoice",
     "InvoiceAdvanceApplication",
+    "InvoiceAdvanceApplicationAdditionalAdvancesItem",
+    "InvoiceAdvanceApplicationAdditionalAdvancesItemApplied",
+    "InvoiceAdvanceApplicationAdditionalAdvancesItemAppliedInInvoice",
     "InvoiceAdvanceApplicationApplied",
     "InvoiceAdvanceApplicationAppliedInInvoice",
+    "InvoiceAdvanceApplicationDiscountAdjustmentsItem",
     "InvoiceBatch",
     "InvoiceBatchCompletedEvent",
     "InvoiceBatchInvoicesItem",
@@ -1066,6 +1091,13 @@ __all__ = [
     "InvoicePayrollSeparation",
     "InvoicePayrollTotals",
     "InvoicePreview",
+    "InvoicePreviewAdvanceApplication",
+    "InvoicePreviewAdvanceApplicationAdditionalAdvancesItem",
+    "InvoicePreviewAdvanceApplicationAdditionalAdvancesItemApplied",
+    "InvoicePreviewAdvanceApplicationAdditionalAdvancesItemAppliedInInvoice",
+    "InvoicePreviewAdvanceApplicationApplied",
+    "InvoicePreviewAdvanceApplicationAppliedInInvoice",
+    "InvoicePreviewAdvanceApplicationDiscountAdjustmentsItem",
     "InvoicePreviewCustomer",
     "InvoicePreviewTaxes",
     "InvoicePreviewWarningsItem",
@@ -1078,8 +1110,13 @@ __all__ = [
     "InvoiceTaxes",
     "InvoiceTicketParams",
     "InvoiceTicketParamsForeign",
+    "InvoiceUpload",
+    "InvoiceUploadFilesItem",
+    "InvoiceUploadFilesItemError",
     "IssueTrainingCertificatesParams",
     "Issuer",
+    "IssuerBankAccounts",
+    "IssuerBankAccountsAccountsItem",
     "IssuerBranding",
     "IssuerCertificate",
     "IssuerDonationAuthorization",
@@ -1123,6 +1160,8 @@ __all__ = [
     "ListCollectionRemindersParams",
     "ListConsolidationEliminationsParams",
     "ListCostCentersParams",
+    "ListCrmOpportunitiesParams",
+    "ListCrmStagesParams",
     "ListCustomerDataRequestsParams",
     "ListCustomerGroupsParams",
     "ListCustomersParams",
@@ -1420,6 +1459,9 @@ __all__ = [
     "PostBankMovementParams",
     "PrepaidExpense",
     "PrepaidExpenseScheduleItem",
+    "PreviewApplyAdvanceParams",
+    "PreviewApplyAdvanceParamsAdditionalAdvancesItem",
+    "PreviewApplyAdvanceParamsRemainder",
     "PreviewExtraordinaryPayrollReceiptParams",
     "PreviewPayrollReceiptParams",
     "PreviewPayrollReceiptParamsIncidents",
@@ -1815,6 +1857,7 @@ __all__ = [
     "StockTransfer",
     "StockTransferLinesItem",
     "StockTransferList",
+    "StorageHighEvent",
     "StoreConnection",
     "StoreConnectionLastError",
     "StoreConnectionList",
@@ -1934,6 +1977,8 @@ __all__ = [
     "UpdateConsolidationEliminationParams",
     "UpdateConsolidationEliminationParamsLinesItem",
     "UpdateCostCenterParams",
+    "UpdateCrmOpportunityParams",
+    "UpdateCrmOpportunityParamsNextTask",
     "UpdateCustomerCollectionParams",
     "UpdateCustomerGroupParams",
     "UpdateCustomerParams",
@@ -2031,6 +2076,8 @@ __all__ = [
     "UpdateInvoiceParamsRelated",
     "UpdateInvoiceParamsServicioParcial",
     "UpdateInvoiceParamsServicioParcialProperty",
+    "UpdateIssuerBankAccountsParams",
+    "UpdateIssuerBankAccountsParamsAccountsItem",
     "UpdateIssuerBrandingParams",
     "UpdateIssuerParams",
     "UpdateIssuerParamsDonationAuthorization",
@@ -4027,6 +4074,25 @@ class BalancePlanTimbres(TypedDict):
     """El día en que vuelven a estar completos (AAAA-MM-DD)."""
 
 
+class BalanceCfdiStorage(TypedDict):
+    stored: int
+    """Los CFDI que guardan sus emisores de producción y cuentan para el límite: los que subió o descargó del SAT. Lo timbrado con Fiscalisto no cuenta."""
+    limit: int
+    """Cuántos puede guardar ahora: 100,000 por cada bloque, más lo que quede de los 50,000 gratis (se comparten entre las cuentas del mismo dueño)."""
+    blocks: int
+    """Los bloques de 100,000 CFDI que tiene este mes."""
+    renews_on: str | None
+    """El día en que se renuevan (AAAA-MM-DD), siempre el 1 del mes. null si no se va a renovar ninguno."""
+    renewal_blocks: int
+    """Los bloques que se van a renovar ese día."""
+    renewal_total: float
+    """Lo que se cobrará ese día, en pesos con IVA."""
+    payment_due: str | None
+    """Si no se pudo cobrar la renovación de este mes: el último día (AAAA-MM-DD) en que sus bloques siguen contando. null si está pagada."""
+    auto_grow_max_blocks: int
+    """Con el crecimiento automático encendido, hasta cuántos bloques al mes compra solo; 0 si está apagado."""
+
+
 class BalancePacksItem(TypedDict):
     type: Literal["welcome", "purchase", "referral"]
     """welcome: los timbres de bienvenida (no vencen): los 10 de cada empresa y, en las cuentas abiertas antes del 15 de noviembre de 2026, los 20 de regalo de la API, en paquetes aparte; purchase: un paquete comprado o una recarga automática; referral: los de una recomendación."""
@@ -4058,6 +4124,8 @@ class Balance(TypedDict):
     """Obsoleto: siempre true. Los RFC de la empresa (type own) timbran primero con los timbres del mes de su plan y después con `available`, los paquetes de su único saldo (comprados en Desarrolladores o en Plan y pagos). Los emisores conectados usan solo `available`. Se conserva por compatibilidad."""
     plan_timbres: BalancePlanTimbres | None
     """Los timbres del mes del plan de su empresa, que los RFC de la empresa (type own) usan antes que `available`; no se suman a `available`. null si la empresa no tiene un plan de paga con timbres al mes (Gratis o una prueba sin pagar). Con llaves de prueba trae los mismos que en producción, como `available`."""
+    cfdi_storage: BalanceCfdiStorage | None
+    """El espacio para guardar CFDI de sus emisores conectados o creados con la API. Los RFC de su propia empresa usan la bóveda de su plan. null si la cuenta no tiene límite."""
     packs: list[BalancePacksItem]
     """Los paquetes con timbres, el que vence antes primero (en ese orden se usan)."""
 
@@ -4676,26 +4744,76 @@ class InvoiceAdvanceApplicationAppliedInInvoice(TypedDict):
     """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
 
 
+class InvoiceAdvanceApplicationAdditionalAdvancesItemApplied(TypedDict):
+    """La parte del anticipo que se aplicó, en la moneda del anticipo: antes de impuestos y con IVA."""
+    amount: float
+    """Importe."""
+    total: float
+    """Total en la moneda del comprobante (Total)."""
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+
+
+class InvoiceAdvanceApplicationAdditionalAdvancesItemAppliedInInvoice(TypedDict):
+    """Esa parte como se timbró, en la moneda de la factura (la nota de aplicación o el descuento del remanente). En otra moneda, se pasa a pesos con el tipo de cambio del anticipo y de pesos a la moneda de la factura con el de la factura, redondeando hacia abajo."""
+    amount: float
+    """Importe."""
+    total: float
+    """Total en la moneda del comprobante (Total)."""
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+
+
+class InvoiceAdvanceApplicationAdditionalAdvancesItem(TypedDict):
+    advance: str | None
+    """El anticipo, como factura (inv_…)."""
+    advance_uuid: str
+    """El folio fiscal del anticipo."""
+    applied: NotRequired[InvoiceAdvanceApplicationAdditionalAdvancesItemApplied]
+    """La parte del anticipo que se aplicó, en la moneda del anticipo: antes de impuestos y con IVA."""
+    applied_in_invoice: NotRequired[InvoiceAdvanceApplicationAdditionalAdvancesItemAppliedInInvoice]
+    """Esa parte como se timbró, en la moneda de la factura (la nota de aplicación o el descuento del remanente). En otra moneda, se pasa a pesos con el tipo de cambio del anticipo y de pesos a la moneda de la factura con el de la factura, redondeando hacia abajo."""
+    remaining: NotRequired[float]
+    """Lo que le queda al anticipo después de esta aplicación, en su moneda; 0 si ya se aplicó completo."""
+    status: Literal["done", "credit_note_pending"]
+    """Estado del objeto."""
+    credit_note: str | None
+    """La nota de aplicación del anticipo (inv_…), con method egreso."""
+    credit_note_error: NotRequired[str]
+    """Por qué no se timbró la nota de aplicación (repita con la misma Idempotency-Key)."""
+
+
+class InvoiceAdvanceApplicationDiscountAdjustmentsItem(TypedDict):
+    iva: Literal["0.16", "0.08"]
+    """La tasa de los conceptos."""
+    amount: float
+    """Cuánto más se descontó que la suma de los anticipos antes de impuestos; negativo si fue menos."""
+
+
 class InvoiceAdvanceApplication(TypedDict):
     """La aplicación del anticipo: método, nota de aplicación y su estado."""
     advance: str | None
     """El anticipo, como factura (inv_…)."""
     advance_uuid: str
     """El folio fiscal del anticipo."""
-    method: Literal["egreso", "remanente"]
-    """egreso (la factura completa y después una nota de crédito por el anticipo, opción A) o remanente (la factura solo por lo que falta, opción B)."""
-    status: Literal["done", "credit_note_pending"]
-    """done (listo) o credit_note_pending (falta timbrar la nota de aplicación: repita la solicitud con la misma Idempotency-Key)."""
-    credit_note: str | None
-    """La nota de aplicación del anticipo (inv_…), con method egreso."""
-    credit_note_error: NotRequired[str]
-    """Por qué no se timbró la nota de aplicación (repita con la misma Idempotency-Key)."""
     applied: NotRequired[InvoiceAdvanceApplicationApplied]
     """La parte del anticipo que se aplicó, en la moneda del anticipo: antes de impuestos y con IVA."""
     applied_in_invoice: NotRequired[InvoiceAdvanceApplicationAppliedInInvoice]
     """Esa parte como se timbró, en la moneda de la factura (la nota de aplicación o el descuento del remanente). En otra moneda, se pasa a pesos con el tipo de cambio del anticipo y de pesos a la moneda de la factura con el de la factura, redondeando hacia abajo."""
     remaining: NotRequired[float]
     """Lo que le queda al anticipo después de esta aplicación, en su moneda; 0 si ya se aplicó completo."""
+    status: Literal["done", "credit_note_pending"]
+    """done (listo) o credit_note_pending (falta timbrar la nota de aplicación: repita la solicitud con la misma Idempotency-Key)."""
+    credit_note: str | None
+    """La nota de aplicación del anticipo (inv_…), con method egreso."""
+    credit_note_error: NotRequired[str]
+    """Por qué no se timbró la nota de aplicación (repita con la misma Idempotency-Key)."""
+    method: Literal["egreso", "remanente"]
+    """egreso (la factura completa y después una nota de crédito por el anticipo, opción A) o remanente (la factura solo por lo que falta, opción B)."""
+    additional_advances: NotRequired[list[InvoiceAdvanceApplicationAdditionalAdvancesItem]]
+    """Los otros anticipos de la misma factura (los de additional_advances), en el orden en que se mandaron."""
+    discount_adjustments: NotRequired[list[InvoiceAdvanceApplicationDiscountAdjustmentsItem]]
+    """Solo con remanente y varios anticipos, y solo si hizo falta: los centavos que se movió el descuento de los conceptos de una tasa para que el total de la factura cuadre, a lo más uno por anticipo. El saldo de cada anticipo no cambia."""
 
 
 # Un CFDI 4.0 emitido: factura de ingreso o global, traslado, nota de crédito (E), complemento de pago (P) o recibo de nómina (N).
@@ -4720,6 +4838,7 @@ Invoice = TypedDict(
         "payment_method": "str | None",
         "payment_terms": "str | None",
         "notes": "str | None",
+        "payment_reference": "str | None",
         "currency": "str",
         "exchange_rate": "float | None",
         "items": "list[InvoiceItem]",
@@ -5626,6 +5745,88 @@ class InvoicePreviewWarningsItem(TypedDict):
     """Qué pasó y cómo corregirlo, para una persona."""
 
 
+class InvoicePreviewAdvanceApplicationApplied(TypedDict):
+    """La parte del anticipo que se aplicó, en la moneda del anticipo: antes de impuestos y con IVA."""
+    amount: float
+    """Importe."""
+    total: float
+    """Total en la moneda del comprobante (Total)."""
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+
+
+class InvoicePreviewAdvanceApplicationAppliedInInvoice(TypedDict):
+    """Esa parte como se timbró, en la moneda de la factura (la nota de aplicación o el descuento del remanente). En otra moneda, se pasa a pesos con el tipo de cambio del anticipo y de pesos a la moneda de la factura con el de la factura, redondeando hacia abajo."""
+    amount: float
+    """Importe."""
+    total: float
+    """Total en la moneda del comprobante (Total)."""
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+
+
+class InvoicePreviewAdvanceApplicationAdditionalAdvancesItemApplied(TypedDict):
+    """La parte del anticipo que se aplicó, en la moneda del anticipo: antes de impuestos y con IVA."""
+    amount: float
+    """Importe."""
+    total: float
+    """Total en la moneda del comprobante (Total)."""
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+
+
+class InvoicePreviewAdvanceApplicationAdditionalAdvancesItemAppliedInInvoice(TypedDict):
+    """Esa parte como se timbró, en la moneda de la factura (la nota de aplicación o el descuento del remanente). En otra moneda, se pasa a pesos con el tipo de cambio del anticipo y de pesos a la moneda de la factura con el de la factura, redondeando hacia abajo."""
+    amount: float
+    """Importe."""
+    total: float
+    """Total en la moneda del comprobante (Total)."""
+    currency: str
+    """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
+
+
+class InvoicePreviewAdvanceApplicationAdditionalAdvancesItem(TypedDict):
+    advance: str | None
+    """El anticipo, como factura (inv_…)."""
+    advance_uuid: str
+    """El folio fiscal del anticipo."""
+    applied: InvoicePreviewAdvanceApplicationAdditionalAdvancesItemApplied
+    """La parte del anticipo que se aplicó, en la moneda del anticipo: antes de impuestos y con IVA."""
+    applied_in_invoice: InvoicePreviewAdvanceApplicationAdditionalAdvancesItemAppliedInInvoice
+    """Esa parte como se timbró, en la moneda de la factura (la nota de aplicación o el descuento del remanente). En otra moneda, se pasa a pesos con el tipo de cambio del anticipo y de pesos a la moneda de la factura con el de la factura, redondeando hacia abajo."""
+    remaining: float
+    """Lo que le queda al anticipo después de esta aplicación, en su moneda; 0 si ya se aplicó completo."""
+
+
+class InvoicePreviewAdvanceApplicationDiscountAdjustmentsItem(TypedDict):
+    iva: Literal["0.16", "0.08"]
+    """La tasa de los conceptos."""
+    amount: float
+    """Cuánto más se descontó que la suma de los anticipos antes de impuestos; negativo si fue menos."""
+
+
+class InvoicePreviewAdvanceApplication(TypedDict):
+    """Solo en POST /v1/advances/{id}/apply/preview: cuánto se aplicaría de cada anticipo."""
+    advance: str | None
+    """El anticipo, como factura (inv_…)."""
+    advance_uuid: str
+    """El folio fiscal del anticipo."""
+    applied: InvoicePreviewAdvanceApplicationApplied
+    """La parte del anticipo que se aplicó, en la moneda del anticipo: antes de impuestos y con IVA."""
+    applied_in_invoice: InvoicePreviewAdvanceApplicationAppliedInInvoice
+    """Esa parte como se timbró, en la moneda de la factura (la nota de aplicación o el descuento del remanente). En otra moneda, se pasa a pesos con el tipo de cambio del anticipo y de pesos a la moneda de la factura con el de la factura, redondeando hacia abajo."""
+    remaining: float
+    """Lo que le queda al anticipo después de esta aplicación, en su moneda; 0 si ya se aplicó completo."""
+    method: Literal["egreso", "remanente"]
+    """egreso (la factura completa y después una nota de crédito por el anticipo, opción A) o remanente (la factura solo por lo que falta, opción B)."""
+    amount_due: float
+    """Lo que el cliente todavía debe de esta factura: con remanente, su total; con egreso, el total menos las notas de aplicación."""
+    additional_advances: NotRequired[list[InvoicePreviewAdvanceApplicationAdditionalAdvancesItem]]
+    """Los otros anticipos de la misma factura, en el orden en que se mandaron."""
+    discount_adjustments: NotRequired[list[InvoicePreviewAdvanceApplicationDiscountAdjustmentsItem]]
+    """Solo con remanente y varios anticipos, y solo si hizo falta: los centavos que se movió el descuento de los conceptos de una tasa para que el total de la factura cuadre, a lo más uno por anticipo. El saldo de cada anticipo no cambia."""
+
+
 class InvoicePreview(TypedDict):
     """Una factura revisada y sin timbrar: lo que se timbraría ahora con POST /v1/invoices y el mismo cuerpo."""
     object: Literal["invoice_preview"]
@@ -5670,6 +5871,8 @@ class InvoicePreview(TypedDict):
     """Lo que conviene revisar antes de timbrar (un cliente en las listas 69 o 69-B del SAT, una factura que parece duplicada); no impide timbrar."""
     unsigned_xml: str
     """El XML que se mandaría al PAC, sin sello ni timbre."""
+    advance_application: NotRequired[InvoicePreviewAdvanceApplication]
+    """Solo en POST /v1/advances/{id}/apply/preview: cuánto se aplicaría de cada anticipo."""
 
 
 # Las facturas de un emisor en un periodo, en un ZIP o en Excel.
@@ -5835,6 +6038,8 @@ class Advance(TypedDict):
     """Moneda, clave ISO 4217 de c_Moneda (MXN, USD, EUR…). Por omisión MXN."""
     exchange_rate: float | None
     """El tipo de cambio del anticipo (null en pesos): con él se pasa a pesos la parte que se aplica a una factura en otra moneda."""
+    sat_status: Literal["active", "canceled", "not_found", "data_mismatch"] | None
+    """Lo que dijo el SAT de él; null si aún no se verifica. Uno que timbró otro proveedor y quedó en not_found o data_mismatch no se puede aplicar."""
 
 
 class InvoiceBatchInvoicesItem(TypedDict):
@@ -8970,10 +9175,57 @@ SatDownload = TypedDict(
         "new_invoices": "int | None",
         "error": "str | None",
         "error_cause": "Literal[\"sat_unavailable\", \"sat_refused\", \"account\", \"internal\"] | None",
+        "error_code": "Literal[\"cfdi_limit_reached\", \"issuer_storage_full\", \"too_many_cfdis\", \"insufficient_balance\"] | None",
         "created_at": "str | None",
         "completed_at": "str | None",
     },
 )
+
+
+class InvoiceUploadFilesItemError(TypedDict):
+    code: Literal["too_large", "not_cfdi", "not_stamped", "unreadable", "unsupported_version", "other_tax_id", "access_denied", "cfdi_limit_reached", "issuer_storage_full", "try_again"]
+    """other_tax_id (ni la emitió ni la recibió este emisor), access_denied (es de otro RFC de la empresa, o quien creó la llave no ve las facturas de ese lado), not_stamped (sin folio fiscal), not_cfdi, unreadable, unsupported_version, too_large, cfdi_limit_reached (se llenó el espacio para guardar CFDI de la cuenta o del plan), issuer_storage_full (el emisor llegó a su tope técnico) o try_again (no se pudo revisar ese límite: vuelva a mandarla)."""
+    message: str
+    """Qué pasó y cómo corregirlo, para una persona."""
+
+
+class InvoiceUploadFilesItem(TypedDict):
+    name: str | None
+    """El name que mandó con el archivo, o null."""
+    status: Literal["added", "already", "rejected"]
+    """added (quedó guardada), already (el emisor ya tenía ese folio fiscal, o vino dos veces en la solicitud: no se duplica ni cambia) o rejected (no entró; el motivo en error)."""
+    uuid: str | None
+    """Su folio fiscal, o null si no se pudo leer."""
+    document: Literal["invoice", "retention"] | None
+    """invoice (un CFDI: factura, pago, nota de crédito, nómina o traslado) o retention (una constancia de retenciones, que queda en GET /v1/sat_retentions)."""
+    type: Literal["I", "E", "P", "T", "N"] | None
+    """El tipo de comprobante: I, E, P, T o N. null en una constancia."""
+    direction: Literal["issued", "received"] | None
+    """issued si la emitió el emisor, received si se la hicieron. null si no entró."""
+    sat_invoice: str | None
+    """La factura guardada (sat_…), para GET /v1/sat_invoices/{id}. null en una constancia o si no entró."""
+    sat_status: Literal["active", "canceled", "not_found", "data_mismatch"] | None
+    """Lo que dijo el SAT de ella: active, canceled, not_found (no la tiene) o data_mismatch (la tiene con otros datos). null: sin verificar todavía, como entra toda factura nueva en producción. Las constancias no se verifican aquí."""
+    error: InvoiceUploadFilesItemError | None
+    """Por qué no entró: su código y su mensaje, o null."""
+
+
+class InvoiceUpload(TypedDict):
+    """El resultado de subir el XML de facturas timbradas con otro proveedor: qué pasó con cada archivo."""
+    object: Literal["invoice_upload"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    issuer: str
+    """El emisor de las facturas."""
+    added: int
+    """Cuántas entraron."""
+    already: int
+    """Cuántas ya estaban, o venían repetidas en la solicitud."""
+    rejected: int
+    """Cuántas no entraron."""
+    files: list[InvoiceUploadFilesItem]
+    """Cada archivo, en el orden en que los mandó."""
 
 
 class SatInvoiceIssuedBy(TypedDict):
@@ -16752,7 +17004,7 @@ class CrossChecksMonthsItemChecksItem(TypedDict):
     key: Literal["vat_charged", "vat_creditable", "vat_withheld", "isr_income", "isr_withheld_salaries", "isr_withheld_suppliers", "vat_withheld_suppliers"]
     """Qué cifra: vat_charged (IVA trasladado), vat_creditable (IVA acreditable), vat_withheld (IVA que le retuvieron), isr_income (ingresos para ISR: nominales en persona moral, cobrados en los demás) y, solo en los meses en que retuvo, isr_withheld_salaries (ISR retenido por salarios y asimilados, contra sus recibos de nómina), isr_withheld_suppliers (ISR retenido por honorarios y arrendamiento, contra las facturas recibidas que pagó) o vat_withheld_suppliers (IVA retenido a proveedores)."""
     status: Literal["matches", "differs", "not_filed", "unreadable"]
-    """matches (hasta $2 de diferencia), differs, not_filed (no hay declaración del mes, o en una retención ninguna declaración del mes la trae) o unreadable (la declaración no trae la cifra en un renglón reconocible)."""
+    """matches (hasta $2 de diferencia), differs, not_filed (no hay declaración del mes, o en una retención ninguna declaración del mes la trae) o unreadable (la declaración no trae la cifra en un renglón reconocible, o el SAT no dejó consultar su servicio anterior, Declaraciones y pagos, donde podría estar)."""
     declared: float | None
     """Lo declarado, en pesos; null si no hay declaración o no se pudo leer."""
     declared_without_cfdi: float
@@ -17618,6 +17870,219 @@ class Quote(TypedDict):
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
     created_at: str | None
     """Cuándo se creó."""
+
+
+class CrmStage(TypedDict):
+    """Una etapa del CRM de la empresa, en su orden."""
+    id: str
+    """El id de la etapa, para stage de una oportunidad: new, qualified, proposal, negotiation, won, lost o el de una etapa suya."""
+    object: Literal["crm_stage"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    name: str
+    """Cómo se llama en su CRM."""
+    probability: int
+    """La probabilidad de ganar que sugiere, de 0 a 100. Cada venta puede llevar otra."""
+    status: Literal["open", "won", "lost"]
+    """open mientras se negocia; won (ganada) y lost (perdida) son las finales."""
+
+
+class CrmTask(TypedDict):
+    """Una tarea pendiente de una oportunidad."""
+    id: str
+    """El id de la tarea (act_…), para terminarla."""
+    object: Literal["crm_task"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    type: Literal["call", "meeting", "message", "email", "task"]
+    """call (llamada), meeting (reunión), message (mensaje), email (correo) o task (otra tarea)."""
+    text: str
+    """Qué hay que hacer."""
+    due_on: str
+    """Para qué día (AAAA-MM-DD)."""
+    due_time: str | None
+    """A qué hora (HH:MM), o null si es en cualquier momento del día."""
+
+
+class CrmActivity(TypedDict):
+    """Algo del historial de una oportunidad."""
+    id: str
+    """El id en el historial (act_…)."""
+    object: Literal["crm_activity"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    type: Literal["call", "meeting", "message", "email", "task", "note", "change"]
+    """call (llamada), meeting (reunión), message (mensaje), email (correo), task (tarea terminada), note (nota) o change (lo que cambió en la oportunidad)."""
+    text: str
+    """Qué pasó, o qué había que hacer."""
+    outcome: str | None
+    """Qué resultó de una tarea terminada, o null."""
+    due_on: str | None
+    """Para qué día era la tarea (AAAA-MM-DD), o null si no era una tarea."""
+    due_time: str | None
+    """A qué hora era la tarea (HH:MM), o null."""
+    done_at: str | None
+    """Cuándo se registró o se terminó."""
+    author: str | None
+    """Quién lo registró o la terminó, o null si no fue una persona."""
+
+
+class CrmOpportunityAccount(TypedDict):
+    """De quién es: un prospecto o un cliente."""
+    id: str
+    """El id de la cuenta (cra_…), para crearle otra oportunidad."""
+    name: str
+    """El nombre de la cuenta en el CRM."""
+    customer: str | None
+    """Su cliente en el catálogo (cus_…), o null si aún no lo es o la llave no puede ver los clientes."""
+    tax_id: str | None
+    """El RFC de ese cliente, o null."""
+
+
+class CrmOpportunity(TypedDict):
+    """Una venta posible: de quién es, en qué etapa va y qué sigue."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["crm_opportunity"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    title: str
+    """Qué se le quiere vender."""
+    account: CrmOpportunityAccount
+    """De quién es: un prospecto o un cliente."""
+    branch: str
+    """La sucursal que la atiende: brn_… o "matriz"."""
+    status: Literal["open", "won", "lost"]
+    """open (abierta), won (ganada) o lost (perdida)."""
+    stage: str
+    """Su etapa: un id de GET /v1/crm/stages."""
+    stage_name: str
+    """El nombre de su etapa."""
+    amount: float | None
+    """Cuánto se calcula que valdrá la venta, sin impuestos, o null."""
+    currency: str
+    """La moneda de amount."""
+    probability: int
+    """Qué tan probable es ganarla, de 0 a 100."""
+    priority: bool
+    """Si está marcada como prioritaria."""
+    source: str
+    """De dónde llegó: referral, message, web, call, email, social, repeat, event, imported u other."""
+    expected_on: str | None
+    """Cuándo se espera cerrarla (AAAA-MM-DD), o null."""
+    closed_on: str | None
+    """Qué día se ganó o se perdió (AAAA-MM-DD), o null si sigue abierta."""
+    lost_reason: str | None
+    """Por qué se perdió, o null."""
+    owner: str | None
+    """Quién la atiende (mem_…), o null si ya no está en la empresa o la creó un emisor sin equipo."""
+    owner_name: str | None
+    """El nombre de quien la atiende, o null."""
+    next_task: CrmTask | None
+    """Su tarea pendiente más próxima, o null si no tiene."""
+    discarded_at: str | None
+    """Cuándo se descartó por error o por repetida, o null. Se descarta y se restaura en la app."""
+    revision: int
+    """Sube con cada cambio. Mándela al cambiar la oportunidad."""
+    created_at: str | None
+    """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
+    updated_at: str | None
+    """Cuándo cambió por última vez."""
+
+
+class CrmOpportunityDetailAccount(TypedDict):
+    """De quién es: un prospecto o un cliente."""
+    id: str
+    """El id de la cuenta (cra_…), para crearle otra oportunidad."""
+    name: str
+    """El nombre de la cuenta en el CRM."""
+    customer: str | None
+    """Su cliente en el catálogo (cus_…), o null si aún no lo es o la llave no puede ver los clientes."""
+    tax_id: str | None
+    """El RFC de ese cliente, o null."""
+
+
+class CrmOpportunityDetailContactsItem(TypedDict):
+    id: str
+    """El id del contacto (cct_…)."""
+    name: str
+    """Cómo se llama."""
+    role: str | None
+    """Su puesto o su papel en la compra, o null."""
+    email: str | None
+    """Su correo, o null."""
+    phone: str | None
+    """Su teléfono con la clave del país (+52…), o null."""
+    do_not_contact: bool
+    """true si pidió que no lo contacten: no le escriba ni le llame."""
+    email_opted_out: bool
+    """true si se dio de baja de los correos de la empresa."""
+    whatsapp_opted_out: bool
+    """true si se dio de baja de los mensajes de WhatsApp de la empresa."""
+
+
+class CrmOpportunityDetail(TypedDict):
+    """Una oportunidad con sus contactos, sus tareas, su historial y sus cotizaciones."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    object: Literal["crm_opportunity"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    title: str
+    """Qué se le quiere vender."""
+    account: CrmOpportunityDetailAccount
+    """De quién es: un prospecto o un cliente."""
+    branch: str
+    """La sucursal que la atiende: brn_… o "matriz"."""
+    status: Literal["open", "won", "lost"]
+    """open (abierta), won (ganada) o lost (perdida)."""
+    stage: str
+    """Su etapa: un id de GET /v1/crm/stages."""
+    stage_name: str
+    """El nombre de su etapa."""
+    amount: float | None
+    """Cuánto se calcula que valdrá la venta, sin impuestos, o null."""
+    currency: str
+    """La moneda de amount."""
+    probability: int
+    """Qué tan probable es ganarla, de 0 a 100."""
+    priority: bool
+    """Si está marcada como prioritaria."""
+    source: str
+    """De dónde llegó: referral, message, web, call, email, social, repeat, event, imported u other."""
+    expected_on: str | None
+    """Cuándo se espera cerrarla (AAAA-MM-DD), o null."""
+    closed_on: str | None
+    """Qué día se ganó o se perdió (AAAA-MM-DD), o null si sigue abierta."""
+    lost_reason: str | None
+    """Por qué se perdió, o null."""
+    owner: str | None
+    """Quién la atiende (mem_…), o null si ya no está en la empresa o la creó un emisor sin equipo."""
+    owner_name: str | None
+    """El nombre de quien la atiende, o null."""
+    next_task: CrmTask | None
+    """Su tarea pendiente más próxima, o null si no tiene."""
+    discarded_at: str | None
+    """Cuándo se descartó por error o por repetida, o null. Se descarta y se restaura en la app."""
+    revision: int
+    """Sube con cada cambio. Mándela al cambiar la oportunidad."""
+    created_at: str | None
+    """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
+    updated_at: str | None
+    """Cuándo cambió por última vez."""
+    contacts: list[CrmOpportunityDetailContactsItem]
+    """Las personas de la cuenta."""
+    tasks: list[CrmTask]
+    """Todas sus tareas pendientes, de la más próxima a la más lejana."""
+    activities: list[CrmActivity]
+    """Lo último de su historial (hasta 20), de lo más reciente a lo más antiguo."""
+    has_more_activities: bool
+    """true si el historial tiene más: se ve completo en la app."""
+    quotes: list[str] | None
+    """Sus cotizaciones (quo_…), o null si quien creó la llave no puede ver cotizaciones."""
 
 
 class SalesOrderCustomer(TypedDict):
@@ -18862,6 +19327,35 @@ class WebhookRecovery(TypedDict):
     """Si quedaron más de 1,000: llame otra vez con este since. null: ya salieron todos."""
 
 
+class IssuerBankAccountsAccountsItem(TypedDict):
+    clabe: str
+    """La CLABE, 18 dígitos sin espacios."""
+    bank_name: str | None
+    """El banco como sale en el PDF."""
+    beneficiary: str | None
+    """A nombre de quién va la transferencia; null: la razón social del emisor."""
+    reference: str | None
+    """Qué escribe el cliente en la transferencia, con sus variables sin llenar ({folio}); null: la serie y folio de cada factura."""
+    on_pdf: bool
+    """Si se imprime en el PDF."""
+    show_logo: bool
+    """Si lleva el logo del banco en el PDF."""
+
+
+class IssuerBankAccounts(TypedDict):
+    """Dónde le pagan a un emisor por transferencia: lo que sale en el PDF y en la página de sus facturas."""
+    object: Literal["issuer_bank_accounts"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    issuer: str
+    """El emisor (iss_…)."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    clabe_grouping: Literal["cuenta", "tarjeta", "tercias", "partes"]
+    """Cómo se agrupan los dígitos para leer la CLABE en el PDF."""
+    accounts: list[IssuerBankAccountsAccountsItem]
+    """Sus cuentas, en el orden en que se muestran."""
+
+
 class IssuerBranding(TypedDict):
     """Cómo se ven los documentos de un emisor: nombre comercial, estilo y color del PDF, y logo."""
     object: Literal["issuer_branding"]
@@ -19037,7 +19531,7 @@ class CfdiVerification(TypedDict):
     """Cuándo se le preguntó al SAT."""
 
 
-EventType = Literal["invoice.stamped", "invoice.failed", "invoice.canceled", "invoice.cancellation_pending", "invoice.cancellation_rejected", "invoice.cancellation_failed", "invoice.paid", "invoice.partially_paid", "invoice.email_bounced", "invoice.email_complained", "invoice.draft_created", "invoice.draft_updated", "invoice.draft_deleted", "retention.stamped", "retention.failed", "retention.canceled", "invoice_batch.completed", "payroll_batch.completed", "retention_batch.completed", "idse_lote.processed", "idse_submission.failed", "idse_emision.ready", "idse_connection.failed", "customer.created", "customer.updated", "customer.deleted", "product.created", "product.updated", "product.deleted", "customer_data_request.completed", "sat_download.completed", "sat_download.failed", "sat_declaration.created", "sat_declaration.updated", "sat_refresh.completed", "sat_refresh.failed", "pos.shift_closed", "ticket.invoiced", "ticket.included_in_global", "recurring_invoice.failed", "quote.viewed", "quote.accepted", "quote.changes_requested", "quote.rejected", "quote.withdrawn", "sales_order.confirmed", "sales_order.customer_confirmed", "sales_order.delivered", "sales_order.paid", "sales_order.canceled", "purchase_order.created", "purchase_order.approved", "purchase_order.rejected", "purchase_order.sent", "purchase_order.partially_received", "purchase_order.received", "purchase_order.paid", "purchase_order.closed", "purchase_order.canceled", "supplier_invoice.received", "supplier_invoice.approved", "supplier_invoice.rejected", "supplier_invoice.scheduled", "supplier_invoice.paid", "portal_supplier.approved", "payout.approved", "payout.paid", "payout.partially_paid", "payout.failed", "payout.canceled", "payout_transfer.succeeded", "payout_transfer.failed", "payout_transfer.returned", "issuer.ready", "balance.low", "usage.high", "test_clock.ready", "rule.matched"]
+EventType = Literal["invoice.stamped", "invoice.failed", "invoice.canceled", "invoice.cancellation_pending", "invoice.cancellation_rejected", "invoice.cancellation_failed", "invoice.paid", "invoice.partially_paid", "invoice.email_bounced", "invoice.email_complained", "invoice.draft_created", "invoice.draft_updated", "invoice.draft_deleted", "retention.stamped", "retention.failed", "retention.canceled", "invoice_batch.completed", "payroll_batch.completed", "retention_batch.completed", "idse_lote.processed", "idse_submission.failed", "idse_emision.ready", "idse_connection.failed", "customer.created", "customer.updated", "customer.deleted", "product.created", "product.updated", "product.deleted", "customer_data_request.completed", "sat_download.completed", "sat_download.failed", "sat_declaration.created", "sat_declaration.updated", "sat_refresh.completed", "sat_refresh.failed", "pos.shift_closed", "ticket.invoiced", "ticket.included_in_global", "recurring_invoice.failed", "quote.viewed", "quote.accepted", "quote.changes_requested", "quote.rejected", "quote.withdrawn", "sales_order.confirmed", "sales_order.customer_confirmed", "sales_order.delivered", "sales_order.paid", "sales_order.canceled", "purchase_order.created", "purchase_order.approved", "purchase_order.rejected", "purchase_order.sent", "purchase_order.partially_received", "purchase_order.received", "purchase_order.paid", "purchase_order.closed", "purchase_order.canceled", "supplier_invoice.received", "supplier_invoice.approved", "supplier_invoice.rejected", "supplier_invoice.scheduled", "supplier_invoice.paid", "portal_supplier.approved", "payout.approved", "payout.paid", "payout.partially_paid", "payout.failed", "payout.canceled", "payout_transfer.succeeded", "payout_transfer.failed", "payout_transfer.returned", "issuer.ready", "balance.low", "storage.high", "usage.high", "test_clock.ready", "rule.matched"]
 """Lo que puede pasar: el tipo de cada evento."""
 
 
@@ -20471,6 +20965,23 @@ class BalanceLowEvent(TypedDict):
     data: BalanceEventData
 
 
+class StorageHighEvent(TypedDict):
+    """Algo que pasó en su cuenta: el objeto completo como quedó. Se manda a sus webhooks firmado (Standard Webhooks)."""
+    id: str
+    """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
+    object: Literal["event"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    type: Literal["storage.high"]
+    """Qué pasó: invoice.stamped, invoice.failed, invoice.canceled, invoice.cancellation_pending, invoice.cancellation_rejected, invoice.cancellation_failed, invoice.paid, invoice.partially_paid, retention.stamped, retention.failed, retention.canceled, invoice_batch.completed, payroll_batch.completed, retention_batch.completed, customer.created, customer.updated, customer.deleted, product.created, product.updated, product.deleted, customer_data_request.completed, sat_download.completed, sat_download.failed, sat_declaration.created, sat_declaration.updated, sat_refresh.completed, sat_refresh.failed, idse_lote.processed, idse_submission.failed, idse_emision.ready, idse_connection.failed, ticket.invoiced, ticket.included_in_global, pos.shift_closed, recurring_invoice.failed, quote.viewed, quote.accepted, quote.changes_requested, quote.rejected, quote.withdrawn, sales_order.confirmed, sales_order.customer_confirmed, sales_order.delivered, sales_order.paid, sales_order.canceled, purchase_order.created, purchase_order.approved, purchase_order.rejected, purchase_order.sent, purchase_order.partially_received, purchase_order.received, purchase_order.paid, purchase_order.closed, purchase_order.canceled, supplier_invoice.received, supplier_invoice.approved, supplier_invoice.rejected, supplier_invoice.scheduled, supplier_invoice.paid, portal_supplier.approved, payout.approved, payout.paid, payout.partially_paid, payout.failed, payout.canceled, payout_transfer.succeeded, payout_transfer.failed, payout_transfer.returned, issuer.ready, balance.low, usage.high, test_clock.ready o rule.matched."""
+    api_version: str
+    """Versión de la API con que se armó el objeto."""
+    livemode: bool
+    """true en producción (llaves fk_live_), false en pruebas (fk_test_). Lo de pruebas no vale ante el SAT."""
+    created_at: str
+    """Cuándo se creó, ISO 8601 con la hora de la Ciudad de México (-06:00)."""
+    data: BalanceEventData
+
+
 class UsageHighEvent(TypedDict):
     """Algo que pasó en su cuenta: el objeto completo como quedó. Se manda a sus webhooks firmado (Standard Webhooks)."""
     id: str
@@ -20598,6 +21109,7 @@ Event = Union[
     PayoutTransferReturnedEvent,
     IssuerReadyEvent,
     BalanceLowEvent,
+    StorageHighEvent,
     UsageHighEvent,
     TestClockReadyEvent,
     RuleMatchedEvent,
@@ -22489,6 +23001,28 @@ class QuoteList(TypedDict):
     """La ruta de esta lista."""
 
 
+class CrmStageList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[CrmStage]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
+class CrmOpportunityList(TypedDict):
+    object: Literal["list"]
+    """Qué tipo de objeto es («invoice», «customer»…)."""
+    data: list[CrmOpportunity]
+    """Los objetos de esta página."""
+    has_more: bool
+    """true si hay más: pida la siguiente con starting_after igual al id del último."""
+    url: str
+    """La ruta de esta lista."""
+
+
 class SalesOrderList(TypedDict):
     object: Literal["list"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
@@ -23751,6 +24285,7 @@ InvoiceCreate = TypedDict(
         "currency": "NotRequired[str]",
         "series": "NotRequired[str]",
         "notes": "NotRequired[str]",
+        "payment_reference": "NotRequired[str]",
         "payment_terms": "NotRequired[str]",
         "pdf_language": "NotRequired[Literal[\"es\", \"en\", \"bi\"]]",
         "addenda": "NotRequired[InvoiceCreateAddenda]",
@@ -24198,6 +24733,28 @@ class UpdateIssuerBrandingParams(TypedDict):
     """Si el PDF de sus facturas de ingreso lleva «Cómo se paga» junto al total: una frase que explica al cliente si se paga en una sola exhibición (PUE) o en parcialidades (PPD). Por omisión true. El método y la forma de pago se imprimen siempre."""
     pdf_show_address: NotRequired[bool]
     """Si el PDF de las facturas emitidas desde la Matriz muestra el domicilio fiscal completo debajo del lugar de expedición (calle, número, colonia, municipio y estado capturados en Datos fiscales). Por omisión false; el XML siempre lleva solo el código postal."""
+
+
+class UpdateIssuerBankAccountsParamsAccountsItem(TypedDict):
+    clabe: str
+    """La CLABE interbancaria, 18 dígitos (con o sin espacios). Se revisa su dígito verificador."""
+    bank_name: NotRequired[str | None]
+    """El banco como sale en el PDF. Si no lo manda, el de la CLABE; null: sin nombre."""
+    beneficiary: NotRequired[str | None]
+    """A nombre de quién va la transferencia. null o sin mandarlo: la razón social del emisor."""
+    reference: NotRequired[str | None]
+    """Qué escribe su cliente en la transferencia. null o sin mandarla: la serie y folio de cada factura. Puede llevar {serie-folio}, {folio} y {rfc-cliente}, que se llenan con los de cada factura («Pago {folio}»). Una factura con payment_reference usa la suya."""
+    on_pdf: NotRequired[bool]
+    """Imprimirla en el PDF de sus facturas (hasta 3 cuentas). Sale cuando la forma de pago es 03 (transferencia) o 99 (por definir)."""
+    show_logo: NotRequired[bool]
+    """Con el logo del banco en el PDF, si lo tenemos."""
+
+
+class UpdateIssuerBankAccountsParams(TypedDict):
+    accounts: list[UpdateIssuerBankAccountsParamsAccountsItem]
+    """Todas las cuentas del emisor, en el orden en que se muestran (hasta 6). Reemplaza la lista: la que no mande se quita, y [] las quita todas."""
+    clabe_grouping: NotRequired[Literal["cuenta", "tarjeta", "tercias", "partes"] | None]
+    """Cómo se agrupan los dígitos para leer la CLABE en el PDF: cuenta (012 180 0012 3456 7899), tarjeta (de 4 en 4), tercias (de 3 en 3) o partes (banco, plaza, cuenta y verificador). Si no la manda se queda como está; null vuelve a cuenta."""
 
 
 class GetScheduleSettingsParams(TypedDict):
@@ -25487,6 +26044,7 @@ UpdateInvoiceParams = TypedDict(
         "currency": "NotRequired[str]",
         "series": "NotRequired[str]",
         "notes": "NotRequired[str]",
+        "payment_reference": "NotRequired[str]",
         "payment_terms": "NotRequired[str]",
         "pdf_language": "NotRequired[Literal[\"es\", \"en\", \"bi\"]]",
         "addenda": "NotRequired[UpdateInvoiceParamsAddenda]",
@@ -26109,6 +26667,10 @@ class CreateAdvanceParams(TypedDict):
     """Tipo de cambio a pesos (TipoCambio). Obligatorio si la moneda no es MXN; use el del DOF del día anterior."""
     series: NotRequired[str]
     """Serie (Serie), hasta 25 caracteres. Cada serie lleva sus propios folios."""
+    folio: NotRequired[int | str]
+    """Folio (Folio). Fiscalisto asigna el siguiente de la serie; mande uno solo si debe ser ese."""
+    continue_sequence: NotRequired[bool]
+    """Con un folio elegido: true para que los siguientes sigan desde ese número."""
     notes: NotRequired[str]
     """Observaciones que aparecen en el PDF (no van en el XML)."""
     send_email: NotRequired[bool]
@@ -26127,7 +26689,29 @@ class ListAdvancesParams(TypedDict):
     """RFC del cliente o su id (cus_…)."""
 
 
+class ApplyAdvanceParamsAdditionalAdvancesItem(TypedDict):
+    advance: str
+    """El anticipo: su id (inv_…) o su folio fiscal (UUID)."""
+    amount: NotRequired[float]
+    """Cuánto de este anticipo aplicar, con IVA. Por omisión, todo lo que le queda; con egreso, hasta donde quepa en la factura."""
+
+
 class ApplyAdvanceParamsRemainder(TypedDict):
+    """Cómo se paga lo que falta del anticipo: ahora con su forma de pago, o después (PPD)."""
+    paid_now: bool
+    """true si lo que falta se paga ahora (PUE); false si después (PPD)."""
+    payment_form: NotRequired[str]
+    """Forma de pago (FormaPago), clave de c_FormaPago: 01 efectivo, 03 transferencia, 04 tarjeta de crédito, 28 débito, 99 por definir… Obligatoria con PUE; con PPD es 99."""
+
+
+class PreviewApplyAdvanceParamsAdditionalAdvancesItem(TypedDict):
+    advance: str
+    """El anticipo: su id (inv_…) o su folio fiscal (UUID)."""
+    amount: NotRequired[float]
+    """Cuánto de este anticipo aplicar, con IVA. Por omisión, todo lo que le queda; con egreso, hasta donde quepa en la factura."""
+
+
+class PreviewApplyAdvanceParamsRemainder(TypedDict):
     """Cómo se paga lo que falta del anticipo: ahora con su forma de pago, o después (PPD)."""
     paid_now: bool
     """true si lo que falta se paga ahora (PUE); false si después (PPD)."""
@@ -32859,6 +33443,22 @@ ListSatDownloadsParams = TypedDict(
 )
 
 
+class CreateInvoiceUploadParamsFilesItem(TypedDict):
+    name: NotRequired[str]
+    """El nombre del archivo o su referencia: vuelve igual en la respuesta."""
+    xml: NotRequired[str]
+    """El XML timbrado, como texto. Hasta 2 millones de caracteres."""
+    content_base64: NotRequired[str]
+    """El archivo XML en base64, en lugar de xml. Úselo si no quiere pasar el archivo a texto."""
+
+
+class CreateInvoiceUploadParams(TypedDict):
+    issuer: NotRequired[str]
+    """El emisor (iss_…) que emitió o recibió las facturas. Por omisión, su único emisor."""
+    files: list[CreateInvoiceUploadParamsFilesItem]
+    """De 1 a 200 archivos, con hasta 4 millones de caracteres de XML entre todos. Cada uno lleva xml o content_base64."""
+
+
 # Los parámetros de GET /v1/sat_invoices.
 ListSatInvoicesParams = TypedDict(
     "ListSatInvoicesParams",
@@ -36324,6 +36924,183 @@ class RejectQuoteParams(TypedDict):
     """Por qué (queda en customer_comment; el cliente no la ve)."""
 
 
+class ListCrmStagesParams(TypedDict):
+    """Los parámetros de GET /v1/crm/stages."""
+    issuer: NotRequired[str]
+    """El emisor (iss_…). Puede omitirse si la llave o la cuenta tienen uno solo."""
+
+
+class CreateCrmOpportunityParamsContact(TypedDict):
+    """La persona con quien se habla: se agrega a la cuenta."""
+    name: str
+    """Cómo se llama."""
+    role: NotRequired[str]
+    """Su puesto o su papel en la compra."""
+    email: NotRequired[str]
+    """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
+    phone: NotRequired[str]
+    """Su teléfono: 10 dígitos en México, o con la clave de su país (+1…)."""
+    do_not_contact: NotRequired[bool]
+    """true si pidió que no lo contacten."""
+
+
+class CreateCrmOpportunityParamsNextTask(TypedDict):
+    """El siguiente paso, si ya lo sabe: queda como tarea pendiente."""
+    type: Literal["call", "meeting", "message", "email", "task"]
+    """Qué se hará: call (llamada), meeting (reunión), message (mensaje), email (correo) o task (otra tarea)."""
+    text: str
+    """Qué se acordó hacer."""
+    due_on: str
+    """Para qué día (AAAA-MM-DD)."""
+    due_time: NotRequired[str]
+    """A qué hora (HH:MM). Sin ella, en cualquier momento del día."""
+
+
+class CreateCrmOpportunityParams(TypedDict):
+    issuer: NotRequired[str]
+    """Emisor (iss_…). Si la llave tiene un solo emisor o la cuenta tiene uno solo, puede omitirse."""
+    title: str
+    """Qué le quiere vender."""
+    account: NotRequired[str]
+    """Una cuenta que ya está en el CRM (cra_…). Mande account, customer o account_name."""
+    account_name: NotRequired[str]
+    """El nombre del prospecto, si aún no es cliente. Con customer, cómo se llamará su cuenta."""
+    customer: NotRequired[str]
+    """Un cliente de su catálogo (cus_…). Si ya tiene una cuenta en el CRM en esa sucursal, se usa esa."""
+    branch: NotRequired[str]
+    """La sucursal que la atiende: brn_… o "matriz" (por omisión). Con account, la de esa cuenta."""
+    contact: NotRequired[CreateCrmOpportunityParamsContact]
+    """La persona con quien se habla: se agrega a la cuenta."""
+    stage: NotRequired[str]
+    """La etapa: un id de GET /v1/crm/stages."""
+    amount: NotRequired[float | None]
+    """Cuánto calcula que valdrá la venta, sin impuestos."""
+    currency: NotRequired[Literal["MXN", "USD", "EUR", "CAD", "GBP"]]
+    """La moneda de amount. Al crear, MXN por omisión."""
+    probability: NotRequired[int]
+    """Qué tan probable es ganarla, de 0 a 100. Por omisión, la que sugiere su etapa."""
+    expected_on: NotRequired[str | None]
+    """Cuándo espera cerrarla (AAAA-MM-DD)."""
+    owner: NotRequired[str]
+    """Quién la atiende: un miembro (mem_…) que pueda editar el CRM en ese RFC y sucursal. Al crear, por omisión quien creó la llave."""
+    source: NotRequired[Literal["referral", "message", "web", "call", "email", "social", "repeat", "event", "imported", "other"]]
+    """De dónde llegó: referral (recomendación), message (mensaje), web (sitio web), call (teléfono), email (correo), social (redes sociales), repeat (recompra), event (evento), imported (importación) u other (otro)."""
+    priority: NotRequired[bool]
+    """Marcarla como prioritaria."""
+    next_task: NotRequired[CreateCrmOpportunityParamsNextTask]
+    """El siguiente paso, si ya lo sabe: queda como tarea pendiente."""
+
+
+# Los parámetros de GET /v1/crm/opportunities.
+ListCrmOpportunitiesParams = TypedDict(
+    "ListCrmOpportunitiesParams",
+    {
+        "limit": "NotRequired[int]",
+        "starting_after": "NotRequired[str]",
+        "issuer": "NotRequired[str]",
+        "status": "NotRequired[Literal[\"open\", \"won\", \"lost\"]]",
+        "stage": "NotRequired[str]",
+        "owner": "NotRequired[str]",
+        "branch": "NotRequired[str]",
+        "query": "NotRequired[str]",
+        "updated[gte]": "NotRequired[str]",
+        "updated[gt]": "NotRequired[str]",
+        "updated[lte]": "NotRequired[str]",
+        "updated[lt]": "NotRequired[str]",
+        "discarded": "NotRequired[bool]",
+        "created[gte]": "NotRequired[str]",
+        "created[gt]": "NotRequired[str]",
+        "created[lte]": "NotRequired[str]",
+        "created[lt]": "NotRequired[str]",
+    },
+)
+
+
+class UpdateCrmOpportunityParamsNextTask(TypedDict):
+    """El siguiente paso, si ya lo sabe: queda como tarea pendiente."""
+    type: Literal["call", "meeting", "message", "email", "task"]
+    """Qué se hará: call (llamada), meeting (reunión), message (mensaje), email (correo) o task (otra tarea)."""
+    text: str
+    """Qué se acordó hacer."""
+    due_on: str
+    """Para qué día (AAAA-MM-DD)."""
+    due_time: NotRequired[str]
+    """A qué hora (HH:MM). Sin ella, en cualquier momento del día."""
+
+
+class UpdateCrmOpportunityParams(TypedDict):
+    revision: int
+    """La revision de la oportunidad que leyó. Si alguien la cambió después, contesta 409 opportunity_changed y no cambia nada."""
+    title: NotRequired[str]
+    """Qué le quiere vender."""
+    stage: NotRequired[str]
+    """La etapa: un id de GET /v1/crm/stages."""
+    amount: NotRequired[float | None]
+    """Cuánto calcula que valdrá la venta, sin impuestos."""
+    currency: NotRequired[Literal["MXN", "USD", "EUR", "CAD", "GBP"]]
+    """La moneda de amount. Al crear, MXN por omisión."""
+    probability: NotRequired[int]
+    """Qué tan probable es ganarla, de 0 a 100. Por omisión, la que sugiere su etapa."""
+    expected_on: NotRequired[str | None]
+    """Cuándo espera cerrarla (AAAA-MM-DD)."""
+    owner: NotRequired[str]
+    """Quién la atiende: un miembro (mem_…) que pueda editar el CRM en ese RFC y sucursal. Al crear, por omisión quien creó la llave."""
+    source: NotRequired[Literal["referral", "message", "web", "call", "email", "social", "repeat", "event", "imported", "other"]]
+    """De dónde llegó: referral (recomendación), message (mensaje), web (sitio web), call (teléfono), email (correo), social (redes sociales), repeat (recompra), event (evento), imported (importación) u other (otro)."""
+    priority: NotRequired[bool]
+    """Marcarla como prioritaria."""
+    lost_reason: NotRequired[str]
+    """Por qué se perdió. Obligatorio al pasarla a lost."""
+    closed_on: NotRequired[str]
+    """Qué día se ganó o se perdió (AAAA-MM-DD, no futuro), al pasarla a won o lost. Por omisión, hoy."""
+    next_task: NotRequired[UpdateCrmOpportunityParamsNextTask]
+    """El siguiente paso, si ya lo sabe: queda como tarea pendiente."""
+
+
+class CreateCrmActivityParamsNextTask(TypedDict):
+    """El siguiente paso, si ya lo sabe: queda como tarea pendiente. Solo sin due_on."""
+    type: Literal["call", "meeting", "message", "email", "task"]
+    """Qué se hará: call (llamada), meeting (reunión), message (mensaje), email (correo) o task (otra tarea)."""
+    text: str
+    """Qué se acordó hacer."""
+    due_on: str
+    """Para qué día (AAAA-MM-DD)."""
+    due_time: NotRequired[str]
+    """A qué hora (HH:MM). Sin ella, en cualquier momento del día."""
+
+
+class CreateCrmActivityParams(TypedDict):
+    type: Literal["call", "meeting", "message", "email", "note", "task"]
+    """call (llamada), meeting (reunión), message (mensaje), email (correo), note (nota; no lleva due_on) o task (otra tarea; pide due_on)."""
+    text: str
+    """Qué pasó y qué se acordó (hasta 2,000 caracteres) o, con due_on, qué hay que hacer (hasta 500)."""
+    due_on: NotRequired[str]
+    """Para qué día (AAAA-MM-DD): queda como tarea pendiente. Sin due_on, se registra como algo que ya pasó."""
+    due_time: NotRequired[str]
+    """A qué hora (HH:MM). Solo con due_on."""
+    next_task: NotRequired[CreateCrmActivityParamsNextTask]
+    """El siguiente paso, si ya lo sabe: queda como tarea pendiente. Solo sin due_on."""
+
+
+class CompleteCrmTaskParamsNextTask(TypedDict):
+    """El siguiente paso, si ya lo sabe: queda como tarea pendiente."""
+    type: Literal["call", "meeting", "message", "email", "task"]
+    """Qué se hará: call (llamada), meeting (reunión), message (mensaje), email (correo) o task (otra tarea)."""
+    text: str
+    """Qué se acordó hacer."""
+    due_on: str
+    """Para qué día (AAAA-MM-DD)."""
+    due_time: NotRequired[str]
+    """A qué hora (HH:MM). Sin ella, en cualquier momento del día."""
+
+
+class CompleteCrmTaskParams(TypedDict):
+    outcome: str
+    """Qué resultó."""
+    next_task: NotRequired[CompleteCrmTaskParamsNextTask]
+    """El siguiente paso, si ya lo sabe: queda como tarea pendiente."""
+
+
 class CreateSalesOrderParamsCustomerForeign(TypedDict):
     """Si es extranjero: su país de residencia (ResidenciaFiscal, c_Pais) y su número de registro tributario (NumRegIdTrib), con el RFC genérico XEXX010101000."""
     country: str
@@ -36874,7 +37651,7 @@ class RollWebhookSecretParams(TypedDict):
 
 
 class TestWebhookEndpointParams(TypedDict):
-    type: NotRequired[Literal["invoice.stamped", "invoice.failed", "invoice.canceled", "invoice.cancellation_pending", "invoice.cancellation_rejected", "invoice.cancellation_failed", "invoice.paid", "invoice.partially_paid", "invoice.email_bounced", "invoice.email_complained", "invoice.draft_created", "invoice.draft_updated", "invoice.draft_deleted", "retention.stamped", "retention.failed", "retention.canceled", "invoice_batch.completed", "payroll_batch.completed", "retention_batch.completed", "idse_lote.processed", "idse_submission.failed", "idse_emision.ready", "idse_connection.failed", "customer.created", "customer.updated", "customer.deleted", "product.created", "product.updated", "product.deleted", "customer_data_request.completed", "sat_download.completed", "sat_download.failed", "sat_declaration.created", "sat_declaration.updated", "sat_refresh.completed", "sat_refresh.failed", "pos.shift_closed", "ticket.invoiced", "ticket.included_in_global", "recurring_invoice.failed", "quote.viewed", "quote.accepted", "quote.changes_requested", "quote.rejected", "quote.withdrawn", "sales_order.confirmed", "sales_order.customer_confirmed", "sales_order.delivered", "sales_order.paid", "sales_order.canceled", "purchase_order.created", "purchase_order.approved", "purchase_order.rejected", "purchase_order.sent", "purchase_order.partially_received", "purchase_order.received", "purchase_order.paid", "purchase_order.closed", "purchase_order.canceled", "supplier_invoice.received", "supplier_invoice.approved", "supplier_invoice.rejected", "supplier_invoice.scheduled", "supplier_invoice.paid", "portal_supplier.approved", "payout.approved", "payout.paid", "payout.partially_paid", "payout.failed", "payout.canceled", "payout_transfer.succeeded", "payout_transfer.failed", "payout_transfer.returned", "issuer.ready", "balance.low", "usage.high", "test_clock.ready", "rule.matched"]]
+    type: NotRequired[Literal["invoice.stamped", "invoice.failed", "invoice.canceled", "invoice.cancellation_pending", "invoice.cancellation_rejected", "invoice.cancellation_failed", "invoice.paid", "invoice.partially_paid", "invoice.email_bounced", "invoice.email_complained", "invoice.draft_created", "invoice.draft_updated", "invoice.draft_deleted", "retention.stamped", "retention.failed", "retention.canceled", "invoice_batch.completed", "payroll_batch.completed", "retention_batch.completed", "idse_lote.processed", "idse_submission.failed", "idse_emision.ready", "idse_connection.failed", "customer.created", "customer.updated", "customer.deleted", "product.created", "product.updated", "product.deleted", "customer_data_request.completed", "sat_download.completed", "sat_download.failed", "sat_declaration.created", "sat_declaration.updated", "sat_refresh.completed", "sat_refresh.failed", "pos.shift_closed", "ticket.invoiced", "ticket.included_in_global", "recurring_invoice.failed", "quote.viewed", "quote.accepted", "quote.changes_requested", "quote.rejected", "quote.withdrawn", "sales_order.confirmed", "sales_order.customer_confirmed", "sales_order.delivered", "sales_order.paid", "sales_order.canceled", "purchase_order.created", "purchase_order.approved", "purchase_order.rejected", "purchase_order.sent", "purchase_order.partially_received", "purchase_order.received", "purchase_order.paid", "purchase_order.closed", "purchase_order.canceled", "supplier_invoice.received", "supplier_invoice.approved", "supplier_invoice.rejected", "supplier_invoice.scheduled", "supplier_invoice.paid", "portal_supplier.approved", "payout.approved", "payout.paid", "payout.partially_paid", "payout.failed", "payout.canceled", "payout_transfer.succeeded", "payout_transfer.failed", "payout_transfer.returned", "issuer.ready", "balance.low", "storage.high", "usage.high", "test_clock.ready", "rule.matched"]]
     """El evento a mandar. Por omisión invoice.stamped."""
 
 
@@ -36905,7 +37682,7 @@ ListEventsParams = TypedDict(
         "limit": "NotRequired[int]",
         "starting_after": "NotRequired[str]",
         "ending_before": "NotRequired[str]",
-        "type": "NotRequired[Literal[\"invoice.stamped\", \"invoice.failed\", \"invoice.canceled\", \"invoice.cancellation_pending\", \"invoice.cancellation_rejected\", \"invoice.cancellation_failed\", \"invoice.paid\", \"invoice.partially_paid\", \"invoice.email_bounced\", \"invoice.email_complained\", \"invoice.draft_created\", \"invoice.draft_updated\", \"invoice.draft_deleted\", \"retention.stamped\", \"retention.failed\", \"retention.canceled\", \"invoice_batch.completed\", \"payroll_batch.completed\", \"retention_batch.completed\", \"idse_lote.processed\", \"idse_submission.failed\", \"idse_emision.ready\", \"idse_connection.failed\", \"customer.created\", \"customer.updated\", \"customer.deleted\", \"product.created\", \"product.updated\", \"product.deleted\", \"customer_data_request.completed\", \"sat_download.completed\", \"sat_download.failed\", \"sat_declaration.created\", \"sat_declaration.updated\", \"sat_refresh.completed\", \"sat_refresh.failed\", \"pos.shift_closed\", \"ticket.invoiced\", \"ticket.included_in_global\", \"recurring_invoice.failed\", \"quote.viewed\", \"quote.accepted\", \"quote.changes_requested\", \"quote.rejected\", \"quote.withdrawn\", \"sales_order.confirmed\", \"sales_order.customer_confirmed\", \"sales_order.delivered\", \"sales_order.paid\", \"sales_order.canceled\", \"purchase_order.created\", \"purchase_order.approved\", \"purchase_order.rejected\", \"purchase_order.sent\", \"purchase_order.partially_received\", \"purchase_order.received\", \"purchase_order.paid\", \"purchase_order.closed\", \"purchase_order.canceled\", \"supplier_invoice.received\", \"supplier_invoice.approved\", \"supplier_invoice.rejected\", \"supplier_invoice.scheduled\", \"supplier_invoice.paid\", \"portal_supplier.approved\", \"payout.approved\", \"payout.paid\", \"payout.partially_paid\", \"payout.failed\", \"payout.canceled\", \"payout_transfer.succeeded\", \"payout_transfer.failed\", \"payout_transfer.returned\", \"issuer.ready\", \"balance.low\", \"usage.high\", \"test_clock.ready\", \"rule.matched\", \"invoice.*\", \"invoice_batch.*\", \"payroll_batch.*\", \"retention_batch.*\", \"idse_lote.*\", \"idse_submission.*\", \"idse_emision.*\", \"idse_connection.*\", \"recurring_invoice.*\", \"quote.*\", \"sales_order.*\", \"purchase_order.*\", \"supplier_invoice.*\", \"portal_supplier.*\", \"payout.*\", \"payout_transfer.*\", \"pos.*\", \"ticket.*\", \"retention.*\", \"customer.*\", \"product.*\", \"customer_data_request.*\", \"sat_download.*\", \"sat_declaration.*\", \"sat_refresh.*\", \"issuer.*\", \"balance.*\", \"usage.*\", \"test_clock.*\", \"rule.*\"]]",
+        "type": "NotRequired[Literal[\"invoice.stamped\", \"invoice.failed\", \"invoice.canceled\", \"invoice.cancellation_pending\", \"invoice.cancellation_rejected\", \"invoice.cancellation_failed\", \"invoice.paid\", \"invoice.partially_paid\", \"invoice.email_bounced\", \"invoice.email_complained\", \"invoice.draft_created\", \"invoice.draft_updated\", \"invoice.draft_deleted\", \"retention.stamped\", \"retention.failed\", \"retention.canceled\", \"invoice_batch.completed\", \"payroll_batch.completed\", \"retention_batch.completed\", \"idse_lote.processed\", \"idse_submission.failed\", \"idse_emision.ready\", \"idse_connection.failed\", \"customer.created\", \"customer.updated\", \"customer.deleted\", \"product.created\", \"product.updated\", \"product.deleted\", \"customer_data_request.completed\", \"sat_download.completed\", \"sat_download.failed\", \"sat_declaration.created\", \"sat_declaration.updated\", \"sat_refresh.completed\", \"sat_refresh.failed\", \"pos.shift_closed\", \"ticket.invoiced\", \"ticket.included_in_global\", \"recurring_invoice.failed\", \"quote.viewed\", \"quote.accepted\", \"quote.changes_requested\", \"quote.rejected\", \"quote.withdrawn\", \"sales_order.confirmed\", \"sales_order.customer_confirmed\", \"sales_order.delivered\", \"sales_order.paid\", \"sales_order.canceled\", \"purchase_order.created\", \"purchase_order.approved\", \"purchase_order.rejected\", \"purchase_order.sent\", \"purchase_order.partially_received\", \"purchase_order.received\", \"purchase_order.paid\", \"purchase_order.closed\", \"purchase_order.canceled\", \"supplier_invoice.received\", \"supplier_invoice.approved\", \"supplier_invoice.rejected\", \"supplier_invoice.scheduled\", \"supplier_invoice.paid\", \"portal_supplier.approved\", \"payout.approved\", \"payout.paid\", \"payout.partially_paid\", \"payout.failed\", \"payout.canceled\", \"payout_transfer.succeeded\", \"payout_transfer.failed\", \"payout_transfer.returned\", \"issuer.ready\", \"balance.low\", \"storage.high\", \"usage.high\", \"test_clock.ready\", \"rule.matched\", \"invoice.*\", \"invoice_batch.*\", \"payroll_batch.*\", \"retention_batch.*\", \"idse_lote.*\", \"idse_submission.*\", \"idse_emision.*\", \"idse_connection.*\", \"recurring_invoice.*\", \"quote.*\", \"sales_order.*\", \"purchase_order.*\", \"supplier_invoice.*\", \"portal_supplier.*\", \"payout.*\", \"payout_transfer.*\", \"pos.*\", \"ticket.*\", \"retention.*\", \"customer.*\", \"product.*\", \"customer_data_request.*\", \"sat_download.*\", \"sat_declaration.*\", \"sat_refresh.*\", \"issuer.*\", \"balance.*\", \"storage.*\", \"usage.*\", \"test_clock.*\", \"rule.*\"]]",
         "object": "NotRequired[str]",
         "delivery_success": "NotRequired[bool]",
         "created[gte]": "NotRequired[str]",
@@ -36922,14 +37699,30 @@ class ResendEventParams(TypedDict):
 
 
 class ApplyAdvanceParams(InvoiceCreate):
-    """El cuerpo de POST /v1/invoices (la factura de lo vendido) con method y remainder."""
+    """El cuerpo de POST /v1/invoices (la factura de lo vendido) con method, amount, remainder y additional_advances. related se omite: la factura se relaciona sola con los anticipos que aplica."""
     method: NotRequired[Literal["egreso", "remanente"]]
     """egreso (la factura completa y después una nota de crédito por el anticipo, opción A) o remanente (la factura solo por lo que falta, opción B)."""
     amount: NotRequired[float]
     """Cuánto del anticipo aplicar, con IVA y en la moneda del anticipo; el resto queda abierto para otra factura. Por omisión, lo que le queda; con egreso, si no cabe en la factura, lo que cabe."""
     conversion_rate: NotRequired[float]
     """Tipo de cambio opcional (pesos por unidad de moneda extranjera, hasta 6 decimales) para convertir la parte del anticipo cuando una moneda es MXN y la otra es extranjera. Por omisión se usa el tipo de cambio histórico del anticipo y el exchange_rate de la factura; los CFDI siguen llevando el exchange_rate de la factura."""
+    additional_advances: NotRequired[list[ApplyAdvanceParamsAdditionalAdvancesItem]]
+    """Otros anticipos del mismo cliente para esta misma factura, hasta 9, en la moneda de la factura y sin retenciones. Se aplican en este orden, después del de la ruta, y se timbran todos o ninguno. Con egreso, cada uno lleva su nota de aplicación."""
     remainder: NotRequired[ApplyAdvanceParamsRemainder]
+    """Cómo se paga lo que falta del anticipo: ahora con su forma de pago, o después (PPD)."""
+
+
+class PreviewApplyAdvanceParams(InvoiceCreate):
+    """El cuerpo de POST /v1/invoices (la factura de lo vendido) con method, amount, remainder y additional_advances. related se omite: la factura se relaciona sola con los anticipos que aplica."""
+    method: NotRequired[Literal["egreso", "remanente"]]
+    """egreso (la factura completa y después una nota de crédito por el anticipo, opción A) o remanente (la factura solo por lo que falta, opción B)."""
+    amount: NotRequired[float]
+    """Cuánto del anticipo aplicar, con IVA y en la moneda del anticipo; el resto queda abierto para otra factura. Por omisión, lo que le queda; con egreso, si no cabe en la factura, lo que cabe."""
+    conversion_rate: NotRequired[float]
+    """Tipo de cambio opcional (pesos por unidad de moneda extranjera, hasta 6 decimales) para convertir la parte del anticipo cuando una moneda es MXN y la otra es extranjera. Por omisión se usa el tipo de cambio histórico del anticipo y el exchange_rate de la factura; los CFDI siguen llevando el exchange_rate de la factura."""
+    additional_advances: NotRequired[list[PreviewApplyAdvanceParamsAdditionalAdvancesItem]]
+    """Otros anticipos del mismo cliente para esta misma factura, hasta 9, en la moneda de la factura y sin retenciones. Se aplican en este orden, después del de la ruta, y se timbran todos o ninguno. Con egreso, cada uno lleva su nota de aplicación."""
+    remainder: NotRequired[PreviewApplyAdvanceParamsRemainder]
     """Cómo se paga lo que falta del anticipo: ahora con su forma de pago, o después (PPD)."""
 
 

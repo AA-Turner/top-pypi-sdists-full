@@ -13,6 +13,7 @@ from twscrape.models import (
     Article,
     AudiospaceCard,
     BroadcastCard,
+    CardImage,
     LiveEventCard,
     MediaAnimated,
     MediaPhoto,
@@ -34,7 +35,9 @@ from twscrape.models import (
     parse_trend,
     parse_tweet,
     parse_tweets,
+    parse_tweets_by_ids,
     parse_user,
+    parse_users_by_ids,
 )
 from twscrape.utils import find_obj, get_or, get_typed_object, to_old_rep
 
@@ -227,26 +230,41 @@ def check_user(doc: User):
     assert str(doc.id) in txt
 
 
-def check_media(doc: MediaPhoto | MediaVideo | MediaAnimated):
-    assert doc.shortUrl is None or re.fullmatch(r"https://t\.co/[A-Za-z0-9]+", doc.shortUrl)
-    # a shared media can keep the share link's query, e.g. `?a=...&s=46`
-    assert doc.expandedUrl is None or re.fullmatch(
-        r"https://(twitter|x)\.com/\w+/status/\d+/(photo|video)/\d+(\?\S+)?", doc.expandedUrl
-    )
+def check_media(doc: MediaPhoto | MediaVideo | MediaAnimated, in_card: bool = False):
+    if in_card:
+        # a unified card's media is not linked from the tweet text: X sends its links empty
+        assert doc.shortUrl == ""
+        assert doc.expandedUrl == ""
+    else:
+        assert re.fullmatch(r"https://t\.co/[A-Za-z0-9]+", doc.shortUrl)
+        # a shared media can keep the share link's query, e.g. `?a=...&s=46`
+        assert re.fullmatch(
+            r"https://(twitter|x)\.com/\w+/status/\d+/(photo|video)/\d+(\?\S+)?",
+            doc.expandedUrl,
+        )
     # a reused media links to the tweet that uploaded it
-    if doc.expandedUrl is not None and doc.sourceTweetId is not None:
+    if doc.sourceTweetId is not None:
         assert f"/status/{doc.sourceTweetId}/" in doc.expandedUrl
-    assert isinstance(doc.id, int)
     assert str(doc.id) == doc.id_str
 
-    # X sends the source tweet and its author together, or neither
-    assert (doc.sourceTweetId is None) == (doc.sourceUserId is None)
-    if doc.sourceTweetId is not None:
-        assert str(doc.sourceTweetId) == doc.sourceTweetIdStr
+    if in_card:
+        # the recorded unified card media names a source user, with no source tweet
+        assert doc.sourceTweetId is None
+        assert doc.sourceTweetIdStr is None
         assert str(doc.sourceUserId) == doc.sourceUserIdStr
     else:
-        assert doc.sourceTweetIdStr is None
-        assert doc.sourceUserIdStr is None
+        # X sends the source tweet and its author together, or neither
+        assert (doc.sourceTweetId is None) == (doc.sourceUserId is None)
+        if doc.sourceTweetId is not None:
+            assert str(doc.sourceTweetId) == doc.sourceTweetIdStr
+            assert str(doc.sourceUserId) == doc.sourceUserIdStr
+        else:
+            assert doc.sourceTweetIdStr is None
+            assert doc.sourceUserIdStr is None
+    # the source author's username comes with the source user, when X sends its profile
+    assert doc.sourceUsername is None or (
+        doc.sourceUserId is not None and re.fullmatch(r"\w+", doc.sourceUsername)
+    )
 
     assert doc.altText is None or isinstance(doc.altText, str)
 
@@ -635,8 +653,19 @@ def test_media_reused_from_another_tweet():
     assert video.sourceTweetIdStr == "1669691294183043074"
     assert video.sourceUserId == 1433745612537741318
     assert video.sourceUserIdStr == "1433745612537741318"
+    # recorded before X sent the source user's profile with the media
+    assert video.sourceUsername is None
     assert video.altText is None
     assert (video.width, video.height) == (1080, 1920)
+
+
+def test_media_reused_source_username():
+    # a retweet's media name the retweeted tweet and its author, with the author's profile
+    tweets = {x.id: x for x in parse_tweets(fake_rep("_retweet_with_photo").json())}
+    photo = tweets[2113002812380520759].media.photos[0]
+    assert photo.sourceTweetIdStr == "2112845768830652490"
+    assert photo.sourceUserIdStr == "1537130875296563200"
+    assert photo.sourceUsername == "JayinKyiv"
 
 
 @pytest.mark.parametrize(
@@ -664,7 +693,6 @@ def test_media_own_upload(fixture, twid, kind, media_id, short_url, size):
     tweets = {x.id: x for x in parse_tweets(fake_rep(fixture).json())}
     media = getattr(tweets[twid].media, kind)[0]
     assert media.shortUrl == short_url
-    assert media.expandedUrl is not None
     assert f"/status/{twid}/" in media.expandedUrl
     assert media.id == media_id
     assert media.id_str == str(media_id)
@@ -672,6 +700,7 @@ def test_media_own_upload(fixture, twid, kind, media_id, short_url, size):
     assert media.sourceTweetIdStr is None
     assert media.sourceUserId is None
     assert media.sourceUserIdStr is None
+    assert media.sourceUsername is None
     assert media.altText is None
     assert (media.width, media.height) == size
 
@@ -680,6 +709,7 @@ def test_media_own_upload(fixture, twid, kind, media_id, short_url, size):
     "fixture, kind, attr",
     [
         ("_retweet_with_photo", "photos", "sourceTweetId"),
+        ("_retweet_with_photo", "photos", "sourceUsername"),
         ("manual_tweet_with_video_1", "videos", "sourceTweetId"),
         ("manual_tweet_with_video_2", "videos", "sourceTweetId"),
         ("_tweet_with_gif", "animated", "altText"),
@@ -706,11 +736,77 @@ def recorded_media():
     return items
 
 
+@pytest.mark.parametrize("key", ["id_str", "url", "expanded_url", "media_url_https", "video_info"])
+def test_media_without_a_key_x_always_sends_is_a_parse_error(key):
+    # X sends the media ID, the t.co link with its target and the file URLs on every media entity
+    parsers = {"photo": MediaPhoto, "video": MediaVideo, "animated_gif": MediaAnimated}
+    seen = set()
+    for obj, _, _ in recorded_media():
+        for x in obj["extended_entities"]["media"]:
+            if x["type"] in seen or key not in x:
+                continue
+            seen.add(x["type"])
+            with pytest.raises(KeyError):
+                parsers[x["type"]].parse({k: v for k, v in x.items() if k != key})
+    # a photo has no video_info
+    assert seen == (set(parsers) - {"photo"} if key == "video_info" else set(parsers))
+
+
+def test_card_images_are_binding_images():
+    # a card's image is a binding value (url, width, height, sometimes alt), not a media entity
+    tweets = [
+        x
+        for name in sorted(os.listdir(DATA_DIR))
+        for t in parse_tweets(fake_rep(name).json())
+        for x in (t, t.quotedTweet, t.retweetedTweet)
+        if x
+    ]
+    photos = [getattr(t.card, "photo", None) for t in tweets]
+    images = [x for x in photos if isinstance(x, CardImage)]
+    assert len(images) > 0
+    for x in images:
+        assert x.url.startswith("https://")
+        assert x.width > 0 and x.height > 0
+        assert x.alt is None or isinstance(x.alt, str)
+
+    img = {"url": "https://pbs.twimg.com/card_img/1/a", "width": 2, "height": 1, "alt": "A"}
+    assert CardImage.parse(img).alt == "A"
+    # only a unified card carries a media entity
+    for x in photos:
+        if isinstance(x, MediaPhoto):
+            check_media(x, in_card=True)
+
+
+def test_unified_card_media_is_a_media_entity():
+    # a unified card carries media entities (ID, file URLs), referenced by its media components
+    tweets = {x.id: x for x in parse_tweets(fake_rep("card_summary").json())}
+    card = tweets[1696922210588410217].card
+    assert isinstance(card, SummaryCard)
+    assert card.video is not None
+    check_media(card.video, in_card=True)
+    assert card.video.id_str == "1696919248436670464"
+    assert card.video.variants
+
+
+def test_trending_card_media_id_from_id():
+    # X sends the image URL as id_str on a trending card's media; its id is the media ID
+    with open(os.path.join(DATA_DIR, "_card_unified_trending.json")) as fp:
+        obj = json.load(fp)
+    card = models._parse_card(obj, "")
+    assert isinstance(card, SummaryCard)
+    assert card.photo is not None
+    assert card.photo.id == 1683353770267234304
+    assert card.photo.id_str == "1683353770267234304"
+    assert card.photo.url == "https://pbs.twimg.com/media/F1x5VdQX0AA9Sgt.jpg"
+    # its links are as X sends them: the image URL, no display link
+    assert card.photo.shortUrl == card.photo.url
+    assert card.photo.expandedUrl == ""
+
+
 def test_media_short_url_in_tweet_text():
     # X appends the media's t.co to the legacy text. A long tweet's rawContent is its note text,
     # and X puts the link in one of the two: the legacy text may be cut before it
     for obj, doc, x in recorded_media():
-        assert x.shortUrl is not None
         found = [x.shortUrl in obj["full_text"], x.shortUrl in doc.rawContent]
         assert any(found) if "note_tweet" in obj else all(found)
 
@@ -718,7 +814,6 @@ def test_media_short_url_in_tweet_text():
 def test_media_dimensions_on_every_recorded_media():
     for _, _, x in recorded_media():
         check_media(x)
-        assert x.expandedUrl is not None
         assert x.width is not None
         assert x.height is not None
 
@@ -781,6 +876,28 @@ def test_retweet_not_duplicated():
     assert all(t.id != original_id for t in tweets), (
         f"retweetedTweet {original_id} leaked as a standalone top-level item"
     )
+
+
+def test_display_text_range_indexes_raw_content():
+    # issue #374: displayTextRange slices rawContent. A retweet whose text is rebuilt (#42)
+    # covers it whole, like X's retweet ranges; a note text has no range from X
+    rebuilt, notes = 0, 0
+    for name in sorted(os.listdir(DATA_DIR)):
+        raw = fake_rep(name).json()
+        objs = to_old_rep(raw)["tweets"]
+        for doc in (x for t in parse_tweets(raw) for x in collect_tweets(t)):
+            obj, rt = objs[doc.id_str], doc.retweetedTweet
+            if "note_tweet" in obj:
+                notes += 1
+                assert doc.displayTextRange is None
+            elif rt is not None and doc.rawContent != obj["full_text"]:
+                rebuilt += 1
+                assert doc.displayTextRange == [0, len(doc.rawContent)]
+            else:
+                assert doc.displayTextRange == obj.get("display_text_range")
+            shown = doc.displayTextRange
+            assert shown is None or shown[1] <= len(doc.rawContent)
+    assert rebuilt > 0 and notes > 0
 
 
 @pytest.mark.parametrize(
@@ -1394,6 +1511,75 @@ def test_trend_without_name_raises():
         parse_trend(raw)
 
     assert isinstance(exc.value.__cause__, KeyError)
+
+
+def test_users_by_ids_matches_user_lookup():
+    # Each UsersByRestIds entry is shaped as UserByRestId's data.user
+    raw = fake_rep("_users_by_ids_states").json()
+    users = parse_users_by_ids(raw)
+
+    assert len(users) == len(raw["data"]["users"])
+    assert users[0] is not None
+    assert users[0].id == 44196397
+    assert users[0] == parse_user({"data": {"user": raw["data"]["users"][0]}})
+    assert users[1:] == [None, None, None]
+
+
+def test_users_by_ids_parse_failure_raises():
+    # https://github.com/vladkens/twscrape/issues/346
+    # A user X sent but that can't be parsed must not read as "no user"
+    raw = fake_rep("_users_by_ids_states").json()
+    del raw["data"]["users"][0]["result"]["core"]
+
+    with pytest.raises(UserParseError, match="Failed to parse user"):
+        parse_users_by_ids(raw)
+
+
+# Results recorded from TweetResultsByRestIds: normal, not found ({}), protected account
+# (TweetUnavailable) and limited replies (TweetWithVisibilityResults)
+TWEETS_BY_IDS = [1864142818312171743, 1, 2128478898719441321, 2127787201865949275]
+
+
+def test_tweets_by_ids_keeps_request_order():
+    docs = parse_tweets_by_ids(fake_rep("_tweets_by_ids_states").json(), TWEETS_BY_IDS)
+    assert [x.id if x else None for x in docs] == [TWEETS_BY_IDS[0], None, None, TWEETS_BY_IDS[3]]
+
+    for doc in docs:
+        if doc is not None:
+            check_tweet(doc)
+
+    assert docs[0] is not None
+    assert [x.id_str for x in docs[0].media.photos] == ["1864142814700793857"]
+
+
+def _unknown_result_type(results: list[dict]):
+    results[0]["result"]["__typename"] = "SomethingNew"
+
+
+@pytest.mark.parametrize(
+    "breaks",
+    [
+        lambda results: _bad_date(results[0]["result"]),
+        _unknown_result_type,
+        lambda results: results.reverse(),  # another tweet than the requested one
+    ],
+)
+def test_tweets_by_ids_parse_failure_raises(monkeypatch, breaks):
+    # A tweet X sent but that can't be parsed must not read as "no tweet"
+    monkeypatch.setattr(models, "_write_dump", lambda *args: None)
+    raw = fake_rep("_tweets_by_ids_states").json()
+    breaks(raw["data"]["tweetResult"])
+
+    with pytest.raises(ParseError, match=f"Failed to parse tweet {TWEETS_BY_IDS[0]}"):
+        parse_tweets_by_ids(raw, TWEETS_BY_IDS)
+
+
+def test_tweets_by_ids_count_mismatch_raises():
+    raw = fake_rep("_tweets_by_ids_states").json()
+    raw["data"]["tweetResult"].pop()
+
+    with pytest.raises(ParseError, match="3 results for 4 IDs"):
+        parse_tweets_by_ids(raw, TWEETS_BY_IDS)
 
 
 def test_bot_reply_to_partial_only_operator():

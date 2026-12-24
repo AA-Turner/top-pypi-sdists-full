@@ -163,6 +163,35 @@ HEADER = TESTS / "dp_test.h"
 #: either directory is covered the day it lands.
 RNG_DIRS = (TESTS, VALIDATION)
 
+#: The double-draw rule (5) reaches one directory further. Its harm is not
+#: a private generator but one seed giving different inputs on different
+#: compilers, and a benchmark's inputs are as much a record as a
+#: validation's: `bench_correlator_core.c` drew each complex sample as
+#: `_rand_uniform (s) + _rand_uniform (s) * I`, so its real and imaginary
+#: parts swapped between compilers (#3838). A benchmark may keep its own
+#: generator -- rule 4 does not look there -- but it draws in order.
+BENCHMARKS = ROOT / "native" / "benchmarks"
+DRAW_DIRS = (TESTS, VALIDATION, BENCHMARKS)
+
+
+def _rel(path: pathlib.Path) -> str:
+    """`path` under ROOT, with `/` on every platform.
+
+    Every message and every ratchet key names a file this way, so a key
+    written on Linux matches on Windows.
+    """
+    return path.relative_to(ROOT).as_posix()
+
+
+def _text(path: pathlib.Path) -> str:
+    """`path`'s text as UTF-8, which every file in this repo is.
+
+    A bare `read_text()` decodes with the locale's codec, cp1252 on
+    Windows, and fails there on the first byte cp1252 leaves undefined.
+    """
+    return path.read_text(encoding="utf-8")
+
+
 # Names the consolidation retired. Kept as a short explicit list because they
 # no longer exist anywhere to be derived FROM -- that is the whole point.
 RETIRED = [
@@ -201,7 +230,7 @@ def _tracked(*dirs: pathlib.Path) -> set[pathlib.Path]:
     existing tradeoff for new files and lint.
     """
     dirs = dirs or (TESTS,)
-    rel = [str(d.relative_to(ROOT)) for d in dirs]
+    rel = [_rel(d) for d in dirs]
     out = subprocess.run(
         ["git", "ls-files", "--", *rel],
         cwd=ROOT,
@@ -262,7 +291,7 @@ def provided() -> tuple[dict[str, str], dict[str, str]]:
     macros: dict[str, str] = {}
     funcs: dict[str, str] = {}
     for header in family():
-        text = header.read_text()
+        text = _text(header)
         for name in re.findall(r"^#define\s+(\w+)", text, re.M):
             macros.setdefault(name, header.name)
         for name in re.findall(r"^(dp_\w+)\s*\(", text, re.M):
@@ -361,10 +390,12 @@ RNG_HOME = "dp_rng_test.h"
 RNG_RATCHET = ROOT / "scripts" / ".private-rng-ratchet"
 
 
+#: The draws `dp_rng_test.h` exports, as one alternation: the one list of
+#: them, which `DRAW` and `double_draws()` both read.
+DRAW_FAMILY = r"dp_(?:xs32|xs64|uni|uni64|bit|gauss|gauss64|cgauss)"
+
 #: A draw call from `dp_rng_test.h`, with the state it advances.
-DRAW = re.compile(
-    r"\bdp_(?:xs32|xs64|uni|uni64|bit|gauss|gauss64|cgauss)\s*\(\s*&?(\w+)"
-)
+DRAW = re.compile(r"\b" + DRAW_FAMILY + r"\s*\(\s*&?(\w+)")
 
 
 def double_draws() -> list[str]:
@@ -385,9 +416,9 @@ def double_draws() -> list[str]:
     the class judged a regex not obviously worth it, and it would have been
     right at three sites.
 
-    Statements are split on `;` and only a REPEATED state name counts, so
-    `dp_bit (&bst) + dp_gauss (&nst)` -- two streams, order irrelevant -- is
-    silent, which is the form the header teaches.
+    Statements are split on `;`, `{` and `}`, and only a REPEATED state
+    name counts, so `dp_bit (&bst) + dp_gauss (&nst)` -- two streams, order
+    irrelevant -- is silent, which is the form the header teaches.
 
     A local wrapper counts as a draw. `test_correlator_core.c` writes
     `_rand_uniform (&seed) + _rand_uniform (&seed) * I`, where the draw is one
@@ -403,34 +434,75 @@ def double_draws() -> list[str]:
     precondition, and it is why the sabotage for this rule has to be written
     in the repo's own style to mean anything. A one-line sabotage passed and
     proved nothing.
+
+    Two more ways in, both found by #3838, where one seed gave the Field
+    corpus 2606 accepted texts on x86-64 and 2605 on aarch64:
+
+    * A wrapper with NO argument draws from a static, so there is no state
+      name to repeat: `wfm_field_explore.c`'s `rnd ()` was called three
+      times as one `snprintf`'s arguments, and GCC drew them right to left
+      on one target and left to right on the other. A call of a nullary
+      wrapper counts as a draw from a stream named after the wrapper.
+    * A wrapper over a generator of its own: `bench_correlator_core.c`'s
+      `_rand_uniform` calls `_xorshift32`, no `dp_*` name at all. A
+      function whose body holds a `GENERATOR_IDIOMS` step is a draw too, so
+      the fold starts from it.
+
+    What this still cannot see: two draws through a MACRO (the scan reads
+    source, not the preprocessor's output), a draw through a function
+    pointer, and a wrapper defined in another file -- the fold reads one
+    file at a time, so only `dp_rng_test.h`'s names are known across files.
     """
     bad = []
-    for path in sources(*RNG_DIRS):
-        code = strip_comments(path.read_text())
-        names = ["dp_(?:xs32|xs64|uni|uni64|bit|gauss|gauss64|cgauss)"]
+    for path in sources(*DRAW_DIRS):
+        code = strip_comments(_text(path))
+        names = [DRAW_FAMILY]
+        nullary: set[str] = set()
+        defs = [
+            (m.group(1), m.group(2).strip(), m.group(3))
+            for m in re.finditer(
+                r"^(\w+)\s*\(([^;]*?)\)\s*\n\{(.*?)\n\}", code, re.M | re.S
+            )
+        ]
         for _ in range(3):  # to a fixpoint; three levels is generous
             drawer = re.compile(r"\b(?:" + "|".join(names) + r")\s*\(")
             found = set()
-            for m in re.finditer(
-                r"^(\w+)\s*\([^;]*?\)\s*\n\{(.*?)\n\}", code, re.M | re.S
-            ):
-                if drawer.search(m.group(2)):
-                    found.add(m.group(1))
+            for name, params, body in defs:
+                if drawer.search(body) or any(
+                    pat.search(body) for pat, _w, _u in GENERATOR_IDIOMS
+                ):
+                    found.add(name)
+                    if params in ("", "void"):
+                        nullary.add(name)
             fresh = [re.escape(f) for f in found if re.escape(f) not in names]
             if not fresh:
                 break
             names += fresh
         draw = re.compile(r"\b(?:" + "|".join(names) + r")\s*\(\s*&?(\w+)")
+        bare = (
+            re.compile(
+                r"\b(" + "|".join(map(re.escape, sorted(nullary))) + r")"
+                r"\s*\(\s*\)"
+            )
+            if nullary
+            else None
+        )
         line, buf, start = 1, [], 1
         for ch in code:
             if ch == "\n":
                 line += 1
-            if ch == ";":
-                states = draw.findall("".join(buf))
+            # `{` and `}` end a statement too: without them a `switch
+            # (rnd () % 5u)` and the first draw of its first case read as
+            # one statement, and two draws in order looked like two in one.
+            if ch in ";{}":
+                stmt = "".join(buf)
+                states = draw.findall(stmt)
+                if bare:
+                    states += [f"{n} ()" for n in bare.findall(stmt)]
                 dupes = {s for s in states if states.count(s) > 1}
                 if dupes:
                     bad.append(
-                        f"{path.relative_to(ROOT)}:{start}: draws twice from "
+                        f"{_rel(path)}:{start}: draws twice from "
                         f"'{sorted(dupes)[0]}' in one expression — the order "
                         f"is the compiler's (gcc and clang differ). Draw into "
                         f"named locals first."
@@ -450,13 +522,11 @@ def rng_occurrences() -> list[tuple[str, str, int, str]]:
     for path in sources(*RNG_DIRS):
         if path.name == RNG_HOME:
             continue
-        code = strip_comments(path.read_text())
+        code = strip_comments(_text(path))
         for n, line in enumerate(code.splitlines(), 1):
             for pattern, what, _use in GENERATOR_IDIOMS:
                 if pattern.search(line):
-                    found.append(
-                        (what, str(path.relative_to(ROOT)), n, line.strip())
-                    )
+                    found.append((what, _rel(path), n, line.strip()))
     return found
 
 
@@ -501,7 +571,7 @@ def generators() -> list[str]:
     found = rng_occurrences()
     allowed: dict[str, str] = {}
     if RNG_RATCHET.exists():
-        for raw in RNG_RATCHET.read_text().splitlines():
+        for raw in _text(RNG_RATCHET).splitlines():
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
@@ -519,7 +589,7 @@ def generators() -> list[str]:
         bad.append(
             f"{rel}:{n}: {what} — use {use} from {RNG_HOME}.\n"
             f"      If it genuinely cannot, add to "
-            f"{RNG_RATCHET.relative_to(ROOT)}:\n"
+            f"{_rel(RNG_RATCHET)}:\n"
             f"      {k} | why"
         )
 
@@ -528,7 +598,7 @@ def generators() -> list[str]:
     # follow, and the next reader cannot tell a live excuse from a dead one.
     for k in sorted(set(allowed) - seen):
         bad.append(
-            f"{RNG_RATCHET.relative_to(ROOT)}: '{k}' matches nothing — "
+            f"{_rel(RNG_RATCHET)}: '{k}' matches nothing — "
             f"the ratchet went stale. Delete the line; the rule just got "
             f"stricter, which is the direction it may move."
         )
@@ -555,7 +625,7 @@ def serializable() -> set[str]:
     for h in sorted(INC.rglob("*.h")):
         if h.name.endswith("_private.h"):
             continue
-        found.update(SET_STATE.findall(strip_comments(h.read_text())))
+        found.update(SET_STATE.findall(strip_comments(_text(h))))
     return found
 
 
@@ -564,7 +634,7 @@ def roundtripped() -> set[str]:
     found: set[str] = set()
     for path in sources():
         if path.suffix == ".c":
-            found.update(ROUNDTRIP.findall(strip_comments(path.read_text())))
+            found.update(ROUNDTRIP.findall(strip_comments(_text(path))))
     return found
 
 
@@ -609,7 +679,7 @@ def parse_ratchet(text: str) -> dict[str, RatchetEntry]:
 
 
 def read_ratchet(path: pathlib.Path) -> dict[str, RatchetEntry]:
-    return parse_ratchet(path.read_text()) if path.exists() else {}
+    return parse_ratchet(_text(path)) if path.exists() else {}
 
 
 def state_ratchet() -> dict[str, RatchetEntry]:
@@ -636,7 +706,7 @@ def state_roundtrips() -> list[str]:
     have = serializable()
     if not have:
         return [
-            f"found no `int <p>_set_state (` in {INC.relative_to(ROOT)} -- "
+            f"found no `int <p>_set_state (` in {_rel(INC)} -- "
             "the scan did not run, so it has not passed"
         ]
     covered = roundtripped()
@@ -651,13 +721,13 @@ def state_roundtrips() -> list[str]:
         )
     for p in sorted(set(held) & covered):
         bad.append(
-            f"{STATE_RATCHET.relative_to(ROOT)}: '{p}' is now under "
+            f"{_rel(STATE_RATCHET)}: '{p}' is now under "
             "DP_STATE_ROUNDTRIP_TEST -- the ratchet went stale. Delete the "
             "line."
         )
     for p in sorted(set(held) - have):
         bad.append(
-            f"{STATE_RATCHET.relative_to(ROOT)}: '{p}' declares no "
+            f"{_rel(STATE_RATCHET)}: '{p}' declares no "
             "_set_state -- the ratchet went stale. Delete the line."
         )
     return bad
@@ -689,7 +759,7 @@ def streaming() -> set[str]:
     on where the calls fall.
     """
     text = "\n".join(
-        strip_comments(h.read_text()) for h in sorted(INC.rglob("*.h"))
+        strip_comments(_text(h)) for h in sorted(INC.rglob("*.h"))
     )
     return {
         p
@@ -752,7 +822,7 @@ def chunk_tested() -> set[str]:
     for path in sources():
         if path.suffix != ".c":
             continue
-        raw = path.read_text()
+        raw = _text(path)
         text = strip_comments(raw)
         if CHUNK_HARNESS not in raw or not CHUNK_CALL.search(text):
             continue
@@ -801,7 +871,7 @@ def chunk_invariance() -> list[str]:
         ]
     covered = chunk_tested()
     held = read_ratchet(CHUNK_RATCHET)
-    rel = CHUNK_RATCHET.relative_to(ROOT)
+    rel = _rel(CHUNK_RATCHET)
     bad: list[str] = []
     for p in sorted(need - covered - set(held)):
         bad.append(
@@ -897,7 +967,7 @@ def ratchet_added(path: pathlib.Path, base: str) -> list[str]:
             f"base ref {base!r} does not resolve.\n"
             "  A ratchet that cannot read its baseline has not passed."
         ) from None
-    rel = path.relative_to(ROOT).as_posix()
+    rel = _rel(path)
     then = show_at(ROOT, rev, rel)
     if then is None:
         return []
@@ -975,7 +1045,7 @@ def declared_functions() -> set[str]:
     call = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
     found: set[str] = set()
     for h in sorted(INC.rglob("*.h")):
-        found.update(call.findall(strip_comments(h.read_text())))
+        found.update(call.findall(strip_comments(_text(h))))
     return found
 
 
@@ -1015,7 +1085,7 @@ def mutator_list_added(base: str) -> list[str]:
     def pairs(text: str) -> list[tuple[str, str]]:
         return [(e.key, e.verdict) for e in parse_mutator_list(text)]
 
-    rel = MUTATOR_LIST.relative_to(ROOT).as_posix()
+    rel = _rel(MUTATOR_LIST)
     if not MUTATOR_LIST.exists():
         raise LookupError(
             f"{rel} is missing at HEAD; {MUTATOR_GATE} reads it from this "
@@ -1026,7 +1096,7 @@ def mutator_list_added(base: str) -> list[str]:
             ROOT,
             base,
             rel,
-            pairs(MUTATOR_LIST.read_text()),
+            pairs(_text(MUTATOR_LIST)),
             pairs,
             since=MUTATOR_GATE,
         )
@@ -1036,7 +1106,7 @@ def mutator_list_added(base: str) -> list[str]:
             f"base ref {base!r} does not resolve.\n"
             "  A ratchet that cannot read its baseline has not passed."
         ) from None
-    now = {e.key: e for e in parse_mutator_list(MUTATOR_LIST.read_text())}
+    now = {e.key: e for e in parse_mutator_list(_text(MUTATOR_LIST))}
     new = sorted({k for k, _ in added if k not in was})
     carries = {k: now[k].replaces for k in new}
     funcs = declared_functions() if any(carries.values()) else set()
@@ -1129,14 +1199,14 @@ def unreported_checks() -> list[str]:
     for path in sources():
         if path.suffix != ".c":
             continue
-        text = strip_comments(path.read_text())
+        text = strip_comments(_text(path))
         if not re.search(r"\bDP_CHECK\w*\s*\(", text):
             continue
         if "DP_TEST_END" in text:
             continue
         n = len(re.findall(r"\bDP_CHECK\w*\s*\(", text))
         bad.append(
-            f"{path.relative_to(ROOT)}: {n} DP_CHECK(s) and no "
+            f"{_rel(path)}: {n} DP_CHECK(s) and no "
             f"DP_TEST_END — the failure counter is never reported, so "
             f"none of them can fail the test"
         )
@@ -1211,7 +1281,7 @@ def ratchet(base: str) -> list[str]:
     # both files -- the bare form would switch this file's off for good.
     excused: dict[str, tuple[str | None, int, str]] = {}
     if IGNORE.exists():
-        for line in IGNORE.read_text().splitlines():
+        for line in _text(IGNORE).splitlines():
             line = line.split("#", 1)[0].strip()
             if not line:
                 continue
@@ -1261,7 +1331,7 @@ def ratchet(base: str) -> list[str]:
             now = found
         before, after = (
             count_assertions(was),
-            count_assertions(now.read_text()),
+            count_assertions(_text(now)),
         )
         if after >= before:
             continue
@@ -1275,7 +1345,7 @@ def ratchet(base: str) -> list[str]:
         dest, removed, _why = excused[key]
         if dest is None:
             continue  # stated, permanent removal
-        drel = f"{TESTS.relative_to(ROOT)}/{dest}"
+        drel = f"{_rel(TESTS)}/{dest}"
         dpath = ROOT / drel
         if not dpath.exists() and (hit := moved_to(dest)) is not None:
             # The destination is named bare and may have moved since.
@@ -1289,9 +1359,9 @@ def ratchet(base: str) -> list[str]:
         moved = lost_here - removed
         # The base had the destination at ONE of the two paths (flat, or
         # where it sits now), so the other reads zero and the sum is it.
-        here = dpath.relative_to(ROOT).as_posix()
+        here = _rel(dpath)
         then = at_base(drel) + (at_base(here) if here != drel else 0)
-        gained = count_assertions(dpath.read_text()) - then
+        gained = count_assertions(_text(dpath)) - then
         if gained < moved:
             bad.append(
                 f"{rel}: -{lost_here} assertions ({removed} stated removed), "
@@ -1313,11 +1383,9 @@ def raw_stderr() -> list[str]:
     for path in sorted(TESTS.rglob("*.c")):
         if path == HEADER:
             continue
-        for number, line in enumerate(path.read_text().splitlines(), 1):
+        for number, line in enumerate(_text(path).splitlines(), 1):
             if RAW_STDERR.search(line):
-                hits.append(
-                    f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
-                )
+                hits.append(f"{_rel(path)}:{number}: {line.strip()}")
     return hits
 
 
@@ -1374,10 +1442,10 @@ def main() -> int:
     # kept the untracked header out of its OWN scan. This is the check
     # that makes the sentence true.
     for path in sources():
-        for n, line in enumerate(path.read_text().splitlines(), 1):
+        for n, line in enumerate(_text(path).splitlines(), 1):
             if re.match(r'\s*#\s*include\s*"jm_test\.h"', line):
                 bad.append(
-                    f"{path.relative_to(ROOT)}:{n}: includes jm_test.h, "
+                    f"{_rel(path)}:{n}: includes jm_test.h, "
                     "which is gitignored — it exists only on a machine "
                     "that ran `jm apply`, so this builds here and fails "
                     "in CI. Use dp_test.h (DP_CHECK / DP_TEST_END)."
@@ -1387,23 +1455,23 @@ def main() -> int:
         # A family header legitimately defines what it owns. It must still not
         # re-define what a SIBLING owns, so only its own names are skipped.
         mine = path.name if path.name in owners else None
-        for n, line in enumerate(path.read_text().splitlines(), 1):
+        for n, line in enumerate(_text(path).splitlines(), 1):
             m = re.match(r"\s*#\s*define\s+(\w+)", line)
             if m:
                 name = m.group(1)
                 if name in macros and macros[name] != mine:
                     bad.append(
-                        f"{path.relative_to(ROOT)}:{n}: re-defines "
+                        f"{_rel(path)}:{n}: re-defines "
                         f"{name}, which {macros[name]} provides"
                     )
                 elif ASSERTION_LIKE.match(name):
                     bad.append(
-                        f"{path.relative_to(ROOT)}:{n}: defines its own "
+                        f"{_rel(path)}:{n}: defines its own "
                         f"assertion {name} — use DP_CHECK / DP_REQUIRE"
                     )
                 elif name in RETIRED:
                     bad.append(
-                        f"{path.relative_to(ROOT)}:{n}: {name} was "
+                        f"{_rel(path)}:{n}: {name} was "
                         f"retired — use dp_nearf / dp_cnearf"
                     )
             m = re.match(
@@ -1417,12 +1485,12 @@ def main() -> int:
             ):
                 if cand in RETIRED:
                     bad.append(
-                        f"{path.relative_to(ROOT)}:{n}: re-implements "
+                        f"{_rel(path)}:{n}: re-implements "
                         f"{cand} — it was retired"
                     )
                 elif cand in funcs and funcs[cand] != mine:
                     bad.append(
-                        f"{path.relative_to(ROOT)}:{n}: re-implements "
+                        f"{_rel(path)}:{n}: re-implements "
                         f"{cand} — {funcs[cand]} exports it"
                     )
 
@@ -1466,7 +1534,7 @@ def main() -> int:
             print(f"  {line}")
         print("\n  A suite can go green while covering less. If a removal is")
         print("  deliberate, list the file in")
-        print(f"  {IGNORE.relative_to(ROOT)} with the reason.")
+        print(f"  {_rel(IGNORE)} with the reason.")
         return 1
 
     raw = raw_stderr()
@@ -1489,13 +1557,11 @@ def main() -> int:
     held = sum(
         1
         for raw in (
-            RNG_RATCHET.read_text().splitlines()
-            if RNG_RATCHET.exists()
-            else []
+            _text(RNG_RATCHET).splitlines() if RNG_RATCHET.exists() else []
         )
         if raw.strip() and not raw.strip().startswith("#")
     )
-    dirs = ", ".join(str(d.relative_to(ROOT)) for d in RNG_DIRS)
+    dirs = ", ".join(_rel(d) for d in RNG_DIRS)
     print(
         f"check_tests_ssot: OK — {scanned} tests, "
         f"{len(macros)} macros and {len(funcs)} helpers owned by "

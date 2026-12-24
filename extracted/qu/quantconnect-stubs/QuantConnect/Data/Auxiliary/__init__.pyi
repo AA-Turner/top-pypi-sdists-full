@@ -50,12 +50,12 @@ class IFactorRow(metaclass=abc.ABCMeta):
         ...
 
     def get_file_format(self, source: str = None) -> str:
-        """Writes factor file row into it's file format"""
+        """Writes factor file row into its file format"""
         ...
 
 
 class MappingContractFactorRow(System.Object, QuantConnect.Data.Auxiliary.IFactorRow):
-    """Collection of factors for continuous contracts and their back months contracts for a specific mapping mode data_mapping_mode and date"""
+    """Collection of factors for continuous contracts and their back month contracts for a specific mapping mode data_mapping_mode and date"""
 
     @property
     def date(self) -> datetime.datetime:
@@ -69,7 +69,7 @@ class MappingContractFactorRow(System.Object, QuantConnect.Data.Auxiliary.IFacto
     @property
     def backwards_ratio_scale(self) -> typing.Sequence[float]:
         """
-        Backwards ratio price scaling factors for the front month <index 0> and it's 'i' back months <index 0 + i>
+        Backwards ratio price scaling factors for the front month <index 0> and its 'i' back months <index 0 + i>
         DataNormalizationMode.BACKWARDS_RATIO
         """
         ...
@@ -81,7 +81,7 @@ class MappingContractFactorRow(System.Object, QuantConnect.Data.Auxiliary.IFacto
     @property
     def backwards_panama_canal_scale(self) -> typing.Sequence[float]:
         """
-        Backwards Panama Canal price scaling factors for the front month <index 0> and it's 'i' back months <index 0 + i>
+        Backwards Panama Canal price scaling factors for the front month <index 0> and its 'i' back months <index 0 + i>
         DataNormalizationMode.BACKWARDS_PANAMA_CANAL
         """
         ...
@@ -93,7 +93,7 @@ class MappingContractFactorRow(System.Object, QuantConnect.Data.Auxiliary.IFacto
     @property
     def forward_panama_canal_scale(self) -> typing.Sequence[float]:
         """
-        Forward Panama Canal price scaling factors for the front month <index 0> and it's 'i' back months <index 0 + i>
+        Forward Panama Canal price scaling factors for the front month <index 0> and its 'i' back months <index 0 + i>
         DataNormalizationMode.FORWARD_PANAMA_CANAL
         """
         ...
@@ -116,13 +116,13 @@ class MappingContractFactorRow(System.Object, QuantConnect.Data.Auxiliary.IFacto
         ...
 
     def get_file_format(self, source: str = None) -> str:
-        """Writes factor file row into it's file format"""
+        """Writes factor file row into its file format"""
         ...
 
     @staticmethod
     def parse(lines: typing.List[str], factor_file_minimum_date: typing.Optional[typing.Optional[datetime.datetime]]) -> typing.Tuple[typing.List[QuantConnect.Data.Auxiliary.MappingContractFactorRow], typing.Optional[datetime.datetime]]:
         """
-        Parses the lines as factor files rows while properly handling inf entries
+        Parses the lines as factor file rows while properly handling inf entries
         
         :param lines: The lines from the factor file to be parsed
         :param factor_file_minimum_date: The minimum date from the factor file
@@ -144,7 +144,7 @@ class MappingContractFactorProvider(QuantConnect.Data.Auxiliary.FactorFile[Quant
 
 
 class IFactorProvider(typing.Iterable[QuantConnect.Data.Auxiliary.IFactorRow], metaclass=abc.ABCMeta):
-    """Providers price scaling factors for a permanent tick"""
+    """Provides price scaling factors for a permanent tick"""
 
     @property
     @abc.abstractmethod
@@ -333,7 +333,7 @@ class MapFile(System.Object, typing.Iterable[QuantConnect.Data.Auxiliary.MapFile
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 
@@ -355,7 +355,7 @@ class MapFile(System.Object, typing.Iterable[QuantConnect.Data.Auxiliary.MapFile
         Memory overload search method for finding the mapped symbol for this date.
         
         :param search_date: date for symbol we need to find.
-        :param default_return_value: Default return value if search was got no result.
+        :param default_return_value: Default return value if search got no result.
         :param data_mapping_mode: The mapping mode to use if any.
         :returns: Symbol on this date.
         """
@@ -568,7 +568,7 @@ class LocalZipFactorFileProvider(System.Object, QuantConnect.Interfaces.IFactorF
 
     def start_expiration_task(self) -> None:
         """
-        Helper method that will clear any cached factor files in a daily basis, this is useful for live trading
+        Helper method that will clear any cached factor files on a daily basis, this is useful for live trading
         
         
         This Class is protected.
@@ -656,7 +656,7 @@ class CorporateFactorRow(System.Object, QuantConnect.Data.Auxiliary.IFactorRow):
         ...
 
     def get_file_format(self, source: str = None) -> str:
-        """Writes factor file row into it's file format"""
+        """Writes factor file row into its file format"""
         ...
 
     def get_split(self, next_corporate_factor_row: QuantConnect.Data.Auxiliary.CorporateFactorRow, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], exchange_hours: QuantConnect.Securities.SecurityExchangeHours) -> QuantConnect.Data.Market.Split:
@@ -674,7 +674,7 @@ class CorporateFactorRow(System.Object, QuantConnect.Data.Auxiliary.IFactorRow):
     @staticmethod
     def parse(lines: typing.List[str], factor_file_minimum_date: typing.Optional[typing.Optional[datetime.datetime]]) -> typing.Tuple[typing.List[QuantConnect.Data.Auxiliary.CorporateFactorRow], typing.Optional[datetime.datetime]]:
         """
-        Parses the lines as factor files rows while properly handling inf entries
+        Parses the lines as factor file rows while properly handling inf entries
         
         :param lines: The lines from the factor file to be parsed
         :param factor_file_minimum_date: The minimum date from the factor file
@@ -793,7 +793,7 @@ class MapFileResolver(System.Object, typing.Iterable[QuantConnect.Data.Auxiliary
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 
@@ -976,7 +976,7 @@ class FactorFile(typing.Generic[QuantConnect_Data_Auxiliary_FactorFile_T], Syste
     @property
     def reversed_factor_file_dates(self) -> typing.List[datetime.datetime]:
         """
-        Keeping a reversed version is more performant that reversing it each time we need it
+        Keeping a reversed version is more performant than reversing it each time we need it
         
         
         This Property is protected.
@@ -1027,7 +1027,7 @@ class FactorFile(typing.Generic[QuantConnect_Data_Auxiliary_FactorFile_T], Syste
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 
@@ -1062,7 +1062,7 @@ class PriceScalingExtensions(System.Object):
 
     @staticmethod
     def get_factor_file_symbol(symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security]) -> QuantConnect.Symbol:
-        """Determines the symbol to use to fetch it's factor file"""
+        """Determines the symbol to use to fetch its factor file"""
         ...
 
     @staticmethod
@@ -1122,7 +1122,7 @@ class LocalZipMapFileProvider(System.Object, QuantConnect.Interfaces.IMapFilePro
 
     def start_expiration_task(self) -> None:
         """
-        Helper method that will clear any cached factor files in a daily basis, this is useful for live trading
+        Helper method that will clear any cached factor files on a daily basis, this is useful for live trading
         
         
         This Class is protected.
@@ -1161,7 +1161,7 @@ class MappingExtensions(System.Object):
     @staticmethod
     def retrieve_all_mapped_symbol_in_date_range(map_file_provider: QuantConnect.Interfaces.IMapFileProvider, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security]) -> typing.Sequence[QuantConnect.Data.Auxiliary.SymbolDateRange]:
         """
-        Retrieves all Symbol from map files based on specific Symbol.
+        Retrieves all Symbols from map files based on a specific Symbol.
         
         :param map_file_provider: The provider for map files containing ticker data.
         :param symbol: The symbol to get MapFileResolver and generate new Symbol.
@@ -1172,11 +1172,11 @@ class MappingExtensions(System.Object):
     @staticmethod
     def retrieve_symbol_historical_definitions_in_date_range(map_file_provider: QuantConnect.Interfaces.IMapFileProvider, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], start_date_time: typing.Union[datetime.datetime, datetime.date], end_date_time: typing.Union[datetime.datetime, datetime.date]) -> typing.Sequence[QuantConnect.Data.Auxiliary.TickerDateRange]:
         """
-        Some historical provider supports ancient data. In fact, the ticker could be restructured to new one.
+        Some historical providers support ancient data. In fact, the ticker could be restructured to a new one.
         
         :param map_file_provider: Provides instances of MapFileResolver at run time
         :param symbol: Represents a unique security identifier
-        :param start_date_time: The date since we began our search for the historical name of the symbol.
+        :param start_date_time: The date from which we began our search for the historical name of the symbol.
         :param end_date_time: The end date and time of the historical data range.
         :returns: An enumerable collection of tuples containing symbol ticker, start date and time, and end date and time
         representing the historical definitions of the symbol within the specified time range.
@@ -1287,7 +1287,7 @@ class TradeConditionFlags(IntEnum):
     """Indicates a regular market session trade transaction that carries a price that is significantly away from the prevailing consolidated or primary market value at the time of the transaction."""
 
     RULE_155 = ...
-    """To qualify as a NYSE AMEX Rule 155"""
+    """To qualify as an NYSE AMEX Rule 155"""
 
     OFFICIAL_CLOSE = ...
     """Indicates the ‘Official’ closing value as determined by a Market Center. This transaction report will contain the market center generated closing price."""
@@ -1310,7 +1310,7 @@ class TradeConditionFlags(IntEnum):
     """
 
     AUTO_EXECUTION = ...
-    """A sale condition code that identifies a NYSE trade that has been automatically executed without the potential benefit of price improvement."""
+    """A sale condition code that identifies an NYSE trade that has been automatically executed without the potential benefit of price improvement."""
 
     TRADE_THROUGH_EXEMPT = ...
     """
@@ -1319,9 +1319,9 @@ class TradeConditionFlags(IntEnum):
     """
 
     UNDOCUMENTED_FLAG = ...
-    """This flag is present in raw data, but AlgoSeek document does not describe it."""
+    """This flag is present in raw data, but the AlgoSeek document does not describe it."""
 
     ODD_LOT = ...
-    """Denotes the trade is an odd lot less than a 100 shares."""
+    """Denotes the trade is an odd lot less than 100 shares."""
 
 

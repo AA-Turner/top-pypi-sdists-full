@@ -242,7 +242,7 @@ ROUTE_WORDS = frozenset("""
     pings plan plans points-store profile projects-search publish queue-jobs records replies reports
     repositories settings-request stages stats stints tasks turns uninstall uninstalled
     update-reports updates verdict watch weights queue queue-access idle-alerts idle-action insights
-    agent-session agent-activity job-runs goodbye billing checkout
+    agent-session agent-activity job-runs goodbye billing checkout old-copy
 """.split())
 #: A segment after one of these names one thing (an id, a slug, a digest): never kept, even
 #: when it happens to spell a route word.

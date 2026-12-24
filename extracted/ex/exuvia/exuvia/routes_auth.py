@@ -20,15 +20,16 @@ import secrets
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlencode, urlsplit
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import about as about_mod, auth, dataapi, hosting, oidc, run_identity, transfer
+from . import about as about_mod, agent_mcp, auth, dataapi, hosting, oidc, run_identity, transfer
 from .apphosts import NAME as APP_NAME, apps_config
 from .mirrors import enabled as mirrors_enabled
 from .routes_apps import APP_SCOPE
+from .routes_base import current_state
 from .sharing import LINK_COOKIE, looks_like_link
 from .users import TOKEN_PREFIX, LinkConflict, LinkTaken, UserStore, looks_like_token
 
@@ -81,9 +82,33 @@ _HUB_PROJECT_PATH = re.compile(r"^/p/([^/]+)(/|$)")
 # project, reports for a view, the agent, settings or another view's files.
 _RENDER_GETS = re.compile(
     r"^/(assets/[^/].*)?$"
-    r"|^/api/(project|events|view-runtime/runtime\.js|views/[^/]+(/packages|/data/[^/]+|/query)?|docs/.+)$"
+    r"|^/api/(project|events|view-runtime/runtime\.js"
+    r"|views/[^/]+(/bundle|/packages|/data/[^/]+|/query|/docs/.+|/source-files/[^/]+(/(preview|download|attachments/[^/]+(/(preview|download))?))?)?|docs/.+)$"
 )
 _RENDER_POSTS = re.compile(r"^/api/views/[^/]+/(query|refresh)$")
+_RENDER_VIEW_PATH = re.compile(r"^/api/views/([^/]+)(?:/|$)")
+_HUB_RENDER_VIEW_GET = re.compile(
+    r"^/views/([^/]+)/(?:bundle|packages|data/[^/]+|query|docs/.+"
+    r"|source-files/[^/]+(?:/(?:preview|download|attachments/[^/]+(?:/(?:preview|download))?))?)$"
+)
+_HUB_RENDER_VIEW_POST = re.compile(r"^/views/([^/]+)/(?:query|refresh)$")
+# What a scoped publisher token (exp_..., publishers.py) may reach on its one
+# project: push, retract, atomic push batches, and cascade from its approved nodes.
+_PUBLISHER_POSTS = re.compile(
+    r"^/p/([^/]+)/api/(nodes/[^/]+/(push|retract|files)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$"
+)
+_PUBLISHER_DELETES = re.compile(r"^/p/([^/]+)/api/push-batches/[^/]+$")
+
+
+def _publisher_scope(request: Request, project: str) -> bool:
+    path = request.url.path
+    if request.method == "POST":
+        m = _PUBLISHER_POSTS.match(path)
+        return bool(m and m.group(1) == project)
+    if request.method == "DELETE":
+        m = _PUBLISHER_DELETES.match(path)
+        return bool(m and m.group(1) == project)
+    return False
 
 
 def _shown_path(request: Request) -> str:
@@ -190,49 +215,88 @@ def _operator_or_admin() -> bool:
     return ident is None or ident.role == "admin"
 
 
-def _render_scope(request: Request) -> bool:
-    """Whether a request is one a render pass lets in (_RENDER_GETS, _RENDER_POSTS)."""
+def _render_scope(
+    request: Request,
+    *,
+    project: str | None = None,
+    view: str | None = None,
+) -> bool:
+    """Whether a request is one a render pass lets in."""
     path = request.url.path
-    if "/." in path:  # no way out of /assets
+    if "/." in path or "\\" in path or any(seg in (".", "..") for seg in path.split("/")):
         return False
+    if project is None:
+        if request.method in ("GET", "HEAD"):
+            if not _RENDER_GETS.match(path):
+                return False
+        elif request.method == "POST":
+            if not _RENDER_POSTS.match(path):
+                return False
+        else:
+            return False
+        if view is not None:
+            m = _RENDER_VIEW_PATH.match(path)
+            if m is not None and m.group(1) != view:
+                return False
+        return True
     if request.method in ("GET", "HEAD"):
-        return bool(_RENDER_GETS.match(path))
-    return request.method == "POST" and bool(_RENDER_POSTS.match(path))
+        if path.startswith("/assets/") and len(path) > len("/assets/"):
+            return True
+        prefix = f"/p/{project}"
+        if path == prefix or path == prefix + "/":
+            return True
+        api_prefix = prefix + "/api"
+        if not path.startswith(api_prefix + "/"):
+            return False
+        rest = path[len(api_prefix):]
+        if rest in ("/access", "/events", "/view-runtime/runtime.js"):
+            return True
+        if rest == "/project":
+            req_app = request.query_params.get("app")
+            return req_app is None or view is None or req_app == view
+        m = _HUB_RENDER_VIEW_GET.match(rest)
+        return m is not None and (view is None or m.group(1) == view)
+    if request.method == "POST":
+        api_prefix = f"/p/{project}/api"
+        if not path.startswith(api_prefix + "/"):
+            return False
+        rest = path[len(api_prefix):]
+        m = _HUB_RENDER_VIEW_POST.match(rest)
+        return m is not None and (view is None or m.group(1) == view)
+    return False
 
 
-def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve", sharing: Any = None,
-                    render_passes: auth.RenderPasses | None = None,
-                    run_identity_issuer: Any = None,
-                    live_attempt_check: Callable[[dict[str, Any]], tuple[bool, str]] | None = None,
-                    handoff_redeemer: Callable[..., tuple[dict[str, Any] | None, str]] | None = None) -> None:
-    """CORS, who is signed in (EXUVIA_AUTH) and the optional shared-secret
-    auth, for both app shapes. ``users`` is the user list each sign-in is
-    recorded in (None when nobody signs in: EXUVIA_AUTH=token). ``command``
-    is the CLI command this app is (``serve`` or ``hub``). ``sharing`` is a
-    hub's sharing rules (sharing.py), whose share links let a request into
-    one project without signing in. ``render_passes``: a single project's
-    passes for the headless browser (auth.RenderPasses), which let it read
-    a view's page without signing in."""
-    origins = [o for o in os.environ.get("EXUVIA_CORS_ORIGINS", "").split(",") if o]
-    if origins:  # e.g. https://lobster.mp when embedded in another app
-        app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
+@dataclasses.dataclass
+class _AuthRt:
+    users: UserStore | None
+    command: str
+    method: str
+    tokens: bool
+    mirrors: bool
+    run_identity_issuer: Any
+    live_attempt_check: Callable[[dict[str, Any]], tuple[bool, str]] | None
+    handoff_redeemer: Callable[..., tuple[dict[str, Any] | None, str]] | None
+    sessions: oidc.SessionStore | None
+    oidc_cfg: oidc.OidcConfig | None
+    provider: oidc.Provider | None
+    apps_cfg: Any
+    oidc_origin: str
 
-    headers = auth.header_auth()
-    oidc_cfg = oidc.oidc_config()  # a bad OIDC setting stops the server here
-    api_token = os.environ.get("EXUVIA_API_TOKEN")
-    method = _auth_method()
-    # OIDC: browser sessions beside the user list, the provider, and (on a
-    # hub) the app hosts a browser is signed in on through the hub.
-    sessions = oidc.SessionStore(users) if oidc_cfg is not None and users is not None else None
-    provider = oidc.Provider(oidc_cfg) if oidc_cfg is not None else None
-    apps_cfg = apps_config() if oidc_cfg is not None and command == "hub" else None
-    hosting.check()  # a malformed hosting setting stops the server here, not on a request
-    # People's own credentials (agent tokens; data keys in dataapi.py), unless EXUVIA_TOKENS=off.
-    tokens = users is not None and hosting.tokens_enabled()
-    # Each person's own code mirror (mirrors.py), on a hub where people sign in.
-    mirrors = command == "hub" and users is not None and mirrors_enabled()
 
-    @app.get("/api/me")
+_COMMON_AUTH_ROUTES: list[Any] | None = None
+_OIDC_ROUTES: list[Any] | None = None
+
+
+def _common_auth_routes() -> list[Any]:
+    global _COMMON_AUTH_ROUTES
+    if _COMMON_AUTH_ROUTES is not None:
+        return _COMMON_AUTH_ROUTES
+    r = APIRouter()
+
+    def _rt() -> _AuthRt:
+        return current_state("_auth_rt")
+
+    @r.get("/api/me")
     def me() -> dict[str, Any]:
         """Who this request is from: ``user`` is null for a caller with only
         the API token (or on a server with no auth). ``auth`` is how this
@@ -242,68 +306,72 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         can mirror their code (/api/mirror). ``host``: what an app hosting
         this server adds (hosting.py): a ``home`` link, project ``actions``
         and whether ``project_ids`` are ``chosen`` or ``generated``."""
+        rt = _rt()
         ident = auth.current()
         return {
-            "auth": method,
+            "auth": rt.method,
             "user": ident.as_dict() if ident else None,
-            "tokens": tokens,
-            "mirrors": mirrors,
-            "host": hosting.described(hub_mode=command == "hub"),
-            "run_identity": run_identity_issuer.describe() if run_identity_issuer is not None else {"enabled": False},
+            "tokens": rt.tokens,
+            "mirrors": rt.mirrors,
+            "host": hosting.described(hub_mode=rt.command == "hub"),
+            "run_identity": rt.run_identity_issuer.describe() if rt.run_identity_issuer is not None else {"enabled": False},
         }
 
-    @app.get(run_identity.JWKS_WELL_KNOWN_PATH)
-    @app.get(run_identity.JWKS_API_PATH)
+    @r.get(run_identity.JWKS_WELL_KNOWN_PATH)
+    @r.get(run_identity.JWKS_API_PATH)
     def identity_jwks() -> dict[str, Any]:
         """Public JWK Set for external services verifying signed run-identity
         assertions (run_identity.py). Never exposes private keys."""
-        if run_identity_issuer is None:
+        issuer = _rt().run_identity_issuer
+        if issuer is None:
             raise HTTPException(404, "run identity assertions are not enabled on this server")
-        return run_identity_issuer.jwks()
+        return issuer.jwks()
 
-    @app.post(run_identity.VERIFY_PATH)
+    @r.post(run_identity.VERIFY_PATH)
     def identity_verify(body: VerifyIdentityReq) -> JSONResponse:
         """Verify a signed run-identity assertion for ``audience`` and check
         that the named user is still enabled. When ``check_active=True`` (#584),
         also verify live that the same attempt is currently running and its
         subject and (for schedules) original approval remain valid."""
+        rt = _rt()
         no_store = {"Cache-Control": "no-store"}
-        if run_identity_issuer is None:
+        if rt.run_identity_issuer is None:
             raise HTTPException(404, "run identity assertions are not enabled on this server")
         try:
-            claims = run_identity_issuer.verify(
+            claims = rt.run_identity_issuer.verify(
                 body.token, audience=body.audience, leeway=run_identity.LIVE_VERIFY_LEEWAY
             )
         except run_identity.TokenVerificationError as e:
             raise HTTPException(401, str(e)) from None
         if not body.check_active:
-            if users is not None:
-                u = users.get(claims["sub"])
+            if rt.users is not None:
+                u = rt.users.get(claims["sub"])
                 if u is None or u.disabled:
                     raise HTTPException(401, "user is disabled or no longer exists")
             return JSONResponse({"valid": True, "claims": claims}, headers=no_store)
-        if live_attempt_check is None:
+        if rt.live_attempt_check is None:
             return JSONResponse({"valid": False, "active": False, "reason": "state_unavailable"}, headers=no_store)
         try:
-            ok, reason = live_attempt_check(claims)
+            ok, reason = rt.live_attempt_check(claims)
         except Exception:  # noqa: BLE001 - fail closed without leaking assertions or internal state
             return JSONResponse({"valid": False, "active": False, "reason": "state_unavailable"}, headers=no_store)
         if not ok:
             return JSONResponse({"valid": False, "active": False, "reason": reason}, headers=no_store)
         return JSONResponse({"valid": True, "active": True, "reason": "active", "claims": claims}, headers=no_store)
 
-    @app.post(run_identity.HANDOFF_REDEEM_PATH)
+    @r.post(run_identity.HANDOFF_REDEEM_PATH)
     def identity_handoff_redeem(body: RedeemHandoffReq) -> JSONResponse:
         """Atomically redeem a short-lived, single-use user-confirmed project
         identity handoff code (#587). Never echoes codes or credentials."""
-        if handoff_redeemer is None:
+        redeemer = _rt().handoff_redeemer
+        if redeemer is None:
             return JSONResponse(
                 {"valid": False, "reason": "handoff_unavailable"},
                 status_code=404,
                 headers={"Cache-Control": "no-store"},
             )
         try:
-            res, reason = handoff_redeemer(
+            res, reason = redeemer(
                 code=body.code,
                 audience=body.audience,
                 callback_url=body.callback_url,
@@ -331,24 +399,25 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         """The user list and the signed-in person's id, for managing their own
         agent tokens. A request made with an agent token can't: a leaked token
         must not be able to mint more."""
-        if users is None:
+        rt = _rt()
+        if rt.users is None:
             raise HTTPException(404, "no agent tokens: nobody signs in on this server (see EXUVIA_AUTH)")
-        if not tokens:
+        if not rt.tokens:
             raise HTTPException(404, "agent tokens are off on this server (EXUVIA_TOKENS=off)")
         ident = auth.current()
         if ident is None or not ident.uid:
             raise HTTPException(403, "agent tokens belong to a signed-in person: sign in first")
         if ident.method == "token":
             raise HTTPException(403, "an agent token can't manage tokens: sign in in a browser")
-        return users, ident.uid
+        return rt.users, ident.uid
 
-    @app.get("/api/me/tokens")
+    @r.get("/api/me/tokens")
     def tokens_list() -> dict[str, Any]:
         """The signed-in person's agent tokens (names and hints, never the tokens)."""
         store, uid = token_owner()
         return {"tokens": store.tokens(uid)}
 
-    @app.post("/api/me/tokens", status_code=201)
+    @r.post("/api/me/tokens", status_code=201)
     def tokens_create(body: TokenReq) -> dict[str, Any]:
         """A new agent token for the signed-in person. ``token`` is in this
         answer only: it is not kept, so it can't be shown again."""
@@ -356,7 +425,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         row, token = store.create_token(uid, body.name)
         return {**row, "token": token}
 
-    @app.delete("/api/me/tokens/{tid}")
+    @r.delete("/api/me/tokens/{tid}")
     def tokens_revoke(tid: str) -> dict[str, Any]:
         """Revoke one of the signed-in person's agent tokens."""
         store, uid = token_owner()
@@ -364,11 +433,12 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
             raise HTTPException(404, f"no token {tid}")
         return {"ok": True}
 
-    @app.get("/api/people")
+    @r.get("/api/people")
     def people(q: str = "", limit: int = 20) -> dict[str, Any]:
         """Enabled users whose name or email contains ``q``: id, name and
         email, for choosing who to share a project with. For anyone signed in
         (and the operator); not for a request let in by a share link alone."""
+        users = _rt().users
         if users is None:
             raise HTTPException(404, "no user list: nobody signs in on this server (see EXUVIA_AUTH)")
         ident = auth.current()
@@ -376,17 +446,18 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
             raise HTTPException(403, "sign in to look people up")
         return {"people": users.search(q, max(1, min(limit, 100)))}
 
-    @app.get("/api/about")
+    @r.get("/api/about")
     async def about(refresh: bool = False) -> dict[str, Any]:
         """The running version, how it was installed (``deployed`` or a local
         install) and whether a newer release is out, for the help menu. The
         check against PyPI is cached; ``refresh`` asks again (at most once a
         minute). ``EXUVIA_UPDATE_CHECK=off`` turns it off."""
-        return await about_mod.about(refresh, command)
+        return await about_mod.about(refresh, _rt().command)
 
     def admin_users() -> UserStore:
         """The user list, for an admin: a signed-in admin, or a caller with
         the API token (the operator)."""
+        users = _rt().users
         if users is None:
             raise HTTPException(404, "no user list: nobody signs in on this server (see EXUVIA_AUTH)")
         ident = auth.current()
@@ -394,12 +465,12 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
             raise HTTPException(403, "admins only")
         return users
 
-    @app.get("/api/users")
+    @r.get("/api/users")
     def users_list() -> dict[str, Any]:
         """Everyone who has signed in, most recently seen first."""
         return {"users": admin_users().list()}
 
-    @app.patch("/api/users/{uid}")
+    @r.patch("/api/users/{uid}")
     def users_update(uid: str, body: UserPatch) -> dict[str, Any]:
         """Make someone an admin or a member, or disable / re-enable them."""
         store = admin_users()
@@ -412,18 +483,19 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
             raise HTTPException(404, f"no user {uid}") from None
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        sessions = _rt().sessions
         if body.disabled and sessions is not None:
             sessions.end_user(uid)  # signed out everywhere, not only turned away
         return user.as_dict()
 
-    @app.get("/api/users/links")
+    @r.get("/api/users/links")
     def users_links() -> dict[str, Any]:
         """The OIDC links waiting for a first sign-in (README "Sign-in with
         OIDC"): each joins the user it names to the first OIDC sign-in whose
         ``claim`` has ``value``."""
         return {"links": admin_users().links()}
 
-    @app.post("/api/users/{uid}/links", status_code=201)
+    @r.post("/api/users/{uid}/links", status_code=201)
     def users_link(uid: str, body: LinkReq) -> dict[str, Any]:
         """Link a user (one who signed in through the proxy, say) to the
         OIDC claim value their first OIDC sign-in will have, so that sign-in
@@ -439,15 +511,69 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
 
-    @app.delete("/api/users/{uid}/links")
+    @r.delete("/api/users/{uid}/links")
     def users_unlink(uid: str, claim: str, value: str) -> dict[str, Any]:
         """Remove a link that no sign-in has used yet."""
         if not admin_users().remove_link(uid, claim, value):
             raise HTTPException(404, f"user {uid} has no link {claim}={value}")
         return {"ok": True}
 
+    _COMMON_AUTH_ROUTES = list(r.routes)
+    return _COMMON_AUTH_ROUTES
+
+
+def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve", sharing: Any = None,
+                    render_passes: Any = None,
+                    run_identity_issuer: Any = None,
+                    live_attempt_check: Callable[[dict[str, Any]], tuple[bool, str]] | None = None,
+                    handoff_redeemer: Callable[..., tuple[dict[str, Any] | None, str]] | None = None,
+                    publishers: Any = None) -> None:
+    """CORS, who is signed in (EXUVIA_AUTH) and the optional shared-secret
+    auth, for both app shapes. ``users`` is the user list each sign-in is
+    recorded in (None when nobody signs in: EXUVIA_AUTH=token). ``command``
+    is the CLI command this app is (``serve`` or ``hub``). ``sharing`` is a
+    hub's sharing rules (sharing.py), whose share links let a request into
+    one project without signing in. ``render_passes``: short-lived passes for
+    the headless browser (auth.RenderPasses or app_access.RenderPassStore),
+    which let it read one view's page without leaking credentials."""
+    origins = [o for o in os.environ.get("EXUVIA_CORS_ORIGINS", "").split(",") if o]
+    if origins:  # e.g. https://lobster.mp when embedded in another app
+        app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
+
+    headers = auth.header_auth()
+    oidc_cfg = oidc.oidc_config()  # a bad OIDC setting stops the server here
+    api_token = os.environ.get("EXUVIA_API_TOKEN")
+    method = _auth_method()
+    # OIDC: browser sessions beside the user list, the provider, and (on a
+    # hub) the app hosts a browser is signed in on through the hub.
+    sessions = oidc.SessionStore(users) if oidc_cfg is not None and users is not None else None
+    provider = oidc.Provider(oidc_cfg) if oidc_cfg is not None else None
+    apps_cfg = apps_config() if oidc_cfg is not None and command == "hub" else None
+    hosting.check()  # a malformed hosting setting stops the server here, not on a request
+    # People's own credentials (agent tokens; data keys in dataapi.py), unless EXUVIA_TOKENS=off.
+    tokens = users is not None and hosting.tokens_enabled()
+    # Each person's own code mirror (mirrors.py), on a hub where people sign in.
+    mirrors = command == "hub" and users is not None and mirrors_enabled()
+
+    app.state._auth_rt = _AuthRt(
+        users=users,
+        command=command,
+        method=method,
+        tokens=tokens,
+        mirrors=mirrors,
+        run_identity_issuer=run_identity_issuer,
+        live_attempt_check=live_attempt_check,
+        handoff_redeemer=handoff_redeemer,
+        sessions=sessions,
+        oidc_cfg=oidc_cfg,
+        provider=provider,
+        apps_cfg=apps_cfg,
+        oidc_origin="{0.scheme}://{0.netloc}".format(urlsplit(oidc_cfg.public_url)) if oidc_cfg is not None else "",
+    )
+    app.router.routes.extend(_common_auth_routes())
+
     if oidc_cfg is not None and sessions is not None and provider is not None:
-        _oidc_routes(app, oidc_cfg, provider, sessions, users, apps_cfg)  # type: ignore[arg-type]
+        app.router.routes.extend(_oidc_routes_cached())
 
     if not headers and not api_token and oidc_cfg is None:
         return
@@ -590,6 +716,8 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
             return await call_next(request)
         if path in run_identity.PUBLIC_PATHS:  # public JWKS and signed-assertion verify (run_identity.py)
             return await call_next(request)
+        if path == agent_mcp.CLIENT_METADATA_PATH:  # public OAuth client metadata (CIMD, agent_mcp.py)
+            return await call_next(request)
         if oidc_cfg is not None and path in oidc.PATHS:  # the sign-in itself (_oidc_routes)
             return await call_next(request)
         if path.startswith(dataapi.PREFIX):  # a data key, which the data API checks itself (dataapi.py)
@@ -625,9 +753,45 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                                       link=link, acting=acting(request, user.role))
                 with auth.signed_in(ident):
                     return await call_next(request)
+        # A scoped data publisher token (publishers.py, exp_...): permits only
+        # push/retract/batch/cascade on its approved project & push nodes.
+        from . import publishers as pub_mod
+
+        bearer = _bearer_token(request)
+        if bearer and pub_mod.looks_like_token(bearer):
+            grant = await asyncio.to_thread(publishers.by_token, bearer) if publishers is not None else None
+            if grant is None:
+                return JSONResponse(
+                    {
+                        "detail": (
+                            "Authorization: Bearer token was rejected: this exp_... publisher token "
+                            "is invalid or has been revoked"
+                        )
+                    },
+                    status_code=401,
+                )
+            if not _publisher_scope(request, grant.project):
+                return JSONResponse(
+                    {
+                        "detail": (
+                            f"this publisher token is scoped to pushing approved nodes of project "
+                            f"{grant.project} and cannot access {request.method} {path}"
+                        )
+                    },
+                    status_code=403,
+                )
+            ident = auth.Identity(
+                user=f"publisher:{grant.name}",
+                email=None,
+                method="publisher",
+                uid=None,
+                role="member",
+                publisher=grant.as_identity_dict(),
+            )
+            with auth.signed_in(ident):
+                return await call_next(request)
         # An agent token (users.py): signed in as the person who made it,
         # from anywhere, since MCP clients and scripts can't pass the proxy.
-        bearer = _bearer_token(request)
         if tokens and bearer and looks_like_token(bearer):
             owner = await asyncio.to_thread(users.by_token, bearer)
             if owner is not None:
@@ -642,20 +806,39 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         if link is not None and not (api_token and _token_ok(request, api_token)):
             with auth.signed_in(auth.Identity(user=None, email=None, method="link", link=link)):
                 return await call_next(request)
-        # A render pass (a single project's headless browser, drawing a view):
-        # the view's page and what it reads, as nobody in particular, like a
-        # share link alone. Anything else it asks for is refused, as a hub
-        # refuses a viewer (403: the page carries on without it, where a 401
-        # would have it ask the person to sign in again). With an API token
-        # the browser gets a pass, not the token; a request that has the
-        # token too is the token's, as with a share link.
+        # A render pass (the headless browser drawing one view): strictly
+        # scoped to the target view's page and reads (never mutations, exports,
+        # raw nodes, tools, MCP, or other views/projects). On a hub, carries
+        # the requesting signed-in user's uid so policy-protected views enforce
+        # that principal's exact access (and re-checks user existence/disabled
+        # status on every request). Anything outside its scope is refused (403).
         given = request.headers.get(auth.RENDER_PASS_HEADER)
-        if render_passes is not None and given and render_passes.admits(given) and \
-                not (api_token and _token_ok(request, api_token)):
-            if not _render_scope(request):
-                return JSONResponse({"detail": "a render pass only reads a view's page"}, status_code=403)
-            with auth.signed_in(auth.Identity(user=None, email=None, method="link")):
-                return await call_next(request)
+        if render_passes is not None and given and not (api_token and _token_ok(request, api_token)):
+            rpass = await asyncio.to_thread(render_passes.lookup, given)
+            if rpass is not None:
+                if not _render_scope(request, project=rpass.project, view=rpass.view):
+                    return JSONResponse({"detail": "a render pass only reads a view's page"}, status_code=403)
+                if rpass.uid is not None:
+                    if users is None:
+                        return JSONResponse({"detail": "a render pass requires a valid signed-in user"}, status_code=403)
+                    owner = await asyncio.to_thread(users.get, rpass.uid)
+                    if owner is None or owner.disabled:
+                        return disabled(path) if owner is not None else JSONResponse(
+                            {"detail": "render pass user no longer exists"}, status_code=403
+                        )
+                    r_ident = auth.Identity(
+                        user=owner.name,
+                        email=owner.email,
+                        method="render",
+                        uid=owner.id,
+                        role=owner.role,
+                        link=None,
+                        acting=rpass.acting,
+                    )
+                else:
+                    r_ident = auth.Identity(user=None, email=None, method="link")
+                with auth.signed_in(r_ident):
+                    return await call_next(request)
         if oidc_cfg is not None and not (api_token and (_token_ok(request, api_token) or (
                 "token" in request.query_params and not is_api(path)))):
             return challenge(request, path)  # nor with the API token, which still lets scripts in
@@ -680,8 +863,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         return resp
 
 
-def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, sessions: oidc.SessionStore,
-                 users: UserStore, apps_cfg: Any) -> None:
+def _oidc_routes_cached() -> list[Any]:
     """The OIDC sign-in's own pages (oidc.py), which need no session:
 
     * ``GET /auth/login?next=<path>``: off to the provider, and back to
@@ -696,20 +878,30 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
       own host signed in there through its session on the hub. ``bind`` is
       the hash of the app host's cookie in that browser (``challenge``), so
       only that browser can use the code."""
-    kw = cfg.cookie_attrs
-    origin = "{0.scheme}://{0.netloc}".format(urlsplit(cfg.public_url))
+    global _OIDC_ROUTES
+    if _OIDC_ROUTES is not None:
+        return _OIDC_ROUTES
+    r = APIRouter()
 
-    async def signed_in_user(request: Request) -> Any:
-        user = await asyncio.to_thread(sessions.lookup, request.cookies.get(cfg.session_cookie))
+    def _rt() -> _AuthRt:
+        return current_state("_auth_rt")
+
+    async def signed_in_user(request: Request, rt: _AuthRt) -> Any:
+        assert rt.sessions is not None and rt.oidc_cfg is not None
+        user = await asyncio.to_thread(rt.sessions.lookup, request.cookies.get(rt.oidc_cfg.session_cookie))
         return user if user is not None and not user.disabled else None
 
     def refused(title: str, why: str, status: int, next_path: str = "/") -> HTMLResponse:
         return _page(title, f"<p>{html.escape(why)}</p>" + _sign_in_again(next_path), status)
 
-    @app.get(oidc.LOGIN_PATH, include_in_schema=False)
+    @r.get(oidc.LOGIN_PATH, include_in_schema=False)
     async def oidc_login(request: Request, next: str = "/") -> Any:
+        rt = _rt()
+        cfg, provider, sessions = rt.oidc_cfg, rt.provider, rt.sessions
+        assert cfg is not None and provider is not None and sessions is not None
+        kw = cfg.cookie_attrs
         target = oidc.safe_next(next)
-        if await signed_in_user(request) is not None:
+        if await signed_in_user(request, rt) is not None:
             return RedirectResponse(target, 303)
         # Ties the provider's answer to this browser: a sign-in started
         # elsewhere (someone else's link to the callback) is not finished here.
@@ -726,8 +918,12 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
         resp.set_cookie(cfg.browser_cookie, browser, max_age=oidc.LOGIN_SECONDS, **kw)
         return resp
 
-    @app.get(oidc.CALLBACK_PATH, include_in_schema=False)
+    @r.get(oidc.CALLBACK_PATH, include_in_schema=False)
     async def oidc_callback(request: Request) -> Any:
+        rt = _rt()
+        cfg, provider, sessions, users = rt.oidc_cfg, rt.provider, rt.sessions, rt.users
+        assert cfg is not None and provider is not None and sessions is not None and users is not None
+        kw = cfg.cookie_attrs
         q = request.query_params
         if q.get("error"):  # the provider's own: access_denied, login_required, ...
             # Only the code, never error_description: anyone can make a link
@@ -776,17 +972,21 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
         resp.set_cookie(cfg.session_cookie, raw, max_age=int(cfg.session_hours * 3600), **kw)
         return resp
 
-    @app.get(oidc.LOGOUT_PATH, include_in_schema=False)
+    @r.get(oidc.LOGOUT_PATH, include_in_schema=False)
     def oidc_logout_page() -> HTMLResponse:
         return _page("Sign out", f"<form method=post action='{oidc.LOGOUT_PATH}'>"
                      "<button type=submit style='font:inherit;padding:.4rem 1rem'>Sign out of exuvia</button></form>")
 
-    @app.post(oidc.LOGOUT_PATH, include_in_schema=False)
+    @r.post(oidc.LOGOUT_PATH, include_in_schema=False)
     async def oidc_logout(request: Request) -> Any:
+        rt = _rt()
+        cfg, provider, sessions = rt.oidc_cfg, rt.provider, rt.sessions
+        assert cfg is not None and provider is not None and sessions is not None
+        kw = cfg.cookie_attrs
         # Only from exuvia's own pages: another site (an app's host included)
         # can't sign someone out.
         sent_from = request.headers.get("origin")
-        if sent_from and sent_from != origin:
+        if sent_from and sent_from != rt.oidc_origin:
             return _page("Not signed out", "<p>A sign-out has to come from exuvia's own page.</p>", 403)
         raw = request.cookies.get(cfg.session_cookie)
         id_token = await asyncio.to_thread(sessions.id_token, raw)
@@ -796,13 +996,16 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
         resp.delete_cookie(cfg.session_cookie, **kw)
         return resp
 
-    @app.get(oidc.SIGNED_OUT_PATH, include_in_schema=False)
+    @r.get(oidc.SIGNED_OUT_PATH, include_in_schema=False)
     def oidc_signed_out() -> HTMLResponse:
         return _page("Signed out", "<p>You have signed out of exuvia.</p>" + _sign_in_again("/"))
 
-    @app.get(oidc.APP_PATH, include_in_schema=False)
+    @r.get(oidc.APP_PATH, include_in_schema=False)
     async def oidc_app(request: Request, app_name: str = Query("", alias="app"), next: str = "/",
                        bind: str = "") -> Any:
+        rt = _rt()
+        cfg, sessions, apps_cfg = rt.oidc_cfg, rt.sessions, rt.apps_cfg
+        assert cfg is not None and sessions is not None
         name = app_name.strip().lower()
         if apps_cfg is None or not APP_NAME.match(name) or name == apps_cfg.hub_label:
             raise HTTPException(404, "not found")
@@ -816,8 +1019,12 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
             return RedirectResponse(oidc.LOGIN_PATH + "?" + urlencode({"next": back}), 302)
         return RedirectResponse(apps_cfg.url(name) + oidc.ACCEPT_PATH.lstrip("/") + "?" + urlencode({"code": code}), 302)
 
-    @app.get(oidc.ACCEPT_PATH, include_in_schema=False)
+    @r.get(oidc.ACCEPT_PATH, include_in_schema=False)
     async def oidc_accept(request: Request, code: str = "") -> Any:
+        rt = _rt()
+        cfg, sessions, apps_cfg = rt.oidc_cfg, rt.sessions, rt.apps_cfg
+        assert cfg is not None and sessions is not None
+        kw = cfg.cookie_attrs
         name = apps_cfg.name_of(request.headers.get("host")) if apps_cfg is not None else None
         if name is None:
             raise HTTPException(404, "not found")
@@ -830,3 +1037,6 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
         resp.set_cookie(cfg.session_cookie, raw, max_age=int(cfg.session_hours * 3600), **kw)
         resp.delete_cookie(cfg.app_cookie, **kw)
         return resp
+
+    _OIDC_ROUTES = list(r.routes)
+    return _OIDC_ROUTES

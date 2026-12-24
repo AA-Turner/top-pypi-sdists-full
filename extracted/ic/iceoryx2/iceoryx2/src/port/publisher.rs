@@ -107,12 +107,11 @@ use core::fmt::Debug;
 use core::ptr::NonNull;
 use core::{marker::PhantomData, mem::MaybeUninit};
 
-use alloc::vec::Vec;
-
 use iceoryx2_bb_concurrency::atomic::Ordering;
 use iceoryx2_bb_concurrency::atomic::{AtomicBool, AtomicUsize};
 use iceoryx2_bb_concurrency::cell::UnsafeCell;
 use iceoryx2_bb_container::queue::Queue;
+use iceoryx2_bb_container::slotmap::SlotMap;
 use iceoryx2_bb_elementary::CallbackProgression;
 use iceoryx2_bb_elementary::allocation_strategy::AllocationStrategy;
 use iceoryx2_bb_elementary::cyclic_tagger::CyclicTagger;
@@ -132,6 +131,7 @@ use iceoryx2_cal::zero_copy_connection::{
 use iceoryx2_log::{fail, warn};
 
 use crate::port::details::chunk::ChunkMut;
+use crate::port::details::chunk_mut_shared_state::ChunkMutInnerSharedState;
 use crate::port::details::data_segment_shared_state::DataSegmentSharedState;
 use crate::port::details::sender::*;
 use crate::port::port_lifetime_tag::PortLifetimeTag;
@@ -150,7 +150,6 @@ use crate::service::static_config::message_type_details::TypeVariant;
 use crate::service::{self};
 
 use super::details::data_segment::{DataSegment, DataSegmentType};
-use super::details::segment_state::SegmentState;
 use super::{LoanError, SendError};
 use crate::identifiers::UniquePublisherId;
 
@@ -236,6 +235,10 @@ impl<Service: service::Service> DataSegmentSharedState for PublisherSharedState<
     fn payload_size(&self) -> usize {
         self.sender.payload_size()
     }
+
+    fn loaned_chunks(&self) -> &mut SlotMap<ChunkMutInnerSharedState> {
+        self.sender.loaned_chunks()
+    }
 }
 
 impl<Service: service::Service> Grow<ShmPointer> for PublisherSharedState<Service> {
@@ -277,12 +280,13 @@ impl<Service: service::Service> PublisherSharedState<Service> {
             None => (),
             Some(history) => {
                 let history = unsafe { &mut *history.get() };
-                self.sender.borrow_chunk(chunk.offset());
+                self.sender.data_segment.borrow(chunk.offset());
                 match history.push_with_overflow(OffsetAndSize::new(chunk)) {
                     None => (),
                     Some(old) => self
                         .sender
-                        .release_chunk(PointerOffset::from_value(old.offset)),
+                        .data_segment
+                        .release(PointerOffset::from_value(old.offset)),
                 }
             }
         }
@@ -355,16 +359,31 @@ impl<Service: service::Service> PublisherSharedState<Service> {
                         .try_send(offset, old_sample.size, ChannelId::new(0))
                     {
                         Ok(overflow) => {
-                            self.sender.borrow_chunk(offset);
+                            self.sender.data_segment.borrow(offset);
 
                             if let Some(old) = overflow {
-                                self.sender.release_chunk(old);
+                                self.sender.data_segment.release(old);
                             }
                         }
                         Err(e) => {
                             warn!(from self, "Failed to deliver history to new subscriber via {:?} due to {:?}", connection, e);
                         }
                     }
+                }
+            }
+        }
+    }
+
+    fn drain_history(&self) {
+        match &self.history {
+            None => (),
+            Some(history) => {
+                let history = unsafe { &mut *history.get() };
+
+                while let Some(sample) = history.pop() {
+                    self.sender
+                        .data_segment
+                        .release(PointerOffset::from_value(sample.offset));
                 }
             }
         }
@@ -445,6 +464,7 @@ impl<
     fn drop(&mut self) {
         let shared_state = self.publisher_shared_state.lock();
         shared_state.is_active.store(false, Ordering::Relaxed);
+        shared_state.drain_history();
         shared_state
             .sender
             .service_state
@@ -469,7 +489,7 @@ impl<
         let config = &publisher_factory.config;
         let service = &publisher_factory.factory.service;
         let port_id = fail!(from origin,
-            when UniquePublisherId::new::<Service>(config.port_name, service.shared_node().config()),
+            when UniquePublisherId::new::<Service>(config.port_name, service.shared_node().id_generator()),
             with PublisherCreateError::UnableToGenerateUniquePublisherId,
             "{msg} since the UniquePublisherId could not be generated.");
         // !MUST! be the first thing that is created when a new port is instantiated otherwise the
@@ -554,14 +574,6 @@ impl<
                 is_active: AtomicBool::new(true),
                 sender: Sender {
                     data_segment,
-                    segment_states: {
-                        let mut v: Vec<SegmentState> =
-                            Vec::with_capacity(max_number_of_segments as usize);
-                        for _ in 0..max_number_of_segments {
-                            v.push(SegmentState::new(number_of_samples))
-                        }
-                        v
-                    },
                     connections: (0..subscriber_list.capacity())
                         .map(|_| UnsafeCell::new(None))
                         .collect(),
@@ -577,6 +589,7 @@ impl<
                     service_state: service.clone(),
                     tagger: CyclicTagger::new(),
                     loan_counter: AtomicUsize::new(0),
+                    loaned_chunks: UnsafeCell::new(SlotMap::new(config.max_loaned_samples)),
                     sender_max_borrowed_chunks: config.max_loaned_samples,
                     backpressure_strategy: config.backpressure_strategy,
                     message_type_details: static_config.message_type_details,

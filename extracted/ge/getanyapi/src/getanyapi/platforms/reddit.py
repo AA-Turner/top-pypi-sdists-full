@@ -1791,9 +1791,10 @@ class RedditNamespace:
 
         List the comments on a Reddit post by URL (author, body, score, timestamp,
         parent comment), page by page. Pages go through the post's top-level
-        comments in Reddit's order, and nextCursor is null only once every top-level
-        comment has been returned. Some replies may come inline, carrying the
-        parentId of the comment they answer; for all replies under a comment, use
+        comments, in the order Reddit shows for the post or by score, depending on
+        the source, and nextCursor is null only once every top-level comment has
+        been returned. Some replies may come inline, carrying the parentId of the
+        comment they answer; for all replies under a comment, use
         reddit.comment_replies.
 
         Example:
@@ -2394,9 +2395,10 @@ class AsyncRedditNamespace:
 
         List the comments on a Reddit post by URL (author, body, score, timestamp,
         parent comment), page by page. Pages go through the post's top-level
-        comments in Reddit's order, and nextCursor is null only once every top-level
-        comment has been returned. Some replies may come inline, carrying the
-        parentId of the comment they answer; for all replies under a comment, use
+        comments, in the order Reddit shows for the post or by score, depending on
+        the source, and nextCursor is null only once every top-level comment has
+        been returned. Some replies may come inline, carrying the parentId of the
+        comment they answer; for all replies under a comment, use
         reddit.comment_replies.
 
         Example:

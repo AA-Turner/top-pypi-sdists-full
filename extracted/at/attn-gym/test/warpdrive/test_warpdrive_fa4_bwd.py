@@ -73,8 +73,7 @@ def cluster_id(cluster):
 @pytest.mark.parametrize("causal", [False, True], ids=["full", "causal"])
 @pytest.mark.parametrize(
     "shape, cluster",
-    [(shape, cluster) for shape in SHAPES for cluster in CLUSTERS]
-    + [(shape, CtaPair()) for shape in PAIR_SHAPES],
+    [(shape, cluster) for shape in SHAPES for cluster in CLUSTERS] + [(shape, CtaPair()) for shape in PAIR_SHAPES],
     ids=lambda v: "x".join(map(str, v)) if isinstance(v, tuple) else cluster_id(v),
 )
 def test_matches_fa4_and_fp32(requires_blackwell, shape, causal, cluster):
@@ -165,7 +164,7 @@ def test_describe_shows_the_derived_protocol():
 
 def test_describe_shows_the_pair_protocol():
     """The pair: FA4's 2-CTA register split, the leader-only MMA, dQ over S's tail, and the dS
-    handoff joining both CTAs' compute warps and relay warps on the leader's barrier."""
+    handoff joining compute warps locally before both relays signal the leader."""
     op = FlashAttentionBackward2Cta(causal=True)
     text = op.describe()
     for line in (
@@ -177,14 +176,13 @@ def test_describe_shows_the_pair_protocol():
         "xchg  1 mbarriers",
     ):
         assert line in text, text
-    assert op.ds.scope.full_counts[0] == [2 * (8 + 1)]  # compute and relay warps of both CTAs
+    assert op.xchg.counts == [8 + 1]  # local compute warps and the peer copy
+    assert op.ds.scope.full_counts[0] == [2]  # one relay per CTA
     assert op.s.scope.empty_counts[0] == [16] and op.dq.scope.empty_counts[0] == [8]
     assert op.k.scope.tx == 2 * 128 * D * 2  # the leader arms both CTAs' halves
 
 
-@pytest.mark.parametrize(
-    "kernel", [FlashAttentionBackward, FlashAttentionBackward2Cta], ids=["single", "pair"]
-)
+@pytest.mark.parametrize("kernel", [FlashAttentionBackward, FlashAttentionBackward2Cta], ids=["single", "pair"])
 def test_traced_diagnostics_are_quiet(kernel):
     """Ports compile without diagnostic warnings and verify the LSE/dPsum bulk copies.
 
@@ -197,11 +195,12 @@ def test_traced_diagnostics_are_quiet(kernel):
         warnings.simplefilter("always")
         compile_fa4_bwd(op)
     assert [str(w.message) for w in caught if "warpdrive" in str(w.message)] == []
+    reports = op._ws_results.tma
     for channel in ("lse", "dpsum"):
-        assert op._ws_tma[channel].status().startswith("verified cp.async.bulk, 512 B/stage")
+        assert reports[channel].status().startswith("verified cp.async.bulk, 512 B/stage")
     if kernel is FlashAttentionBackward2Cta:
         for channel in ("k", "kt", "v", "q", "qt", "do"):
-            assert op._ws_tma[channel].status().startswith("verified CtaGroup.TWO"), channel
+            assert reports[channel].status().startswith("verified CtaGroup.TWO"), channel
         return
     alias = alias_section(op)
     aliases = op.checks().aliases

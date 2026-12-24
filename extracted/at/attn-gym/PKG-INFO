@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: attn_gym
-Version: 0.0.21
+Version: 0.0.22
 Summary: Helpful tools and examples for working with flex-attention
 Author-email: Driss Guessous <drisspguessous@gmail.com>
 License-File: LICENSE
@@ -11,7 +11,7 @@ Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Requires-Python: >=3.10
-Requires-Dist: torch
+Requires-Dist: torch>=2.11
 Provides-Extra: dev
 Requires-Dist: jsonargparse[signatures]; extra == 'dev'
 Requires-Dist: prek; extra == 'dev'
@@ -26,6 +26,7 @@ Requires-Dist: mkdocs-redirects; extra == 'docs'
 Requires-Dist: mkdocstrings[python]; extra == 'docs'
 Provides-Extra: linear
 Requires-Dist: apache-tvm-ffi>=0.1.11; extra == 'linear'
+Requires-Dist: cuda-bindings>=13; (sys_platform == 'linux') and extra == 'linear'
 Requires-Dist: nvidia-cutlass-dsl[cu13]<4.9,>=4.6.2; (sys_platform == 'linux') and extra == 'linear'
 Requires-Dist: packaging; extra == 'linear'
 Provides-Extra: tests
@@ -76,7 +77,7 @@ FlexAttention API. It is growing into a broader playground for attention, with t
 
 ### Prerequisites
 
-- PyTorch (version 2.5 or higher)
+- PyTorch (version 2.11 or higher; the `linear` extra needs a CUDA 13 build)
 
 ### Installation
 
@@ -87,7 +88,7 @@ pip install attn-gym
 ```
 
 The base package intentionally keeps its runtime dependency surface small: it depends only on
-PyTorch (unpinned). Optional features live behind extras, so install only what you need:
+PyTorch. Optional features live behind extras, so install only what you need:
 
 ```bash
 pip install "attn-gym[linear]"  # Linear-attention APIs and kernels
@@ -98,7 +99,10 @@ pip install "attn-gym[viz]"     # Visualization and example dependencies
 > Attention Gym is under active development. We reserve the right to make
 > backward-incompatible changes between releases. If you depend on a particular API or kernel
 > behavior, hard-pin the version you test, for example:
-> `pip install "attn-gym[linear]==X.Y.Z"`.
+> `pip install "attn-gym[linear]==X.Y.Z"`. When bumping it, point your agent at the
+> [release notes](https://github.com/meta-pytorch/attention-gym/releases) of every version after
+> your pin: their `Upgrading` sections say what to change, and their `Numerics` sections name
+> the outputs whose bits changed on purpose.
 
 ## 💻 Usage
 

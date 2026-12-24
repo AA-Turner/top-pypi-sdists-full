@@ -275,6 +275,8 @@ def prune(max_age_seconds: float = MAX_AGE_SECONDS) -> None:
                     continue
                 if entry.name.endswith(OFF_TIMES_SUFFIX) and _should_keep_off_times(entry.path, start):
                     continue
+                if entry.name.endswith(KEEP_REQUESTS_SUFFIX) and entry.stat().st_mtime >= now - UNKNOWN_TRANSCRIPT_KEEP_SECONDS:
+                    continue  # a chat saved again from its start asks for them again
                 session_id = _get_session_id(entry.name)
                 if session_id not in live:
                     live[session_id] = _is_session_live(session_id, cutoff)

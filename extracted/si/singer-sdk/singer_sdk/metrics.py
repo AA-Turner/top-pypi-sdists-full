@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {"collections.abc", "json", "singer_sdk.helpers", "types"}
+
 import abc
 import enum
 import json
 import logging
 import os
+import sys
 import typing as t
 from dataclasses import dataclass, field
 from time import time
 
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
+
 if t.TYPE_CHECKING:
-    import sys
     from collections.abc import Sequence
     from types import TracebackType
 
@@ -82,6 +89,7 @@ class Point(t.Generic[_TVal]):
             "tags": self.tags,
         }
 
+    @override
     def __str__(self) -> str:
         """Convert this measure to a string.
 
@@ -141,6 +149,7 @@ class MetricExclusionFilter(logging.Filter):
             or any(point.tags.get(tag) == value for tag, value in self.tags.items())
         )
 
+    @override
     def filter(self, record: logging.LogRecord) -> bool:
         """Filter a log record.
 
@@ -186,11 +195,7 @@ class Meter(abc.ABC):
 
     @property
     def context(self) -> types.Context | None:
-        """Get the context for this meter.
-
-        Returns:
-            A context dictionary.
-        """
+        """The context dictionary for this meter."""
         return self.tags.get(Tag.CONTEXT)
 
     @context.setter
@@ -260,6 +265,7 @@ class Counter(Meter):
         """Exit the counter context."""
         self._pop()
 
+    @override
     def __enter__(self) -> Self:
         """Enter the counter context.
 
@@ -269,6 +275,7 @@ class Counter(Meter):
         self.last_log_time = time()
         return self
 
+    @override
     def __exit__(
         self,
         exc_type: type[BaseException] | None,
@@ -322,6 +329,7 @@ class Timer(Meter):
         super().__init__(metric, tags)
         self.start_time = time()
 
+    @override
     def __enter__(self) -> Self:
         """Enter the timer context.
 
@@ -331,6 +339,7 @@ class Timer(Meter):
         self.start_time = time()
         return self
 
+    @override
     def __exit__(
         self,
         exc_type: type[BaseException] | None,
@@ -344,10 +353,9 @@ class Timer(Meter):
             exc_val: The exception value.
             exc_tb: The exception traceback.
         """
-        if Tag.STATUS not in self.tags:
-            self.tags[Tag.STATUS] = (
-                Status.SUCCEEDED if exc_type is None else Status.FAILED
-            )
+        self.tags.setdefault(
+            Tag.STATUS, Status.SUCCEEDED if exc_type is None else Status.FAILED
+        )
         log(self.logger, Point("timer", self.metric, self.elapsed(), self.tags))
 
     def elapsed(self) -> float:
@@ -369,28 +377,29 @@ def get_metrics_logger() -> logging.Logger:
 
 
 def record_counter(
-    stream: str,
+    stream: str | None = None,
     endpoint: str | None = None,
     log_interval: float = DEFAULT_LOG_INTERVAL,
     **tags: t.Any,
 ) -> Counter:
     """Use for counting records retrieved from the source.
 
-    with record_counter("my_stream", endpoint="/users") as counter:
+    with record_counter() as counter:
          for record in my_records:
              # Do something with the record
              counter.increment()
 
     Args:
         stream: The stream name.
-        endpoint: The endpoint name.
+        endpoint: The HTTP endpoint.
         log_interval: The interval at which to log the count.
         tags: Tags to add to the measurement.
 
     Returns:
         A counter for counting records.
     """
-    tags[Tag.STREAM] = stream
+    if stream:
+        tags[Tag.STREAM] = stream
     if endpoint:
         tags[Tag.ENDPOINT] = endpoint
     return Counter(Metric.RECORD_COUNT, tags, log_interval=log_interval)

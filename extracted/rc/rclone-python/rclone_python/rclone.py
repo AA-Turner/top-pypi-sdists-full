@@ -27,7 +27,8 @@ def __check_installed(func):
 
 def set_config_file(config_file: str):
     """Change the config file used by this wrapper."""
-    utils.Config(config_file)
+    config = utils.Config()
+    config.config_path = config_file
 
 
 def set_executable_file(executable_file: str, validate: bool = True):
@@ -206,8 +207,8 @@ def cat(
 def copy(
     in_path: str,
     out_path: str,
-    ignore_existing=False,
-    show_progress=True,
+    ignore_existing: bool = False,
+    show_progress: bool = True,
     listener: Callable[[Dict], None] = None,
     args=None,
     pbar=None,
@@ -229,7 +230,7 @@ def copy(
         in_path,
         out_path,
         ignore_existing=ignore_existing,
-        command="rclone copy",
+        command="copy",
         command_descr="Copying",
         show_progress=show_progress,
         listener=listener,
@@ -241,8 +242,8 @@ def copy(
 def copyto(
     in_path: str,
     out_path: str,
-    ignore_existing=False,
-    show_progress=True,
+    ignore_existing: bool = False,
+    show_progress: bool = True,
     listener: Callable[[Dict], None] = None,
     args=None,
     pbar=None,
@@ -264,7 +265,7 @@ def copyto(
         in_path,
         out_path,
         ignore_existing=ignore_existing,
-        command="rclone copyto",
+        command="copyto",
         command_descr="Copying",
         show_progress=show_progress,
         listener=listener,
@@ -276,8 +277,8 @@ def copyto(
 def move(
     in_path: str,
     out_path: str,
-    ignore_existing=False,
-    show_progress=True,
+    ignore_existing: bool = False,
+    show_progress: bool = True,
     listener: Callable[[Dict], None] = None,
     args=None,
     pbar=None,
@@ -299,7 +300,7 @@ def move(
         in_path,
         out_path,
         ignore_existing=ignore_existing,
-        command="rclone move",
+        command="move",
         command_descr="Moving",
         show_progress=show_progress,
         listener=listener,
@@ -311,8 +312,8 @@ def move(
 def moveto(
     in_path: str,
     out_path: str,
-    ignore_existing=False,
-    show_progress=True,
+    ignore_existing: bool = False,
+    show_progress: bool = True,
     listener: Callable[[Dict], None] = None,
     args=None,
     pbar=None,
@@ -334,7 +335,7 @@ def moveto(
         in_path,
         out_path,
         ignore_existing=ignore_existing,
-        command="rclone moveto",
+        command="moveto",
         command_descr="Moving",
         show_progress=show_progress,
         listener=listener,
@@ -346,15 +347,15 @@ def moveto(
 def sync(
     src_path: str,
     dest_path: str,
-    show_progress=True,
+    show_progress: bool = True,
     listener: Callable[[Dict], None] = None,
     args=None,
     pbar=None,
 ):
     """
     Sync the source to the destination, changing the destination only. Doesn't transfer files that are identical on source and destination, testing by size and modification time or MD5SUM.
-    :param in_path: The source path to use. Specify the remote with 'remote_name:path_on_remote'
-    :param out_path: The destination path to use. Specify the remote with 'remote_name:path_on_remote'
+    :param src_path: The source path to use. Specify the remote with 'remote_name:path_on_remote'
+    :param dest_path: The destination path to use. Specify the remote with 'remote_name:path_on_remote'
     :param show_progress: If true, show a progressbar.
     :param listener: An event-listener that is called with every update of rclone.
     :param args: List of additional arguments/ flags.
@@ -366,7 +367,7 @@ def sync(
     _rclone_transfer_operation(
         src_path,
         dest_path,
-        command="rclone sync",
+        command="sync",
         command_descr="Syncing",
         show_progress=show_progress,
         listener=listener,
@@ -422,7 +423,7 @@ def delete(path: str, args=None):
 def link(
     path: str,
     expire: Union[str, None] = None,
-    unlink=False,
+    unlink: bool = False,
     args=None,
 ) -> str:
     """
@@ -453,8 +454,8 @@ def link(
 def ls(
     path: str,
     max_depth: Union[int, None] = None,
-    dirs_only=False,
-    files_only=False,
+    dirs_only: bool = False,
+    files_only: bool = False,
     args=None,
 ) -> List[Dict[str, Union[int, str]]]:
     """
@@ -530,7 +531,7 @@ def tree(
 def hash(
     hash: Union[str, HashTypes],
     path: str,
-    download=False,
+    download: bool = False,
     checkfile: Optional[str] = None,
     output_file: Optional[str] = None,
     args: List[str] = None,
@@ -699,7 +700,7 @@ def check(
 
 @__check_installed
 def version(
-    check=False,
+    check: bool = False,
     args: List[str] = None,
 ) -> Union[str, Tuple[str]]:
     """Get the rclone version number.
@@ -743,8 +744,8 @@ def _rclone_transfer_operation(
     out_path: str,
     command: str,
     command_descr: str,
-    ignore_existing=False,
-    show_progress=True,
+    ignore_existing: bool = False,
+    show_progress: bool = True,
     listener: Callable[[Dict], None] = None,
     args=None,
     pbar=None,

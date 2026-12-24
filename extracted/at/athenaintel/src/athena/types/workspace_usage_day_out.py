@@ -29,7 +29,7 @@ class WorkspaceUsageDayOut(UniversalBaseModel):
 
     total_cost_usd: float = pydantic.Field()
     """
-    Total LLM cost in USD for the day
+    Total LLM cost in USD for the day. Already includes the workspace's LLM cost multiplier, applied once to the provider's rate; never apply it again. Sessions priced before the in-house token ledger carry their legacy figure, without it. See docs/SESSION_TOKEN_USAGE_AND_TOKEN_COST_GUIDE.md#which-cost-field-do-i-sum.
     """
 
     if IS_PYDANTIC_V2:

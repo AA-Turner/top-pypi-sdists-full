@@ -25,10 +25,10 @@ DatetimeIndexes = (pd.DatetimeIndex, pd.TimedeltaIndex, pd.PeriodIndex)
 
 def freq_to_timedelta(arg: tp.FrequencyLike) -> pd.Timedelta:
     """`pd.to_timedelta` that uses unit abbreviation with number."""
-    if isinstance(arg, str) and not arg[0].isdigit():
+    if isinstance(arg, str) and (not arg or not arg[0].isdigit()):
         # Otherwise "ValueError: unit abbreviation w/o a number"
         return pd.Timedelta(1, unit=arg)
-    if isinstance(arg, pd.DateOffset):
+    if isinstance(arg, pd.offsets.BaseOffset):
         return pd.Timedelta(arg.nanos)
     return pd.Timedelta(arg)
 
@@ -146,8 +146,10 @@ def to_tzaware_datetime(
     if isinstance(dt_like, float):
         dt = _fromtimestamp_utc(dt_like)
     elif isinstance(dt_like, int):
-        if len(str(dt_like)) > 10:
-            dt = _fromtimestamp_utc(dt_like / 10 ** (len(str(dt_like)) - 10))
+        # Count digits without the minus sign
+        n_digits = len(str(abs(dt_like)))
+        if n_digits > 10:
+            dt = _fromtimestamp_utc(dt_like / 10 ** (n_digits - 10))
         else:
             dt = _fromtimestamp_utc(dt_like)
     elif isinstance(dt_like, str):

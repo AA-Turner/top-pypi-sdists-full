@@ -33,10 +33,13 @@ Nothing here is a second implementation: every function holds a real
 from __future__ import annotations
 import functools
 import os
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from .. import errors
+from ..capture.code.hand_set import init_code
 from ..client.client import Client
+from ..keep_secrets import use_run_reason
 from ..settings.settings import Mode, env_run_id, resolve_mode
 from ..run.context.context import FailureContext
 from ..guard import (
@@ -45,6 +48,7 @@ from ..guard import (
 )
 from .config_args import RunConfigArgs
 from .capture_exclusions import settle_capture_exclusions
+from .git_args import GIT_ARGUMENTS, apply_git_arguments
 
 if TYPE_CHECKING:
 
@@ -132,6 +136,10 @@ def init(
     as JSON): the config lines that name the run's inputs, linked when the run starts (``*`` is any key
     at one level). Neither ever raises: what failed is in the launch block and ``probe run check``.
 
+    ``repo=``, ``commit=`` and ``path=`` (or ``PROBE_GIT_REPO``, ``PROBE_GIT_COMMIT``, ``PROBE_GIT_PATH``, set in
+    an image): where this code is in git when the folder it runs in is a copy with no git. The files' hashes are
+    compared with that commit once the run is open.
+
     ``mode=`` (or ``PROBE_MODE``): ``"online"`` (default); ``"disabled"``,
     which returns a :class:`~probe.sdk.run.disabled.DisabledRun` that records
     nothing and touches neither the network nor the disk; or ``"offline"``
@@ -173,6 +181,7 @@ def init(
     # Guarded inline, so a warning's stacklevel inside still reaches the script's line.
     token = enter_guard("probe.init")
     required = is_recording_required.set(bool(require_recording))
+    code_before = init_code.set(None)
     try:
         kept = None
         if any(name in kw for name in ATTACH_ARGUMENTS) and resolve_mode(mode) is not Mode.DISABLED:
@@ -194,9 +203,13 @@ def init(
                 reinit_mode = _reinit_mode(reinit)
                 # `config_file=` / `config_inputs=` (or PROBE_CONFIG_FILE / PROBE_CONFIG_INPUTS): the file's values
                 # join `config=` before the run opens; once open, the file is kept and the named lines linked.
-                run_config = RunConfigArgs() if run_mode is Mode.DISABLED else RunConfigArgs.load_from(kw)
+                # `keep_secrets=` covers this run only: its config file and its opening, never the run closed before it.
+                asked_keep = kw.get("keep_secrets")
+                with use_run_reason(asked_keep):
+                    run_config = RunConfigArgs() if run_mode is Mode.DISABLED else RunConfigArgs.load_from(kw)
                 kw.pop("config_file", None)
                 kw.pop("config_inputs", None)
+                git_arguments = apply_git_arguments(kw, should_raise=token is None)
                 if run_mode is not Mode.DISABLED:
                     # This process does a run's work from here on, offline too: what it
                     # writes is the run's, never its agent being active (R41).
@@ -207,8 +220,10 @@ def init(
                     # Replacing an open run follows `reinit`, as for every other mode.
                     return _replace_previous(
                         reinit_mode,
-                        {**kw, "client": client},
-                        lambda: _start_run_config(run_config, _init_offline(kw, reinit_mode=reinit_mode)),
+                        {**kw, **git_arguments, "client": client},
+                        lambda: _open_kept(
+                            asked_keep, run_config, lambda: _init_offline(kw, reinit_mode=reinit_mode)
+                        ),
                         kept=kept,
                     )
                 if run_mode is Mode.DISABLED:
@@ -217,7 +232,7 @@ def init(
                     # #2016). Its arguments are all ignored, so all are named if unused.
                     return _replace_previous(
                         reinit_mode,
-                        {**kw, "client": client},
+                        {**kw, **git_arguments, "client": client},
                         lambda: _init_disabled(kw, bind=reinit_mode != "create_new"),
                     )
                 # Read capture (lineage): on by default for the run a script opens itself,
@@ -245,16 +260,16 @@ def init(
                     reinit_mode,
                     {
                         **kw,
+                        **git_arguments,
                         "client": client,
                         "capture_reads": capture_reads,
                         "outputs": outputs,
                         "capture_outputs": capture_outputs,
                         "ignore": ignore,
                     },
-                    lambda: _start_run_config(
-                        run_config,
-                        _open_and_bind(client, reinit_mode, kw, capture_reads, outputs, capture_outputs, ignore),
-                    ),
+                    lambda: _open_kept(asked_keep, run_config, lambda: _open_and_bind(
+                        client, reinit_mode, kw, capture_reads, outputs, capture_outputs, ignore,
+                    )),
                     kept=kept,
                 )
             except errors.CannotJoinRun as exc:
@@ -278,6 +293,7 @@ def init(
         SDK_GUARD.record_failure("probe.init", exc, run=_get_scope_run(before), stacklevel=3)
         return _keep_or_record_nothing(reinit, kw)
     finally:
+        init_code.reset(code_before)
         is_recording_required.reset(required)
         leave_guard(token)
 
@@ -368,8 +384,14 @@ def _get_init_arguments() -> frozenset[str]:
 
     taken = {*inspect.signature(_Client.run).parameters, *inspect.signature(_Client.create_run).parameters}
     taken |= {*_offline._CREATE_FIELDS, *_offline._HOME_FIELDS, *_offline._SKIPPED_FIELDS}
-    taken |= {"config_file", "config_inputs"}
+    taken |= {"config_file", "config_inputs", *GIT_ARGUMENTS}
     return frozenset(taken - {"self", "run_kw", "experiment_id", "project_id"})
+
+
+def _open_kept(why: "str | None", run_config: RunConfigArgs, open_run: Callable[[], "Run"]) -> "Run":
+    """``open_run()`` with the new run's text kept for ``why`` (or `PROBE_KEEP_SECRETS`), then its config file."""
+    with use_run_reason(why):
+        return _start_run_config(run_config, open_run())
 
 
 def _start_run_config(run_config: RunConfigArgs, run: "Run") -> "Run":

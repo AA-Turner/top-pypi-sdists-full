@@ -15,8 +15,15 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "shipmill"
 # the check finds is listed in KEPT with why it stays
 READERS = (
     "state/triage.py",
+    "domain/triage_text.py",  # spec 169: the triage read's rules and facts, moved out of it into domain/ and forge/
+    "domain/closed_rules.py",
+    "domain/triage_context.py",
+    "domain/triage_patch.py",
+    "domain/triage_rows.py",
+    "forge/triage_facts.py",
     "forge/item_facts.py",  # #3113: the triage read's item codec, moved out of it (into forge/, spec 166)
-    "item_rules.py",  # #3114: the triage read's rules, moved out of it
+    "domain/item_rules.py",  # #3114: the triage read's rules, moved out of it (into domain/, spec 169)
+    "domain/item_text.py",  # spec 169: what those rules read of an item's text, moved out of forge/item_facts.py
     "model.py",
     "domain/item.py",  # spec 166: the model's facts, changes and rules lifted into domain/, read as model was
     "domain/change.py",
@@ -86,7 +93,7 @@ RETIRED = frozenset(
 
 # Retired names a reader still defines, each with why (none may be added without a reason)
 STILL_DEFINED = {
-    ("state/triage.py", "SPEC_FILE"): "spec 160 section 4 keeps spec_files until #2983",
+    ("domain/grammar.py", "SPEC_FILE"): "spec 160 section 4 keeps spec_files until #2983",
 }
 
 # The codec: the modules that read a text as its marker pairs alone, each through marker_text
@@ -117,7 +124,9 @@ QUESTION_FAMILY_CODEC = frozenset(
 # from it, carries it whole, as below)
 NO_WORD = frozenset({"isinstance", "len", "bool", "id", "any", "all"})
 # The agent marker on a line of its own (spec 050, D-62), the check the codec makes of a signed text
-AGENT_LINE = frozenset({("triage", "by_agent"), ("item_facts", "by_agent"), ("retro", "by_agent")})
+AGENT_LINE = frozenset(
+    {("triage", "by_agent"), ("item_facts", "by_agent"), ("item_text", "by_agent"), ("retro", "by_agent")}
+)
 # A value carried whole into a record, a container or a function's result is read where it's taken
 # out, by the `.body` and the names the check follows there
 CARRIED = (
@@ -149,7 +158,7 @@ KEPT = {
     ("state/intake.py", "plan_serves"): "a pull request's `Serves:` line (spec 024), kept until #2983",
     ("scripts/pr_gate.py", "is_revert"): "a revert's `Reverts #N` line, kept until #2983",
     ("scripts/retro.py", "reverted"): "a revert's `Reverts #N` line, kept until #2983",
-    ("state/triage.py", "spec_files"): "the spec paths a body names (spec_files), kept until #2983",
+    ("domain/triage_text.py", "spec_files"): "the spec paths a body names (spec_files), kept until #2983",
     ("state/intake.py", "dropped_items"): "a dropped Work item's words, read as their writer reads them",
     # plan_rule.Answer.body is the line plan_rule renders from a relay's or reading's keys, no text
     # on GitHub
@@ -204,7 +213,7 @@ class Module:
             if isinstance(node, ast.ImportFrom) and node.module is not None:
                 for alias in node.names:
                     local = alias.asname or alias.name
-                    if node.module == "shipmill":
+                    if node.module in ("shipmill", "shipmill.domain"):
                         self.modules[local] = alias.name
                     elif node.module.startswith("shipmill."):
                         self.names[local] = (node.module.rsplit(".", 1)[1], alias.name)

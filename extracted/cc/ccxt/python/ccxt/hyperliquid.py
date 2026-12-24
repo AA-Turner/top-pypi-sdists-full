@@ -289,7 +289,7 @@ class hyperliquid(Exchange, ImplicitAPI):
                         'trailing': False,
                         'leverage': False,
                         'marketBuyByCost': False,
-                        'marketBuyRequiresPrice': False,
+                        'marketBuyRequiresPrice': True,
                         'selfTradePrevention': False,
                         'iceberg': False,
                     },
@@ -636,7 +636,7 @@ class hyperliquid(Exchange, ImplicitAPI):
             # and we don't have the base/settle information and we can't assume it's USDC for hip3 markets
             for j in range(0, len(universe)):
                 data = self.extend(self.safe_dict(universe, j, {}), self.safe_dict(assetCtxs, j, {}))
-                data['baseId'] = sum(x for x in (j, offset) if isinstance(x, (int, float)))
+                data['baseId'] = (j + (offset if isinstance(offset, (int, float)) else 0))
                 data['collateralToken'] = collateralToken
                 data['hip3'] = True
                 data['dex'] = dexName
@@ -1481,6 +1481,7 @@ class hyperliquid(Exchange, ImplicitAPI):
         #     {
         #         "prevDayPx": "3400.5",
         #         "dayNtlVlm": "511297257.47936022",
+        #         "dayBaseVlm": "147553.4718",
         #         "markPx": "3464.7",
         #         "midPx": "3465.05",
         #         "oraclePx": "3460.1", // only in swap
@@ -1505,7 +1506,10 @@ class hyperliquid(Exchange, ImplicitAPI):
             'last': self.safe_number(ticker, 'price'),
             'bid': self.safe_number(bidAsk, 0),
             'ask': self.safe_number(bidAsk, 1),
+            'baseVolume': self.safe_number(ticker, 'dayBaseVlm'),
             'quoteVolume': self.safe_number(ticker, 'dayNtlVlm'),
+            'markPrice': self.safe_number(ticker, 'markPx'),
+            'indexPrice': self.safe_number(ticker, 'oraclePx'),
             'info': ticker,
         }, marketResolved)
 
@@ -1687,7 +1691,7 @@ class hyperliquid(Exchange, ImplicitAPI):
         return {
             'r': '0x' + self.safe_string(signature, 'r', ''),
             's': '0x' + self.safe_string(signature, 's', ''),
-            'v': sum(x for x in (27, signature['v']) if isinstance(x, (int, float))),
+            'v': (27 + (signature['v'] if isinstance(signature['v'], (int, float)) else 0)),
         }
 
     def sign_message(self, message: str | bytes, privateKey: str) -> dict:
@@ -2206,7 +2210,7 @@ class hyperliquid(Exchange, ImplicitAPI):
         :param str type: 'market' or 'limit'
         :param str side: 'buy' or 'sell'
         :param float amount: how much of currency you want to trade in units of base currency
-        :param float [price]: the price at which the order is to be fulfilled, in units of the quote currency, ignored in market orders
+        :param float [price]: the price at which the order is to be fulfilled, in units of the quote currency, also required for market orders, which are sent with a limit price derived from it
         :param dict [params]: extra parameters specific to the exchange API endpoint
         :param str [params.timeInForce]: 'Gtc', 'Ioc', 'Alo'
         :param bool [params.postOnly]: True or False whether the order is post-only
@@ -2499,14 +2503,14 @@ class hyperliquid(Exchange, ImplicitAPI):
         return orderObj
 
     def create_orders_request(self, orders: list, params: dict = {}) -> dict:
-        # *
-        # @method
-        # @name hyperliquid#createOrdersRequest
-        # @description create a list of trade orders
-        # @see https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#place-an-order
-        # @param {Array} orders list of orders to create, each object should contain the parameters required by createOrder, namely symbol, type, side, amount, price and params
-        # @returns {object} an [order structure]{@link https://docs.ccxt.com/?id=order-structure}
-        #
+        """
+        create a list of trade orders
+
+        https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#place-an-order
+
+        :param Array orders: list of orders to create, each object should contain the parameters required by createOrder, namely symbol, type, side, amount, price and params
+        :returns dict: an `order structure <https://docs.ccxt.com/?id=order-structure>`
+        """
         self.check_required_credentials()
         defaultSlippage = self.safe_string(self.options, 'defaultSlippage')
         defaultSlippage = self.safe_string(params, 'slippage', defaultSlippage)
@@ -2790,18 +2794,18 @@ class hyperliquid(Exchange, ImplicitAPI):
         }, market)
 
     def cancel_orders_request(self, ids: list[str], symbol: Str = None, params: dict = {}) -> dict:
-        # *
-        # @method
-        # @name hyperliquid#cancelOrdersRequest
-        # @description build the request payload for cancelling multiple orders
-        # @see https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#cancel-order-s
-        # @see https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#cancel-order-s-by-cloid
-        # @param {string[]} ids order ids
-        # @param {string} symbol unified market symbol
-        # @param {object} [params]
-        # @param {boolean} [params.fast] whether to send the cancel with the fast flag, rejected for trigger orders, (default is false)
-        # @returns {object} the raw request object to be sent to the exchange
-        #
+        """
+        build the request payload for cancelling multiple orders
+
+        https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#cancel-order-s
+        https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#cancel-order-s-by-cloid
+
+        :param str[] ids: order ids
+        :param str symbol: unified market symbol
+        :param dict [params]:
+        :param boolean [params.fast]: whether to send the cancel with the fast flag, rejected for trigger orders, (default is False)
+        :returns dict: the raw request object to be sent to the exchange
+        """
         market = self.market(symbol)
         clientOrderIds = self.safe_string_list(params, ['clientOrderId', 'client_id'])
         fast = self.safe_bool(params, 'fast', False)
@@ -4135,14 +4139,13 @@ class hyperliquid(Exchange, ImplicitAPI):
             side = 'long' if Precise.string_gt(rawSize, '0') else 'short'
             size = Precise.string_abs(size)
         rawUnrealizedPnl = self.safe_string(entry, 'unrealizedPnl')
-        absRawUnrealizedPnl = Precise.string_abs(rawUnrealizedPnl)
         marginUsed = self.safe_string(entry, 'marginUsed')
         initialMargin = None
         if isIsolated:
             initialMargin = Precise.string_sub(marginUsed, rawUnrealizedPnl)
         else:
             initialMargin = marginUsed
-        percentage = Precise.string_mul(Precise.string_div(absRawUnrealizedPnl, marginUsed), '100')
+        percentage = Precise.string_mul(Precise.string_div(rawUnrealizedPnl, marginUsed), '100')
         positionValueString = self.safe_string(entry, 'positionValue')
         markPriceString = Precise.string_div(positionValueString, size)
         marginString = None
@@ -5290,7 +5293,11 @@ class hyperliquid(Exchange, ImplicitAPI):
         marketId = None
         if coin is not None:
             marketId = self.coin_to_market_id(coin)
-        marketResolved = self.safe_market(marketId, market)
+        marketResolved = self.safe_market(marketId)
+        if marketId is None:
+            marketResolved = self.safe_market(None, market)
+        elif (self.markets is not None) and (marketId in self.markets):
+            marketResolved = self.market(marketId)
         amount = self.safe_string(delta, 'usdc')
         code = self.safe_string(marketResolved, 'settle', 'USDC')
         rate = self.safe_number(delta, 'fundingRate')

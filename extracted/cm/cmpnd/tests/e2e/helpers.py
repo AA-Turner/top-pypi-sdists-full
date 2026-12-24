@@ -18,6 +18,8 @@ import time
 from collections.abc import Callable, Generator
 from typing import Any, TypeVar
 
+from cmpnd_ingest.endpoints import Endpoints
+
 T = TypeVar("T")
 
 
@@ -264,7 +266,7 @@ def seal_lm_credential(*, endpoint: str, platform_key: str, model: str, api_key:
     if api_base:
         body["api_base"] = api_base
     response = httpx.post(
-        f"{endpoint}/api/v1/org/credentials",
+        Endpoints(endpoint, platform_key).url("POST", "/api/v1/org/credentials"),
         json=body,
         headers={"X-API-Key": platform_key},
         timeout=30.0,
@@ -291,7 +293,7 @@ def set_default_credential(*, endpoint: str, platform_key: str, name: str) -> No
     import httpx
 
     response = httpx.put(
-        f"{endpoint.rstrip('/')}/api/v1/org/credentials/default",
+        Endpoints(endpoint, platform_key).url("PUT", "/api/v1/org/credentials/default"),
         json={"name": name},
         headers={"X-API-Key": platform_key},
         timeout=30.0,

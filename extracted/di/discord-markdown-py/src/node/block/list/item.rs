@@ -6,11 +6,11 @@ use crate::{
 	error::PResult,
 	lossless::TokenKind,
 	node::{
-		Element, Elements, Sequence,
+		Container, Events, Sequence,
 		block::{inline_block, list::indent},
 	},
 	scope::Scope,
-	span::{Span, Syntax},
+	span::{InputExt, Span, Syntax},
 };
 
 use super::{Type, indented};
@@ -52,69 +52,66 @@ pub struct Item<S: Span, N> {
 	pub content: Sequence<S, N>,
 }
 
+/// Parse what a list item holds, writing it to `events`, and return what the blocks after its
+/// first line span.
 fn content<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
 	item_indent: usize,
-) -> PResult<Elements<'data, S>> {
+	events: &mut Events<'data, S>,
+) -> PResult<S> {
 	// TODO: verify that InlineBlockRule is correct here (possibly should be BlockRule)
 	let block_context = context.clone().with_scope(Scope::Block);
-	let first_content =
-		input.spanned(|input| inline_block(input, &block_context).map(Element::Paragraph))?;
+	let start = input.start;
+	let first = events.open(Container::Paragraph);
+	let first_line = inline_block(input, &block_context, events)?;
+	events.close(first, input.span(start), first_line);
 
-	input.spanned_with_syntax(|input| {
-		let mut nodes = vec![first_content];
-		let mut syntax = S::Syntax::default();
-		while let Some((prefix, node)) = input.attempt(|input| {
-			let prefix =
-				input.token::<S, _>(TokenKind::QuotePrefix, |input| context.line_prefix(input))?;
-			// first check if the next item is indented enough to be considered a child list
-			let list = input.attempt(|input| {
-				input.spanned(|input| indented(input, context, item_indent).map(Element::List))
-			})?;
-			let node = match list {
-				Some(list) => list,
-				// then we can continue parsing current list items
-				None => input.spanned(|input| {
-					let indent = input
-						.token::<S, _>(TokenKind::Indent, |input| indent(input, item_indent))?;
-					let mut paragraph = inline_block::<S>(input, &block_context)?;
-					paragraph.span.attach(indent);
-					Ok(Element::Paragraph(paragraph))
-				})?,
-			};
-			Ok((prefix, node))
-		})? {
-			nodes.push(node);
-			syntax.append(prefix);
+	let rest = input.start;
+	let mut syntax = S::Syntax::default();
+	while let Some(prefix) = events.attempt(input, |input, events| {
+		let prefix =
+			input.token::<S, _>(TokenKind::QuotePrefix, |input| context.line_prefix(input))?;
+		// first check if the next item is indented enough to be considered a child list
+		let list = events.attempt(input, |input, events| {
+			indented(input, context, item_indent, events)
+		})?;
+		// then we can continue parsing current list items
+		if list.is_none() {
+			let start = input.start;
+			let paragraph = events.open(Container::Paragraph);
+			let indent =
+				input.token::<S, _>(TokenKind::Indent, |input| indent(input, item_indent))?;
+			let mut line = inline_block::<S>(input, &block_context, events)?;
+			line.attach(indent);
+			events.close(paragraph, input.span(start), line);
 		}
-		Ok((nodes, syntax))
-	})
+		Ok(prefix)
+	})? {
+		syntax.append(prefix);
+	}
+
+	let mut span: S = input.span(rest);
+	span.attach(syntax);
+	Ok(span)
 }
 
-/// Parse a list item with a current indent level. The indent level can be 0 or detected with
-/// [`super::peek_indent`].
+/// Parse a list item with a current indent level, writing it to `events`, and return the type
+/// its marker gives it. The indent level can be 0 or detected with [`super::peek_indent`].
 ///
 /// ```
-/// # use discord_markdown::{
-/// #    Input,
-/// #    node::Element,
-/// #    node::block::list::item::{Item, item},
-/// # };
-/// use discord_markdown::{context::Context, node::block::list::{start_type, Type}, spanned_vec};
+/// # use discord_markdown::{Input, node::{Events, block::list::item::item}};
+/// use discord_markdown::{context::Context, node::block::list::{start_type, Type}};
 ///
 /// let mut input = Input::from("1. foo");
-/// let (kind, item) = item::<()>(&mut input, &Context::default(), 0, start_type)
+/// let mut events = Events::<()>::default();
+/// let kind = item(&mut input, &Context::default(), 0, start_type, &mut events)
 ///     .expect("should parse");
 ///
 /// assert_eq!(input, "");
 /// assert_eq!(kind, Type::Ordered(1.try_into().unwrap()));
-/// assert_eq!(
-///     item,
-///     Item {
-///         content: spanned_vec![Element::Paragraph(spanned_vec![Element::Text("foo".into())])]
-///     }
-/// );
+/// // the item and the paragraph it holds, the text in that, and where each of the two closes
+/// assert_eq!(events.len(), 5);
 /// ```
 ///
 /// # Errors
@@ -124,11 +121,15 @@ pub fn item<'data, S: Span>(
 	context: &Context,
 	indent_amount: usize,
 	parse_type: impl FnOnce(&mut Input<'data>) -> PResult<Type>,
-) -> PResult<(Type, Item<S, Element<'data, S>>)> {
+	events: &mut Events<'data, S>,
+) -> PResult<Type> {
 	let indent = input.token::<S, _>(TokenKind::Indent, |input| indent(input, indent_amount))?;
 	let (kind, marker) = input.with_token::<S, _>(TokenKind::ListMarker, parse_type)?;
 	let space = input.token::<S, _>(TokenKind::Whitespace, Input::space1)?;
-	let mut body = content::<S>(input, context, indent_amount + INDENT_STEP)?;
-	body.span.attach(indent.join(marker).join(space));
-	Ok((kind, Item { content: body }))
+	let item = events.open(Container::Item);
+	let mut body = content::<S>(input, context, indent_amount + INDENT_STEP, events)?;
+	body.attach(indent.join(marker).join(space));
+	// an item has no span of its own: the list's covers it
+	events.close(item, S::default(), body);
+	Ok(kind)
 }

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import math
 import os as os
 import secrets
 import socket
@@ -462,10 +463,13 @@ def _write_daemon_metadata_windows(path: Path, payload: dict[str, Any]) -> None:
             # M6: fsync the data before the rename so a crash can never publish a truncated
             # token file (mirrors _write_json_atomic, audit I5).
             os.fsync(handle.fileno())
+        replace_with_retry(tmp_path, path)
     except BaseException:
-        tmp_path.unlink(missing_ok=True)  # don't leave a partial/unlocked temp behind
+        try:
+            tmp_path.unlink(missing_ok=True)  # don't leave a partial/unlocked temp behind
+        except OSError:
+            pass
         raise
-    replace_with_retry(tmp_path, path)
     # Best-effort directory-durability fsync, mirroring _write_json_atomic; a no-op/unsupported
     # on Windows so failures here are expected and non-fatal.
     try:
@@ -525,9 +529,10 @@ def _configured_lifecycle_seconds(env_var: str, default: float) -> float:
     if raw_value is None:
         return default
     try:
-        return float(raw_value)
+        value = float(raw_value)
     except (TypeError, ValueError):
         return default
+    return value if math.isfinite(value) else default
 
 
 def _confine_path_to_root(root: Path, candidate: Path) -> Path:
@@ -1230,7 +1235,7 @@ def _daemon_response_timeout() -> float:
         value = float(raw)
     except (TypeError, ValueError):
         return _DAEMON_RESPONSE_TIMEOUT_SECONDS
-    return value if value > 0 else _DAEMON_RESPONSE_TIMEOUT_SECONDS
+    return value if math.isfinite(value) and value > 0 else _DAEMON_RESPONSE_TIMEOUT_SECONDS
 
 
 def request_session_daemon(path: str, request: dict[str, Any]) -> dict[str, Any]:

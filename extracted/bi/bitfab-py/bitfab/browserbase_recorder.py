@@ -35,6 +35,7 @@ QUIET_SECONDS = 0.1
 CAPTURE_SECONDS = 3.0
 IDLE_SECONDS = 300.0
 BROWSER_BUFFER_BYTES = 100_000_000
+WORLD_NAME = "bitfab"
 
 
 async def read_page(
@@ -51,7 +52,7 @@ async def run_beside_page(
     try:
         world = await connection.send(
             "Page.createIsolatedWorld",
-            {"frameId": target.target_id, "worldName": "bitfab"},
+            {"frameId": target.target_id, "worldName": WORLD_NAME},
             target.session,
             CAPTURE_SECONDS,
         )

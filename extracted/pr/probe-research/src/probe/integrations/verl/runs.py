@@ -114,7 +114,7 @@ def get_external_id(config: Any, chosen_name: Any = None) -> str:
 def get_run_config(config: Any) -> dict:
     """The verl config (an OmegaConf DictConfig, or the container `Tracking` gets) as the run's config, through the
     credential scrubber (keys and values)."""
-    from probe.sdk.redaction import default_scrub
+    from probe.sdk.keep_secrets import scrub_unless_kept
 
     raw = config
     try:
@@ -127,7 +127,7 @@ def get_run_config(config: Any) -> dict:
     if not isinstance(raw, Mapping):
         return {}
     try:
-        return {"verl": default_scrub(dict(raw))}
+        return {"verl": scrub_unless_kept(dict(raw), "the verl config", is_job=True)}
     except Exception:  # noqa: BLE001 -- a config Probe cannot read never costs the run
         return {}
 

@@ -35,11 +35,11 @@ class TestCreateTagDto(unittest.TestCase):
         model = CreateTagDto()
         if include_optional:
             return CreateTagDto(
-                name = 'i6bUU0'
+                name = 'i5bTT0'
             )
         else:
             return CreateTagDto(
-                name = 'i6bUU0',
+                name = 'i5bTT0',
         )
         """
 

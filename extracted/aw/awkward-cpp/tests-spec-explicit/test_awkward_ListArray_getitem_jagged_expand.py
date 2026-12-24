@@ -87,3 +87,50 @@ def test_awkward_ListArray_getitem_jagged_expand_5():
 	assert tocarry == pytest_tocarry
 
 
+def test_awkward_ListArray_getitem_jagged_expand_6():
+	multistarts = []
+	multistops = []
+	tocarry = []
+	fromstarts = [0, 3]
+	fromstops = [0, 3]
+	singleoffsets = [0, 1, 2]
+	jaggedsize = 0
+	length = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_expand')
+	funcPy(multistarts = multistarts,multistops = multistops,tocarry = tocarry,fromstarts = fromstarts,fromstops = fromstops,singleoffsets = singleoffsets,jaggedsize = jaggedsize,length = length)
+	pytest_multistarts = []
+	pytest_multistops = []
+	pytest_tocarry = []
+	assert multistarts == pytest_multistarts
+	assert multistops == pytest_multistops
+	assert tocarry == pytest_tocarry
+
+
+def test_awkward_ListArray_getitem_jagged_expand_7():
+	multistarts = []
+	multistops = []
+	tocarry = []
+	fromstarts = [0, 3]
+	fromstops = [0, 4]
+	singleoffsets = [0, 1, 2]
+	jaggedsize = 0
+	length = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_expand')
+	with pytest.raises(Exception):
+		funcPy(multistarts = multistarts,multistops = multistops,tocarry = tocarry,fromstarts = fromstarts,fromstops = fromstops,singleoffsets = singleoffsets,jaggedsize = jaggedsize,length = length)
+
+
+def test_awkward_ListArray_getitem_jagged_expand_8():
+	multistarts = [123, 123, 123, 123]
+	multistops = [123, 123, 123, 123]
+	tocarry = [123, 123, 123, 123]
+	fromstarts = [0, 3]
+	fromstops = [2, 2]
+	singleoffsets = [0, 1, 2]
+	jaggedsize = 2
+	length = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_expand')
+	with pytest.raises(Exception):
+		funcPy(multistarts = multistarts,multistops = multistops,tocarry = tocarry,fromstarts = fromstarts,fromstops = fromstops,singleoffsets = singleoffsets,jaggedsize = jaggedsize,length = length)
+
+

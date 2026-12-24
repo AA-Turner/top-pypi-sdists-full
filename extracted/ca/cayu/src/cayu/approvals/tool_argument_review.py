@@ -19,15 +19,15 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from cayu.approvals.review import (
     _FIELD_LABEL_MAX_CHARS,
-    _FIELD_TEXT_MAX_CHARS,
     _FIELDS_MAX_BYTES,
+    _SUMMARY_TEXT_MAX_CHARS,
     HumanReviewContext,
     HumanReviewDisclosure,
     HumanReviewField,
     HumanReviewLongField,
     HumanReviewPolicy,
     HumanReviewSource,
-    derive_human_review_binding_key,
+    _application_binding_key,
 )
 from cayu.vaults import SecretRedactor
 
@@ -44,10 +44,12 @@ _UNLISTED_TOOL_TEXT = "Arguments are not shown for this tool."
 # A long field's key: the call's position in the round, then the argument's in ``fields``.
 _LONG_FIELD_KEY = re.compile(r"([1-9][0-9]{0,3})\.([1-9][0-9]{0,3})\Z")
 _NO_KEY_TEXT = (
-    "ToolArgumentReview has no binding_key: pass one, or give the CayuApp (or its "
-    "session store) a public authority alias keyring to derive one from. For a local "
-    "run, `cayu keys generate --env-file .env` writes a keyring and `uv run --env-file "
-    ".env ...` loads it; Cayu Cloud sets one for a deployed Agent."
+    "ToolArgumentReview has no binding_key: pass one, give the CayuApp (or its session "
+    "store) a public authority alias keyring, or set CAYU_HUMAN_REVIEW_KEY to the unpadded "
+    "base64url encoding of 32 or more private random bytes, the same for every process of "
+    "the app. Cayu Cloud sets CAYU_HUMAN_REVIEW_KEY for a deployed Agent. For a local "
+    "run, `cayu keys generate --review-key --env-file .env` writes one and `uv run "
+    "--env-file .env ...` loads it."
 )
 
 
@@ -64,19 +66,25 @@ class ToolArgumentReview(HumanReviewPolicy):
 
     Without ``binding_key`` the app derives one from its public authority alias
     keyring (``derive_human_review_binding_key``), so it is the same for every
-    worker and restart that shares the keyring. An app without a keyring needs
-    ``binding_key``: 32+ private random bytes, shared by all workers.
+    worker and restart that shares the keyring. An app without a keyring derives
+    it from ``CAYU_HUMAN_REVIEW_KEY`` (the unpadded base64url encoding of 32+
+    private random bytes), which Cayu Cloud sets for a deployed Agent and which
+    binds no store; without either, pass ``binding_key``: 32+ private random
+    bytes, shared by all workers. Changing the key only makes open reviews stale.
 
     Calls to tools ``fields`` doesn't name stay approvable as they are without a
     policy: the view names the tool and says its arguments are not shown. A
     question from ``ask_user`` shows its question and options only in static
     secret scope, unless ``attest_questions=True`` explicitly attests that text.
-    A long argument is split across numbered fields; the
-    whole view stays within the review limits (32 fields, 16 KiB), and what
-    doesn't fit is replaced by a note saying how many characters are not shown.
-    Every listed argument the view doesn't show in one field is also a long
-    field the approver can read whole. The decision still covers the complete
+    An argument is one field, however long. The whole view stays within the review
+    limits (32 fields, 1 MiB), and what doesn't fit is replaced by a note saying
+    how many characters are not shown. Every listed argument the view doesn't show
+    whole is also a long field the approver can read on its own. The decision still covers the complete
     arguments.
+
+    A list of approvals names each by one of these arguments (the view's
+    ``summary``): the one called ``title``, else the first listed one that has text, of
+    the calls approving would run.
 
     Any recipient the server authenticated may inspect and decide with
     ``purpose``; ``cayu serve`` points the dashboard at it. Pass
@@ -157,15 +165,20 @@ class ToolArgumentReview(HumanReviewPolicy):
             raise ValueError(_NO_KEY_TEXT)
         return self._binding_key
 
-    def _bind_application_keyring(self, keyring: PublicAuthorityAliasKeyring | None) -> None:
+    def _bind_application_keyring(
+        self,
+        keyring: PublicAuthorityAliasKeyring | None,
+        *,
+        review_key: bytes | None = None,
+    ) -> None:
         if self._explicit_key:
             return
-        if keyring is None:
+        derived = _application_binding_key(keyring, review_key, purpose=self._purpose)
+        if derived is None:
             raise ValueError(_NO_KEY_TEXT)
-        derived = derive_human_review_binding_key(keyring, purpose=self._purpose)
         if self._binding_key is not None and not hmac.compare_digest(self._binding_key, derived):
             raise ValueError(
-                "This ToolArgumentReview already uses another app's alias keyring; "
+                "This ToolArgumentReview already uses another app's review key; "
                 "give each app its own policy or pass binding_key."
             )
         self._binding_key = derived
@@ -225,15 +238,18 @@ class ToolArgumentReview(HumanReviewPolicy):
             entries: list[tuple[str, str, str | None]] = [("Question", source.question, None)]
             if source.options:
                 entries.append(("Options", "\n".join(source.options), None))
+            # A list already names a question by its own text.
+            summary = None
             # Dynamic/unknown question scope needs its own explicit attestation.
             attest = self._attest_questions
         else:
             entries, shows_arguments = self._tool_entries(source)
+            summary = self._summary(source)
             attest = self._attest or not shows_arguments
         fields, whole = _fit([(label, text) for label, text, _ in entries])
         # The disclosure holds at most 32; the note still counts what's past them.
         long_fields = tuple(
-            HumanReviewLongField(key=key, label=_label(label, 1, 1), characters=len(text))
+            HumanReviewLongField(key=key, label=_label(label), characters=len(text))
             for index, (label, text, key) in enumerate(entries)
             if key is not None and index not in whole
         )[:_MAX_FIELDS]
@@ -241,6 +257,7 @@ class ToolArgumentReview(HumanReviewPolicy):
             status="permitted",
             fields=fields,
             long_fields=long_fields,
+            summary=summary,
             sensitive_content="application_attested" if attest else "reject_unknown_scope",
         )
 
@@ -260,6 +277,26 @@ class ToolArgumentReview(HumanReviewPolicy):
         arguments = source.arguments_by_call.get(call.tool_call_id) or {}
         name = names[name_number - 1]
         return _text(arguments[name]) if name in arguments else None
+
+    def _summary(self, source: HumanReviewSource) -> HumanReviewField | None:
+        lines: list[tuple[str, str]] = []
+        for call in source.calls:
+            if call.on_grant != "eligible":
+                # Approving doesn't run it, so the approval isn't about it.
+                continue
+            arguments = source.arguments_by_call.get(call.tool_call_id) or {}
+            for name in self._fields.get(call.tool_name, ()):
+                value = arguments.get(name)
+                if value is None:
+                    continue
+                text = value if type(value) is str else json.dumps(value, sort_keys=True)
+                line = next((line.strip() for line in text.splitlines() if line.strip()), None)
+                if line is not None:
+                    lines.append((name, line))
+        if not lines:
+            return None
+        name, line = next((line for line in lines if line[0].lower() == "title"), lines[0])
+        return HumanReviewField(label=_label(name), text=_start(line))
 
     def _tool_entries(
         self, source: HumanReviewSource
@@ -291,26 +328,21 @@ def _text(value: object) -> str:
     return text or "(empty)"
 
 
-def _label(base: str, part: int, parts: int) -> str:
-    suffix = f" ({part}/{parts})" if parts > 1 else ""
-    room = _FIELD_LABEL_MAX_CHARS - len(suffix)
-    while len(html.escape(base)) > room:
-        base = base[: max(len(base) - 8, 1)] if len(base) > 1 else ""
-    return (base or "Field") + suffix
+def _label(base: str) -> str:
+    while len(html.escape(base)) > _FIELD_LABEL_MAX_CHARS:
+        base = base[:-8]
+    return base or "Field"
 
 
-def _pieces(text: str) -> list[str]:
-    pieces: list[str] = []
-    start = escaped_size = 0
-    for index, character in enumerate(text):
-        width = len(html.escape(character))
-        if escaped_size + width > _FIELD_TEXT_MAX_CHARS:
-            pieces.append(text[start:index])
-            start, escaped_size = index, 0
-        escaped_size += width
-    if start < len(text):
-        pieces.append(text[start:])
-    return pieces
+def _start(line: str) -> str:
+    """As much of a summary's line as its limit takes once escaped."""
+
+    size = 0
+    for index, character in enumerate(line):
+        size += len(html.escape(character))
+        if size > _SUMMARY_TEXT_MAX_CHARS:
+            return line[:index]
+    return line
 
 
 def _size(fields: list[HumanReviewField]) -> int:
@@ -321,9 +353,9 @@ def _size(fields: list[HumanReviewField]) -> int:
 
 
 def _fit(entries: list[tuple[str, str]]) -> tuple[tuple[HumanReviewField, ...], set[int]]:
-    """Split long text across fields and stop, with a note, before the view's limits.
+    """A field for each entry until the view's limits, then a note of how much is left out.
 
-    Also returns the indexes of the entries shown whole in a single field.
+    Also returns the indexes of the entries shown whole.
     """
 
     fields: list[HumanReviewField] = []
@@ -331,22 +363,21 @@ def _fit(entries: list[tuple[str, str]]) -> tuple[tuple[HumanReviewField, ...], 
     budget = _FIELDS_MAX_BYTES - _NOTE_RESERVE_BYTES
     left_out = 0
     for index, (label, text) in enumerate(entries):
-        pieces = _pieces(text)
-        if len(pieces) == 1 and not left_out:
+        if left_out:
+            left_out += len(text)
+            continue
+        field = HumanReviewField(label=_label(label), text=text)
+        # Room is kept for the note, unless this is the last entry and none is needed.
+        last = index == len(entries) - 1
+        places, room = (_MAX_FIELDS, _FIELDS_MAX_BYTES) if last else (_MAX_FIELDS - 1, budget)
+        if len(fields) < places and _size([*fields, field]) <= room:
+            fields.append(field)
             whole.add(index)
-        for part, piece in enumerate(pieces, start=1):
-            if left_out:
-                left_out += len(piece)
-                continue
-            field = HumanReviewField(label=_label(label, part, len(pieces)), text=piece)
-            if len(fields) < _MAX_FIELDS - 1 and _size([*fields, field]) <= budget:
-                fields.append(field)
-                continue
-            shown = _longest_prefix_that_fits(fields, field, budget)
-            if shown:
-                fields.append(HumanReviewField(label=field.label, text=piece[:shown]))
-            left_out = len(piece) - shown
-            whole.discard(index)
+            continue
+        shown = _longest_prefix_that_fits(fields, field, budget)
+        if shown:
+            fields.append(HumanReviewField(label=field.label, text=text[:shown]))
+        left_out = len(text) - shown
     if left_out:
         fields.append(
             HumanReviewField(

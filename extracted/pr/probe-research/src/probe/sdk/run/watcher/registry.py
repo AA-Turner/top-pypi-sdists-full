@@ -154,13 +154,15 @@ def register(
     directory: Path | str | None = None,
     writer: dict | None = None,
     ppid: int | None = None,
+    queue_dir: Path | str | None = None,
 ) -> Path | None:
     """Declare that this process owns `run_id`. Returns the entry path, or None
     if anything at all went wrong. ``writer`` (SDK reliability 2.2) is the
     session, epoch and sole-writer belief the watcher needs to report this
     process's death to the server, not only as a span. ``ppid`` (this process's
-    parent when ``pid`` is not given) lets a `probe exec` launcher find its own
-    child's entry (`Run._release_dead_writer`)."""
+    parent when ``pid`` is not given) is what an older launcher finds its own
+    child's entry by (`Run._release_dead_writer`). ``queue_dir``: the run's own outbox queue, for a run with a key of its
+    own (`PROBE_TOKEN`). The key stays there (`kept_key`), never here."""
     from probe.foundation.identity import get_host_name  # first use: off the service's import path
 
     try:
@@ -184,6 +186,7 @@ def register(
             "context": context,
             "base_url": base_url,
             "writer": dict(writer) if writer else None,
+            "queue_dir": str(queue_dir) if queue_dir else None,
         }
         path = _path(d, run_id)
         write_text_atomic(path, json.dumps(entry, indent=2) + "\n", mode=0o600)
@@ -200,6 +203,17 @@ def deregister(run_id: str, *, directory: Path | str | None = None) -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
+
+
+def remove_entry(entry: dict[str, Any]) -> None:
+    """``entry`` alone, as `entries` read it: not that of a new process of its run, registered since."""
+    path = Path(str(entry.get("_path")))
+    try:
+        current = json.loads(path.read_text())
+        if all(current.get(name) == entry.get(name) for name in ("pid", "create_time", "registered_at")):
+            path.unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001 -- gone already, or a disk that fails: the next sweep looks again
+        pass
 
 
 def entries(directory: Path | str | None = None) -> list[dict[str, Any]]:

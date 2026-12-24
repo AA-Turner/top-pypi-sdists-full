@@ -2,12 +2,13 @@ from enum import Enum
 
 
 class HashTypes(Enum):
-    """These are all the hash algorithms support by rclone (generated with v1.74.4).
+    """These are all the hash algorithms support by rclone (generated with v1.76.1).
     A more detailed overview can be found here: https://rclone.org/commands/rclone_hashsum/
     """
 
     blake3 = "blake3"
     crc32 = "crc32"
+    crc32c = "crc32c"
     dropbox = "dropbox"
     hidrive = "hidrive"
     mailru = "mailru"

@@ -1,43 +1,55 @@
+from __future__ import annotations
+
 import os
+import inspect
 import warnings
-from typing import Any, Dict, List, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 from pathlib import Path
 
 import torch
 from torch import nn
-from transformers import AutoModel, AutoConfig, DebertaV2Model, T5EncoderModel
-from transformers.modeling_outputs import BaseModelOutput
+from transformers import AutoConfig
 
-from ..utils import MissedPackageException, is_module_available
+from ..utils import is_module_available
 from .layers import LayersFuser
 from ..infer_packing import InferencePackingConfig, unpack_spans, pack_requests
 
-# Check for optional dependencies
+if TYPE_CHECKING:
+    from transformers.modeling_outputs import BaseModelOutput
+
+# Check for optional dependencies without importing them eagerly at startup.
 IS_LLM2VEC = is_module_available("llm2vec")
 IS_PEFT = is_module_available("peft")
 IS_TURBOT5 = is_module_available("turbot5")
 IS_FLASHDEBERTA = is_module_available("flashdeberta")
 
-if IS_LLM2VEC:
-    from llm2vec.models import GemmaBiModel, LlamaBiModel, Qwen2BiModel, MistralBiModel
+_LLM2VEC_CONFIG_TO_CLASS = {
+    "MistralConfig": "MistralBiModel",
+    "LlamaConfig": "LlamaBiModel",
+    "GemmaConfig": "GemmaBiModel",
+    "Qwen2Config": "Qwen2BiModel",
+}
 
-    DECODER_MODEL_MAPPING = {
+
+def _get_decoder_model_mapping() -> Dict[str, Any]:
+    if not IS_LLM2VEC:
+        return {}
+    from llm2vec.models import GemmaBiModel, LlamaBiModel, Qwen2BiModel, MistralBiModel  # noqa: PLC0415
+
+    return {
         "MistralConfig": MistralBiModel,
         "LlamaConfig": LlamaBiModel,
         "GemmaConfig": GemmaBiModel,
         "Qwen2Config": Qwen2BiModel,
     }
-else:
-    DECODER_MODEL_MAPPING = {}
 
-if IS_TURBOT5:
-    from turbot5.model.modeling import T5EncoderModel as FlashT5EncoderModel
 
-if IS_FLASHDEBERTA:
-    from flashdeberta import FlashDebertaV2Model
-
-if IS_PEFT:
-    from peft import LoraConfig, get_peft_model
+def __getattr__(name: str) -> Any:
+    if name == "DECODER_MODEL_MAPPING":
+        mapping = _get_decoder_model_mapping()
+        globals()["DECODER_MODEL_MAPPING"] = mapping
+        return mapping
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class Transformer(nn.Module):
@@ -99,31 +111,36 @@ class Transformer(nn.Module):
         config_name = encoder_config.__class__.__name__
 
         kwargs = {}
-        if config_name in DECODER_MODEL_MAPPING:
-            if not IS_LLM2VEC:
-                raise MissedPackageException(
-                    f"The llm2vec package must be installed to use this decoder model: {config_name}"
-                )
-            else:
-                ModelClass = DECODER_MODEL_MAPPING[config_name]
+        if IS_LLM2VEC and config_name in _LLM2VEC_CONFIG_TO_CLASS:
+            ModelClass = _get_decoder_model_mapping()[config_name]
             custom = True
         elif config_name in {"T5Config", "MT5Config"}:
             custom = True
             turbot5_type = os.environ.get("TURBOT5_ATTN_TYPE", "basic")
             if turbot5_type and IS_TURBOT5:
+                from turbot5.model.modeling import T5EncoderModel as FlashT5EncoderModel  # noqa: PLC0415
+
                 ModelClass = FlashT5EncoderModel
                 kwargs = {"attention_type": turbot5_type}
                 config.encoder_config.attention_type = turbot5_type
             else:
+                from transformers import T5EncoderModel  # noqa: PLC0415
+
                 ModelClass = T5EncoderModel
         elif config_name in {"DebertaV2Config"}:
             custom = True
             if os.environ.get("USE_FLASHDEBERTA", "") and IS_FLASHDEBERTA:
+                from flashdeberta import FlashDebertaV2Model  # noqa: PLC0415
+
                 ModelClass = FlashDebertaV2Model
             else:
+                from transformers import DebertaV2Model  # noqa: PLC0415
+
                 ModelClass = DebertaV2Model
 
         else:
+            from transformers import AutoModel  # noqa: PLC0415
+
             custom = False
             ModelClass = AutoModel
 
@@ -145,6 +162,8 @@ class Transformer(nn.Module):
                     stacklevel=2,
                 )
             else:
+                from peft import LoraConfig, get_peft_model  # noqa: PLC0415
+
                 adapter_config = LoraConfig.from_pretrained(model_name, local_files_only=local_files_only)
                 self.model = get_peft_model(self.model, adapter_config)
 
@@ -210,7 +229,7 @@ class Transformer(nn.Module):
             model_kwargs = dict(kwargs)
             model_name = self.model.__class__.__name__
 
-            if model_name in {"DebertaV2Model", "DebertaModel"}:
+            if model_name in {"DebertaV2Model", "DebertaModel", "FlashDebertaV2Model"}:
                 output = self._forward_deberta(
                     input_ids=input_ids,
                     model_kwargs=model_kwargs,
@@ -231,6 +250,8 @@ class Transformer(nn.Module):
             else:
                 model_kwargs.pop("packing_config", None)
                 model_kwargs["attention_mask"] = mask_info["extended_mask"]
+                if input_ids is not None:
+                    model_kwargs["input_ids"] = input_ids
                 output = self.model(*args, **model_kwargs)
         else:
             if base_attention_mask is not None:
@@ -426,6 +447,8 @@ class Transformer(nn.Module):
                 result += (attentions,)
             return result
 
+        from transformers.modeling_outputs import BaseModelOutput  # noqa: PLC0415
+
         return BaseModelOutput(
             last_hidden_state=sequence_output,
             hidden_states=hidden_states_tuple,
@@ -490,7 +513,42 @@ class Transformer(nn.Module):
         if original_impl == "flash_attention_2":
             self.model.config._attn_implementation = "eager"
 
-        self.model._maybe_set_compile()
+        if not hasattr(self.model, "_update_attention_mask"):
+            # transformers >= 5: ModernBertModel.forward accepts a layer-type mask dict directly.
+            block = mask_info["block_mask"].unsqueeze(1)
+            local_half = getattr(self.model.config, "local_attention", seq_len) // 2
+            pos_range = torch.arange(seq_len, device=device)
+            window = (pos_range.unsqueeze(0) - pos_range.unsqueeze(1)).abs() <= local_half
+            sliding_block = block & window.view(1, 1, seq_len, seq_len)
+
+            if self.model.config._attn_implementation == "sdpa":
+                attention_mask_mapping = {
+                    "full_attention": block,
+                    "sliding_attention": sliding_block,
+                }
+            else:
+                ext = mask_info["extended_mask"]
+                neg_inf = torch.finfo(ext.dtype).min
+                attention_mask_mapping = {
+                    "full_attention": ext,
+                    "sliding_attention": ext.masked_fill(~sliding_block, neg_inf),
+                }
+
+            try:
+                return self.model(
+                    input_ids=input_ids,
+                    inputs_embeds=inputs_embeds,
+                    attention_mask=attention_mask_mapping,
+                    position_ids=position_ids,
+                    output_attentions=output_attentions,
+                    output_hidden_states=output_hidden_states,
+                    return_dict=return_dict,
+                )
+            finally:
+                self.model.config._attn_implementation = original_impl
+
+        if hasattr(self.model, "_maybe_set_compile"):
+            self.model._maybe_set_compile()
 
         global_attention_mask, sliding_window_mask = self.model._update_attention_mask(
             base_attention_mask,
@@ -534,6 +592,8 @@ class Transformer(nn.Module):
 
         if not return_dict:
             return tuple(v for v in [hidden_states, all_hidden_states, all_self_attentions] if v is not None)
+
+        from transformers.modeling_outputs import BaseModelOutput  # noqa: PLC0415
 
         return BaseModelOutput(
             last_hidden_state=hidden_states,
@@ -666,6 +726,8 @@ class Transformer(nn.Module):
             if output_attentions:
                 result += (all_attentions,)
             return result
+
+        from transformers.modeling_outputs import BaseModelOutput  # noqa: PLC0415
 
         return BaseModelOutput(
             last_hidden_state=hidden_states,
@@ -827,7 +889,15 @@ class Encoder(nn.Module):
         else:
             lengths = attention_mask.sum(dim=-1, dtype=torch.int64).tolist()
         seq_len = int(input_ids.size(1))
-        if not lengths or all(int(ln) == seq_len for ln in lengths):
+
+        model = self.bert_layer.model
+        model = getattr(model, "get_base_model", lambda: model)()  # PEFT hides the wrapped signature
+        embeddings = getattr(model, "embeddings", None)
+        takes_positions = "position_ids" in inspect.signature(model.forward).parameters
+        # Absolute positions must restart in every segment, which needs `position_ids`.
+        cannot_pack = not takes_positions and getattr(embeddings, "position_embeddings", None) is not None
+
+        if cannot_pack or not lengths or all(int(ln) == seq_len for ln in lengths):
             bert_kwargs = dict(kwargs)
             bert_kwargs["attention_mask"] = attention_mask
             if pair_attention_mask is not None:
@@ -862,6 +932,17 @@ class Encoder(nn.Module):
             bert_kwargs["pair_attention_mask"] = packed_mask
         else:
             bert_kwargs["attention_mask"] = attn_to_use
+
+        if takes_positions:
+            position_ids = torch.zeros_like(packed_ids)
+            for row, (offsets, segment_lengths) in enumerate(zip(packed.offsets, packed.lengths, strict=True)):
+                for offset, length in zip(offsets, segment_lengths, strict=True):
+                    position_ids[row, offset : offset + length] = torch.arange(length, device=device)
+            # RoBERTa-style embeddings count positions from padding_idx + 1
+            padding_idx = getattr(embeddings, "padding_idx", None)
+            if padding_idx is not None:
+                position_ids += padding_idx + 1
+            bert_kwargs["position_ids"] = position_ids
 
         token_embeddings = self.bert_layer(
             input_ids=packed_ids,

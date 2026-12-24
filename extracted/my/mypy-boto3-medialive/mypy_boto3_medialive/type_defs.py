@@ -5961,6 +5961,7 @@ class AudioDescriptionOutputTypeDef(TypedDict):
     StreamName: NotRequired[str]
     AudioDashRoles: NotRequired[list[DashRoleAudioType]]
     DvbDashAccessibility: NotRequired[DvbDashAccessibilityType]
+    AribDynamicAudioTrack: NotRequired[int]
 
 
 class UpdateChannelClassRequestTypeDef(TypedDict):
@@ -6030,6 +6031,7 @@ class AudioDescriptionTypeDef(TypedDict):
     StreamName: NotRequired[str]
     AudioDashRoles: NotRequired[Sequence[DashRoleAudioType]]
     DvbDashAccessibility: NotRequired[DvbDashAccessibilityType]
+    AribDynamicAudioTrack: NotRequired[int]
 
 
 RemixSettingsUnionTypeDef = Union[RemixSettingsTypeDef, RemixSettingsOutputTypeDef]

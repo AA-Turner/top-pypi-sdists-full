@@ -1,0 +1,2 @@
+export const __rspack_esm_ids=[54534];export const __webpack_modules__={18693(e,t,a){a.r(t);var s=a(96250),r=a(44190),n=a(80056);class i extends r.m{static async generate(e){return{views:[{strategy:e}]}}static async getConfigElement(){return await a.e(20253).then(()=>a(51692)),document.createElement("hui-original-states-dashboard-strategy-editor")}}i.registryDependencies=[],i=s._([n.E("original-states-dashboard-strategy")],i),a.d(t,{OriginalStatesDashboardStrategy:()=>i})}};
+//# sourceMappingURL=54534.a7bd142c03332ce3.js.map

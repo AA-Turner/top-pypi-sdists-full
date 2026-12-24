@@ -51,7 +51,7 @@ class EventBus:
         self.queue: queue.Queue[dict | None] = queue.Queue()
         self._stop_lock = threading.Lock()
         self._stopped = False
-        self._unreachable_until: dict[str, float] = {}
+        self._unreachable_until: dict[str, tuple[tuple, float]] = {}
         self.worker = threading.Thread(
             target=self._run,
             name=f"c2c-{node_id}-events",
@@ -281,14 +281,13 @@ class EventBus:
                 # 广播发现目录只说明节点近期出现过，不代表当前仍存在事件
                 # 传播边。普通物理节点只沿实时观察关系接收无目标事件。
                 continue
+            endpoint = (peer.get("ip"), peer.get("port"))
+            failure = self._unreachable_until.get(peer_instance_id)
             if (
-                targets is None
-                and isinstance(peer_instance_id, str)
-                and self._unreachable_until.get(peer_instance_id, 0)
-                > time.monotonic()
+                targets is None and failure is not None
+                and failure[0] == endpoint and failure[1] > time.monotonic()
             ):
-                # 观察连接的共识清理晚于首次 Connection refused。失败后
-                # 短暂熔断该广播目标，避免期间每个事件重复连接和刷日志。
+                # 同一实例换址后应立即尝试新地址，旧地址的失败不影响它。
                 continue
             if local_only and (
                 peer.get("reverse") or peer.get("bridge_gateway")
@@ -383,6 +382,7 @@ class EventBus:
                 )
                 if isinstance(peer_instance_id, str):
                     self._unreachable_until[peer_instance_id] = (
+                        endpoint,
                         time.monotonic() + EVENT_FORWARD_RETRY_SECONDS
                     )
                 logging.warning(

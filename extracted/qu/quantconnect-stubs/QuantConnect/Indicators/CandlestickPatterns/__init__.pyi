@@ -13,7 +13,7 @@ class CandleColor(IntEnum):
     """Colors of a candle"""
 
     WHITE = 1
-    """White is an up candle (close higher or equal than open) (1)"""
+    """White is an up candle (close higher than or equal to open) (1)"""
 
     BLACK = -1
     """Black is a down candle (close lower than open) (-1)"""
@@ -32,7 +32,7 @@ class CandleSettingType(IntEnum):
     """Real body is short when it's shorter than the average of the 10 previous candles' real bodies (2)"""
 
     BODY_DOJI = 3
-    """Real body is like doji's body when it's shorter than 10% the average of the 10 previous candles' high-low range (3)"""
+    """Real body is like doji's body when it's shorter than 10% of the average of the 10 previous candles' high-low range (3)"""
 
     SHADOW_LONG = 4
     """Shadow is long when it's longer than the real body (4)"""
@@ -44,7 +44,7 @@ class CandleSettingType(IntEnum):
     """Shadow is short when it's shorter than half the average of the 10 previous candles' sum of shadows (6)"""
 
     SHADOW_VERY_SHORT = 7
-    """Shadow is very short when it's shorter than 10% the average of the 10 previous candles' high-low range (7)"""
+    """Shadow is very short when it's shorter than 10% of the average of the 10 previous candles' high-low range (7)"""
 
     NEAR = 8
     """
@@ -89,7 +89,7 @@ class CandlestickPattern(QuantConnect.Indicators.WindowIndicator[QuantConnect.Da
         This Class is protected.
         
         :param type: The type of setting to use
-        :param sum: The sum of the previous candles ranges
+        :param sum: The sum of the previous candles' ranges
         :param trade_bar: The input candle
         """
         ...

@@ -33,6 +33,7 @@ from .literals import (
     ChannelStateType,
     ClientSideBeaconingModeType,
     CompressionMethodType,
+    DashNodeFilterType,
     EventNameType,
     FillPolicyType,
     FunctionTypeType,
@@ -124,6 +125,9 @@ __all__ = (
     "CustomOutputConfigurationUnionTypeDef",
     "DashConfigurationForPutTypeDef",
     "DashConfigurationTypeDef",
+    "DashNodeProcessorConfigurationOutputTypeDef",
+    "DashNodeProcessorConfigurationTypeDef",
+    "DashNodeProcessorConfigurationUnionTypeDef",
     "DashPlaylistSettingsTypeDef",
     "DefaultSegmentDeliveryConfigurationTypeDef",
     "DeleteChannelPolicyRequestTypeDef",
@@ -484,6 +488,20 @@ class DashConfigurationTypeDef(TypedDict):
     DualStackManifestEndpointPrefix: NotRequired[str]
     MpdLocation: NotRequired[str]
     OriginManifestType: NotRequired[OriginManifestTypeType]
+
+
+class DashNodeProcessorConfigurationOutputTypeDef(TypedDict):
+    Runtime: Literal["JSONATA"]
+    NodeFilter: list[DashNodeFilterType]
+    Output: NotRequired[dict[str, str]]
+    RunCondition: NotRequired[str]
+
+
+class DashNodeProcessorConfigurationTypeDef(TypedDict):
+    Runtime: Literal["JSONATA"]
+    NodeFilter: Sequence[DashNodeFilterType]
+    Output: NotRequired[Mapping[str, str]]
+    RunCondition: NotRequired[str]
 
 
 class DashPlaylistSettingsTypeDef(TypedDict):
@@ -1077,6 +1095,9 @@ class VodSourceTypeDef(TypedDict):
 CustomOutputConfigurationUnionTypeDef = Union[
     CustomOutputConfigurationTypeDef, CustomOutputConfigurationOutputTypeDef
 ]
+DashNodeProcessorConfigurationUnionTypeDef = Union[
+    DashNodeProcessorConfigurationTypeDef, DashNodeProcessorConfigurationOutputTypeDef
+]
 
 
 class GetChannelScheduleRequestPaginateTypeDef(TypedDict):
@@ -1309,6 +1330,7 @@ class FunctionTypeDef(TypedDict):
     SequentialExecutorConfiguration: NotRequired[SequentialExecutorConfigurationOutputTypeDef]
     VastRequestConfiguration: NotRequired[VastRequestConfigurationOutputTypeDef]
     HlsTagProcessorConfiguration: NotRequired[HlsTagProcessorConfigurationOutputTypeDef]
+    DashNodeProcessorConfiguration: NotRequired[DashNodeProcessorConfigurationOutputTypeDef]
     Tags: NotRequired[dict[str, str]]
     Arn: NotRequired[str]
 
@@ -1324,6 +1346,7 @@ class GetFunctionResponseTypeDef(TypedDict):
     SequentialExecutorConfiguration: SequentialExecutorConfigurationOutputTypeDef
     VastRequestConfiguration: VastRequestConfigurationOutputTypeDef
     HlsTagProcessorConfiguration: HlsTagProcessorConfigurationOutputTypeDef
+    DashNodeProcessorConfiguration: DashNodeProcessorConfigurationOutputTypeDef
     Tags: dict[str, str]
     Arn: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1340,6 +1363,7 @@ class PutFunctionResponseTypeDef(TypedDict):
     SequentialExecutorConfiguration: SequentialExecutorConfigurationOutputTypeDef
     VastRequestConfiguration: VastRequestConfigurationOutputTypeDef
     HlsTagProcessorConfiguration: HlsTagProcessorConfigurationOutputTypeDef
+    DashNodeProcessorConfiguration: DashNodeProcessorConfigurationOutputTypeDef
     Tags: dict[str, str]
     Arn: str
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1517,6 +1541,7 @@ class PutFunctionRequestTypeDef(TypedDict):
     SequentialExecutorConfiguration: NotRequired[SequentialExecutorConfigurationUnionTypeDef]
     VastRequestConfiguration: NotRequired[VastRequestConfigurationUnionTypeDef]
     HlsTagProcessorConfiguration: NotRequired[HlsTagProcessorConfigurationUnionTypeDef]
+    DashNodeProcessorConfiguration: NotRequired[DashNodeProcessorConfigurationUnionTypeDef]
     Tags: NotRequired[Mapping[str, str]]
 
 

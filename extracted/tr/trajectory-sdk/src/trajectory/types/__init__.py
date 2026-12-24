@@ -329,6 +329,7 @@ from trajectory.types.rl.checkpoints.training_checkpoint_response import (
 from trajectory.types.rl.training_run_lifecycle_status import (
   TrainingRunLifecycleStatus as TrainingRunLifecycleStatus,
 )
+from trajectory.types.rl.training_run_response import ParentRun as ParentRun
 from trajectory.types.rl.training_run_response import SftRecordedRunOptions as SftRecordedRunOptions
 from trajectory.types.rl.training_run_response import TrainingRunResponse as TrainingRunResponse
 from trajectory.types.run_option_metadata import RunOptionMetadata as RunOptionMetadata
@@ -402,6 +403,15 @@ from trajectory.types.training_step_summaries_page import (
   TrainingStepSummariesPage as TrainingStepSummariesPage,
 )
 from trajectory.types.training_step_summaries_page import TrainingStepSummary as TrainingStepSummary
+from trajectory.types.training_step_trajectories_response import (
+  TrainingStepTrajectoriesResponse as TrainingStepTrajectoriesResponse,
+)
+from trajectory.types.training_step_trajectories_response import (
+  TrainingStepTrajectory as TrainingStepTrajectory,
+)
+from trajectory.types.training_step_trajectories_response import (
+  TrajectoryStatus as TrajectoryStatus,
+)
 from trajectory.types.training_trajectory_rewards_page import (
   TrainingTrajectoryRewardsPage as TrainingTrajectoryRewardsPage,
 )
@@ -578,6 +588,7 @@ __all__ = [
   "PaginatedResponseTrainingRunResponse",
   "PaginatedResponseTrajectoryEvent",
   "PaginatedResponseTrajectoryMetadata",
+  "ParentRun",
   "PriorityAggregation",
   "PriorityTrait",
   "ProductionModelSlugResponse",
@@ -646,6 +657,8 @@ __all__ = [
   "TrainingStepMetricsPage",
   "TrainingStepSummariesPage",
   "TrainingStepSummary",
+  "TrainingStepTrajectoriesResponse",
+  "TrainingStepTrajectory",
   "TrainingTrajectoryRewardsPage",
   "Trajectory",
   "TrajectoryDecision",
@@ -656,6 +669,7 @@ __all__ = [
   "TrajectoryReward",
   "TrajectoryRewardComponent",
   "TrajectoryRolloutStatus",
+  "TrajectoryStatus",
   "TrajectoryTerminationSubreason",
   "TurnStatus",
   "UndeployResponse",

@@ -6,18 +6,19 @@ from functools import partial
 
 import torch
 
+from attn_gym._backends.arch import get_device_properties
+from attn_gym._backends.autograd import apply_function
 from attn_gym._backends.autotune import should_autotune
-from attn_gym._backends.cute.utils import get_device_properties
 from attn_gym.linear._delta_rule.chunk_ops import _plain_gate_scan_op
 from attn_gym.linear._delta_rule.chunk_schedule import (
     ScheduleRequest,
     prepare_ragged_chunk_metadata,
 )
 from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE as _CHUNK_SIZE
-from attn_gym.linear._delta_rule.span import pack_dense_batch
+from attn_gym.linear._delta_rule.replay import replay_chunk_capacity, replay_paged_chunk_forward
+from attn_gym.linear._delta_rule.span import pack_dense_batch, requires_packing
 from attn_gym.linear._delta_rule.state_checkpoints import state_checkpoint_op_args
 from attn_gym.linear._delta_rule.validation import require_inference_only
-from attn_gym.linear.kda.impl.replay import replay_paged_chunk_forward
 from attn_gym.linear.kda.ops import (
     chunk_bwd_op,
     chunk_bwd_with_state_grad_op,
@@ -27,7 +28,7 @@ from attn_gym.linear.kda.ops import (
     chunk_fwd_ragged_with_state_op,
     chunk_fwd_with_state_op,
 )
-from attn_gym.linear.kda.validation import cast_to_kernel_dtypes
+from attn_gym.linear.kda.validation import cast_to_kernel_dtypes, validate_output_chunk_grid
 from attn_gym.linear.types import ReplayState, StateCheckpoints
 
 _HEAD_DIM = 128
@@ -211,6 +212,7 @@ def chunk_forward(
     output_final_state: bool = False,
     fastmath: bool = True,
     autotune: bool,
+    batch_invariant: bool,
     schedule: ScheduleRequest = ScheduleRequest.AUTO,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Normalize per-token natural-log gates and invoke the fused chunk operators."""
@@ -220,20 +222,16 @@ def chunk_forward(
     q, k, v, gate, beta = cast_to_kernel_dtypes(q, k, v, gate, beta)
     beta = beta.contiguous()
     batch, tokens = output_shape[:2]
-    metadata = (
-        prepare_ragged_chunk_metadata(cu_seqlens, tokens, _CHUNK_SIZE)
-        if cu_seqlens is not None
-        else None
-    )
-    if metadata is None and (batch != 1 or tokens % _CHUNK_SIZE != 0):
+    if cu_seqlens is None and requires_packing(batch, tokens, batch_invariant):
         cu_seqlens, q, k, v, gate, beta = pack_dense_batch(q, k, v, gate, beta)
-        metadata = prepare_ragged_chunk_metadata(cu_seqlens, batch * tokens, _CHUNK_SIZE)
+    metadata = prepare_ragged_chunk_metadata(cu_seqlens, q.shape[1], _CHUNK_SIZE) if cu_seqlens is not None else None
     if initial_state is not None:
         initial_state = initial_state.float().contiguous()
     cu_seqlens = None if metadata is None else metadata.cu_seqlens
     chunk_offsets = None if metadata is None else metadata.chunk_offsets
     if output_final_state:
-        output, state = _ChunkKDA.apply(
+        output, state = apply_function(
+            _ChunkKDA,
             q,
             k,
             v,
@@ -249,7 +247,8 @@ def chunk_forward(
             schedule.value,
         )
     else:
-        output = _ChunkKDA.apply(
+        output = apply_function(
+            _ChunkKDA,
             q,
             k,
             v,
@@ -283,30 +282,19 @@ def paged_chunk_forward(
     schedule: ScheduleRequest = ScheduleRequest.AUTO,
     replay_state: ReplayState | None = None,
     state_checkpoints: StateCheckpoints | None = None,
+    out: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Run paged chunk prefill or replay-backed decode."""
+    """Run paged chunk prefill, optionally through the replay-backed packed pass. A validated
+    ``out`` receives the output: replay's unpack stores into it, the plain paged forward's
+    result is copied."""
     _validate_fused_constraints(q, v)
     require_inference_only(
         (q, k, v, gate, beta, state_cache, *(replay_state or ())),
         "paged_chunk_kda is inference-only; call under torch.no_grad() or torch.inference_mode()",
     )
 
-    if replay_state is None:
-        return _paged_chunk_state_forward(
-            q,
-            k,
-            v,
-            gate,
-            beta,
-            state_cache,
-            state_indices,
-            cu_seqlens=cu_seqlens,
-            has_initial_state=has_initial_state,
-            autotune=autotune,
-            schedule=schedule,
-            state_checkpoints=state_checkpoints,
-        )
-
+    if replay_state is not None:
+        validate_output_chunk_grid(replay_chunk_capacity(q.shape[0] * q.shape[1], state_indices.numel()), schedule)
     return replay_paged_chunk_forward(
         q,
         k,
@@ -319,14 +307,8 @@ def paged_chunk_forward(
         cu_seqlens=cu_seqlens,
         has_initial_state=has_initial_state,
         state_checkpoints=state_checkpoints,
-        chunk_forward=partial(
-            chunk_forward,
-            scale=q.shape[-1] ** -0.5,
-            fastmath=True,
-            autotune=autotune,
-            schedule=schedule,
-        ),
         paged_forward=partial(_paged_chunk_state_forward, autotune=autotune, schedule=schedule),
+        out=out,
     )
 
 
@@ -344,9 +326,11 @@ def _paged_chunk_state_forward(
     autotune: bool,
     schedule: ScheduleRequest,
     state_checkpoints: StateCheckpoints | None = None,
+    out: torch.Tensor | None = None,
+    commit_boundary: bool = False,
 ) -> torch.Tensor:
-    """Run the original paged state-only chunk path."""
-    output_dtype = q.dtype
+    """Run the original paged state-only chunk path into a fresh BF16 output; the caller copies it
+    into ``out`` (``PagedChunkForward``)."""
     output_shape = q.shape
     q, k, v = (tensor.to(torch.bfloat16) for tensor in (q, k, v))
     gate = gate.float()
@@ -376,8 +360,9 @@ def _paged_chunk_state_forward(
         autotune,
         schedule.value,
         *state_checkpoint_op_args(state_checkpoints),
+        commit_boundary,
     )
-    return output.reshape(output_shape).to(output_dtype)
+    return output.reshape(output_shape)
 
 
 __all__ = ["chunk_forward", "paged_chunk_forward"]

@@ -18,7 +18,7 @@ use crate::Direction;
 
 /// Reorder `text` into display order as a standalone paragraph sequence with
 /// the given base direction.
-pub(crate) fn reorder(direction: Direction, text: &str) -> String {
+pub fn reorder(direction: Direction, text: &str) -> String {
 	let level = match direction {
 		Direction::Ltr => Some(Level::ltr()),
 		Direction::Rtl => Some(Level::rtl()),

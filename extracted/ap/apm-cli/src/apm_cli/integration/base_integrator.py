@@ -16,11 +16,11 @@ from typing import TYPE_CHECKING, Any
 from apm_cli.compilation.link_resolver import UnifiedLinkResolver
 from apm_cli.core.deployment_state import MaterializationResult
 from apm_cli.core.remediation import LOCAL_FILE_UNMANAGED
-from apm_cli.core.scope import is_user_scope_source_root
+from apm_cli.core.scope import is_user_scope_source_root, links_at_user_scope
 from apm_cli.integration import write_seam
 from apm_cli.integration.write_seam import write_text_lf
 from apm_cli.utils.atomic_io import normalize_crlf_to_lf
-from apm_cli.utils.console import _rich_warning
+from apm_cli.utils.console import _rich_info, _rich_warning
 from apm_cli.utils.path_security import (
     PathTraversalError,
     ensure_path_within,
@@ -109,9 +109,32 @@ def _managed_absolute_target_root(
                 hooks_file = resolved_root / Path(target_profile.hooks_config_display).name
                 if resolved == hooks_file.resolve():
                     return resolved_root
+            if _within_relocated_hook_scripts(resolved, target_profile, deploy_root):
+                return resolved_root
     except (ValueError, OSError):
         return None
     return None
+
+
+def _within_relocated_hook_scripts(resolved: Path, target: Any, deploy_root: Path) -> bool:
+    """Whether *resolved* lies under the hook scripts folder install -g deploys to a
+    relocated user root (``CODEX_HOME`` outside HOME, #7545).
+
+    Install contains a relocated target's hook bundle by
+    :func:`~apm_cli.integration.hook_bundle.hook_containment_root` and copies scripts
+    below :func:`~apm_cli.integration.hook_command_paths.hook_scripts_parent`; a target
+    whose hooks mapping has no subdir (Codex) is otherwise never contained.
+    """
+    from apm_cli.integration.hook_bundle import hook_containment_root
+    from apm_cli.integration.hook_command_paths import hook_scripts_parent
+
+    if hook_containment_root(target, Path()) != deploy_root:
+        return False
+    scripts = Path(hook_scripts_parent(target.name, str(deploy_root))).resolve()
+    try:
+        return ensure_path_within(resolved, scripts) != scripts
+    except PathTraversalError:
+        return False
 
 
 class _SymlinkRaceError(OSError):
@@ -212,24 +235,30 @@ def untrusted_baseline_message(
     )
 
 
-def kept_edit_message(entry: str, *, user_scope: bool, proven_edit: bool) -> str:
+def kept_edit_message(
+    entry: str, *, user_scope: bool, proven_edit: bool, command: str | None = None
+) -> str:
     """Name a managed file install kept, and the runnable way past it.
 
     *proven_edit* means the file differs from the bytes APM recorded deploying;
     otherwise no receipt or locked render proves APM wrote it (#4360).
+    *command* is the install that restores this file when a plain one would
+    not (a copy in a target or layout outside this run, #6979).
     """
     from apm_cli.core import remediation
 
     # Restore, or keep the edit by exporting it; never a --force overwrite,
     # which would also deploy despite critical security findings (RA-008).
+    restore = remediation.KEPT_FILE_RESTORE.with_command(
+        command or ("apm install -g" if user_scope else remediation.KEPT_FILE_RESTORE.command)
+    )
     if user_scope:
         # export-patch reads the project lock only; user scope can only restore.
-        restore = remediation.KEPT_FILE_RESTORE.with_command("apm install -g")
         return remediation.kept_file_message(entry, _kept_reason(proven_edit), restore)
     return remediation.kept_file_message(
         entry,
         _kept_reason(proven_edit),
-        remediation.KEPT_FILE_RESTORE,
+        restore,
         remediation.LOCAL_EDITS_EXPORT,
     )
 
@@ -280,6 +309,21 @@ def _matches_sealed(target: Path, source: Path) -> bool:
         return target.is_file() and target.read_bytes() == verified_bytes(source)
     except OSError:
         return False
+
+
+def _user_link_row(target_path: Path) -> str | None:
+    """The lock row of an existing *target_path* reached through a followed -g user link.
+
+    The collision key resolves the link (``dots/claude/agents/x.md``, or an absolute
+    path for a link outside HOME) while the row keeps the user's spelling below the
+    user-scope deploy root (``.claude/agents/x.md``, #5578). Asking the row's own owner
+    means APM's file is never judged the user's and then cleaned as stale (#7410 R2).
+    ``None`` without such a link.
+    """
+    from apm_cli.core.scope import InstallScope, get_deploy_root
+    from apm_cli.install.deployed_paths import user_link_relpath
+
+    return user_link_relpath(target_path, get_deploy_root(InstallScope.USER))
 
 
 class _AnchoredKeys:
@@ -396,8 +440,13 @@ class BaseIntegrator:
         """
         verdict = BaseIntegrator.collision_verdict(target_path, rel_path, managed_files, force)
         if verdict == "refuse":
-            raise PathTraversalError(
-                f"Refusing deployment through a symlinked destination: {rel_path}. "
+            # Name the link itself, absolute, and where it points: the user replaces the link.
+            link = os.path.abspath(target_path)
+            pointed = os.path.normpath(os.path.join(os.path.dirname(link), os.readlink(link)))
+            from apm_cli.utils.path_security import LinkedDestinationError
+
+            raise LinkedDestinationError(
+                f"Refusing deployment through a symlinked destination: {link} -> {pointed}. "
                 "Replace the symlink with a regular file or remove it, then retry."
             )
         from apm_cli.core.deployment_personal import (
@@ -457,7 +506,7 @@ class BaseIntegrator:
         rel_key = rel_path.replace("\\", "/")
         if not target_path.exists() or rel_key in managed_files or force:
             return "write"
-        if BaseIntegrator.survivor_owns(rel_key):
+        if BaseIntegrator.survivor_owns(rel_key) or _user_link_row(target_path) in managed_files:
             return "write"
         rel_parts = PurePosixPath(rel_key).parts
         # Native flavour: "/" on POSIX, "C:\\" for a "C:/..." key on Windows.
@@ -1072,7 +1121,7 @@ class BaseIntegrator:
         already match the file (not *contested*) loses it silently: it never reports a
         path the winner holds, so a named install never moves the recorded owner (#6693).
         """
-        from apm_cli.integration.same_name_winners import claim, claim_scope, lost_claim_message
+        from apm_cli.integration.same_name_winners import claim, claim_scope, lost_claims_message
         from apm_cli.utils.diagnostics import printable_ascii_text
 
         gate = getattr(self, "_overwrite_gate", None)
@@ -1084,15 +1133,17 @@ class BaseIntegrator:
             return False
         if not contested:
             return True
-        message = lost_claim_message(
-            printable_ascii_text(rel_path),
-            printable_ascii_text(winner),
-            printable_ascii_text(gate.owner),
-        )
+        # Group on the raw path and owner keys; sanitized text is for display only, so two
+        # owners that print alike stay two skipped packages (#7075 review).
+        path = printable_ascii_text(rel_path)
         if diagnostics is not None:
-            diagnostics.warn(message)
+            diagnostics.same_name_grouped(
+                f"same-name:{rel_path}",
+                gate.owner,
+                lambda losers: lost_claims_message(path, winner, losers),
+            )
         else:
-            _rich_warning(message)
+            _rich_info(lost_claims_message(path, winner, [gate.owner])[0])
         return True
 
     def _check_adopt_or_skip(
@@ -1145,6 +1196,9 @@ class BaseIntegrator:
             is ``True`` only when the existing file already matched the
             deployed content and has been silently adopted.
         """
+        # A file reached through a followed -g user link is claimed by the lock row's
+        # spelling, for the collision check and the overwrite evidence alike (#7597).
+        rel_path = _user_link_row(target_path) or rel_path
         identical = (
             self.is_content_identical_to_text(
                 target_path,
@@ -1638,7 +1692,8 @@ class BaseIntegrator:
             try:
                 if d.exists() and not any(d.iterdir()):
                     write_seam.rmdir(d)
-            except OSError:
+            except (OSError, PathTraversalError):
+                # An empty directory the delete policy refuses to reach stays where it is.
                 pass
 
     # ------------------------------------------------------------------
@@ -1688,6 +1743,7 @@ class BaseIntegrator:
         from apm_cli.utils.realpath import resolve_path
 
         self.link_resolver = UnifiedLinkResolver(project_root)
+        self.link_resolver.user_scope = links_at_user_scope() or self.install_user_scope()
         self._link_scope = (target, skill_pairing, skill_targets) if target is not None else None
         try:
             install_path = Path(package_info.install_path)

@@ -32,6 +32,7 @@ from attn_gym.warpdrive import (
     RoleConfig,
     Sharing,
     Slots,
+    SmemPlan,
     Threads,
     Turn,
     Turnstile,
@@ -60,11 +61,14 @@ class RoundRobinToy(WarpSpecialized):
 
     def __init__(self, mode: str = "ok"):
         self.mode = mode
-        payload = (cutlass.Int32, (32,))
+        self.smem_plan = SmemPlan()
+        rr_buf = self.smem_plan.buffer("rr", cutlass.Int32)
+        nr_buf = self.smem_plan.buffer("nr", cutlass.Int32)
+        mail_buf = self.smem_plan.buffer("mail", cutlass.Int32)
         rr_stages = 2 if mode == "short_ring" else K_MID
         rr = Sharing.ROUND_ROBIN
-        self.rr = Ring(rr_stages, Threads, Threads, consumer_sharing=rr, payload=payload)
-        self.nr = Ring(K_MID, Threads, Threads, sync="named", producer_sharing=rr, payload=payload)
+        self.rr = Ring(rr_stages, Threads, Threads, consumer_sharing=rr, buffer=rr_buf)
+        self.nr = Ring(K_MID, Threads, Threads, sync="named", producer_sharing=rr, buffer=nr_buf)
         turnstile = None if mode == "no_turnstile" else "turn"
         self.mail = Ring(
             1,
@@ -73,7 +77,7 @@ class RoundRobinToy(WarpSpecialized):
             sync="named",
             producer_sharing=rr,
             turnstile=turnstile,
-            payload=payload,
+            buffer=mail_buf,
         )
         self.turn = Turnstile()
 
@@ -103,6 +107,17 @@ class RoundRobinToy(WarpSpecialized):
             if cutlass.const_expr(self.mode == "outside_turn"):
                 with mail.produce() as h:
                     h.data[lane] = value
+            elif cutlass.const_expr(self.mode.startswith("rendezvous")):
+                with turn.turn():
+                    h = mail.acquire()
+                    h.data[lane] = value
+                    h.commit(wait=True)
+                    if cutlass.const_expr(self.mode == "rendezvous_read"):
+                        value = h.data[lane]
+                    elif cutlass.const_expr(self.mode == "rendezvous_write"):
+                        h.view(write=True)[lane] = value
+                if cutlass.const_expr(self.mode == "rendezvous_read_after_turn"):
+                    value = h.data[lane]
             else:
                 with turn.turn(), mail.produce() as h:
                     h.data[lane] = value
@@ -123,15 +138,19 @@ class RoundRobinToy(WarpSpecialized):
 
     @cute.kernel
     def kernel(self, out, who, n: cutlass.Int32):
-        self.begin_roles()
+        self.begin_roles(
+            layouts={
+                "rr": cute.make_layout((32, self.rr.n)),
+                "nr": cute.make_layout((32, K_MID)),
+                "mail": cute.make_layout((32, 1)),
+            }
+        )
         self.run_roles(SimpleNamespace(out=out, who=who, n=n))
 
     @cute.jit
     def __call__(self, out: cute.Tensor, who: cute.Tensor, n: cutlass.Int32, stream):
         self.kernel.set_name_prefix(f"warpdrive_round_robin_toy_{self.mode}")
-        self.kernel(out, who, n).launch(
-            grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream
-        )
+        self.kernel(out, who, n).launch(grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream)
 
 
 @jit_cache
@@ -179,10 +198,20 @@ def test_round_robin_and_named_describe():
         ("id_collision", r"named_barrier\(8\) at .* uses a barrier ID owned by channel mail"),
         ("short_ring", r"3 round-robin consumers need a multiple of 3 stages, got 2"),
         ("wait_mbarrier", r"commit\(wait=True\) on rr\[i\] acquire: only a named-barrier"),
+        ("rendezvous_write", r"mail\[i\] acquire opened at .* is used \(view\(\)\) at .* after its handle closed"),
+        (
+            "rendezvous_read_after_turn",
+            r"mail\[i\] acquire opened at .* is used \(data\) at .* after its handle closed",
+        ),
     ],
 )
 def test_named_channel_errors(mode, message):
     _raises_protocol(message, lambda: compile_toy(RoundRobinToy(mode)))
+
+
+def test_named_rendezvous_read_compiles():
+    """After commit(wait=True) the stage stays readable inside the turn (channels.md's shared max)."""
+    compile_toy(RoundRobinToy("rendezvous_read"))
 
 
 def _consumer_pair(width2=1):
@@ -240,9 +269,7 @@ def test_round_robin_declaration_errors():
         op.describe,
     )
     # Two different roles, or instances of different widths, cannot alternate one count.
-    op = probe_kernel(
-        {"ch": lambda: Ring(2, Threads, Threads, consumer_sharing=rr)}, _consumer_pair()
-    )
+    op = probe_kernel({"ch": lambda: Ring(2, Threads, Threads, consumer_sharing=rr)}, _consumer_pair())
     _raises_protocol("must be instances of one role with the same width", op.describe)
 
 
@@ -312,15 +339,11 @@ def test_named_turnstile_must_seat_the_round_robin_instances():
         return a
 
     channels = {
-        "a": lambda: Ring(
-            1, Threads, Threads, sync="named", producer_sharing=Sharing.ROUND_ROBIN, turnstile="t"
-        ),
+        "a": lambda: Ring(1, Threads, Threads, sync="named", producer_sharing=Sharing.ROUND_ROBIN, turnstile="t"),
         "t": Turnstile,
     }
     op = probe_kernel(channels, {"prod": prod, "other": other, "cons": cons})
-    _raises_protocol(
-        r"declare an enabled Turnstile over \['prod\[0\]', 'prod\[1\]'\]", op.describe
-    )
+    _raises_protocol(r"declare an enabled Turnstile over \['prod\[0\]', 'prod\[1\]'\]", op.describe)
 
 
 def test_named_channel_has_no_mbarrier_accessors():
@@ -336,7 +359,7 @@ def test_named_channel_has_no_mbarrier_accessors():
 
 @pytest.fixture
 def decode():
-    """The example imports flash_attn.cute and quack; only its tests need them."""
+    """The example imports flash_attn.cute; only its tests need it."""
     return pytest.importorskip("attn_gym.warpdrive.examples.fa4_decode_swapab")
 
 
@@ -404,14 +427,10 @@ def check_against_reference(decode, case, **config):
     b, s, *_ = case
     dims = {k: config.pop(k) for k in ("head_dim", "head_dim_v") if k in config}
     q, k, v, splits, used_t, counts_t = decode_inputs(case, **dims)
-    o, lse = decode.decode_partials(
-        q, k, v, splits, seqused_k=used_t, splits_per_seq=counts_t, **config
-    )
+    o, lse = decode.decode_partials(q, k, v, splits, seqused_k=used_t, splits_per_seq=counts_t, **config)
     used = case[5] or [s] * b
     counts = case[6] or [splits] * b
-    ro, rl, owned = reference_partials(
-        q, k, v, splits, used, counts, tile_n=config.get("tile_n", 256)
-    )
+    ro, rl, owned = reference_partials(q, k, v, splits, used, counts, tile_n=config.get("tile_n", 256))
     o, lse = o[:, :, 0], lse[..., 0]
     torch.testing.assert_close(o[owned], ro[owned], atol=3e-3, rtol=0)
     assert torch.equal(torch.isneginf(lse[owned]), torch.isneginf(rl[owned]))
@@ -436,9 +455,7 @@ def test_decode_stats_handoff(requires_blackwell, decode, shared_kv):
     q, k, v, splits, *_ = decode_inputs((1, 1024, 8, 1, 1, None, None))
     partial, partial_lse = decode.decode_partials(q, k, v, splits, shared_kv=shared_kv)
     out, lse = partial[0], partial_lse[0]
-    ref_out, ref_lse, _ = reference_partials(
-        q.cpu(), k.cpu(), v.cpu(), splits, [k.shape[1]], [splits]
-    )
+    ref_out, ref_lse, _ = reference_partials(q.cpu(), k.cpu(), v.cpu(), splits, [k.shape[1]], [splits])
     torch.testing.assert_close(out.cpu().float()[:, 0], ref_out[0], atol=3e-3, rtol=0)
     torch.testing.assert_close(lse.cpu()[..., 0], ref_lse[0], atol=1e-4, rtol=0)
 
@@ -468,9 +485,7 @@ def test_decode_role_overrides(requires_blackwell, decode):
     with pytest.raises(ProtocolError, match="not roles"):
         decode.SwapABDecode(32, roles={"softmx": RoleConfig(0)}).describe()
     with pytest.raises(ValueError, match="register budgets need"):
-        decode.SwapABDecode(
-            32, roles={"correction": RoleConfig(range(12, 16), regs=232)}
-        ).describe()
+        decode.SwapABDecode(32, roles={"correction": RoleConfig(range(12, 16), regs=232)}).describe()
     check_against_reference(decode, (2, 1500, 32, 1, 8, [300, 1500], [8, 3]), roles=roles)
 
 
@@ -501,9 +516,7 @@ def test_decode_combines_wider_v(requires_blackwell, decode):
     ref = (torch.softmax(scores, -1) @ vf).transpose(1, 2)
     assert out.shape == (2, 1, 10, 256)
     torch.testing.assert_close(out.float(), ref, atol=2e-2, rtol=0)
-    torch.testing.assert_close(
-        lse[..., 0], torch.logsumexp(scores, -1)[:, :, 0], atol=1e-4, rtol=0
-    )
+    torch.testing.assert_close(lse[..., 0], torch.logsumexp(scores, -1)[:, :, 0], atol=1e-4, rtol=0)
 
 
 def test_decode_shared_kv_describe(decode, requires_blackwell):
@@ -577,9 +590,7 @@ def test_decode_rejects_unfit_configurations(decode):
     ],
     ids=["seqused_split", "capacity_shared"],
 )
-def test_decode_matches_fa4_partials_bitwise(
-    requires_blackwell, decode, monkeypatch, b, s, used, shared_kv
-):
+def test_decode_matches_fa4_partials_bitwise(requires_blackwell, decode, monkeypatch, b, s, used, shared_kv):
     """Match FA4's split partials and combined output bit for bit.
 
     Per-sequence lengths use split counts from FA4's prepare kernel, then FA4's combine.
@@ -600,9 +611,7 @@ def test_decode_matches_fa4_partials_bitwise(
     combine = interface._flash_attn_fwd_combine
 
     def capture(out_partial, lse_partial, *args, **kwargs):
-        captured.update(
-            o=out_partial.clone(), lse=lse_partial.clone(), table=kwargs["num_splits_dynamic_ptr"]
-        )
+        captured.update(o=out_partial.clone(), lse=lse_partial.clone(), table=kwargs["num_splits_dynamic_ptr"])
         return combine(out_partial, lse_partial, *args, **kwargs)
 
     capture.compile_cache = combine.compile_cache  # the combine reads it by global name

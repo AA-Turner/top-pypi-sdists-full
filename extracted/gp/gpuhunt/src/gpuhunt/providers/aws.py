@@ -11,17 +11,30 @@ from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from itertools import islice
+from typing import TypedDict, cast
 
 import boto3
-import requests
+import httpx2
 from botocore.config import Config
 from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError
 
 from gpuhunt._internal.constraints import correct_gpu_memory_gib
-from gpuhunt._internal.models import AcceleratorVendor, CatalogItem, QueryFilter
+from gpuhunt._internal.http import HTTPClient
+from gpuhunt._internal.models import AcceleratorVendor, CatalogItem, JSONObject, QueryFilter
 from gpuhunt.providers.base import OfflineProvider
 
 logger = logging.getLogger(__name__)
+
+
+class AWSCatalogItemProviderData(TypedDict, total=False):
+    zone_prices: dict[str, float]
+    """
+    Spot offers only: the spot price in each availability zone, by zone ID.
+    Zone names differ between AWS accounts, zone IDs do not.
+    The item's `price` is the lowest of them.
+    """
+
+
 EC2_PRICING_URL = (
     "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/index.csv"
 )
@@ -99,6 +112,7 @@ ACCOUNT_NOT_ENABLED_REGIONS = {
     "ap-southeast-7",
     "ca-west-1",
     "me-south-1",
+    "sa-west-1",
 }
 # An unreachable region endpoint would otherwise stall the collection for minutes: botocore
 # defaults to a 60 second connect timeout and 5 attempts. Connecting to a healthy endpoint takes
@@ -273,7 +287,12 @@ class AWSProvider(OfflineProvider):
 
     def _add_spots_worker(
         self, region: str, instance_types: set[str]
-    ) -> dict[tuple[str, str], float]:
+    ) -> dict[tuple[str, str], dict[str | None, float]]:
+        """
+        Returns the current spot price in each availability zone, by zone ID,
+        for each instance type offered as spot in the region.
+        The price of a record without a zone ID is under `None`.
+        """
         spot_prices = dict()
         logger.info("Fetching spot prices for %s (%s instance types)", region, len(instance_types))
         started_at = time.monotonic()
@@ -292,15 +311,15 @@ class AWSProvider(OfflineProvider):
                 StartTime=datetime.datetime.now(tz=datetime.UTC),
             )
 
-            instance_prices = defaultdict(list)
+            instance_prices: defaultdict[str, dict[str | None, float]] = defaultdict(dict)
             for page in pages:
                 for item in page["SpotPriceHistory"]:
-                    instance_prices[item["InstanceType"]].append(float(item["SpotPrice"]))
-            for (
-                instance_type,
-                zone_prices,
-            ) in instance_prices.items():  # reduce zone prices to a single value
-                spot_prices[(instance_type, region)] = min(zone_prices)
+                    zone_prices = instance_prices[item["InstanceType"]]
+                    zone_id = item.get("AvailabilityZoneId")
+                    price = float(item["SpotPrice"])
+                    zone_prices[zone_id] = min(price, zone_prices.get(zone_id, price))
+            for instance_type, zone_prices in instance_prices.items():
+                spot_prices[(instance_type, region)] = zone_prices
         except ConnectTimeoutError as e:
             if region in TEMPORARILY_UNAVAILABLE_REGIONS:
                 logger.warning(
@@ -343,30 +362,26 @@ class AWSProvider(OfflineProvider):
     def _download_pricing_file(self) -> None:
         logger.info("Downloading EC2 prices to %s", self.cache_path)
         temp_cache_path = f"{self.cache_path}.part"
-        for attempt in range(1, PRICING_DOWNLOAD_RETRIES + 1):
-            try:
-                with requests.get(EC2_PRICING_URL, stream=True, timeout=20) as r:
-                    r.raise_for_status()
-                    with open(temp_cache_path, "wb") as f:
-                        for chunk in r.iter_content(chunk_size=PRICING_DOWNLOAD_CHUNK_SIZE):
-                            if chunk:
-                                f.write(chunk)
-                os.replace(temp_cache_path, self.cache_path)
-                return
-            except (requests.RequestException, OSError) as e:
-                if os.path.exists(temp_cache_path):
-                    os.remove(temp_cache_path)
-                if attempt == PRICING_DOWNLOAD_RETRIES:
-                    raise RuntimeError(
-                        f"Failed to download AWS pricing file after {PRICING_DOWNLOAD_RETRIES} "
-                        f"attempts: {e}"
-                    ) from e
-                logger.warning(
-                    "Failed to download AWS pricing file (attempt %s/%s), retrying: %s",
-                    attempt,
-                    PRICING_DOWNLOAD_RETRIES,
-                    e,
-                )
+        with HTTPClient(timeout=20, follow_redirects=True) as client:
+            for attempt in range(1, PRICING_DOWNLOAD_RETRIES + 1):
+                try:
+                    _download_file(client, EC2_PRICING_URL, temp_cache_path)
+                    os.replace(temp_cache_path, self.cache_path)
+                    return
+                except (httpx2.HTTPError, OSError) as e:
+                    if os.path.exists(temp_cache_path):
+                        os.remove(temp_cache_path)
+                    if attempt == PRICING_DOWNLOAD_RETRIES:
+                        raise RuntimeError(
+                            f"Failed to download AWS pricing file after {PRICING_DOWNLOAD_RETRIES} "
+                            f"attempts: {e}"
+                        ) from e
+                    logger.warning(
+                        "Failed to download AWS pricing file (attempt %s/%s), retrying: %s",
+                        attempt,
+                        PRICING_DOWNLOAD_RETRIES,
+                        e,
+                    )
 
     def _with_spot_offers(self, offers: list[CatalogItem]) -> list[CatalogItem]:
         region_instances = defaultdict(set)
@@ -393,11 +408,19 @@ class AWSProvider(OfflineProvider):
 
         spot_offers: list[CatalogItem] = []
         for offer in offers:
-            if (price := spot_prices.get((offer.instance_name, offer.location))) is None:
+            zone_prices = spot_prices.get((offer.instance_name, offer.location))
+            if zone_prices is None:
                 continue
             spot_offer = copy.deepcopy(offer)
             spot_offer.spot = True
-            spot_offer.price = price
+            # The price differs between zones: the item gets the lowest one,
+            # and `provider_data` has the price of each zone, if every zone is known.
+            spot_offer.price = min(zone_prices.values())
+            zone_id_prices = {zone: price for zone, price in zone_prices.items() if zone}
+            if len(zone_id_prices) == len(zone_prices):
+                spot_offer.provider_data = cast(
+                    JSONObject, AWSCatalogItemProviderData(zone_prices=zone_id_prices)
+                )
             spot_offers.append(spot_offer)
         return offers + spot_offers
 
@@ -433,6 +456,14 @@ class AWSProvider(OfflineProvider):
                 ]
             )
         ]
+
+
+def _download_file(client: HTTPClient, url: str, path: str) -> None:
+    with client.stream("GET", url) as r:
+        r.raise_for_status()
+        with open(path, "wb") as f:
+            for chunk in r.iter_bytes(chunk_size=PRICING_DOWNLOAD_CHUNK_SIZE):
+                f.write(chunk)
 
 
 @dataclass(frozen=True)

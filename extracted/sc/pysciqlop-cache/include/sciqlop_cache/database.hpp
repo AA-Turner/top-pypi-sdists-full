@@ -10,8 +10,12 @@
 #include "sciqlop_cache/utils/concepts.hpp"
 #include "sciqlop_cache/utils/time.hpp"
 #include "sciqlop_cache/Profiling.hpp"
+#include <algorithm>
+#include <thread>
+#include <random>
 #include <cpp_utils/lifetime/scope_leaving_guards.hpp>
 #include <cpp_utils/types/detectors.hpp>
+#include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -19,6 +23,7 @@
 #include <sqlite3.h>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 struct SQLiteDeleter
@@ -93,12 +98,59 @@ struct busy_error : std::runtime_error
     using std::runtime_error::runtime_error;
 };
 
-[[noreturn]] inline void throw_sqlite_error(int rc, const std::string& msg)
+// The file is damaged, or is no SQLite database: trying again won't help.
+struct corrupted_error : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
+
+// Client data of a connection: a bool, set by a failure that may come from a
+// damaged database (see _Store::_repair_open_database).
+inline constexpr const char* suspect_flag_name = "sciqlop_suspect";
+
+[[noreturn]] inline void throw_sqlite_error(sqlite3* db, int rc, const std::string& msg)
 {
     const int primary = rc & 0xff;
+    // SQLITE_ERROR: a missing table, if the process repairing it died half-way.
+    if (primary == SQLITE_CORRUPT || primary == SQLITE_NOTADB || primary == SQLITE_ERROR)
+        if (auto* suspect = static_cast<bool*>(sqlite3_get_clientdata(db, suspect_flag_name)))
+            *suspect = true;
+    if (primary == SQLITE_CORRUPT || primary == SQLITE_NOTADB)
+        throw corrupted_error(msg);
     if (primary == SQLITE_BUSY || primary == SQLITE_LOCKED)
         throw busy_error(msg);
     throw std::runtime_error(msg);
+}
+
+// Seconds since the epoch (ms resolution), from the clock SQLite's own date
+// functions use: on Windows SQLite reads the coarse (~15 ms)
+// GetSystemTimeAsFileTime while std::chrono uses the precise one, so mixing the
+// two would let an expire=0 entry live for a few ms.
+inline double sqlite_unix_now()
+{
+    constexpr sqlite3_int64 unix_epoch_julian_ms = 210866760000000;
+    static sqlite3_vfs* const vfs = sqlite3_vfs_find(nullptr);
+    sqlite3_int64 julian_ms = 0;
+    if (vfs && vfs->iVersion >= 2 && vfs->xCurrentTimeInt64
+        && vfs->xCurrentTimeInt64(vfs, &julian_ms) == SQLITE_OK)
+        return static_cast<double>(julian_ms - unix_epoch_julian_ms) / 1000.0;
+    return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// SQL function unix_now(). Why not unixepoch('now', 'subsec'): it parses its
+// arguments on every execution, +0.12 us per get(). But unixepoch() runs once per
+// statement and this once per row, so statements that scan use unixepoch().
+// Never use it in the schema: other tools open these files.
+inline void register_unix_now(sqlite3* db)
+{
+    const int rc = sqlite3_create_function_v2(
+        db, "unix_now", 0, SQLITE_UTF8, nullptr,
+        [](sqlite3_context* ctx, int, sqlite3_value**)
+        { sqlite3_result_double(ctx, sqlite_unix_now()); },
+        nullptr, nullptr, nullptr);
+    if (rc != SQLITE_OK)
+        throw_sqlite_error(db, rc, "Failed to register unix_now()");
 }
 
 template <typename rtype>
@@ -152,8 +204,9 @@ auto sql_get(const auto& stmt, int col)
     }
     else if constexpr (std::is_same_v<rtype, std::optional<std::string>>)
     {
-        const char* v = reinterpret_cast<const char*>(sqlite3_column_text(stmt, col));
-        return v ? std::optional<std::string> { v } : std::optional<std::string> {};
+        if (sqlite3_column_type(stmt, col) == SQLITE_NULL)
+            return std::optional<std::string> {};
+        return std::optional<std::string> { sql_column_string(stmt, col) };
     }
     else if constexpr (std::is_same_v<rtype, bool>)
     {
@@ -229,12 +282,13 @@ public:
     {
         PROFILE_HERE;
         finalize();
-        if (sqlite3_prepare_v2(db, source_sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
+        if (const int rc = sqlite3_prepare_v2(db, source_sql.c_str(), -1, &stmt, nullptr);
+            rc != SQLITE_OK)
         {
             auto msg = std::string("Failed to prepare SQL statement: ")
                 + sqlite3_errmsg(db);
             stmt = nullptr;
-            throw std::runtime_error(msg);
+            throw_sqlite_error(db, rc, msg);
         }
         return true;
     }
@@ -300,8 +354,7 @@ public:
                         + (errMsg ? errMsg : "unknown error");
                     if (errMsg)
                         sqlite3_free(errMsg);
-                    db = nullptr;
-                    throw_sqlite_error(rc, msg);
+                    throw_sqlite_error(std::exchange(db, nullptr), rc, msg);
                 }
         }
     }
@@ -324,6 +377,10 @@ public:
     ~Transaction() { try_rollback(); }
 
     [[nodiscard]] inline bool rollback() noexcept { return try_rollback(); }
+
+    // The connection is gone (closed, or replaced in a forked child), and the
+    // transaction with it: never touch it again.
+    inline void abandon() noexcept { db = nullptr; }
 
     inline bool try_rollback() noexcept
     {
@@ -377,7 +434,7 @@ public:
                     + (errMsg ? errMsg : "unknown error");
                 if (errMsg)
                     sqlite3_free(errMsg);
-                throw_sqlite_error(rc, msg);
+                throw_sqlite_error(db, rc, msg);
             }
             committed = true;
             return true;
@@ -386,9 +443,52 @@ public:
     }
 };
 
+// Replaces sqlite3_busy_timeout(), whose waits grow to 0.1 s: a process that
+// writes in a loop frees the lock for microseconds, and the others missed it for
+// as long as the loop ran. Short random waits find such a gap within a few ms;
+// a try costs a few system calls.
+class BusyWait
+{
+    using clock = std::chrono::steady_clock;
+    std::chrono::milliseconds _timeout { 0 };
+    clock::time_point _begin;
+
+    static int _wait(void* self, int tries)
+    {
+        auto& busy = *static_cast<BusyWait*>(self);
+        if (tries == 0)
+            busy._begin = clock::now();
+        if (clock::now() - busy._begin >= busy._timeout)
+            return 0;
+        thread_local std::minstd_rand random { std::random_device {}() };
+        const int longest = std::min(100 << std::min(tries, 5), 2000);
+        std::this_thread::sleep_for(std::chrono::microseconds(
+            std::uniform_int_distribution<int>(longest / 4, longest)(random)));
+        return 1;
+    }
+
+public:
+    int install(sqlite3* db, int timeout_ms)
+    {
+        _timeout = std::chrono::milliseconds(timeout_ms);
+        return sqlite3_busy_handler(db, &_wait, this);
+    }
+
+    // Runs `f` with a shorter timeout.
+    void at_most(std::chrono::milliseconds timeout, auto&& f)
+    {
+        static_assert(noexcept(f()), "the usual timeout would not come back");
+        const auto usual = std::exchange(_timeout, std::min(_timeout, timeout));
+        f();
+        _timeout = usual;
+    }
+};
+
 class Database
 {
 private:
+    BusyWait _busy_wait; // the connection points to it
+    bool _suspect = false; // same
     std::unique_ptr<sqlite3, SQLiteDeleter> db;
 
     void _ensure_parent_directory(const std::filesystem::path& db_path)
@@ -431,7 +531,7 @@ public:
 
         if (tmp_db && check == SQLITE_OK)
         {
-            if (sqlite3_busy_timeout(tmp_db, busy_timeout_ms) != SQLITE_OK)
+            if (_busy_wait.install(tmp_db, busy_timeout_ms) != SQLITE_OK)
             {
                 auto msg = std::string("Failed to set busy timeout: ")
                     + sqlite3_errmsg(tmp_db);
@@ -439,6 +539,10 @@ public:
                 throw std::runtime_error(msg);
             }
             db.reset(tmp_db);
+            _suspect = false;
+            if (sqlite3_set_clientdata(tmp_db, suspect_flag_name, &_suspect, nullptr) != SQLITE_OK)
+                throw std::bad_alloc();
+            register_unix_now(tmp_db);
         }
         else
         {
@@ -450,6 +554,8 @@ public:
         }
         return true;
     }
+
+    BusyWait& busy_wait() noexcept { return _busy_wait; }
 
     inline bool close()
     {
@@ -492,6 +598,10 @@ public:
 
     [[nodiscard]] inline bool opened() const { return db != nullptr; }
 
+    // True once after a failure that may come from a damaged database.
+    [[nodiscard]] inline bool take_suspicion() { return std::exchange(_suspect, false); }
+    [[nodiscard]] inline bool suspect() const { return _suspect; }
+
     [[nodiscard]] inline bool exec(const std::string& sql)
     {
         PROFILE_HERE_N(std::source_location::current().function_name());
@@ -504,7 +614,7 @@ public:
                 + " while executing: " + sql;
             if (errMsg)
                 sqlite3_free(errMsg);
-            throw_sqlite_error(rc, msg);
+            throw_sqlite_error(db.get(), rc, msg);
         }
         return true;
     }
@@ -562,7 +672,7 @@ public:
                 auto* dbh = sqlite3_db_handle(stmt.get());
                 if (dbh) msg += std::string(": ") + sqlite3_errmsg(dbh);
             }
-            throw_sqlite_error(rc, msg);
+            throw_sqlite_error(db.get(), rc, msg);
         }
     }
 

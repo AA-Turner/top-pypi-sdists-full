@@ -89,7 +89,18 @@ def observation(
     if views == 1 and wrist_frame is not None:
         raise ValueError("views=1 omits the wrist; do not pass wrist_frame")
     if wrist_frame is None and views == 2:
-        wrist_frame = frame if frame is not None else side_frame
+        if frame is not None:
+            wrist_frame = frame
+        else:
+            import warnings
+
+            warnings.warn(
+                "so101.observation() duplicated side_frame as wrist_frame because wrist_frame "
+                "was omitted; pass wrist_frame=... or views=1 explicitly.",
+                UserWarning,
+                stacklevel=2,
+            )
+            wrist_frame = side_frame
     if gripper_range is not None:
         from dreamscale_core.praxis import validate_so101_grip_range
 

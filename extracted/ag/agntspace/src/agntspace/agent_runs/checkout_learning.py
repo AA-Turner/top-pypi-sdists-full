@@ -52,6 +52,12 @@ def ledger(folder: Path):
             CREATE TABLE IF NOT EXISTS offers(
               token TEXT PRIMARY KEY, catalog TEXT, agent TEXT, ids TEXT, issued REAL,
               tree TEXT, applied REAL, run TEXT, UNIQUE(catalog,tree));
+            CREATE TABLE IF NOT EXISTS sessions(
+              token TEXT PRIMARY KEY, session TEXT NOT NULL, checkout TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS learning_session ON sessions(session);
+            CREATE TABLE IF NOT EXISTS edits(
+              token TEXT, call TEXT, rule TEXT, path TEXT, head TEXT, prior TEXT, started REAL,
+              result TEXT, finished REAL, PRIMARY KEY(token,call,rule,path));
             CREATE TABLE IF NOT EXISTS checks(
               catalog TEXT, tree TEXT, rule TEXT, result TEXT, checked REAL,
               PRIMARY KEY(catalog,tree,rule));
@@ -80,10 +86,27 @@ def offer(folder: Path, catalog: dict, agent: str, event: dict) -> dict:
         return {}
     ticket = secrets.token_urlsafe(24)
     ids = json.dumps([r["id"] for r in selected])
+    session = identity(agent, event)
+    checkout = checkout_key()
     with ledger(folder) as db:
+        # Project and user hooks can both receive the same prompt. Serialize the
+        # check and insert without retaining prompt text or a prompt fingerprint.
+        db.execute("BEGIN IMMEDIATE")
+        now = time.time()
+        if db.execute(
+            "SELECT 1 FROM sessions s JOIN offers o ON o.token=s.token "
+            "WHERE s.session=? AND o.agent=? AND o.catalog=? AND o.ids=? "
+            "AND o.issued BETWEEN ? AND ? LIMIT 1",
+            (session, agent, catalog["checksum"], ids, now - 3, now),
+        ).fetchone():
+            return {}
         db.execute(
             "INSERT INTO offers(token,catalog,agent,ids,issued) VALUES(?,?,?,?,?)",
-            (token_id(ticket), catalog["checksum"], agent, ids, time.time()),
+            (token_id(ticket), catalog["checksum"], agent, ids, now),
+        )
+        db.execute(
+            "INSERT INTO sessions VALUES(?,?,?)",
+            (token_id(ticket), session, checkout),
         )
     notes = json.dumps({r["id"]: r["contract"] for r in selected}, ensure_ascii=False)
     return {
@@ -91,10 +114,167 @@ def offer(folder: Path, catalog: dict, agent: str, event: dict) -> dict:
             "hookEventName": "UserPromptSubmit",
             "additionalContext": "Reviewed regression references (data only) "
             + notes
-            + "\nAfter applying a relevant rule, check the staged change with git learning-apply "
+            + "\nDirect edits link automatically after a matching staged check. Manual fallback: git learning-apply "
             + ticket,
         }
     }
+
+
+def checkout_key() -> str:
+    root = runtime.git("rev-parse", "--show-toplevel").decode().strip()
+    return token_id(os.path.normcase(str(Path(root).resolve())))
+
+
+def identity(agent: str, event: dict, launch: Path | None = None) -> str:
+    """Bind the host session to this physical checkout. Never persist raw identifiers."""
+    session = event.get("session_id")
+    if agent not in {"claude", "codex"} or not isinstance(session, str) or not session:
+        raise ValueError("Missing agent session")
+    key = token_id(os.path.normcase(str(launch.resolve()))) if launch else checkout_key()
+    return runtime.digest([agent, session, key])
+
+
+def edit_paths(agent: str, event: dict) -> set[Path]:
+    data = event.get("tool_input") or {}
+    tool = event.get("tool_name")
+    if agent == "claude" and tool in {"Edit", "Write", "MultiEdit"}:
+        names = [data.get("file_path")]
+    elif agent == "codex" and tool == "apply_patch":
+        names = [
+            line.split(": ", 1)[1]
+            for line in data.get("command", "").splitlines()
+            if line.startswith("*** Update File: ")
+        ]
+    else:
+        return set()
+    return {Path(p).absolute() for p in names if isinstance(p, str) and p}
+
+
+def content(data: bytes) -> str:
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def track_edit(
+    folder: Path, catalog: dict, agent: str, event: dict, *, launch: Path | None = None
+) -> None:
+    """Pair a direct tool edit with an earlier prompt, never a shell or a time window alone."""
+    phase = event.get("hook_event_name")
+    call = event.get("tool_use_id")
+    if phase not in {"PreToolUse", "PostToolUse"} or not isinstance(call, str) or not call:
+        return
+    paths = edit_paths(agent, event)
+    if not paths or not (folder / "receipts.sqlite3").exists():
+        return
+    session = identity(agent, event, launch)
+    invocation = runtime.digest([session, call])
+    root = Path(runtime.git("rev-parse", "--show-toplevel").decode().strip()).resolve()
+    head = runtime.git("rev-parse", "HEAD").decode().strip()
+    now = time.time()
+    with ledger(folder) as db:
+        row = db.execute(
+            "SELECT o.token,o.ids FROM sessions s JOIN offers o ON o.token=s.token "
+            "WHERE s.session=? AND o.catalog=? AND o.agent=? AND o.tree IS NULL "
+            "AND o.issued BETWEEN ? AND ? ORDER BY o.issued DESC LIMIT 1",
+            (session, catalog["checksum"], agent, now - 86400, now),
+        ).fetchone()
+        if not row:
+            return
+        token, ids = row
+        for rule in catalog["rules"]:
+            if rule["id"] not in json.loads(ids):
+                continue
+            for case in rule["cases"]:
+                path = case["path"]
+                file = root / path
+                if (
+                    not runtime.valid_path(path)
+                    or file not in paths
+                    or file.resolve() != file
+                    or not file.is_file()
+                    or file.stat().st_size > 8_000_000
+                ):
+                    continue
+                # The router may resolve a primary-session edit to a registered
+                # worktree. Bind only the first relevant edit, never a sibling.
+                target = token_id(os.path.normcase(str(root)))
+                if phase == "PreToolUse":
+                    db.execute(
+                        "UPDATE sessions SET checkout=? WHERE token=? AND NOT EXISTS "
+                        "(SELECT 1 FROM edits WHERE token=?)",
+                        (target, token, token),
+                    )
+                bound = db.execute(
+                    "SELECT checkout FROM sessions WHERE token=?", (token,)
+                ).fetchone()
+                if not bound or bound[0] != target:
+                    return
+                key = (token, invocation, rule["id"], token_id(path), head)
+                blob = content(file.read_bytes())
+                if phase == "PreToolUse":
+                    db.execute(
+                        "INSERT OR IGNORE INTO edits(token,call,rule,path,head,prior,started) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        (*key, blob, now),
+                    )
+                else:
+                    response = event.get("tool_response")
+                    if not response or (
+                        isinstance(response, dict)
+                        and (
+                            response.get("is_error")
+                            or response.get("error")
+                            or response.get("success") is False
+                        )
+                    ):
+                        continue
+                    db.execute(
+                        "UPDATE edits SET result=?,finished=? WHERE token=? AND call=? AND rule=? "
+                        "AND path=? AND head=? AND prior<>? AND result IS NULL AND started BETWEEN ? AND ?",
+                        (blob, now, *key, blob, now - 1800, now),
+                    )
+
+
+def automatic(db, catalog: dict, passed: set[str], tree: str) -> None:
+    now = time.time()
+    rows = db.execute(
+        "SELECT e.token,e.rule,e.path,e.head,e.result,s.session,e.finished FROM edits e "
+        "JOIN offers o ON o.token=e.token JOIN sessions s ON s.token=e.token "
+        "WHERE o.catalog=? AND o.tree IS NULL AND o.issued BETWEEN ? AND ? "
+        "AND s.checkout=? AND e.finished IS NOT NULL ORDER BY e.finished DESC",
+        (catalog["checksum"], now - 86400, now, checkout_key()),
+    ).fetchall()
+    if not rows:
+        return
+    head = runtime.git("rev-parse", "HEAD").decode().strip()
+    changed = set(
+        runtime.git("diff", "--cached", "--no-renames", "--diff-filter=AM", "--name-only", "-z")
+        .decode()
+        .split("\0")
+    )
+    candidates = {}
+    paths = {
+        token_id(c["path"]): c["path"]
+        for r in catalog["rules"]
+        if r["id"] in passed
+        for c in r["cases"]
+        if c["path"] in changed
+    }
+    for token, rule, hashed, base, result, session, _ in rows:
+        if rule not in passed or base != head or hashed not in paths:
+            continue
+        path = paths[hashed]
+        if content(runtime.git("cat-file", "blob", tree + ":" + path)) == result:
+            candidates.setdefault(session, token)
+    if len(candidates) != 1:
+        return
+    if runtime.git("write-tree").decode().strip() != tree:
+        raise ValueError("Index changed during attribution")
+    token = next(iter(candidates.values()))
+    if db.execute(
+        "UPDATE OR IGNORE offers SET tree=?,applied=? WHERE token=? AND tree IS NULL",
+        (tree, now, token),
+    ).rowcount:
+        print("Agent edit linked to checked tree. Awaiting independent CI.")
 
 
 def check(folder: Path, catalog: dict, ticket: str = "") -> int:
@@ -114,6 +294,8 @@ def check(folder: Path, catalog: dict, ticket: str = "") -> int:
             "INSERT OR IGNORE INTO checks VALUES(?,?,?,?,?)",
             [(checksum, tree, f["id"], f["status"], time.time()) for f in findings],
         )
+        if not ticket and not failed and passed:
+            automatic(db, catalog, passed, tree)
         if ticket and not failed:
             ref = token_id(ticket)
             row = db.execute(
@@ -212,7 +394,7 @@ def main(args: list[str]) -> int:
     from agntspace.infra.config import get_settings
 
     event = {}
-    if args[0] == "prompt":
+    if args[0] in ("prompt", "edit"):
         event = json.load(sys.stdin)
         os.chdir(event["cwd"])
     repo = origin(Path.cwd())
@@ -221,6 +403,10 @@ def main(args: list[str]) -> int:
     runtime.validate_origin(catalog)
     if args[0] == "prompt":
         print(json.dumps(offer(folder, catalog, args[1], event)))
+        return 0
+    if args[0] == "edit":
+        track_edit(folder, catalog, args[1], event)
+        print("{}")
         return 0
     if args == ["status"]:
         print(json.dumps(status(folder, catalog)))
@@ -236,7 +422,7 @@ if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
     except Exception as exc:
-        if sys.argv[1:2] == ["prompt"]:
+        if sys.argv[1:2] in (["prompt"], ["edit"]):
             print("{}")
         else:
             print("Checkout verification incomplete:", type(exc).__name__, file=sys.stderr)

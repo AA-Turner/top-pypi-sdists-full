@@ -276,15 +276,15 @@ class XFoil(ExplicitAnalysis):
                 "",
             ]
 
+        # Include minimum Cp in the polar. Must precede "pacc", which writes the file header.
+        run_file_contents += ["cinc"]
+
         # Set polar accumulation
         run_file_contents += [
             "pacc",
             f"{output_filename}",
             "",
         ]
-
-        # Include more data in polar
-        run_file_contents += ["cinc"]  # include minimum Cp
 
         return run_file_contents
 
@@ -424,7 +424,8 @@ class XFoil(ExplicitAnalysis):
                 )
 
             title_line = lines[separator_line - 1]
-            columns = title_line.split()
+            # XFoil 6.99 for Windows spells this column "XCpmin".
+            columns = title_line.replace("XCpmin", "Xcpmin").split()
 
             data_lines = lines[separator_line + 1 :]
 
@@ -434,42 +435,12 @@ class XFoil(ExplicitAnalysis):
                 except ValueError:
                     return np.nan
 
-            output = {
-                column: []
-                for column in [
-                    "alpha",
-                    "CL",
-                    "CD",
-                    "CDp",
-                    "CM",
-                    "Cpmin",
-                    "Xcpmin",
-                    "Chinge",
-                    "Top_Xtr",
-                    "Bot_Xtr",
-                ]
-            }
+            output = {column: [] for column in columns}
 
             for pointno, line in enumerate(data_lines):
                 float_pattern = r"-?\d+\.\d+"
                 entries = re.findall(float_pattern, line)
                 data = [str_to_float(entry) for entry in entries]
-
-                if len(data) == 10 and len(columns) == 8:
-                    # This is a monkey-patch for a bug in XFoil v6.99, which causes polar output files to be malformed
-                    # when including both Cpmin ("cinc") and hinge moment ("hinc") in the same run.
-                    columns = [
-                        "alpha",
-                        "CL",
-                        "CD",
-                        "CDp",
-                        "CM",
-                        "Cpmin",
-                        "Xcpmin",
-                        "Chinge",
-                        "Top_Xtr",
-                        "Bot_Xtr",
-                    ]
 
                 if not len(data) == len(columns):
                     raise self.XFoilError(
@@ -490,6 +461,14 @@ class XFoil(ExplicitAnalysis):
                     output[columns[i]].append(data[i])
 
             output = {k: np.array(v, dtype=float) for k, v in output.items()}
+
+            # XFoil 6.996 labels these two columns in the opposite order to its data. Itr is a
+            # panel index and Xtr an x/c, so a correctly-labeled Itr is never the smaller one.
+            if "Top_Itr" in output and np.any(output["Bot_Xtr"] > output["Top_Itr"]):
+                output["Bot_Xtr"], output["Top_Itr"] = (
+                    output["Top_Itr"],
+                    output["Bot_Xtr"],
+                )
 
             # Read the BL data
             if read_bl_data_from is not None:
@@ -658,6 +637,9 @@ class XFoil(ExplicitAnalysis):
         dict[str, ConcreteArray]
             A dictionary with the XFoil results. Dictionary values are arrays; they may not be
             the same shape as your input array if some points did not converge.
+
+            The keys are the columns that XFoil reports. "Chinge" is there unless `hinge_point_x` is
+            None; "Xcpmin", "Top_Itr" and "Bot_Itr" depend on the version of XFoil.
         """
         alphas = np.reshape(np.array(alpha), -1)
 
@@ -708,12 +690,7 @@ class XFoil(ExplicitAnalysis):
         )
 
         sort_order = np.argsort(output["alpha"])
-        output = {
-            k: v[sort_order] if len(v) == len(sort_order) else v
-            for k, v in output.items()
-        }  # Columns not present in the XFoil output (e.g., "Chinge" if the hinge moment
-        # calculation is disabled) are left as empty arrays.
-        return output
+        return {k: v[sort_order] for k, v in output.items()}
 
     def cl(
         self,
@@ -746,6 +723,9 @@ class XFoil(ExplicitAnalysis):
         dict[str, ConcreteArray]
             A dictionary with the XFoil results. Dictionary values are arrays; they may not be
             the same shape as your input array if some points did not converge.
+
+            The keys are the columns that XFoil reports. "Chinge" is there unless `hinge_point_x` is
+            None; "Xcpmin", "Top_Itr" and "Bot_Itr" depend on the version of XFoil.
         """
         cls = np.reshape(np.array(cl), -1)
 
@@ -796,12 +776,7 @@ class XFoil(ExplicitAnalysis):
         )
 
         sort_order = np.argsort(output["alpha"])
-        output = {
-            k: v[sort_order] if len(v) == len(sort_order) else v
-            for k, v in output.items()
-        }  # Columns not present in the XFoil output (e.g., "Chinge" if the hinge moment
-        # calculation is disabled) are left as empty arrays.
-        return output
+        return {k: v[sort_order] for k, v in output.items()}
 
 
 if __name__ == "__main__":

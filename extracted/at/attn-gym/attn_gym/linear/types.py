@@ -7,12 +7,20 @@
 """Types shared by public linear-attention operations."""
 
 from enum import Enum
-from typing import Literal, NamedTuple, get_args
+from typing import Literal, NamedTuple, TypedDict, get_args
 
 import torch
 
 from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE
-from attn_gym.types import TUNING_OPTION_SPEC, Impl, KernelOptionSpec, TuningOptions, resolve_impl
+from attn_gym.types import (
+    BATCH_INVARIANT_OPTION_SPEC,
+    TUNING_OPTION_SPEC,
+    BatchInvariantOptions,
+    Impl,
+    KernelOptionSpec,
+    TuningOptions,
+    resolve_impl,
+)
 
 
 class StateCheckpoints(NamedTuple):
@@ -25,7 +33,7 @@ class StateCheckpoints(NamedTuple):
     and inactive sequences do not write. An invalid position for a selected slot is a caller
     error: debug kernels can assert, and an untouched slot must not be published.
 
-    With KDA replay, the stored state is the last 64-token boundary reached by the requested
+    With replay, the stored state is the last 64-token boundary reached by the requested
     position, counting the slot's previously buffered tokens. No state is published before
     the first completed chunk or past the sequence. To resume mid-chunk, the caller must also
     preserve the trailing replay inputs and count; an exact boundary needs a zero count.
@@ -44,8 +52,73 @@ class StateCheckpoints(NamedTuple):
     checkpoint_slots: torch.Tensor
 
 
+class SpecDecodeCheckpoints(NamedTuple):
+    """Select speculative decode in ``recurrent_gdn_decode`` or ``causal_conv1d_decode`` and
+    name its checkpoint slots.
+
+    ``packed_qkv`` holds ``N`` ragged verify rows (a token and its drafts) packed by the int32
+    ``[N + 1]`` offsets ``cu_seqlens``. Row ``i`` starts from the state in
+    ``state_indices[i]`` and writes the state after its token ``t`` to
+    ``checkpoint_slots[i, t]``, an int32 ``[N, K]`` table that may be strided. Non-positive
+    entries save nothing, and tokens past column ``K - 1`` still produce output but save
+    nothing, so they never reach another row's slots. The read slot may also appear in the
+    table: it is loaded before the row writes anything.
+
+    A caller holding vLLM-style ``(state_table [N, K], num_accepted_tokens [N])`` buffers
+    gathers the read slots once per step, before the layer loop, and passes ``state_table``
+    as ``checkpoint_slots``::
+
+        state_indices = state_table.gather(1, (num_accepted_tokens - 1).long()[:, None])[:, 0]
+
+    For a short convolution of width ``W`` and ``k`` drafts per row (``K = k + 1``), checkpoints
+    are ``[W - 1, C]`` slots of the same pool layout. Its histories after consecutive tokens
+    share ``W - 2`` rows, so ``causal_conv1d_decode`` also takes a sliding view of a vLLM-style
+    buffer, whose blocks hold ``W - 1 + k`` contiguous rows and start ``P`` elements apart. ``P`` may
+    include padding: vLLM pads a hybrid model's state page to its attention page. A checkpoint one
+    row after the previous token's writes only its newest row. With ``block = state_table[:, 0]``
+    and null block zero, build both index tensors once per step, before the layer loop::
+
+        S = math.gcd(P, C)            # slot spacing: C when P is a whole number of rows
+        page, row = P // S, C // S    # in slots; dividing first keeps block * page in int32
+        num_slots = (num_blocks - 1) * page + k * row + 1
+        conv_state = conv_buffer.as_strided((num_slots, W - 1, C), (S, C, 1))
+        live = (block > 0)[:, None]
+        state_indices = torch.where(live[:, 0], block * page + (num_accepted_tokens - 1) * row, 0)
+        steps = torch.arange(k + 1, device=block.device, dtype=torch.int32) * row
+        checkpoint_slots = torch.where(live, block[:, None] * page + steps, 0)
+
+    In general the convolution's pool is ``[num_slots, W - 1, C]`` with strides ``(S, C, 1)``:
+    ``state[s, r, c]`` is element ``s * S + r * C + c``. ``S`` is the spacing of the places a slot
+    may start::
+
+        S >= C * (W - 1)       ordinary pool: separate slots, packed end to end when equal
+        S == C                 sliding view: a slot may start at any row
+        S < C, C % S == 0      sliding view over padded blocks: S = gcd(P, C) reaches every row
+                               of every block, and most slot numbers go unused
+
+    Any two slots ``a`` and ``b`` that one sequence reads or writes must be either::
+
+        disjoint               abs(a - b) * S >= C * (W - 1)
+        whole rows apart       (a - b) * S % C == 0
+
+    so an element they share is the same channel in both. With ``W = 3`` and ``C = 4``::
+
+        element          0  1  2  3 | 4  5  6  7 | 8  9 10 11
+        slot a          c0 c1 c2 c3  c0 c1 c2 c3
+        one row on                   c0 c1 c2 c3  c0 c1 c2 c3     ok
+        half a row on         c0 c1  c2 c3 c0 c1  c2 c3           not allowed: threads race
+
+    Where a sequence's checkpoint slots overlap, the later token's history wins. A slot one
+    sequence writes must not overlap any slot another reads or writes, so sequences need distinct
+    blocks. These device values are not checked.
+    """
+
+    cu_seqlens: torch.Tensor
+    checkpoint_slots: torch.Tensor
+
+
 class ReplayState(NamedTuple):
-    """Persistent token cache used by replay-backed paged KDA.
+    """Persistent token cache used by replay-backed paged KDA and GDN.
 
     The Q, K, and V caches use BF16, gate and beta use FP32, and count uses int32.
     """
@@ -59,24 +132,36 @@ class ReplayState(NamedTuple):
 
     @staticmethod
     def slot_layout(
-        num_heads: int, head_dim: int, *, value_dim: int | None = None
+        num_heads: int,
+        head_dim: int,
+        *,
+        value_dim: int | None = None,
+        key_heads: int | None = None,
+        scalar_gate: bool = False,
     ) -> tuple[tuple[tuple[int, ...], torch.dtype], ...]:
         """Return per-slot (shape, dtype) pairs in q, k, v, gate, beta, count order.
 
-        The slot dimension is excluded. Value width defaults to the key width.
-        Count has one element per slot; paged KDA also accepts a flat count vector.
+        The slot dimension is excluded. Value width defaults to the key width, and ``key_heads``
+        defaults to ``num_heads`` (the value-head count). Set ``scalar_gate=True`` for
+        scalar-gate operations such as GDN, whose gate cache has shape ``(64, num_heads)``
+        instead of ``(64, num_heads, head_dim)``. Count has one element per slot; paged replay
+        also accepts a flat count vector.
         """
         value_dim = head_dim if value_dim is None else value_dim
-        if num_heads < 1 or head_dim < 1 or value_dim < 1:
+        key_heads = num_heads if key_heads is None else key_heads
+        if num_heads < 1 or head_dim < 1 or value_dim < 1 or key_heads < 1:
             raise ValueError("replay slot head count and dimensions must be positive")
-        token_heads = (DEFAULT_CHUNK_SIZE, num_heads)
-        key = ((*token_heads, head_dim), torch.bfloat16)
+        if num_heads % key_heads != 0:
+            raise ValueError(f"num_heads ({num_heads}) must be divisible by key_heads ({key_heads})")
+        value_token_heads = (DEFAULT_CHUNK_SIZE, num_heads)
+        key = ((DEFAULT_CHUNK_SIZE, key_heads, head_dim), torch.bfloat16)
+        gate_shape = value_token_heads if scalar_gate else (*value_token_heads, head_dim)
         return (
             key,
             key,
-            ((*token_heads, value_dim), torch.bfloat16),
-            (key[0], torch.float32),
-            (token_heads, torch.float32),
+            ((*value_token_heads, value_dim), torch.bfloat16),
+            (gate_shape, torch.float32),
+            (value_token_heads, torch.float32),
             ((1,), torch.int32),
         )
 
@@ -84,18 +169,17 @@ class ReplayState(NamedTuple):
 class BackendOptions(TuningOptions, total=False):
     """Backend selection and tuning shared by optimized linear-attention operations."""
 
-    backend: Literal["auto", "fused", "warpdrive", "cudnn"]
+    backend: Literal["auto", "fused", "warpdrive"]
     """Choose the optimized chunk backend. With CuTeDSL installed, ``"auto"`` prefers warpdrive on
     SM100 and SM103, and on SM107 with CuTeDSL 4.8+.
-    Set ``"warpdrive"`` or ``"fused"`` (Triton) to require that backend; ``"cudnn"``,
-    warpdrive's former name, is an alias of ``"warpdrive"``.
+    Set ``"warpdrive"`` or ``"fused"`` (Triton) to require that backend.
     See "Chunk backend selection" in ``docs/linear.md``."""
 
 
 class SplitOptions(BackendOptions, total=False):
-    """warpdrive plan options of chunk KDA and chunk GDN (``chunk_gdn``'s ``KernelOptions``).
+    """Plan options of chunk KDA and chunk GDN.
 
-    All default to ``False`` and require an explicit ``backend="warpdrive"``. The approximate
+    The split schedules default to ``False`` and require explicit ``backend="warpdrive"``. The approximate
     forgetting-horizon split schedules reject calls with recurrent state; they help only when
     ``B * H`` does not fill the GPU and every head forgets quickly.
     """
@@ -108,18 +192,41 @@ class SplitOptions(BackendOptions, total=False):
 
     batch_invariant: bool
     """Keep a sequence's results bitwise independent of its neighbors on the same hardware and
-    software. Covers outputs, final states and gradients; paged updates (including KDA replay);
+    software. Covers outputs, final states and gradients; paged updates (including replay);
     and staged summaries and ``run``. The default is ``False``: plans follow the packed shape
-    and SM count. With ``True``, both directions scan whole sequences. This can be slower for
-    a few long sequences. For forward calls, set ``"backend": "warpdrive"`` explicitly. Do not
-    combine this option with split schedules.
+    and SM count. With ``True``, warpdrive scans whole sequences and Triton uses pinned packed
+    kernels without autotuning. Both backends scan summaries without splitting. This can be
+    slower for a few long sequences. Do not combine this option with split schedules.
     See "Batch invariance" in ``docs/linear.md``."""
+
+
+class DevicePlanOptions(TypedDict, total=False):
+    """Replay-time scheduling shared by the non-staged chunk operations."""
+
+    device_plan: bool
+    """Under CUDA-graph capture, allow each replay to choose its forward schedule on the GPU
+    from ``cu_seqlens`` rather than locking in one plan from the static shape at capture time.
+    When a graph replays variable-length batches, uneven sequence lengths can split long
+    sequences across SMs while balanced lengths scan each sequence whole.
+
+    Default ``False``. Capture-only: eager calls accept and ignore it, and shapes where one
+    schedule always wins still capture a single plan. Forward outputs, final states,
+    checkpoints, and updated cache slots match the chosen schedule bit for bit, so they may
+    round differently from ``device_plan=False``; backward is unaffected. ``chunk_kda`` with
+    ``exact_recompute=True`` (the default when autograd records it) also keeps a single plan.
+    Captures that branch on device allocate scratch for both schedules. Requires explicit
+    ``"backend": "warpdrive"`` and excludes ``batch_invariant`` and ``split_forward``.
+    See "Device plan choice" in ``docs/linear.md``."""
+
+
+class GDNKernelOptions(SplitOptions, DevicePlanOptions, total=False):
+    """Plan options of ``chunk_gdn`` and ``paged_chunk_gdn``."""
 
 
 IntraChunkDtypes = Literal["tf32+bf16", "tf32", "bf16"]
 
 
-class KernelOptions(SplitOptions, total=False):
+class KDAStagedOptions(SplitOptions, total=False):
     """KDA backend controls and experimental scheduling options."""
 
     schedule: Literal["auto", "static", "persistent"]
@@ -158,6 +265,14 @@ class KernelOptions(SplitOptions, total=False):
     backward, and other backends ignore it. See "Operand precision" in ``docs/linear.md``."""
 
 
+class KernelOptions(KDAStagedOptions, DevicePlanOptions, total=False):
+    """Options of ``chunk_kda`` and ``paged_chunk_kda``."""
+
+
+class L2NormKernelOptions(TuningOptions, BatchInvariantOptions, total=False):
+    """L2 normalization always fixes forward order. Batch invariance also pins backward."""
+
+
 class RecurrentKernelOptions(TuningOptions, total=False):
     """Options shared by the fused ``recurrent_gdn`` and ``recurrent_kda`` scans."""
 
@@ -165,20 +280,22 @@ class RecurrentKernelOptions(TuningOptions, total=False):
     """Keep output and final-state bits identical across batches on the same GPU model and
     software stack. Defaults to ``False`` for speed; ``"autotune": False`` alone is not enough.
     Token-by-token equivalence requires FP32 state; BF16 state rounds between calls.
-    Autotuning and prefetching remain available. The fused ``recurrent_gdn_decode`` and
-    ``recurrent_kda_decode`` ops do not support this option.
+    Autotuning and prefetching remain available. Fused decode has its own invariant mode;
+    the two operations need not agree bit for bit.
     See ``docs/determinism.md`` for the full contract and performance costs."""
 
 
 # Accepted values and defaults of the option dicts above; see ``KernelOptionSpec``.
 SPLIT_OPTION_SPEC: KernelOptionSpec = {
     **TUNING_OPTION_SPEC,
-    "backend": (("auto", "fused", "warpdrive", "cudnn"), "auto"),
+    "backend": (("auto", "fused", "warpdrive"), "auto"),
     "split_backward": (bool, False),
     "split_forward": (bool, False),
-    "batch_invariant": (bool, False),
+    **BATCH_INVARIANT_OPTION_SPEC,
 }
-KERNEL_OPTION_SPEC: KernelOptionSpec = {
+DEVICE_PLAN_OPTION_SPEC: KernelOptionSpec = {"device_plan": (bool, False)}
+GDN_KERNEL_OPTION_SPEC: KernelOptionSpec = {**SPLIT_OPTION_SPEC, **DEVICE_PLAN_OPTION_SPEC}
+KDA_STAGED_OPTION_SPEC: KernelOptionSpec = {
     **SPLIT_OPTION_SPEC,
     "schedule": (("auto", "static", "persistent"), "auto"),
     # ``None``: the default by input dtype (``resolve_intra_chunk_dtypes``, ``kda/validation.py``).
@@ -186,7 +303,9 @@ KERNEL_OPTION_SPEC: KernelOptionSpec = {
     # ``None``: inferred from grad mode at the call (``chunk_forward``, ``chunk_kda_prepare``).
     "exact_recompute": (bool, None),
 }
-RECURRENT_OPTION_SPEC: KernelOptionSpec = {**TUNING_OPTION_SPEC, "batch_invariant": (bool, False)}
+KERNEL_OPTION_SPEC: KernelOptionSpec = {**KDA_STAGED_OPTION_SPEC, **DEVICE_PLAN_OPTION_SPEC}
+RECURRENT_OPTION_SPEC: KernelOptionSpec = {**TUNING_OPTION_SPEC, **BATCH_INVARIANT_OPTION_SPEC}
+L2NORM_OPTION_SPEC: KernelOptionSpec = {**TUNING_OPTION_SPEC, **BATCH_INVARIANT_OPTION_SPEC}
 
 
 class GateTransform(str, Enum):
@@ -206,18 +325,20 @@ def resolve_gate_transform(kind: GateTransform | str) -> GateTransform:
         return GateTransform(kind)
     except ValueError:
         valid = ", ".join(repr(member.value) for member in GateTransform)
-        raise ValueError(
-            f"unknown gate transform kind {kind!r}; expected one of {valid}"
-        ) from None
+        raise ValueError(f"unknown gate transform kind {kind!r}; expected one of {valid}") from None
 
 
 __all__ = [
     "BackendOptions",
+    "GDNKernelOptions",
     "GateTransform",
     "Impl",
+    "KDAStagedOptions",
     "KernelOptions",
+    "L2NormKernelOptions",
     "RecurrentKernelOptions",
     "ReplayState",
+    "SpecDecodeCheckpoints",
     "SplitOptions",
     "StateCheckpoints",
     "TuningOptions",

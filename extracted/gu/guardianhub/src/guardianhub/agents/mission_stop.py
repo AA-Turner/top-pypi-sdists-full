@@ -4,14 +4,16 @@ A stopped mission does no more work.
 Whoever stops one (a person withdrawing their consent, an operator) marks it CANCELLED in the mission ledger with an
 error that starts with "Stopped". Until 23 Dec that was only a label: no worker read it, and a run still going finished
 its work and wrote its own ending over it. Now every worker (MuscleFactory) asks the ledger before each activity of a
-mission, and a stopped mission's activity fails at once, without retries. The activity already running when the mission
-is stopped ends by itself.
+mission, and a stopped mission's activity fails at once, without retries. An activity that waits for OpenClaw when the
+mission is stopped aborts its session (openclaw_sessions.py); any other one already running ends by itself.
 
 The check fails open: if the ledger can't be read, the work goes on. What a withdrawal protects is also refused where
 it is kept: tool-registry gives agents no files without consent, and mailroom sends no mail for a stopped mission.
 """
+import re
 import time
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from contextvars import ContextVar
+from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 from guardianhub import get_logger
 
@@ -26,6 +28,17 @@ READ_TIMEOUT_S = 3.0
 ALWAYS = frozenset({"mission_ledger_open", "mission_ledger_close", "post_mission_events", "record_mission_scores",
                     "check_mission_budget", "collect_mission_evaluations"})
 
+class Work(NamedTuple):
+    """What the running activity works on: its own mission session, the step, and every mission it names (a gate's
+    activity names its own session and the mission it clears)."""
+    tenant: str
+    session: str
+    step: str
+    missions: Tuple[str, ...] = ()
+
+
+WORK: ContextVar[Optional[Work]] = ContextVar("mission_work", default=None)      # set for every mission activity
+
 _seen: Dict[Tuple[str, str], Tuple[float, Optional[Mapping]]] = {}      # the mission as the ledger last gave it
 
 
@@ -38,12 +51,12 @@ def stopped_reason(mission: Any) -> Optional[str]:
     return error if error.startswith(STOPPED) else None
 
 
-async def read_mission(tenant_id: str, session_id: str) -> Optional[Mapping]:
-    """The mission from the ledger, kept for a few seconds; None when the ledger does not know it. Raises when the
-    ledger can't be read."""
+async def read_mission(tenant_id: str, session_id: str, fresh: bool = False) -> Optional[Mapping]:
+    """The mission from the ledger, kept for a few seconds (`fresh`: asked now); None when the ledger does not know it.
+    Raises when the ledger can't be read."""
     key, now = (str(tenant_id), str(session_id)), time.monotonic()
     hit = _seen.get(key)
-    if hit and now - hit[0] < TTL_S:
+    if hit and not fresh and now - hit[0] < TTL_S:
         return hit[1]
     from guardianhub.agents.mission_ledger import MissionLedgerClient
     row = await MissionLedgerClient(key[0], timeout=READ_TIMEOUT_S).get_mission(key[1])
@@ -54,12 +67,13 @@ async def read_mission(tenant_id: str, session_id: str) -> Optional[Mapping]:
     return mission
 
 
-async def why_stopped(tenant_id: Optional[str], session_id: Optional[str]) -> Optional[str]:
-    """Why this mission was stopped, from the ledger; None when it was not, or not known."""
+async def why_stopped(tenant_id: Optional[str], session_id: Optional[str], fresh: bool = False) -> Optional[str]:
+    """Why this mission was stopped, from the ledger; None when it was not, or not known. `fresh`: asked now, for what
+    must not begin once the mission is stopped."""
     if not (tenant_id and session_id):
         return None
     try:
-        return stopped_reason(await read_mission(tenant_id, session_id))
+        return stopped_reason(await read_mission(tenant_id, session_id, fresh=fresh))
     except Exception as e:
         logger.debug(f"[MISSION_STOP] {session_id}: not checked: {type(e).__name__}")
         return None
@@ -90,6 +104,18 @@ def mission_of(args: Any) -> Tuple[Optional[str], List[str]]:
     return tenant, list(dict.fromkeys(sessions))[:3]
 
 
+def work_of(args: Any, tenant: Optional[str], sessions: List[str], activity_name: str) -> Optional[Work]:
+    """The mission and step an activity works on, from its input; None when it names no mission."""
+    if not (tenant and sessions):
+        return None
+    first = args[0] if isinstance(args, (list, tuple)) and args else {}
+    get = first.get if isinstance(first, dict) else lambda k: getattr(first, k, None)
+    step = get("step") or get("step_spec")                     # LexGuard's activities say step_spec
+    step_id = step.get("step_id") if isinstance(step, dict) else getattr(step, "step_id", None)
+    return Work(tenant, sessions[0], re.sub(r"[^A-Za-z0-9_.:-]", "_", str(step_id or activity_name or "activity")),
+                tuple(sessions))
+
+
 try:
     from temporalio import activity as _activity
     from temporalio import worker as _worker
@@ -116,7 +142,11 @@ try:
                         raise ApplicationError(reason, type=MISSION_STOPPED, non_retryable=True)
             # The model calls made inside are masked as this mission's purpose says (guardianhub.privacy)
             from guardianhub.privacy import masking_for
-            with masking_for(tenant, *sessions):
-                return await super().execute_activity(input)
+            working = WORK.set(work_of(input.args, tenant, sessions, name))
+            try:
+                with masking_for(tenant, *sessions):
+                    return await super().execute_activity(input)
+            finally:
+                WORK.reset(working)
 except ImportError:                                   # temporalio not installed: the helpers above still work
     MissionStopInterceptor = None  # type: ignore

@@ -41,4 +41,12 @@ class DatasetsAddTrajectoriesParams(TypedDict, total=False):
   """
   Completed eval runs whose scored attempts join the test split.
   """
-  filter: Required[RewardThresholdFilterParam | NoErrorsFilterParam | BestPerTaskFilterParam]
+  trace_source_ids: SequenceNotStr[str]
+  """
+  Trace sources whose completed trajectories join the train split.
+  """
+  filter: RewardThresholdFilterParam | NoErrorsFilterParam | BestPerTaskFilterParam | None
+  """
+  Selection filter; required for training_run_ids and eval_run_ids. trace_source_ids support
+  only no_errors or no filter.
+  """

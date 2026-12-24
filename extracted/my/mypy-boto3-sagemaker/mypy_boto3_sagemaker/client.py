@@ -1144,7 +1144,7 @@ class SageMakerClient(BaseClient):
         self, **kwargs: Unpack[BatchReplaceClusterNodesRequestTypeDef]
     ) -> BatchReplaceClusterNodesResponseTypeDef:
         """
-        Replaces specific nodes within a SageMaker HyperPod cluster with new hardware.
+        Replaces specific nodes within a SageMaker HyperPod cluster with new instances.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/sagemaker/client/batch_replace_cluster_nodes.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_sagemaker/client/#batch_replace_cluster_nodes)

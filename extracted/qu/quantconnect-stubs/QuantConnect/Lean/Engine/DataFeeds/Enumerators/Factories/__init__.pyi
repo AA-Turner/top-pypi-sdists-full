@@ -134,7 +134,7 @@ class LiveCustomDataSubscriptionEnumeratorFactory(System.Object, QuantConnect.Da
 
 
 class SubscriptionDataReaderSubscriptionEnumeratorFactory(System.Object, QuantConnect.Data.ISubscriptionEnumeratorFactory, System.IDisposable):
-    """Provides an implementation of ISubscriptionEnumeratorFactory that used the SubscriptionDataReader"""
+    """Provides an implementation of ISubscriptionEnumeratorFactory that uses the SubscriptionDataReader"""
 
     def __init__(self, result_handler: QuantConnect.Lean.Engine.Results.IResultHandler, map_file_provider: QuantConnect.Interfaces.IMapFileProvider, factor_file_provider: QuantConnect.Interfaces.IFactorFileProvider, cache_provider: QuantConnect.Interfaces.IDataCacheProvider, algorithm: QuantConnect.Interfaces.IAlgorithm, enable_price_scaling: bool = True) -> None:
         """

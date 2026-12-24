@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: invisible_playwright
-Version: 77.65.2
+Version: 77.66.0
 Summary: Playwright wrapper for a patched Firefox with deterministic stealth profile.
 Project-URL: Homepage, https://github.com/oss-invisible/playwright
 Project-URL: Repository, https://github.com/oss-invisible/playwright
@@ -24,7 +24,7 @@ Classifier: Topic :: Software Development :: Testing
 Classifier: Typing :: Typed
 Requires-Python: >=3.11
 Requires-Dist: greenlet<4.0.0,>=3.1.1
-Requires-Dist: invisible-core==77.91.0
+Requires-Dist: invisible-core==77.92.0
 Requires-Dist: psutil>=5.9
 Requires-Dist: pyee<14,>=13
 Provides-Extra: dev
@@ -157,7 +157,7 @@ async with InvisiblePlaywright(proxy={"server": "socks5://...", "username": "u",
     await page.click("#submit")
 ```
 
-The `browser` object is a `playwright.sync_api.Browser` / `playwright.async_api.Browser` - every Playwright method works as-is.
+The `browser` object follows the Playwright `Browser` API (sync and async), served by this package's fork of the Playwright client.
 
 Log the seed to replay a run:
 
@@ -286,8 +286,8 @@ The installed command is `invisible-playwright`, with a hyphen. `python -m
 invisible_playwright` works identically and needs nothing on PATH.
 
 ```bash
-invisible-playwright fetch    # download the engine if missing, check every cached
-                              # one against the seal, print the path
+invisible-playwright fetch    # download the engine and the GeoIP database if missing,
+                              # check every cached engine against the seal, print the path
 invisible-playwright version  # wrapper, core and engine versions, and where the
                               # engine is cached
 ```

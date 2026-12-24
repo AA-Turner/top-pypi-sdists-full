@@ -76,11 +76,14 @@ def sync_detailed(
 
      One row per monitored site per calendar month, over the last six months. Only monitors attached to a
     site we **host** appear: we do not promise uptime for a URL we do not serve, and watching URLs we do
-    not serve is the uptime product's whole purpose. ⛔⛔ `verdict` has **three** values and they must not
-    be folded into a boolean — `met`, `missed`, and `unadjudicable` when our own coverage was too thin
-    to decide. Reading `unadjudicable` as `met` is the convenient fold and it is the one that saves us
-    money, so it is refused here. `uptime_percent` is **null** when no check was made: zero checks is
-    not zero uptime. Gated on `billing.view`.
+    not serve is the uptime product's whole purpose. A hosted site with no subscription is left out too:
+    there is no fee to credit against, so a claim could only ever be refused. A claim must be made
+    within `claim_deadline` (30 days after the month ends); a lapsed month stays listed with `claimable`
+    false. ⛔⛔ `verdict` has **three** values and they must not be folded into a boolean — `met`,
+    `missed`, and `unadjudicable` when our own coverage was too thin to decide. Reading `unadjudicable`
+    as `met` is the convenient fold and it is the one that saves us money, so it is refused here.
+    `uptime_percent` is **null** when no check was made: zero checks is not zero uptime. Gated on
+    `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -113,11 +116,14 @@ def sync(
 
      One row per monitored site per calendar month, over the last six months. Only monitors attached to a
     site we **host** appear: we do not promise uptime for a URL we do not serve, and watching URLs we do
-    not serve is the uptime product's whole purpose. ⛔⛔ `verdict` has **three** values and they must not
-    be folded into a boolean — `met`, `missed`, and `unadjudicable` when our own coverage was too thin
-    to decide. Reading `unadjudicable` as `met` is the convenient fold and it is the one that saves us
-    money, so it is refused here. `uptime_percent` is **null** when no check was made: zero checks is
-    not zero uptime. Gated on `billing.view`.
+    not serve is the uptime product's whole purpose. A hosted site with no subscription is left out too:
+    there is no fee to credit against, so a claim could only ever be refused. A claim must be made
+    within `claim_deadline` (30 days after the month ends); a lapsed month stays listed with `claimable`
+    false. ⛔⛔ `verdict` has **three** values and they must not be folded into a boolean — `met`,
+    `missed`, and `unadjudicable` when our own coverage was too thin to decide. Reading `unadjudicable`
+    as `met` is the convenient fold and it is the one that saves us money, so it is refused here.
+    `uptime_percent` is **null** when no check was made: zero checks is not zero uptime. Gated on
+    `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -145,11 +151,14 @@ async def asyncio_detailed(
 
      One row per monitored site per calendar month, over the last six months. Only monitors attached to a
     site we **host** appear: we do not promise uptime for a URL we do not serve, and watching URLs we do
-    not serve is the uptime product's whole purpose. ⛔⛔ `verdict` has **three** values and they must not
-    be folded into a boolean — `met`, `missed`, and `unadjudicable` when our own coverage was too thin
-    to decide. Reading `unadjudicable` as `met` is the convenient fold and it is the one that saves us
-    money, so it is refused here. `uptime_percent` is **null** when no check was made: zero checks is
-    not zero uptime. Gated on `billing.view`.
+    not serve is the uptime product's whole purpose. A hosted site with no subscription is left out too:
+    there is no fee to credit against, so a claim could only ever be refused. A claim must be made
+    within `claim_deadline` (30 days after the month ends); a lapsed month stays listed with `claimable`
+    false. ⛔⛔ `verdict` has **three** values and they must not be folded into a boolean — `met`,
+    `missed`, and `unadjudicable` when our own coverage was too thin to decide. Reading `unadjudicable`
+    as `met` is the convenient fold and it is the one that saves us money, so it is refused here.
+    `uptime_percent` is **null** when no check was made: zero checks is not zero uptime. Gated on
+    `billing.view`.
 
     Args:
         org_id (UUID | Unset):
@@ -180,11 +189,14 @@ async def asyncio(
 
      One row per monitored site per calendar month, over the last six months. Only monitors attached to a
     site we **host** appear: we do not promise uptime for a URL we do not serve, and watching URLs we do
-    not serve is the uptime product's whole purpose. ⛔⛔ `verdict` has **three** values and they must not
-    be folded into a boolean — `met`, `missed`, and `unadjudicable` when our own coverage was too thin
-    to decide. Reading `unadjudicable` as `met` is the convenient fold and it is the one that saves us
-    money, so it is refused here. `uptime_percent` is **null** when no check was made: zero checks is
-    not zero uptime. Gated on `billing.view`.
+    not serve is the uptime product's whole purpose. A hosted site with no subscription is left out too:
+    there is no fee to credit against, so a claim could only ever be refused. A claim must be made
+    within `claim_deadline` (30 days after the month ends); a lapsed month stays listed with `claimable`
+    false. ⛔⛔ `verdict` has **three** values and they must not be folded into a boolean — `met`,
+    `missed`, and `unadjudicable` when our own coverage was too thin to decide. Reading `unadjudicable`
+    as `met` is the convenient fold and it is the one that saves us money, so it is refused here.
+    `uptime_percent` is **null** when no check was made: zero checks is not zero uptime. Gated on
+    `billing.view`.
 
     Args:
         org_id (UUID | Unset):

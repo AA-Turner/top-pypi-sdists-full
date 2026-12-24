@@ -882,3 +882,54 @@ def test_awkward_RegularArray_getitem_next_array_regularize_80():
 	assert toarray == pytest_toarray
 
 
+def test_awkward_RegularArray_getitem_next_array_regularize_81():
+	toarray = [123, 123, 123, 123]
+	fromarray = [0, -1, 99, 1]
+	lenarray = 4
+	size = 3
+	funcPy = getattr(kernels, 'awkward_RegularArray_getitem_next_array_regularize')
+	with pytest.raises(Exception):
+		funcPy(toarray = toarray,fromarray = fromarray,lenarray = lenarray,size = size)
+
+
+def test_awkward_RegularArray_getitem_next_array_regularize_82():
+	toarray = [123, 123]
+	fromarray = [-9223372036854775808, -1]
+	lenarray = 2
+	size = 3
+	funcPy = getattr(kernels, 'awkward_RegularArray_getitem_next_array_regularize')
+	with pytest.raises(Exception):
+		funcPy(toarray = toarray,fromarray = fromarray,lenarray = lenarray,size = size)
+
+
+def test_awkward_RegularArray_getitem_next_array_regularize_83():
+	toarray = [123, 123]
+	fromarray = [9223372036854775807, -1]
+	lenarray = 2
+	size = 3
+	funcPy = getattr(kernels, 'awkward_RegularArray_getitem_next_array_regularize')
+	with pytest.raises(Exception):
+		funcPy(toarray = toarray,fromarray = fromarray,lenarray = lenarray,size = size)
+
+
+def test_awkward_RegularArray_getitem_next_array_regularize_84():
+	toarray = [123, 123, 123, 123]
+	fromarray = [2, -3, 3, -1]
+	lenarray = 4
+	size = 3
+	funcPy = getattr(kernels, 'awkward_RegularArray_getitem_next_array_regularize')
+	with pytest.raises(Exception):
+		funcPy(toarray = toarray,fromarray = fromarray,lenarray = lenarray,size = size)
+
+
+def test_awkward_RegularArray_getitem_next_array_regularize_85():
+	toarray = [123, 123]
+	fromarray = [-1, 1, 9]
+	lenarray = 2
+	size = 3
+	funcPy = getattr(kernels, 'awkward_RegularArray_getitem_next_array_regularize')
+	funcPy(toarray = toarray,fromarray = fromarray,lenarray = lenarray,size = size)
+	pytest_toarray = [2, 1]
+	assert toarray == pytest_toarray
+
+

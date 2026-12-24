@@ -13,6 +13,7 @@ from trajectory._response import to_raw_response_wrapper
 from trajectory._streaming import Stream
 from trajectory._types import Headers, NotGiven, Omit, not_given, omit
 from trajectory._utils import maybe_transform
+from trajectory.lib.inference_stream import ChatStream
 from trajectory.types.chat_completion_params import ChatCompletionParams, ChatMessageParam
 from trajectory.types.deployments.deployment import Deployment
 from trajectory.types.deployments.deployments_create_params import (
@@ -488,7 +489,7 @@ class Deployments(APIResource):
       ),
       cast_to=ChatCompletionResponse,
       stream=stream is True,
-      stream_cls=Stream[ChatCompletionChunk],
+      stream_cls=ChatStream[ChatCompletionChunk],
       body=maybe_transform(
         {
           "model": model,

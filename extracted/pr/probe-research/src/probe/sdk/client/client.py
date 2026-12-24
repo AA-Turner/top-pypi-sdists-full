@@ -486,11 +486,12 @@ class Client(
         admitted: bool = False,
         direct_ok: bool = False,
         sent: Any = None,
+        lane: str | None = None,
     ) -> bool:
         """`QueuedSink.enqueue`: whether the op landed; never raises for a failure of ours."""
         return self._delivery.queued.enqueue(
             method, path, body, blocking=blocking, validation_error=validation_error, prepared=prepared,
-            admitted=admitted, direct_ok=direct_ok, sent=sent,
+            admitted=admitted, direct_ok=direct_ok, sent=sent, lane=lane,
         )
 
     def _set_aside(self, method: str, path: str, body: dict | None, *, sent: Any, exc: BaseException) -> str | None:

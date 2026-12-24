@@ -90,6 +90,10 @@ def extract_subscription_routes(operator_class: type) -> list[dict[str, Any]]:
         ):
             raise ValueError(f"订阅处理方法无效: {handler}")
         item = {"topic": topic, "handler": handler}
+        if "replay_latest" in route:
+            if not isinstance(route["replay_latest"], bool):
+                raise TypeError("订阅 replay_latest 必须是布尔值")
+            item["replay_latest"] = route["replay_latest"]
         interval_values = {}
         for name in ("default_interval", "min_interval", "max_interval"):
             value = route.get(name)

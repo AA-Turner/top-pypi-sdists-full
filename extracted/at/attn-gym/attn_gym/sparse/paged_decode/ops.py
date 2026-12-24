@@ -2,11 +2,20 @@
 
 Schemas and fake implementations register at import time. Tracing uses output metadata only;
 execution passes real tensors to the Triton launcher, which chooses the grid and scratch sizes.
+The CUDA implementation and the fake both run :func:`check_inputs`, so raw operator
+callers are checked like the public API.
 """
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
+
 import torch
+from torch import Tensor
+
+from attn_gym._cu_seqlens import validate_paged_metadata
+from attn_gym.utils import cdiv
 
 _SCHEMA_ARGS = (
     "(Tensor query, Tensor key_cache, Tensor value_cache, Tensor block_table, Tensor indices,"
@@ -17,43 +26,265 @@ _SCHEMA_ARGS = (
 )
 # Separate schemas let tracing know the output structure without an optional Tensor result.
 torch.library.define("attn_gym::paged_sparse_decode", _SCHEMA_ARGS + " -> Tensor")
-torch.library.define(
-    "attn_gym::paged_sparse_decode_with_lse", _SCHEMA_ARGS + " -> (Tensor, Tensor)"
-)
+torch.library.define("attn_gym::paged_sparse_decode_with_lse", _SCHEMA_ARGS + " -> (Tensor, Tensor)")
 
 
-def _decode_cuda(query, *args, return_lse: bool, batch_invariant: bool = False):
+def _check_operand(name: str, tensor: Tensor, device: torch.device) -> None:
+    # Validation runs on every decode call, so callers read query.device once and the full
+    # name is formatted only on failure.
+    if tensor.device != device:
+        raise ValueError(f"{name} must be on the same device as query, got {tensor.device} and {device}.")
+    # A last dimension of size 0 or 1 is never strided over, so its stride is irrelevant.
+    if tensor.stride(-1) != 1 and tensor.shape[-1] > 1:
+        raise ValueError(f"{name} must have a contiguous last dimension.")
+    if tensor.requires_grad:
+        raise ValueError(f"{name} requires grad, but paged_sparse_decode is forward-only.")
+
+
+def _check_source(
+    name: str,
+    key_cache: Tensor,
+    value_cache: Tensor,
+    block_table: Tensor,
+    query: Tensor,
+    device: torch.device,
+    unit_table_stride: bool,
+) -> None:
+    if key_cache.ndim != 4 or value_cache.ndim != 4:
+        raise ValueError(
+            f"{name}.key_cache and {name}.value_cache must have shapes "
+            "[num_pages, page_size, kv_heads, head_dim], got "
+            f"{list(key_cache.shape)} and {list(value_cache.shape)}."
+        )
+    if value_cache.shape[:3] != key_cache.shape[:3]:
+        raise ValueError(
+            f"{name}.value_cache must match {name}.key_cache in pages, page size, and heads, "
+            f"got {list(value_cache.shape)} and {list(key_cache.shape)}."
+        )
+    if key_cache.shape[3] != query.shape[2]:
+        raise ValueError(f"{name}.key_cache head_dim must match query, got {key_cache.shape[3]} and {query.shape[2]}.")
+    if min(key_cache.shape[1:]) <= 0 or value_cache.shape[3] <= 0:
+        raise ValueError(f"{name} caches must have positive page size, heads, and head dims.")
+    if query.shape[1] % key_cache.shape[2] != 0:
+        raise ValueError(
+            f"query heads ({query.shape[1]}) must be a multiple of {name} KV heads ({key_cache.shape[2]})."
+        )
+    # validate_paged_metadata owns the table's shape, dtype and device, and skips a missing one.
+    if block_table is None:
+        raise ValueError(f"{name}.block_table must be a tensor.")
+    if unit_table_stride and block_table.stride(-1) != 1 and block_table.shape[-1] > 1:
+        raise ValueError(f"{name}.block_table must have a contiguous last dimension.")
+    for field, tensor in ((".key_cache", key_cache), (".value_cache", value_cache)):
+        if tensor.dtype != query.dtype:
+            raise ValueError(f"{name}{field} must have the same dtype as query, got {tensor.dtype} and {query.dtype}.")
+        _check_operand(name + field, tensor, device)
+
+
+def _shown(value: object) -> object:
+    """Name a non-int argument by type: formatting a CUDA scalar tensor would synchronize."""
+    return value if type(value) is int else type(value).__name__
+
+
+def check_scalar_types(index_block_size: int, window_size: int) -> None:
+    """Check the integer arguments' types; public calls run it before the schema converts them,
+    and ``check_inputs`` checks their values."""
+    if type(index_block_size) is not int:
+        raise ValueError(f"index_block_size must be a positive Python int, got {_shown(index_block_size)}.")
+    if type(window_size) is not int:
+        raise ValueError(f"window_size must be a non-negative Python int, got {_shown(window_size)}.")
+
+
+def check_inputs(
+    query: Tensor,
+    key_cache: Tensor,
+    value_cache: Tensor,
+    block_table: Tensor,
+    indices: Tensor,
+    cu_seqlens_q: Tensor,
+    seqused_k: Tensor,
+    topk_length: Tensor | None,
+    window_key_cache: Tensor | None,
+    window_value_cache: Tensor | None,
+    window_block_table: Tensor | None,
+    attention_sink: Tensor | None,
+    index_block_size: int,
+    window_size: int,
+    scale: float,
+    *,
+    fused: bool,
+    batch_invariant: bool = False,
+) -> None:
+    """Check an implementation's contract from metadata only: reading tensor contents would
+    synchronize CUDA execution. The reference passes ``fused=False``. The integers have the types
+    ``check_scalar_types`` checks."""
+    if index_block_size < 1:
+        raise ValueError(f"index_block_size must be a positive Python int, got {index_block_size}.")
+    if window_size < 0:
+        raise ValueError(f"window_size must be a non-negative Python int, got {window_size}.")
+    if not scale > 0:
+        raise ValueError(f"scale must be greater than 0, got {scale}.")
+    if query.ndim != 3 or min(query.shape[1:]) <= 0:
+        raise ValueError(f"query must have shape [tokens, heads, head_dim], got {list(query.shape)}.")
+    if not query.is_floating_point():
+        raise TypeError(f"query must have a floating-point dtype, got {query.dtype}.")
+    device = query.device
+    _check_operand("query", query, device)
+
+    validate_paged_metadata(
+        cu_seqlens_q,
+        seqused_k,
+        ("kv.block_table", block_table),
+        ("window_kv.block_table", window_block_table),
+        device=device,
+        reference_name="query",
+    )
+    # Only the batch-invariant and reference paths read tables through both strides.
+    unit_table_stride = fused and not batch_invariant
+    _check_source("kv", key_cache, value_cache, block_table, query, device, unit_table_stride)
+    if not (window_key_cache is None) == (window_value_cache is None) == (window_block_table is None):
+        raise ValueError("window_key_cache, window_value_cache and window_block_table must be given together.")
+    if window_key_cache is not None:
+        _check_source(
+            "window_kv", window_key_cache, window_value_cache, window_block_table, query, device, unit_table_stride
+        )
+        if window_key_cache.shape[2] != key_cache.shape[2] or window_value_cache.shape[3] != value_cache.shape[3]:
+            raise ValueError("window_kv must have the same KV heads and value head_dim as kv.")
+
+    if indices.ndim != 2 or indices.shape[0] != query.shape[0]:
+        raise ValueError(f"indices must have shape [{query.shape[0]}, topk], got {list(indices.shape)}.")
+    if topk_length is not None and topk_length.shape != (query.shape[0],):
+        raise ValueError(f"topk_length must have shape [{query.shape[0]}], got {list(topk_length.shape)}.")
+    for name, tensor in (("indices", indices), ("topk_length", topk_length)):
+        if tensor is None:
+            continue
+        if tensor.dtype != torch.int32:
+            raise TypeError(f"{name} must be int32, got {tensor.dtype}.")
+        _check_operand(name, tensor, device)
+
+    if attention_sink is not None:
+        if attention_sink.shape != (query.shape[1],):
+            raise ValueError(f"attention_sink must have shape [{query.shape[1]}], got {list(attention_sink.shape)}.")
+        if attention_sink.dtype not in (query.dtype, torch.float32):
+            raise TypeError(f"attention_sink must use the query dtype or float32, got {attention_sink.dtype}.")
+        _check_operand("attention_sink", attention_sink, device)
+
+    if fused:
+        if query.dtype not in (torch.float16, torch.bfloat16):
+            raise ValueError(f"The fused paged_sparse_decode needs float16 or bfloat16 inputs, got {query.dtype}.")
+        for name, dim in (("head_dim", query.shape[-1]), ("head_dim_v", value_cache.shape[-1])):
+            if dim < 16 or dim & (dim - 1):
+                raise ValueError(
+                    f"The fused paged_sparse_decode needs {name} to be a power of two of at least "
+                    f"16, got {dim}; use impl='reference'."
+                )
+        # KV heads are grid Y. Grid Z in _batch_invariant uses _head_tile = 16 for both fused dtypes.
+        kv_heads = key_cache.shape[2]
+        grid_heads = kv_heads * cdiv(query.shape[1] // kv_heads, 16) if batch_invariant else kv_heads
+        if grid_heads > 65535 and query.shape[0] and seqused_k.shape[0]:
+            raise ValueError(
+                f"The fused paged_sparse_decode needs at most 65535 {'16-head tiles' if batch_invariant else 'KV heads'}, "
+                f"the CUDA grid Y/Z limit, got {grid_heads}; use impl='reference'."
+            )
+
+
+@functools.cache
+def _forward(batch_invariant: bool) -> Callable[..., tuple[Tensor, Tensor | None]]:
+    # Triton is optional, so the launchers import on first use.
     if batch_invariant:
         from .._batch_invariant import paged_forward
-    else:
-        from .impl.triton import paged_sparse_decode as paged_forward
 
-    with torch.cuda.device(query.device):
-        return paged_forward(query, *args, return_lse=return_lse)
+        return paged_forward
+    from .impl.triton import paged_sparse_decode
+
+    return paged_sparse_decode
+
+
+def decode(
+    query: Tensor,
+    key: Tensor,
+    value: Tensor,
+    table: Tensor,
+    indices: Tensor,
+    cu_q: Tensor,
+    used: Tensor,
+    topk_length: Tensor | None,
+    window_key: Tensor | None,
+    window_value: Tensor | None,
+    window_table: Tensor | None,
+    sink: Tensor | None,
+    index_block_size: int,
+    window_size: int,
+    scale: float,
+    *,
+    return_lse: bool,
+    batch_invariant: bool = False,
+) -> tuple[Tensor, Tensor | None]:
+    """The CUDA operators' implementation."""
+    check_inputs(
+        query,
+        key,
+        value,
+        table,
+        indices,
+        cu_q,
+        used,
+        topk_length,
+        window_key,
+        window_value,
+        window_table,
+        sink,
+        index_block_size,
+        window_size,
+        scale,
+        fused=True,
+        batch_invariant=batch_invariant,
+    )
+    kv = key, value, table
+    # An explicitly supplied window is a distinct source even when its tensors alias KV.
+    shared_window = window_key is None
+    # An unused separate cache must not force wide addressing or a new specialization.
+    window_kv = kv if shared_window or window_size == 0 else (window_key, window_value, window_table)
+    with torch.cuda.device(query.get_device()):
+        return _forward(batch_invariant)(
+            query,
+            kv,
+            indices,
+            cu_q,
+            used,
+            topk_length,
+            window_kv,
+            sink,
+            index_block_size,
+            window_size,
+            scale,
+            shared_window=shared_window,
+            return_lse=return_lse,
+        )
 
 
 torch.library.impl(
     "attn_gym::paged_sparse_decode",
     "CUDA",
-    lambda *args, **kwargs: _decode_cuda(*args, return_lse=False, **kwargs)[0],
+    lambda *args, **kwargs: decode(*args, return_lse=False, **kwargs)[0],
 )
 torch.library.impl(
     "attn_gym::paged_sparse_decode_with_lse",
     "CUDA",
-    lambda *args, **kwargs: _decode_cuda(*args, return_lse=True, **kwargs),
+    lambda *args, **kwargs: decode(*args, return_lse=True, **kwargs),
 )
 
 
 @torch.library.register_fake("attn_gym::paged_sparse_decode")
 def _decode_fake(query, key_cache, value_cache, *args, batch_invariant=False) -> torch.Tensor:
+    check_inputs(query, key_cache, value_cache, *args, fused=True, batch_invariant=batch_invariant)
     return query.new_empty(*query.shape[:2], value_cache.shape[-1])
 
 
 @torch.library.register_fake("attn_gym::paged_sparse_decode_with_lse")
-def _decode_with_lse_fake(
-    query, *args, batch_invariant=False
-) -> tuple[torch.Tensor, torch.Tensor]:
-    return _decode_fake(query, *args), query.new_empty(query.shape[:2], dtype=torch.float32)
+def _decode_with_lse_fake(query, *args, batch_invariant=False) -> tuple[torch.Tensor, torch.Tensor]:
+    return _decode_fake(query, *args, batch_invariant=batch_invariant), query.new_empty(
+        query.shape[:2], dtype=torch.float32
+    )
 
 
 decode_op = torch.ops.attn_gym.paged_sparse_decode.default

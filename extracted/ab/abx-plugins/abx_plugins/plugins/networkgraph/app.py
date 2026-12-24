@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import errno
 from functools import partial
 from hashlib import sha256
+from itertools import batched, islice
 import json
 import os
 from pathlib import Path
@@ -98,56 +99,114 @@ def target_domains(host, request, urls):
 
 def snapshot_detail_card(host, request, *, snapshot_id):
     from django.urls import reverse
-    from django.utils.html import format_html
     from django.utils.translation import gettext as _
 
     if not host.request_config(request).get("NETWORKGRAPH_ENABLED", True):
         return None
-    neighbors = host.snapshot_relationships(request, snapshot_id=snapshot_id, limit=2)
-    if not neighbors or not neighbors["root"]:
-        return None
-    parent = neighbors["parent"]
-    children = neighbors["children"]
-    # The summary is entirely DB-backed. It never reads captured files or loads WebGL.
-    left = (
-        format_html(
-            '<path d="M28 28h42"/><circle cx="25" cy="28" r="4"><title>{}</title></circle>',
-            parent["title"] or parent["url"],
+
+    def thumbnail():
+        # Ask for actual crawl edges and saved links only when the card is
+        # visible. Depth-zero captures can still have many outgoing URLs.
+        neighbors = host.snapshot_relationships(
+            request,
+            snapshot_id=snapshot_id,
+            limit=5,
         )
-        if parent
-        else ""
-    )
-    right = (
-        format_html(
-            '<path d="M80 28 124 {}"/><circle cx="127" cy="{}" r="4"><title>{}</title></circle>',
-            17 if len(children) > 1 else 28,
-            17 if len(children) > 1 else 28,
-            children[0]["title"] or children[0]["url"],
+        if not neighbors or not neighbors["root"]:
+            return ""
+        saved = (
+            host.snapshot_outlinks(request, snapshot_id=snapshot_id)
+            if hasattr(host, "snapshot_outlinks")
+            else ()
         )
-        if children
-        else ""
-    )
-    last = (
-        format_html(
-            '<path d="M80 28 124 39"/><circle cx="127" cy="39" r="4"><title>{}</title></circle>',
-            children[1]["title"] or children[1]["url"],
-        )
-        if len(children) > 1
-        else ""
-    )
+        return graph_thumbnail(neighbors, saved)
+
     return {
         "path": reverse("networkgraph-index") + f"?snapshot={snapshot_id}",
         "title": _("Graph"),
         "output_group": "metadata",
-        "thumbnail": format_html(
-            '<svg viewBox="0 0 152 56" width="100%" height="56" aria-hidden="true"'
-            ' fill="none" stroke="currentColor" stroke-width="1.5">'
-            '{}<circle cx="75" cy="28" r="5" fill="currentColor"/>{}{}</svg>',
-            left,
-            right,
-            last,
-        ),
+        "thumbnail": thumbnail if hasattr(host, "snapshot_outlinks") else thumbnail(),
     }
+
+
+def graph_thumbnail(neighbors, saved):
+    from django.utils.html import format_html, format_html_join
+    from django.utils.text import Truncator
+
+    root = neighbors["root"]["url"]
+    parent = neighbors["parent"]
+    targets = [child["url"] for child in neighbors["children"]]
+    # Show distinct destinations first, then fill spare rows with other
+    # pages on the same site. Never invent edges for an isolated snapshot.
+    seen = {graph_url(root)}
+    domains = set()
+    rows, extra = [], []
+
+    # A page link is more useful here than a CDN asset or an origin hint.
+    def page_link(url):
+        target = graph_url(url)
+        if not target:
+            return False
+        path = urlsplit(target).path.lower()
+        return bool(path.strip("/")) and not path.endswith(
+            (".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".avif"),
+        )
+
+    for url in [*targets, *sorted(saved, key=page_link, reverse=True)]:
+        target = graph_url(url)
+        if not target or target in seen or is_boilerplate_url(target):
+            continue
+        seen.add(target)
+        parts = urlsplit(target)
+        domain = (parts.hostname or "").removeprefix("www.")
+        if domain in domains:
+            extra.append(
+                (target, parts.path + ("?" + parts.query if parts.query else "")),
+            )
+        else:
+            domains.add(domain)
+            rows.append((target, domain))
+        if len(rows) == 5:
+            break
+    rows = (rows + extra)[:5]
+
+    def label(url):
+        if not graph_url(url):
+            return Truncator(url).chars(16, truncate="…")
+        return Truncator((urlsplit(url).hostname or "").removeprefix("www.")).chars(
+            16,
+            truncate="…",
+        )
+
+    links = format_html_join(
+        "",
+        '<g><title>{}</title><path d="M60 72 C101 72 94 {} 136 {}" stroke="#a6b7cd" fill="none" stroke-width="1.6"/>'
+        '<circle cx="136" cy="{}" r="4" fill="#287c86"/><text x="146" y="{}">{}</text></g>',
+        (
+            (target, y, y, y, y + 4, Truncator(text).chars(18, truncate="…"))
+            for index, (target, text) in enumerate(rows)
+            for y in [72 + (2 * index - len(rows) + 1) * 14]
+        ),
+    )
+    incoming = ""
+    if parent:
+        incoming = format_html(
+            '<g><title>{}</title><path d="M60 26V72" stroke="#a6b7cd" stroke-width="1.6"/>'
+            '<circle cx="60" cy="26" r="4" fill="#5375ad"/><text x="60" y="16" text-anchor="middle">{}</text></g>',
+            parent["url"],
+            label(parent["url"]),
+        )
+    return format_html(
+        '<svg viewBox="0 0 280 144" width="100%" height="100%" font-family="system-ui,sans-serif" '
+        'font-size="11" fill="#273952" xmlns="http://www.w3.org/2000/svg">{}{}'
+        '<g><title>{}</title><circle cx="60" cy="72" r="14" fill="#f7e3eb"/>'
+        '<circle cx="60" cy="72" r="8" fill="#9e204c"/>'
+        '<text x="60" y="112" font-weight="600" text-anchor="middle">{}</text></g></svg>',
+        incoming,
+        links,
+        root,
+        label(root),
+    )
 
 
 def get_urlpatterns(host):
@@ -196,6 +255,7 @@ def view(request, *, host, data=False, asset=None):
     if asset is not None:
         if asset not in {
             "graph.mjs",
+            "snapshot.mjs",
             "graph.css",
             "rank.js",
             "vendor/3d-force-graph.min.js",
@@ -381,19 +441,52 @@ def snapshot_neighborhood(host, request, root_capture):
     captures = {root: root_capture}
     positions = {root: 0}
     edges = set()
-    chunk_size = 16
-    incoming = [root]
-    outgoing = [root]
-    seen = {-1: {root}, 1: {root}}
+    sampled_domains = set()
+    backlinks = {}
+    looked_up = {root}
+    remote_budget = 16
 
-    def frame(urls, links):
+    checked_icons = set()
+
+    def frame(urls, links, same_domain=False):
+        # Apply the collection's public suffix rules without changing which
+        # URLs enter the BFS frontier. Only look up each site's saved icon once.
+        domains = target_domains(host, request, list(urls))
+        icons = {}
+        if len(checked_icons) < 30:
+            pending = [
+                d for d in dict.fromkeys(domains.values()) if d not in checked_icons
+            ]
+            pending = pending[: 30 - len(checked_icons)]
+            if pending:
+                checked_icons.update(pending)
+                icons = host.domain_favicons(
+                    request,
+                    pending,
+                    preferred={
+                        domains[url]: captures[url]["id"]
+                        for url in urls
+                        if url in captures and url in domains
+                    },
+                )
         return {
             "nodes": [
-                {"id": url, "column": positions[url], "count": int(url in captures)}
+                {
+                    "id": url,
+                    "column": positions[url],
+                    "count": int(url in captures),
+                    "domain": domains.get(url),
+                    "favicon": icons.get(domains.get(url)),
+                }
                 for url in urls
             ],
             "links": [
-                {"source": source, "target": target, "value": 1}
+                {
+                    "source": source,
+                    "target": target,
+                    "value": 1,
+                    **({"same_domain": True} if same_domain else {}),
+                }
                 for source, target in links
             ],
             "captures": [
@@ -417,53 +510,104 @@ def snapshot_neighborhood(host, request, root_capture):
             ],
         }
 
-    def discover(frontier, direction, depth, next_frontier):
+    def neighbors(source):
+        nonlocal remote_budget
+        record = captures.get(source)
+        if record:
+            for parent in record.get("parents", ()):
+                yield parent["url"], parent["id"], -1
+            for child in record.get("children", ()):
+                yield child["url"], child["id"], 1
+            local = False
+            for url in iter_saved_targets(record, default_paths=(), max_line=65536):
+                local = True
+                yield url, None, 1
+            # Peer captures may have only published outputs. Keep the number
+            # of remote reads bounded across the traversal, including misses.
+            if (
+                not local
+                and remote_budget
+                and (remote := record.get("remote_outlinks"))
+            ):
+                remote_budget -= 1
+                for url in remote():
+                    yield url, None, 1
+        if source == root:
+            # No reverse index exists for saved links. Sample one recent page
+            # once, matching every subsequent frontier against the same URLs.
+            for record in host.outlink_records(request, limit=32)["records"]:
+                candidate = graph_url(record["url"])
+                if not candidate or candidate == root or is_boilerplate_url(candidate):
+                    continue
+                targets = iter_saved_targets(record, default_paths=(), max_line=65536)
+                for url in islice(targets, 512):
+                    if target := graph_url(url):
+                        backlinks.setdefault(target, set()).add(
+                            (candidate, record["id"]),
+                        )
+        for url, pk in backlinks.get(source, ()):
+            yield url, pk, -1
+
+    def discover(frontier, depth, following):
         for source in frontier:
-            if not (record := captures.get(source)):
-                continue
-            if direction == -1:
-                # Crawl parents are indexed. Saved outlinks have no reverse index.
-                parents = record.get("parents")
-                if parents is None:
-                    parents = [
-                        {
-                            "id": record.get("parent_id"),
-                            "url": record.get("parent_url"),
-                        },
-                    ]
-                links = ((item["url"], item["id"]) for item in parents)
-            else:
-                links = (
-                    (url, None)
-                    for url in iter_saved_targets(
-                        record,
-                        default_paths=(),
-                        max_line=64 * 1024,
-                    )
-                )
-            for url, capture_id in links:
+            for url, capture_id, direction in neighbors(source):
                 target = graph_url(url)
                 if (
                     not target
                     or target == source
-                    # Saved outlinks have already been filtered by the reader.
-                    or (
-                        direction == -1
-                        and target != root
-                        and is_boilerplate_url(target)
-                    )
+                    or (target != root and is_boilerplate_url(target))
                 ):
                     continue
-                if target not in seen[direction]:
-                    seen[direction].add(target)
-                    next_frontier.append(target)
-                    positions.setdefault(target, direction * depth)
                 edge = (target, source) if direction == -1 else (source, target)
-                if edge not in edges:
-                    edges.add(edge)
-                    yield target, capture_id, edge
+                if edge in edges:
+                    continue
+                edges.add(edge)
+                if target not in positions:
+                    positions[target] = direction * depth
+                    following.append(target)
+                yield target, capture_id, edge
 
-    def resolve(chunk):
+    def related(frontier, depth, following):
+        # When exact captures run out, try the most common hosts just once.
+        # Use separate, undirected edges so proximity never invents a hyperlink.
+        sources = {}
+        counts = Counter()
+        for url in frontier:
+            domain = urlsplit(url).hostname
+            if (
+                domain
+                and domain not in sampled_domains
+                and re.fullmatch(r"[\w.-]+", domain)
+            ):
+                sources.setdefault(domain, url)
+                counts[domain] += 1
+        for domain, _ in counts.most_common(4):
+            sampled_domains.add(domain)
+            try:
+                page = host.snapshot_records(
+                    request,
+                    domain=domain,
+                    after=None,
+                    limit=32,
+                )
+            except ValueError:
+                continue
+            # A new crawl can put many empty rows ahead of saved pages.
+            candidates = sorted(
+                page["records"],
+                key=lambda row: bool(row["paths"] or row["size"]),
+                reverse=True,
+            )
+            for record in candidates[:6]:
+                target = graph_url(record["url"])
+                if not target or target in positions or is_boilerplate_url(target):
+                    continue
+                positions[target] = depth
+                following.append(target)
+                edge = (sources[domain], target)
+                yield target, record["id"], edge
+
+    def resolve(chunk, same_domain=False):
         ids = tuple(
             dict.fromkeys(
                 capture_id
@@ -475,9 +619,10 @@ def snapshot_neighborhood(host, request, root_capture):
             dict.fromkeys(
                 target
                 for target, capture_id, _ in chunk
-                if not capture_id and target not in captures
+                if not capture_id and target not in looked_up and target not in captures
             ),
         )
+        looked_up.update(urls)
         if ids or urls:
             for record in host.snapshot_neighborhood_records(
                 request,
@@ -489,24 +634,37 @@ def snapshot_neighborhood(host, request, root_capture):
         return frame(
             dict.fromkeys(target for target, _, _ in chunk),
             [edge for _, _, edge in chunk],
+            same_domain,
         )
 
     yield frame((root,), ())
-    for hop in (1, 2):
-        next_incoming, next_outgoing = [], []
-        for frontier, direction, next_frontier in (
-            (incoming, -1, next_incoming),
-            (outgoing, 1, next_outgoing),
+    frontier = [root]
+    remaining = 8192
+    for depth in range(1, 4):
+        following = []
+        # Resolve each small batch before advancing the frontier. A URL can
+        # have multiple parents, but only its shortest path schedules a read.
+        # A depth limit alone doesn't protect the renderer from huge fanouts.
+        for chunk in batched(
+            islice(discover(frontier, depth, following), remaining),
+            16,
         ):
-            chunk = []
-            for edge in discover(frontier, direction, hop, next_frontier):
-                chunk.append(edge)
-                if len(chunk) == chunk_size:
-                    yield resolve(chunk)
-                    chunk.clear()
-            if chunk:
-                yield resolve(chunk)
-        incoming, outgoing = next_incoming, next_outgoing
+            yield resolve(chunk)
+            remaining -= len(chunk)
+            if not remaining:
+                return
+        if not any(url in captures for url in following):
+            for chunk in batched(
+                islice(related(frontier, depth, following), remaining),
+                16,
+            ):
+                yield resolve(chunk, same_domain=True)
+                remaining -= len(chunk)
+                if not remaining:
+                    return
+        if not following:
+            return
+        frontier = following
 
 
 def saved_domain_targets(host, request, records, default_paths):

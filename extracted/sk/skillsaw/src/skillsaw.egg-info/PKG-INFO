@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: skillsaw
-Version: 0.23.0
+Version: 0.25.0
 Summary: A configurable linter for agent skills, plugins, and AI coding assistant context
 Author-email: Stephen Benjamin <stephen@bitbin.de>
-License: Apache-2.0
+License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/stbenjam/skillsaw
 Project-URL: Documentation, https://github.com/stbenjam/skillsaw#readme
 Project-URL: Repository, https://github.com/stbenjam/skillsaw
@@ -11,36 +11,37 @@ Project-URL: Issues, https://github.com/stbenjam/skillsaw/issues
 Keywords: agentskills,claude,claude-code,linter,plugin,skills,validation,skillsaw
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Quality Assurance
 Classifier: Topic :: Software Development :: Testing
-Requires-Python: >=3.9
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: wcmatch<12,>=10
+Requires-Dist: wcmatch<14,>=10
 Requires-Dist: pathspec<2,>=1
 Requires-Dist: PyYAML>=6.0
 Requires-Dist: ruamel.yaml>=0.18
 Requires-Dist: markdown-it-py<5,>=3
 Requires-Dist: jsonschema<5,>=4.18
 Requires-Dist: json5<1,>=0.12
-Requires-Dist: tomli<3,>=2.0; python_version < "3.11"
+Provides-Extra: mcp
+Requires-Dist: mcp<3,>=2.3; extra == "mcp"
 Provides-Extra: docs
 Requires-Dist: mkdocs-material>=9.0; extra == "docs"
 Requires-Dist: mkdocs-redirects<1.2.4,>=1.2; extra == "docs"
 Provides-Extra: test
+Requires-Dist: mcp<3,>=2.3; extra == "test"
 Requires-Dist: pytest>=7.0; extra == "test"
 Requires-Dist: pytest-cov>=7.0; extra == "test"
 Requires-Dist: pytest-xdist>=3; extra == "test"
 Requires-Dist: coverage[toml]>=7.10; extra == "test"
 Provides-Extra: dev
+Requires-Dist: mcp<3,>=2.3; extra == "dev"
 Requires-Dist: pytest>=7.0; extra == "dev"
 Requires-Dist: pytest-cov>=7.0; extra == "dev"
 Requires-Dist: pytest-xdist>=3; extra == "dev"
@@ -72,23 +73,12 @@ A linter for the files that steer AI coding agents.
 </td>
 </tr></table>
 
-Agent instructions behave like code, but most teams still review them like
-prose. skillsaw gives them a linter. It validates structure across every major
-AI coding ecosystem, guards against many supply-chain attacks, and applies content
-and context rules backed by research and frontier lab guidance.
-
-It understands Agent Skills,
-[Agent Plugins v1](https://agent-plugins.org/specification), Claude Code
-plugins, OpenAI Codex plugins and marketplaces, CLAUDE.md, AGENTS.md,
-GEMINI.md, QWEN.md, Cursor plugins and marketplaces, Copilot, Cline, Devin, Kiro, OpenCode, Goose recipes, Muse Code, Pi,
-Grok Build, ZCode, Google Antigravity, native OpenClaw plugins, hooks, agent configuration, MCP Registry
-`server.json` publisher metadata,
-Vercel skills CLI lockfiles, and eval formats. Safe structural fixes can be applied
-automatically; everything else comes with precise, agent-friendly guidance.
-
-[Kiro support](docs/kiro.md) includes steering (nested files too, which an
-agent's `resources` can load), native JSON/Markdown agents, and workspace/agent MCP,
-with explicit CLI 2.x and V3 compatibility boundaries.
+skillsaw covers skills, plugins, instruction files (`CLAUDE.md`,
+`AGENTS.md`), hooks, and MCP configs. It checks their structure across every
+major agent ecosystem, flags supply-chain risks, and reviews their content
+against research and frontier-lab guidance. Safe fixes can be applied
+automatically; everything else comes with guidance an agent can act on. See
+the [supported ecosystems](https://skillsaw.org/repo-types/).
 
 **[Get started](https://skillsaw.org/getting-started/)** |
 **[Browse the rules](https://skillsaw.org/rules/)** |
@@ -132,27 +122,22 @@ uvx skillsaw fix       # Apply safe, deterministic fixes
 uvx skillsaw baseline  # Accept existing findings and fail only on new ones
 ```
 
-For `lint --fail-on info`, use `baseline --include-info` to accept existing
-INFO findings too. A configured `fail-on: info` includes them automatically.
-
-Goose recipes under `.goose/recipes/` receive shared content and MCP security
-checks. Enable the optional recipe checks for standalone recipe directories with:
+To fetch and lint Agent Skills served by a running MCP server (SEP-2640), install
+the optional `mcp` extra (`pip install 'skillsaw[mcp]'`) or run with `uvx`:
 
 ```bash
-uvx skillsaw lint my-recipes --type goose --rule goose-recipe-valid --rule goose-subrecipe-references
+uvx --from 'skillsaw[mcp]' skillsaw lint --mcp-server https://mcp.example.com/mcp
+uvx --from 'skillsaw[mcp]' skillsaw lint --mcp-config .mcp.json   # every server in an MCP client config
+uvx --from 'skillsaw[mcp]' skillsaw tree --mcp-server https://mcp.example.com/mcp   # see what it serves
+uvx --from 'skillsaw[mcp]' skillsaw pull --mcp-server https://mcp.example.com/mcp -o mcp-skills/   # fetch only
 ```
 
-See [Goose recipe support](https://skillsaw.org/repo-types/#goose-recipes) for
-discovery, path resolution and validation limits.
+See [Skills over MCP](https://skillsaw.org/mcp-skills/).
 
-Ruler `.ruler/` and Rulesync `.rulesync/rules/` sources are discovered
-automatically. Generate explicitly, then lint the native consumer files with
-skillsaw. See the [generator workflow](https://skillsaw.org/generators/) for
-source checks, verified-copy attribution, and Rulesync's ownership opt-in.
 
 ## What it catches
 
-- **Multi-ecosystem structure & compatibility:** schema, frontmatter, and manifest validation for Agent Skills (`SKILL.md`), Claude Code, OpenAI Codex (project config, plugins & marketplaces), Cursor plugins & marketplaces, Grok Build (project config, plugins & marketplaces), Z.ai ZCode (`.zcode/` agents, commands, skills and `config.json` hooks & MCP, plugins & marketplaces), Google Antigravity (configuration in any customization root — `.agents/`, `.agent/`, `_agents/`, `_agent/` — its `rules/` and `agents/` prose, plugins, hooks, MCP servers and registries), Agent Plugins v1 (`plugin.json`, `mcp.json`), GitHub Copilot & VS Code custom agents (`.github/agents/`), OpenCode configuration, Pi packages and project resources, native OpenClaw plugins (including optional theme and artwork declarations), APM packages, MCP server maps, and MCP Registry metadata.
+- **Multi-ecosystem structure & compatibility:** schema, frontmatter, and manifest validation for Agent Skills (`SKILL.md`), Claude Code, OpenAI Codex (project config, plugins & marketplaces), Cursor plugins & marketplaces, Grok Build (project config, plugins & marketplaces), Z.ai ZCode (`.zcode/` agents, commands, skills and `config.json` hooks & MCP, plugins & marketplaces), Google Antigravity (configuration in any customization root — `.agents/`, `.agent/`, `_agents/`, `_agent/` — its `rules/` and `agents/` prose, plugins, hooks, MCP servers and registries), Agent Plugins (`plugin.json`, `mcp.json`, and the 1.1.0 portable `hooks.json`), GitHub Copilot & VS Code custom agents (`.github/agents/`), OpenCode configuration, Pi packages and project resources, native OpenClaw plugins (including optional theme and artwork declarations), APM packages, MCP server maps, and MCP Registry metadata.
 - **Content quality & token economy:** research-backed rules detecting instruction drift across duplicate files, excessive instruction budgets, cognitive overload, section length violations, weak language, contradictions, and repetitive inline tool-call examples.
 - **Discovery & repository integrity:** unreferenced bundled files, broken internal file references, inconsistent terminology, missing stop conditions, and stale baselines.
 - **Security & supply chain:**
@@ -168,9 +153,9 @@ skillsaw detects repository types automatically and lints multiple formats in th
 Pi packages and `.pi/` project resources are supported, including native skills,
 prompt templates, manifest globs, local package references, and first-party
 `.pi/mcp.json` servers. Shared MCP credential and policy checks cover these
-servers; enable `pi-mcp-valid` for Pi 1.5 field validation, including
+servers; enable `pi-mcp-valid` for Pi field validation, including
 `oauth.authServerMetadataUrl`, and `pi-settings-schema` to check
-`.pi/settings.json` against Pi's published 1.5.0 settings schema. See
+`.pi/settings.json` against Pi's published settings schema. See
 [Pi configuration checks](https://skillsaw.org/rules/pi-config-valid/),
 [Pi settings schema checks](https://skillsaw.org/rules/pi-settings-schema/), and
 [Pi MCP checks](https://skillsaw.org/rules/pi-mcp-valid/).
@@ -194,7 +179,7 @@ being silently ignored.
 | Supported ecosystems and tools | [Repository Types](https://skillsaw.org/repo-types/) |
 | Add checks to pull requests & CI | [CI Integration](https://skillsaw.org/ci/) |
 | Compare with `claude plugin validate` | [Claude Code validator overlap](https://skillsaw.org/claude-validate/) |
-| See diagnostics in VS Code | [Editor pilot](editors/vscode/README.md) and [publisher onboarding](examples/editor-onboarding/README.md) |
+| See diagnostics in VS Code | [VS Code extension](editors/vscode/README.md) and [publisher onboarding](examples/editor-onboarding/README.md) |
 | Understand and apply fixes | [Autofixing](https://skillsaw.org/autofixing/) |
 | Convert plugins to Agent Plugins v1 | [Porting to Agent Plugins](https://skillsaw.org/porting/) |
 | Create project-specific checks | [Custom Rules](https://skillsaw.org/custom-rules/) |
@@ -268,23 +253,23 @@ you!
     <td width="25%"><a href="https://github.com/cgwalters"><code>@cgwalters</code></a></td>
     <td width="25%"><a href="https://github.com/ehelms"><code>@ehelms</code></a></td>
     <td width="25%"><a href="https://github.com/EmilienM"><code>@EmilienM</code></a></td>
-    <td width="25%"><a href="https://github.com/jeffreylo"><code>@jeffreylo</code></a></td>
+    <td width="25%"><a href="https://github.com/itzzdev09"><code>@itzzdev09</code></a></td>
   </tr>
   <tr>
+    <td width="25%"><a href="https://github.com/jeffreylo"><code>@jeffreylo</code></a></td>
     <td width="25%"><a href="https://github.com/jfchevrette"><code>@jfchevrette</code></a></td>
     <td width="25%"><a href="https://github.com/kannon92"><code>@kannon92</code></a></td>
     <td width="25%"><a href="https://github.com/nyechiel"><code>@nyechiel</code></a></td>
-    <td width="25%"><a href="https://github.com/rajusem"><code>@rajusem</code></a></td>
   </tr>
   <tr>
+    <td width="25%"><a href="https://github.com/rajusem"><code>@rajusem</code></a></td>
     <td width="25%"><a href="https://github.com/skyth3r"><code>@skyth3r</code></a></td>
     <td width="25%"><a href="https://github.com/stbenjam"><code>@stbenjam</code></a></td>
     <td width="25%"><a href="https://github.com/tchughesiv"><code>@tchughesiv</code></a></td>
-    <td width="25%"><a href="https://github.com/tyraziel"><code>@tyraziel</code></a></td>
   </tr>
   <tr>
+    <td width="25%"><a href="https://github.com/tyraziel"><code>@tyraziel</code></a></td>
     <td width="25%"><a href="https://github.com/zerocodefast"><code>@zerocodefast</code></a></td>
-    <td width="25%"></td>
     <td width="25%"></td>
     <td width="25%"></td>
   </tr>

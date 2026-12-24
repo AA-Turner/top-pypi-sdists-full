@@ -1,6 +1,6 @@
 //! valgebra's schema algebra: the IR, the two deciders, and the frame they share.
 //!
-//! A schema denotes a set of Python values; validation is membership, inclusion
+//! A schema denotes a set of values; validation is membership, inclusion
 //! is `a ∧ ¬b = ∅`, and this crate is where both are defined. It holds four
 //! things, in the order a reader meets them:
 //!
@@ -46,9 +46,9 @@ pub use carries::{
 };
 pub use decision::{LeafRelations, NoLeafRelations};
 pub use ir::{
-    Attribute, ClassIx, CollKind, ConstIx, Constraint, Constraints, DefIx, DefShift, Field, Fields,
-    Guarded, LONGEST, MapClause, Measure, Members, Openness, OperandIx, PathSegment, PredIx,
-    Schema, SeqKind, SeqShape, Spelling, pruned,
+    Atom, Attribute, ClassIx, CollKind, ConstIx, Constraint, Constraints, DefIx, DefShift, Field,
+    Fields, Guarded, LONGEST, MapClause, Measure, Members, Openness, OperandIx, PathSegment,
+    Polarity, PredIx, Schema, SeqKind, SeqShape, Spelling, pruned,
 };
 pub use kind::Kind;
 pub use verdict::{Relation, Verdict};
@@ -62,6 +62,44 @@ pub use violation::{SUMMARY_CHARS, Violation, quoted};
 #[must_use]
 pub fn a_text_of(pattern: &str) -> Option<String> {
     descr::regular::RegularSet::a_text_of(pattern)
+}
+
+/// Every text `pattern` matches whole, once and in order, where it lists them
+/// ([`words_listed`]).
+#[must_use]
+pub fn every_text_of(pattern: &str) -> Option<Vec<String>> {
+    let words = descr::regular::RegularSet::listed(pattern)?.into_iter();
+    words.map(|word| String::from_utf8(word).ok()).collect()
+}
+
+/// A text every constraint of `kept` admits, some constraint of each refinement in `missed`
+/// refuses, and `excluded` does not name, beside what is left of `units`.
+///
+/// A guess, which the caller puts to the walk: a constraint that is no pattern and no length
+/// is left unread, and so is a missed pattern whose table is past the build's limit. `None`
+/// where the constraints read leave no text, where a kept pattern or a meet has no table,
+/// and where `units` runs out, a unit being about a thousand entries of a table read.
+#[must_use]
+pub fn a_text_apart(
+    kept: &[&Constraint],
+    missed: &[&[Constraint]],
+    excluded: &[&str],
+    units: u64,
+) -> (Option<String>, u64) {
+    descr::budget::pooled(units, || {
+        descr::budget::under(units, || descr::lower::a_text_apart(kept, missed, excluded))
+    })
+}
+
+/// Every word of a pattern that lists them, as `^(?:red|green)$` lists two.
+///
+/// `parsed` is the pattern's tree and `written` the bytes of its text. `None` where the
+/// language is no such list: a repetition without end, an assertion past `^` before
+/// everything and `$` after it, or more words than the pattern's length allows. A word two
+/// branches write is listed twice.
+#[must_use]
+pub fn words_listed(parsed: &regex_syntax::hir::Hir, written: usize) -> Option<Vec<Box<str>>> {
+    descr::regular::words_listed(parsed, written)
 }
 
 /// Fresh tokens for the transient [`Schema::SelfRef`] marker, so no two

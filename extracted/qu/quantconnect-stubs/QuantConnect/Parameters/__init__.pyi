@@ -34,7 +34,7 @@ class ParameterAttribute(System.Attribute):
     @staticmethod
     def apply_attributes(parameters: System.Collections.Generic.Dictionary[str, str], instance: typing.Any) -> None:
         """
-        Uses reflections to inspect the instance for any parameter attributes.
+        Uses reflection to inspect the instance for any parameter attributes.
         If a value is found in the parameters dictionary, it is set.
         
         :param parameters: The parameters dictionary

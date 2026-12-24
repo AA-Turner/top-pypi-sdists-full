@@ -125,11 +125,7 @@ def create_score_mod(
         ctx = nullcontext()
     else:
         # Imported lazily: torch._dynamo adds ~1s to ``import attn_gym``.
-        # TODO: drop the fallback once torch 2.5 is no longer supported.
-        try:
-            from torch._dynamo._trace_wrapped_higher_order_op import TransformGetItemToIndex
-        except ImportError:
-            from torch._higher_order_ops.flex_attention import TransformGetItemToIndex
+        from torch._dynamo._trace_wrapped_higher_order_op import TransformGetItemToIndex
 
         ctx = TransformGetItemToIndex()
 
@@ -186,72 +182,19 @@ def visualize_attention_scores(
     """
     import matplotlib.pyplot as plt
 
-    assert score_mod is not None or mask_mod is not None, (
-        "Must provide either score_mod or mask_mod"
-    )
-    query = query[batch_idx, head_idx, :, :]
-    key = key[batch_idx, head_idx, :, :]
-    scores_viz = create_score_mod(
+    fig = plot_attention_scores(
         query,
         key,
         score_mod=score_mod,
         mask_mod=mask_mod,
-        scale=scale,
         device=device,
+        name=name,
         batch_idx=batch_idx,
         head_idx=head_idx,
+        scale=scale,
     )
-    # If both score_mod and mask_mod are provided, apply both
-    if score_mod is not None and mask_mod is not None:
-        mask_viz = create_score_mod(
-            query,
-            key,
-            score_mod=None,
-            mask_mod=mask_mod,
-            scale=scale,
-            device=device,
-            batch_idx=batch_idx,
-            head_idx=head_idx,
-        )
-        # Apply mask by setting masked positions to -inf
-        scores_viz = torch.where(mask_viz == 0, float("-inf"), scores_viz)
-
-    suffix_title = f"Batch {batch_idx}, Head {head_idx}" if batch_idx != 0 or head_idx != 0 else ""
-
-    fig, ax = plt.subplots(figsize=(12, 10))
-    color = "viridis" if score_mod is not None else "cividis"
-    if score_mod is not None and mask_mod is not None:
-        color = "plasma"
-    im = ax.imshow(scores_viz.cpu().detach()[0, 0, :, :], aspect="auto", cmap=color)
-    fig.colorbar(im)
-
-    title = _name_to_title(name)
     file_path = Path(name).with_suffix(".png") if path is None else path.with_suffix(".png")
-    ax.set_title(f"{title}\n{suffix_title}", fontsize=20)
-
-    ax.set_xlabel("Key Tokens", fontsize=18)
-    ax.set_ylabel("Query Tokens", fontsize=18)
-
-    # Move y-axis ticks and labels to the top
-    ax.tick_params(axis="x", top=True, labeltop=True, bottom=False, labelbottom=False)
-
-    # Add tick labels if the number of tokens is manageable
-    num_query_tokens, num_kv_tokens = scores_viz.shape[-2:]
-    if num_query_tokens <= 32 and num_kv_tokens <= 32:
-        ax.set_xticks(range(num_kv_tokens))
-        rotation = 45 if num_kv_tokens > 12 else 0
-        ax.set_xticklabels(
-            [f"KV{i}" for i in range(num_kv_tokens)], fontsize=16, rotation=rotation
-        )
-        ax.set_yticks(range(num_query_tokens))
-        ax.set_yticklabels([f"Q{i}" for i in range(num_query_tokens)], fontsize=16)
-        # Align grid with pixel boundaries
-        ax.set_xticks(torch.arange(-0.5, num_kv_tokens, 1), minor=True)
-        ax.set_yticks(torch.arange(-0.5, num_query_tokens, 1), minor=True)
-        ax.grid(which="minor", color="black", linestyle="-", linewidth=2)
-
-    plt.tight_layout()
-    plt.savefig(file_path, dpi=300, bbox_inches="tight")
+    fig.savefig(file_path, dpi=300, bbox_inches="tight")
     plt.close(fig)  # Close the figure to free up memory
 
     print(f"Visualization saved as {file_path}")
@@ -289,9 +232,7 @@ def plot_attention_scores(
     """
     import matplotlib.pyplot as plt
 
-    assert score_mod is not None or mask_mod is not None, (
-        "Must provide either score_mod or mask_mod"
-    )
+    assert score_mod is not None or mask_mod is not None, "Must provide either score_mod or mask_mod"
     query = query[batch_idx, head_idx, :, :]
     key = key[batch_idx, head_idx, :, :]
     scores_viz = create_score_mod(
@@ -342,9 +283,7 @@ def plot_attention_scores(
     if num_query_tokens <= 32 and num_kv_tokens <= 32:
         ax.set_xticks(range(num_kv_tokens))
         rotation = 45 if num_kv_tokens > 12 else 0
-        ax.set_xticklabels(
-            [f"KV{i}" for i in range(num_kv_tokens)], fontsize=16, rotation=rotation
-        )
+        ax.set_xticklabels([f"KV{i}" for i in range(num_kv_tokens)], fontsize=16, rotation=rotation)
         ax.set_yticks(range(num_query_tokens))
         ax.set_yticklabels([f"Q{i}" for i in range(num_query_tokens)], fontsize=16)
         # Align grid with pixel boundaries
@@ -359,6 +298,15 @@ def plot_attention_scores(
 def cdiv(a: int, b: int) -> int:
     """Return ``ceil(a / b)`` using integer or symbolic arithmetic."""
     return -(a // -b)
+
+
+def next_power_of_2(n: int) -> int:
+    """Return the smallest power of two at or above ``n`` (0 for ``n <= 0``).
+
+    Host code uses this and ``cdiv``: Triton's functions of the same names unwrap constexprs, which
+    makes each host call 15-25 times slower.
+    """
+    return 1 << (n - 1).bit_length() if n > 0 else 0
 
 
 # =============================================================================
@@ -382,11 +330,7 @@ def cuda_kernel_profiler(kernel_pattern: str = "flash_attncute"):
     with profile(activities=[ProfilerActivity.CUDA]) as prof:
         yield result
 
-    kernel_names = [
-        evt.name
-        for evt in prof.events()
-        if evt.device_type == torch.autograd.DeviceType.CUDA and evt.name
-    ]
+    kernel_names = [evt.name for evt in prof.events() if evt.device_type == torch.autograd.DeviceType.CUDA and evt.name]
     result["kernel_names"] = kernel_names
     result["found"] = any(kernel_pattern in name for name in kernel_names)
 

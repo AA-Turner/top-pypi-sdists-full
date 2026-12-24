@@ -29,7 +29,6 @@ from .constants import IDF_VERSION_PATCH
 from .constants import PREVIEW_TARGETS
 from .constants import PROJECT_DESCRIPTION_JSON
 from .constants import BuildStatus
-from .log import strip_ansi
 from .manifest.manifest import DEFAULT_BUILD_TARGETS
 from .manifest.manifest import Manifest
 from .utils import BaseModel
@@ -42,43 +41,6 @@ from .utils import to_absolute_path
 from .utils import to_list
 
 LOGGER = logging.getLogger(__name__)
-
-_FAILURE_BLOCK_START = re.compile(r'^FAILED:\s|^CMake Error\b|^Traceback \(most recent call last\):')
-_FAILURE_DIAGNOSTIC = re.compile(
-    r':\s*(?:fatal )?error:\s|\bundefined reference to\b|\bmultiple definition of\b'
-    r'|\bcollect2: error:|\bld(?:\.exe)?:.*\berror:|\bregion .* overflowed by\b|\bwill not fit in region\b'
-    r'|^ERROR:\s|^ninja: error:|\*\*\* \[.*\] Error \d+',
-    re.IGNORECASE,
-)
-_FAILURE_FOOTER = re.compile(
-    r'^(?:ERROR:\s*)?(?:ninja: build stopped\b|(?:ninja|cmake) failed with exit code\b|-- Configuring incomplete\b)'
-    r'|^ERROR:\s*0 error(?:s|\(s\))?(?:\s|[.,;:]|$)',
-    re.IGNORECASE,
-)
-_NINJA_BLOCK_END = re.compile(r'^(?:\[\s*\d+/\d+\]|FAILED:\s|ninja: build stopped\b)')
-
-
-def _build_failure_excerpt(lines: t.Sequence[str], max_lines: int) -> t.Optional[t.Tuple[int, int]]:
-    # The tail already covers any diagnostics at or beyond this line.
-    for index in range(len(lines) - max_lines):
-        line = strip_ansi(lines[index])
-        if _FAILURE_FOOTER.match(line):
-            continue
-        if _FAILURE_BLOCK_START.match(line):
-            start = index
-        elif _FAILURE_DIAGNOSTIC.search(line):
-            start = max(0, index - min(2, max_lines - 1))
-        else:
-            continue
-
-        end = min(start + max_lines, len(lines))
-        if line.startswith('FAILED:'):
-            for next_index in range(index + 1, end):
-                if _NINJA_BLOCK_END.match(strip_ansi(lines[next_index])):
-                    end = next_index
-                    break
-        return start, end
-    return None
 
 
 def _sdkconfig_defaults_candidates(sdkconfig_defaults: t.Optional[str]) -> t.List[str]:
@@ -124,17 +86,8 @@ class App(BaseModel):
 
     # could be assigned later, used for filtering out apps by supported_targets
     MANIFEST: t.ClassVar[t.Optional[Manifest]] = None
-    # This RE will match GCC errors and many other fatal build errors and warnings as well.
-    # CMake puts a category or a location between the keyword and the colon, for example
-    # "CMake Warning (dev) at CMakeLists.txt:5 (message):", so its headers need their own alternative.
-    # That alternative follows the whole header up to the colon ending the line, because
-    # message(NOTICE) can print any text starting with "CMake Warning" on a build that succeeds.
-    LOG_ERROR_WARNING_REGEX: t.ClassVar[t.Pattern] = re.compile(
-        r'(?:error|warning):'
-        r'|^CMake (?:Deprecation |Internal )?(?:Warning|Error)(?: \([\w -]+\))?'
-        r'(?: at .+:(?:\d+|DEFERRED)(?: \(\w+\))?| in .+)?:$',
-        re.MULTILINE | re.IGNORECASE,
-    )
+    # This RE will match GCC errors and many other fatal build errors and warnings as well
+    LOG_ERROR_WARNING_REGEX: t.ClassVar[t.Pattern] = re.compile(r'(?:error|warning):', re.MULTILINE | re.IGNORECASE)
     # Log this many trailing lines from a failed build log, also
     LOG_DEBUG_LINES: t.ClassVar[int] = 25
     # IGNORE_WARNING_REGEX is a regex for warnings to be ignored. Could be assigned later
@@ -381,60 +334,56 @@ class App(BaseModel):
         sdkconfig_files_defined_target: t.Optional[str] = None
 
         # put the expanded variable files in a temporary directory
-        # only files whose content changed are written
+        # will remove if the content is the same as the original one
         expanded_dir = os.path.join(self.work_dir, 'expanded_sdkconfig_files', os.path.basename(self.build_dir))
-        expanded_dir_created = False
+        os.makedirs(expanded_dir, exist_ok=True)
 
         for f in _existing_sdkconfig_files(self.app_dir, self.sdkconfig_defaults_candidates, self.sdkconfig_path):
-            with open(f) as fr:
-                original_lines = fr.readlines()
-
-            expanded_lines = []
-            for line in original_lines:
-                line = os.path.expandvars(line)
-
-                m = self.SDKCONFIG_LINE_REGEX.match(line)
-                if m:
-                    key, value = m.group(1), m.group(2)
-                    if _sdkconfig_target_from_match(m) is not None:
-                        sdkconfig_files_defined_target = value
-
-                    if isinstance(self, CMakeApp):
-                        if key in self.SDKCONFIG_TEST_OPTS:
-                            self.cmake_vars[key] = value
-                            continue
-                        if key in self.SDKCONFIG_IGNORE_OPTS:
-                            continue
-
-                expanded_lines.append(line)
-
-            if expanded_lines == original_lines:
-                LOGGER.debug('Use sdkconfig file %s', f)
-                real_sdkconfig_files.append(f)
-                continue
-
             expanded_fp = os.path.join(expanded_dir, os.path.basename(f))
-            os.makedirs(expanded_dir, exist_ok=True)
-            expanded_dir_created = True
-            with open(expanded_fp, 'w') as fw:
-                fw.writelines(expanded_lines)
+            with open(f) as fr, open(expanded_fp, 'w') as fw:
+                for line in fr:
+                    line = os.path.expandvars(line)
 
-            LOGGER.debug('Expand sdkconfig file %s to %s', f, expanded_fp)
-            real_sdkconfig_files.append(expanded_fp)
-            # copy the related target-specific sdkconfig files
-            par_dir = os.path.abspath(os.path.join(f, '..'))
-            for target_specific_file in (
-                os.path.join(par_dir, str(p)) for p in Path(par_dir).glob(os.path.basename(f) + f'.{self.target}')
-            ):
-                LOGGER.debug('Copy target-specific sdkconfig file %s to %s', target_specific_file, expanded_dir)
-                shutil.copy(target_specific_file, expanded_dir)
+                    m = self.SDKCONFIG_LINE_REGEX.match(line)
+                    if m:
+                        key, value = m.group(1), m.group(2)
+                        if _sdkconfig_target_from_match(m) is not None:
+                            sdkconfig_files_defined_target = value
 
-        if expanded_dir_created:
-            try:
-                os.rmdir(expanded_dir)
-                os.rmdir(os.path.join(self.work_dir, 'expanded_sdkconfig_files'))
-            except OSError:
-                pass
+                        if isinstance(self, CMakeApp):
+                            if key in self.SDKCONFIG_TEST_OPTS:
+                                self.cmake_vars[key] = value
+                                continue
+                            if key in self.SDKCONFIG_IGNORE_OPTS:
+                                continue
+
+                    fw.write(line)
+
+            with open(f) as fr, open(expanded_fp) as new_fr:
+                if fr.read() == new_fr.read():
+                    LOGGER.debug('Use sdkconfig file %s', f)
+                    try:
+                        os.unlink(expanded_fp)
+                    except OSError:
+                        LOGGER.debug('Failed to remove file %s', expanded_fp)
+                    real_sdkconfig_files.append(f)
+                else:
+                    LOGGER.debug('Expand sdkconfig file %s to %s', f, expanded_fp)
+                    real_sdkconfig_files.append(expanded_fp)
+                    # copy the related target-specific sdkconfig files
+                    par_dir = os.path.abspath(os.path.join(f, '..'))
+                    for target_specific_file in (
+                        os.path.join(par_dir, str(p))
+                        for p in Path(par_dir).glob(os.path.basename(f) + f'.{self.target}')
+                    ):
+                        LOGGER.debug('Copy target-specific sdkconfig file %s to %s', target_specific_file, expanded_dir)
+                        shutil.copy(target_specific_file, expanded_dir)
+
+        try:
+            os.rmdir(expanded_dir)
+            os.rmdir(os.path.join(self.work_dir, 'expanded_sdkconfig_files'))
+        except OSError:
+            pass
 
         if SESSION_ARGS.override_sdkconfig_file_path:
             real_sdkconfig_files.append(SESSION_ARGS.override_sdkconfig_file_path)
@@ -550,7 +499,7 @@ class App(BaseModel):
                 os.unlink(self.build_log_path)
         elif not self.dry_run:
             os.makedirs(os.path.dirname(self.build_log_path), exist_ok=True)
-        LOGGER.debug('  Writing build log to %s', self.build_log_path)
+        LOGGER.info('Writing build log to %s', self.build_log_path)
 
         if self.dry_run:
             self.build_status = BuildStatus.SKIPPED
@@ -609,7 +558,7 @@ class App(BaseModel):
                     os.path.join(self.build_path, 'sdkconfig'),
                 )
             except Exception as e:
-                LOGGER.warning('  Copy sdkconfig file from failed: %s', e)
+                LOGGER.warning('Copy sdkconfig file from failed: %s', e)
             else:
                 LOGGER.debug('Copied sdkconfig file from %s to %s', self.work_dir, self.build_path)
 
@@ -621,46 +570,39 @@ class App(BaseModel):
             self.write_size_json()
 
         if not os.path.isfile(self.build_log_path):
-            LOGGER.warning('  %s does not exist. Skipping post build actions...', self.build_log_path)
+            LOGGER.warning(f'{self.build_log_path} does not exist. Skipping post build actions...')
             return
 
         # check warnings
         has_unignored_warning = False
         with open(self.build_log_path) as fr:
-            lines = [line.rstrip() for line in fr]
+            lines = [line.rstrip() for line in fr if line.rstrip()]
             for line in lines:
-                if not line:
-                    continue
                 is_error_or_warning, ignored = self.is_error_or_warning(line)
                 if is_error_or_warning:
                     if ignored:
-                        LOGGER.debug('  [Ignored warning] %s', line)
+                        LOGGER.info('[Ignored warning] %s', line)
                     else:
-                        LOGGER.warning('  %s', line)
+                        LOGGER.warning('%s', line)
                         has_unignored_warning = True
 
-        if self.build_status == BuildStatus.SUCCESS and has_unignored_warning:
-            self.build_comment = 'build succeeded with warnings'
-            if self.check_warnings:
-                self.build_status = BuildStatus.FAILED
-
+        # for failed builds, print last few lines to help debug
         if self.build_status == BuildStatus.FAILED:
-            excerpt = _build_failure_excerpt(lines, self.LOG_DEBUG_LINES)
-            if excerpt is None:
-                LOGGER.error('  Last %s lines from the build log "%s":', self.LOG_DEBUG_LINES, self.build_log_path)
-                excerpt_lines = lines[-self.LOG_DEBUG_LINES :]
-            else:
-                start, end = excerpt
-                LOGGER.error(
-                    '  Build failure excerpt from "%s" (lines %d-%d of %d):',
-                    self.build_log_path,
-                    start + 1,
-                    end,
-                    len(lines),
-                )
-                excerpt_lines = lines[start:end]
-            for line in excerpt_lines:
-                LOGGER.error('    %s', line)
+            # print last few lines to help debug
+            LOGGER.error(
+                'Last %s lines from the build log "%s":',
+                self.LOG_DEBUG_LINES,
+                self.build_log_path,
+            )
+            for line in lines[-self.LOG_DEBUG_LINES :]:
+                LOGGER.error('%s', line)
+        # correct build status for originally successful builds
+        elif self.build_status == BuildStatus.SUCCESS:
+            if self.check_warnings and has_unignored_warning:
+                self.build_status = BuildStatus.FAILED
+                self.build_comment = 'build succeeded with warnings'
+            elif has_unignored_warning:
+                self.build_comment = 'build succeeded with warnings'
 
     def _finalize(self) -> None:
         """
@@ -704,7 +646,7 @@ class App(BaseModel):
         map_file = find_first_match('*.map', self.build_path)
         if not map_file:
             LOGGER.warning(
-                '  .map file not found. Cannot write size json to file: %s',
+                '.map file not found. Cannot write size json to file: %s',
                 self.size_json_path,
             )
             return
@@ -759,13 +701,13 @@ class App(BaseModel):
     def write_size_json(self) -> None:
         if self.target in PREVIEW_TARGETS:
             # targets in preview may not yet have support in esp-idf-size
-            LOGGER.debug('  Skipping generation of size json for target %s as it is in preview.', self.target)
+            LOGGER.info('Skipping generation of size json for target %s as it is in preview.', self.target)
             return
 
         try:
             self._write_size_json()
         except Exception as e:
-            LOGGER.warning('  Failed to generate size json: %s', e)
+            LOGGER.warning('Failed to generate size json: %s', e)
 
     def to_json(self) -> str:
         return self.model_dump_json()

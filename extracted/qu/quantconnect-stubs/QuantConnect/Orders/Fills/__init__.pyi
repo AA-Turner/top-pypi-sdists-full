@@ -164,7 +164,7 @@ class Prices(System.Object):
     @overload
     def __init__(self, time: typing.Union[datetime.datetime, datetime.date], end_time: typing.Union[datetime.datetime, datetime.date], current: float, open: float, high: float, low: float, close: float) -> None:
         """
-        Create a instance of the Prices class with specific values for all prices
+        Create an instance of the Prices class with specific values for all prices
         
         :param time: The start time for these prices (when the bar opened)
         :param end_time: The end time for these prices
@@ -197,7 +197,7 @@ class FillModel(System.Object, QuantConnect.Orders.Fills.IFillModel):
     @property
     def python_wrapper(self) -> QuantConnect.Python.FillModelPythonWrapper:
         """
-        This is required due to a limitation in PythonNet to resolved overridden methods.
+        This is required due to a limitation in PythonNet to resolve overridden methods.
         When Python calls a C# method that calls a method that's overridden in python it won't
         run the python implementation unless the call is performed through python too.
         
@@ -251,7 +251,7 @@ class FillModel(System.Object, QuantConnect.Orders.Fills.IFillModel):
 
     def get_market_fill_price(self, asset: QuantConnect.Securities.Security, order: QuantConnect.Orders.Order, prices: QuantConnect.Orders.Fills.Prices, subscription_configs: typing.List[QuantConnect.Data.SubscriptionDataConfig] = None) -> float:
         """
-        Gets the fill price for a market order. A hour/daily market order that was resting before the current bar
+        Gets the fill price for a market order. An hour/daily market order that was resting before the current bar
         opened - it predates the bar, e.g. it was placed after the previous close or while waiting for fresh data -
         fills at the bar open (the price when trading resumed, like a MarketOnOpenOrder) instead of the
         bar close. An order placed during the bar still fills at the current price.
@@ -281,7 +281,7 @@ class FillModel(System.Object, QuantConnect.Orders.Fills.IFillModel):
 
     def get_prices_checking_python_wrapper(self, asset: QuantConnect.Securities.Security, direction: QuantConnect.Orders.OrderDirection) -> QuantConnect.Orders.Fills.Prices:
         """
-        This is required due to a limitation in PythonNet to resolved
+        This is required due to a limitation in PythonNet to resolve
         overridden methods. get_prices
         
         This Class is protected.
@@ -303,7 +303,7 @@ class FillModel(System.Object, QuantConnect.Orders.Fills.IFillModel):
         """
         Gets the subscription data configs for the security, including internal configurations. Even though data
         from internal configurations is not sent to the algorithm.OnData, it still drives the security cache and the
-        data used for the fill. This is specially relevant for the continuous contract underlying mapped contracts,
+        data used for the fill. This is especially relevant for the continuous contract underlying mapped contracts,
         which are internal configurations.
         
         
@@ -511,7 +511,7 @@ class EquityFillModel(QuantConnect.Orders.Fills.FillModel):
 
     def get_prices_checking_python_wrapper(self, asset: QuantConnect.Securities.Security, direction: QuantConnect.Orders.OrderDirection) -> QuantConnect.Orders.Fills.Prices:
         """
-        This is required due to a limitation in PythonNet to resolved
+        This is required due to a limitation in PythonNet to resolve
         overridden methods. get_prices
         
         This Class is protected.

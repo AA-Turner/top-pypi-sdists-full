@@ -10,7 +10,7 @@ import httpx2
 from trajectory._base_client import SyncPage, make_request_options, path_template
 from trajectory._resource import APIResource
 from trajectory._response import to_raw_response_wrapper
-from trajectory._types import Headers, NotGiven, Omit, not_given, omit
+from trajectory._types import Headers, NotGiven, Omit, SequenceNotStr, not_given, omit
 from trajectory._utils import maybe_transform
 from trajectory.resources.specs.details import Details, DetailsWithRawResponse
 from trajectory.resources.specs.diagnostics.diagnostics import (
@@ -26,7 +26,9 @@ from trajectory.resources.specs.tools import Tools, ToolsWithRawResponse
 from trajectory.types.benchmark_runtime import BenchmarkRuntime
 from trajectory.types.create_benchmark_upload_response import CreateBenchmarkUploadResponse
 from trajectory.types.delete_benchmark_response import DeleteBenchmarkResponse
+from trajectory.types.evals.eval_run import EvalRun
 from trajectory.types.ingest_benchmark_response import IngestBenchmarkResponse
+from trajectory.types.rl.training_run_response import TrainingRunResponse
 from trajectory.types.specs.benchmark_list_item import BenchmarkListItem
 from trajectory.types.specs.benchmark_readiness import BenchmarkReadiness
 from trajectory.types.specs.benchmark_spec import BenchmarkSpec
@@ -306,8 +308,8 @@ class Specs(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> IngestBenchmarkResponse:
-    """Validate a spec manifest for a spec_id allocated by createBenchmarkUpload, persist it
-    canonically, and write the bench, task, and runtime rows.
+    """Validate a spec manifest for a spec_id allocated by createSpecUpload, persist it
+    canonically, and write the spec, task, and runtime rows.
 
     Args:
       project_id: The spec's project ID. Provide project_id or project_name for both new specs and
@@ -398,6 +400,118 @@ class Specs(APIResource):
       ),
     )
 
+  def list_training_runs(
+    self,
+    spec_id: str,
+    *,
+    has_training_execution: bool | None | Omit = omit,
+    status: SequenceNotStr[str] | None | Omit = omit,
+    cursor: str | None | Omit = omit,
+    limit: int | Omit = omit,
+    extra_headers: Headers | None = None,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    timeout: float | httpx2.Timeout | None | NotGiven = not_given,
+  ) -> SyncPage[TrainingRunResponse]:
+    """List training runs by creation time and ID, newest first. Cursors do not hold a
+    snapshot.
+
+    Args:
+      status: Return only runs in these statuses; repeat for each status.
+
+      extra_headers: Send extra headers
+
+      extra_query: Add additional query parameters to the request
+
+      extra_body: Add additional JSON properties to the request
+
+      timeout: Override the client-level default timeout for this request, in seconds
+    """
+    if isinstance(spec_id, str) and not spec_id:
+      raise ValueError(f"Expected a non-empty value for `spec_id` but received {spec_id!r}")
+    return self._get(
+      path_template(
+        "/api/v1/specs/{spec_id}/training-runs",
+        spec_id=spec_id,
+      ),
+      cast_to=SyncPage[TrainingRunResponse],
+      options=make_request_options(
+        params=maybe_transform(
+          {
+            "has_training_execution": has_training_execution,
+            "status": status,
+            "cursor": omit if cursor is None else cursor,
+            "limit": limit,
+          }
+        ),
+        extra_headers=extra_headers,
+        extra_query=extra_query,
+        extra_body=extra_body,
+        timeout=timeout,
+      ),
+    )
+
+  def list_evaluation_runs(
+    self,
+    spec_id: str,
+    *,
+    status: Iterable[
+      Literal["pending", "registered", "running", "completed", "failed", "cancelled"]
+    ]
+    | None
+    | Omit = omit,
+    training_run_id: str | None | Omit = omit,
+    base_model_slug: str | None | Omit = omit,
+    cursor: str | None | Omit = omit,
+    limit: int | Omit = omit,
+    extra_headers: Headers | None = None,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    timeout: float | httpx2.Timeout | None | NotGiven = not_given,
+  ) -> SyncPage[EvalRun]:
+    """List evaluation runs by creation time and ID, newest first. Cursors do not hold a
+    snapshot.
+
+    Args:
+      status: Return only runs in these statuses; repeat for each status.
+
+      training_run_id: Return only evaluations of this training run's checkpoints.
+
+      base_model_slug: Return only runs of this base model.
+
+      extra_headers: Send extra headers
+
+      extra_query: Add additional query parameters to the request
+
+      extra_body: Add additional JSON properties to the request
+
+      timeout: Override the client-level default timeout for this request, in seconds
+    """
+    if isinstance(spec_id, str) and not spec_id:
+      raise ValueError(f"Expected a non-empty value for `spec_id` but received {spec_id!r}")
+    return self._get(
+      path_template(
+        "/api/v1/specs/{spec_id}/eval-runs",
+        spec_id=spec_id,
+      ),
+      cast_to=SyncPage[EvalRun],
+      options=make_request_options(
+        params=maybe_transform(
+          {
+            "status": status,
+            "training_run_id": training_run_id,
+            "base_model_slug": base_model_slug,
+            "cursor": omit if cursor is None else cursor,
+            "limit": limit,
+          }
+        ),
+        extra_headers=extra_headers,
+        extra_query=extra_query,
+        extra_body=extra_body,
+        timeout=timeout,
+      ),
+    )
+
   def retrieve_readiness(
     self,
     spec_id: str,
@@ -457,6 +571,8 @@ class SpecsWithRawResponse:
     self.create_upload = to_raw_response_wrapper(resource.create_upload)
     self.register = to_raw_response_wrapper(resource.register)
     self.list_runtimes = to_raw_response_wrapper(resource.list_runtimes)
+    self.list_training_runs = to_raw_response_wrapper(resource.list_training_runs)
+    self.list_evaluation_runs = to_raw_response_wrapper(resource.list_evaluation_runs)
     self.retrieve_readiness = to_raw_response_wrapper(resource.retrieve_readiness)
 
   @cached_property

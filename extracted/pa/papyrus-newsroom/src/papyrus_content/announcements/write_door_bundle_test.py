@@ -156,7 +156,7 @@ print(json.dumps(answers))
 
 
 #: What each requirement of the image service function is imported as. A requirement not named here fails the test below until it is: say what the bundle carries.
-IMPORT_NAMES = {"pyyaml": "yaml", "citeproc-py": "citeproc", "anthus-markus": "markusmd", "latex2mathml": "latex2mathml", "pillow": "PIL", "awscrt": "awscrt", "humanus": "humanus", "pypdf": "pypdf",
+IMPORT_NAMES = {"pyyaml": "yaml", "citeproc-py": "citeproc", "anthus-markus": "markusmd", "latex2mathml": "latex2mathml", "pillow": "PIL", "awscrt": "awscrt", "humanus": "humanus", "pypdf": "pypdf", "cryptography": "cryptography",
                 "babel": "babel"}
 REQUIREMENTS = SOURCE.parents[0] / "amplify" / "functions" / "image-service" / "requirements.txt"
 
@@ -279,6 +279,7 @@ def seeded_door_state() -> dict:
         "announcements_release": [{"delivery": ids["release"]}],
         "announcements_delivery_review_set": [{"delivery": ids["review"], "approval": "none"}],
         "announcements_retry": [{"delivery": ids["retry"]}],
+        "announcements_resume_deliveries": [{"deliveries": [], "now": "2026-12-23T22:00:00Z"}],
         "announcements_draft": [{"delivery": ids["draft"], "replaces": 1, "text": "New first words.\n\nSecond words."}],
         "announcements_candidate_choose": [{"delivery": ids["candidate"], "candidate": candidate["id"], "replaces": 1}],
         "announcements_pinned_change": [{"delivery": ids["pinned"], "replaces": 2, "block": 1, "text": "Changed again."}],

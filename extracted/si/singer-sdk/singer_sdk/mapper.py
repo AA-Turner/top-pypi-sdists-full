@@ -5,10 +5,28 @@ Mappers allow inline stream transformation, filtering, aliasing, and duplication
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "ast",
+    "copy",
+    "datetime",
+    "faker",
+    "fnmatch",
+    "hashlib",
+    "importlib.util",
+    "json",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers._catalog",
+    "singer_sdk.helpers._flattening",
+    "singer_sdk.singerlib.catalog",
+    "singer_sdk.singerlib.types",
+    "singer_sdk.typing",
+    "uuid",
+}
+
 import abc
 import ast
 import copy
-import datetime
+import datetime as dt
 import fnmatch
 import hashlib
 import importlib.util
@@ -16,6 +34,7 @@ import json
 import logging
 import sys
 import typing as t
+import uuid
 
 import simpleeval
 
@@ -38,6 +57,7 @@ if t.TYPE_CHECKING:
 
     from singer_sdk.helpers._flattening import FlatteningOptions
     from singer_sdk.singerlib.catalog import Catalog
+    from singer_sdk.singerlib.types import KeyProperties
 
 
 MAPPER_ELSE_OPTION = "__else__"
@@ -74,6 +94,36 @@ def sha256(string: str) -> str:
     return hashlib.sha256(string.encode("utf-8")).hexdigest()
 
 
+def uuid4() -> str:
+    """Generate a random UUID for use in a stream map expression.
+
+    Returns:
+        The string representation of a random version 4 UUID.
+    """
+    return str(uuid.uuid4())
+
+
+def check_uuid(value: object, version: int | None = None) -> bool:
+    """Check whether a value is a valid UUID string.
+
+    Args:
+        value: Value to validate.
+        version: Optional UUID version to require.
+
+    Returns:
+        Whether the value is a valid UUID string of the requested version.
+    """
+    if not isinstance(value, str):
+        return False
+
+    try:
+        parsed = uuid.UUID(value)
+    except ValueError:
+        return False
+
+    return version is None or parsed.version == version
+
+
 StreamMapsDict: t.TypeAlias = dict[str, str | dict | None]
 
 
@@ -84,7 +134,7 @@ class StreamMap(abc.ABC):
         self,
         stream_alias: str,
         raw_schema: dict,
-        key_properties: t.Sequence[str] | None,
+        key_properties: KeyProperties | None,
         flattening_options: FlatteningOptions | None,
     ) -> None:
         """Initialize mapper.
@@ -198,7 +248,8 @@ class DefaultStreamMap(StreamMap):
 class RemoveRecordTransform(DefaultStreamMap):
     """Default mapper which simply excludes any records."""
 
-    def transform(self, record: dict) -> None:  # noqa: PLR6301
+    @override
+    def transform(self, record: dict) -> None:
         """Return None (always exclude).
 
         Args:
@@ -206,7 +257,8 @@ class RemoveRecordTransform(DefaultStreamMap):
         """
         _ = record  # Drop the record
 
-    def get_filter_result(self, record: dict) -> bool:  # noqa: ARG002, PLR6301
+    @override
+    def get_filter_result(self, record: dict) -> bool:
         """Exclude all records.
 
         Args:
@@ -221,6 +273,7 @@ class RemoveRecordTransform(DefaultStreamMap):
 class SameRecordTransform(DefaultStreamMap):
     """Default mapper which simply returns the original records."""
 
+    @override
     def transform(self, record: dict) -> dict | None:
         """Return original record unchanged.
 
@@ -232,7 +285,8 @@ class SameRecordTransform(DefaultStreamMap):
         """
         return super().transform(record)
 
-    def get_filter_result(self, record: dict) -> bool:  # noqa: ARG002, PLR6301
+    @override
+    def get_filter_result(self, record: dict) -> bool:
         """Return True (always include).
 
         Args:
@@ -267,7 +321,7 @@ class _MapperEval(simpleeval.EvalWithCompoundTypes):
     @override
     def _eval(self, node: ast.AST) -> t.Any:
         try:
-            handler = self.nodes[type(node)]  # ty:ignore[invalid-argument-type, not-subscriptable]
+            handler = self.nodes[type(node)]  # ty:ignore[not-subscriptable]
         except KeyError:
             msg = f"Sorry, {type(node).__name__} is not available in this evaluator"
             raise simpleeval.FeatureNotAvailable(msg) from None
@@ -291,7 +345,7 @@ class _MapperEval(simpleeval.EvalWithCompoundTypes):
 
         if callable(self.names):
             try:
-                val = self.names(node)  # ty:ignore[call-top-callable]
+                val = self.names(node)
                 self._check_disallowed_items(val)
             except simpleeval.NameNotDefined:
                 pass
@@ -319,7 +373,7 @@ class CustomStreamMap(StreamMap):
         map_config: dict,
         faker_config: dict,
         raw_schema: dict,
-        key_properties: t.Sequence[str] | None,
+        key_properties: KeyProperties | None,
         map_transform: dict,
         flattening_options: FlatteningOptions | None,
         *,
@@ -360,6 +414,7 @@ class CustomStreamMap(StreamMap):
         )
         self.fake = self._init_faker_instance()
 
+    @override
     def transform(self, record: dict) -> dict | None:
         """Return a transformed record.
 
@@ -372,6 +427,7 @@ class CustomStreamMap(StreamMap):
         transformed_record = self._transform_fn(record)
         return super().transform(transformed_record) if transformed_record else None
 
+    @override
     def get_filter_result(self, record: dict) -> bool:
         """Return True to include or False to exclude.
 
@@ -385,23 +441,21 @@ class CustomStreamMap(StreamMap):
 
     @property
     def functions(self) -> dict[str, t.Callable]:
-        """Get available transformation functions.
-
-        Returns:
-            Functions which should be available for expression evaluation.
-        """
+        """Available transformation functions."""
         funcs: dict[str, t.Any] = dict(simpleeval.DEFAULT_FUNCTIONS)
         funcs["md5"] = md5
         funcs["sha256"] = sha256
-        funcs["datetime"] = simpleeval.ModuleWrapper(datetime)
+        funcs["datetime"] = simpleeval.ModuleWrapper(dt)
         funcs["bool"] = bool
         funcs["json"] = simpleeval.ModuleWrapper(json)
+        funcs["uuid4"] = uuid4
+        funcs["check_uuid"] = check_uuid
         return funcs
 
     def _eval(
         self,
         expr: str,
-        expr_parsed: ast.Expr,
+        expr_parsed: ast.stmt,
         record: dict,
         property_name: str | None,
     ) -> str | int | float:
@@ -479,10 +533,10 @@ class CustomStreamMap(StreamMap):
         if expr.startswith("int("):
             return th.IntegerType()
 
-        if expr.startswith("str("):
+        if expr.startswith(("str(", "uuid4(")):
             return th.StringType()
 
-        if expr.startswith("bool("):
+        if expr.startswith(("bool(", "check_uuid(")):
             return th.BooleanType()
 
         if expr.startswith("json.dumps("):
@@ -521,7 +575,7 @@ class CustomStreamMap(StreamMap):
         include_by_default = True
         if filter_rule is not None:
             try:
-                filter_rule_parsed: ast.Expr = ast.parse(filter_rule).body[0]  # type: ignore[assignment]
+                filter_rule_parsed: ast.stmt = ast.parse(filter_rule).body[0]
             except (SyntaxError, IndexError) as ex:
                 msg = f"Failed to parse expression {filter_rule}."
                 raise MapExpressionError(msg) from ex
@@ -565,8 +619,7 @@ class CustomStreamMap(StreamMap):
             # Start with only the defined (or transformed) key properties
             transformed_schema = th.PropertiesList().to_dict()
 
-        if "properties" not in transformed_schema:
-            transformed_schema["properties"] = {}
+        transformed_schema.setdefault("properties", {})
 
         stream_map_parsed: list[tuple[str, str | None, ast.Expr | None]] = []
         for prop_key, prop_def in list(stream_map.items()):
@@ -636,7 +689,7 @@ class CustomStreamMap(StreamMap):
 
         def eval_filter(
             filter_rule: str,
-            filter_rule_parsed: ast.Expr,
+            filter_rule_parsed: ast.stmt,
         ) -> t.Callable[[dict], bool]:
             def _inner(record: dict) -> bool:
                 filter_result = self._eval(
@@ -689,7 +742,7 @@ class CustomStreamMap(StreamMap):
                         result[key_property] = record[key_property]
 
             for prop_key, prop_def, prop_def_parsed in stream_map_parsed:
-                if prop_def in {None, NULL_STRING}:
+                if prop_def is None or prop_def == NULL_STRING:
                     # Remove property from result
                     result.pop(prop_key, None)
                     continue
@@ -697,7 +750,7 @@ class CustomStreamMap(StreamMap):
                 if isinstance(prop_def_parsed, ast.Expr):
                     # Apply property transform
                     result[prop_key] = self._eval(
-                        expr=prop_def,  # type: ignore[arg-type]
+                        expr=prop_def,
                         expr_parsed=prop_def_parsed,
                         record=record,
                         property_name=prop_key,
@@ -739,7 +792,7 @@ class PluginMapper:
     def __init__(
         self,
         plugin_config: dict[str, StreamMapsDict],
-        logger: logging.Logger,
+        logger: logging.Logger | logging.LoggerAdapter,
     ) -> None:
         """Initialize mapper.
 
@@ -791,13 +844,18 @@ class PluginMapper:
             catalog: TODO
         """
         for catalog_entry in catalog.streams:
+            stream_name = catalog_entry.stream or catalog_entry.tap_stream_id
+            schema = catalog_entry.schema.to_dict()
+            mask = catalog_entry.metadata.resolve_selection()
+
+            # Unselected streams keep their full schema so they still have a
+            # mapper if later force-selected (e.g. for a connection test).
+            if mask[()]:
+                schema = get_selected_schema(stream_name, schema, mask)
+
             self.register_raw_stream_schema(
-                catalog_entry.stream or catalog_entry.tap_stream_id,
-                get_selected_schema(
-                    catalog_entry.stream or catalog_entry.tap_stream_id,
-                    catalog_entry.schema.to_dict(),
-                    catalog_entry.metadata.resolve_selection(),
-                ),
+                stream_name,
+                schema,
                 catalog_entry.key_properties,
             )
 
@@ -805,7 +863,7 @@ class PluginMapper:
         self,
         stream_name: str,
         schema: dict,
-        key_properties: t.Sequence[str] | None,
+        key_properties: KeyProperties | None,
     ) -> None:
         """Register a new stream as described by its name and schema.
 

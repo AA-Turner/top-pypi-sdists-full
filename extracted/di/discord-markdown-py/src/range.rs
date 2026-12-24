@@ -1,41 +1,31 @@
 //! Modifiers as style ranges.
 //!
 //! Instead of parsing a modifier's content recursively, parsing records each run of modifier
-//! delimiters as a [`Delim`] token and carries on. [`resolve`] then pairs the tokens across the whole
-//! message with a delimiter stack, and applies each pair to the finished tree as a range: wrapping
-//! the inline content it covers, and splitting at every block, so no modifier holds a block.
-//! Nothing about a modifier depends on where it sits relative to other rules.
+//! delimiters as a [`Delim`] token and carries on, writing the message as a flat run of
+//! [`Event`]s. [`resolve`] then pairs the tokens across the whole message with a delimiter stack,
+//! and builds the finished tree from the events with each pair applied as a range: wrapping the
+//! inline content it covers, and splitting at every block, so no modifier holds a block. Nothing
+//! about a modifier depends on where it sits relative to other rules.
 
 pub mod delim;
 pub mod lossless;
 pub mod pair;
 
-use std::collections::HashMap;
-
 use crate::{
 	lossless::LinkKind,
 	node::{
-		Block, Blocks, Element, Elements, Id, Ids, Inline, Inlines, SpannedBlock, SpannedElement,
-		SpannedInline,
+		Block, Container, Element, Event, Events, Id, Ids, Inline, Inlines, SpannedBlock,
+		SpannedElement, SpannedEvent, SpannedInline,
 		block::{Heading, List, Subtext, list::item::Item},
-		flatten,
+		event, flatten, flatten_owned,
 		inline::link::Link,
 	},
 	span::{Span, Spanned},
 	syntax::SyntaxSet,
 };
 use delim::{Delim, Neighbor, Offset};
-use pair::{MatchCursor, Matches, RangeId, RangeTree, Token, pair};
+use pair::{MatchCursor, Matched, Matches, RangeId, RangeTree, Token, pair};
 use tracing::Level;
-
-/// What the top level of a scope holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Content {
-	/// Blocks, as a message or a quote does: leftover delimiters are wrapped in paragraphs.
-	Blocks,
-	/// Inline content, as link text is.
-	Inline,
-}
 
 /// What [`resolve`] does with a delimiter run that the parse could only guess was one, but that
 /// matched nothing: an opener that block syntax was recognized after, or a run straight after a
@@ -48,6 +38,10 @@ pub enum Unmatched {
 	Text,
 }
 
+/// The events of a message from where a read of them has reached, each handed over as it is
+/// passed.
+type Rest<'data, S> = std::vec::IntoIter<SpannedEvent<'data, S>>;
+
 /// The first pass: every delimiter in document order, with the characters around it.
 struct Collect {
 	tokens: Vec<Token>,
@@ -55,13 +49,25 @@ struct Collect {
 	pending: usize,
 	/// The last character before the current position; a line ending at the start of a block.
 	prev: Neighbor,
-	/// How many leaves the walk has passed.
+	/// How many leaves the read has passed.
 	leaves: usize,
-	/// Whether the last thing the walk passed was a detected URL.
+	/// Whether the last thing the read passed was a detected URL.
 	after_url: bool,
 }
 
 impl Collect {
+	/// A read that has passed nothing yet. A token still pending at the end keeps the line ending
+	/// it was created with.
+	fn new() -> Self {
+		Self {
+			tokens: Vec::new(),
+			pending: 0,
+			prev: Neighbor::LINE_END,
+			leaves: 0,
+			after_url: false,
+		}
+	}
+
 	/// Move past something beginning with `first` and ending with `last`.
 	fn chars(&mut self, first: Neighbor, last: Neighbor) {
 		for token in &mut self.tokens[self.pending..] {
@@ -71,20 +77,54 @@ impl Collect {
 		self.prev = last;
 	}
 
-	/// Walk `seq` in document order, recording every delimiter in it and in its containers.
+	/// Read the events of a message in document order, recording every delimiter in them.
 	#[tracing::instrument(name = "collect", level = Level::TRACE, skip_all)]
-	fn seq<S: Span>(&mut self, seq: &[SpannedElement<'_, S>]) {
-		for node in seq {
-			let after_url = std::mem::take(&mut self.after_url);
-			match &node.value {
-				Element::Delim(delim) => self.delim(*delim, after_url),
-				element => {
-					self.element(element);
-					self.after_url =
-						matches!(element, Element::Link(link) if link.kind == LinkKind::Detected);
+	fn events<S: Span>(&mut self, events: &[SpannedEvent<'_, S>]) {
+		for event in events {
+			match &event.value {
+				Event::Piece(piece) => self.piece(piece),
+				// A delimiter just before a block reads the first character in it, as `*` does in
+				// `*1. foo`, and one beginning a block reads the line ending before it.
+				Event::Open { .. } => {
+					self.after_url = false;
+					self.prev = Neighbor::LINE_END;
+				}
+				// A delimiter ending a block reads the line ending after it. So does one beside a
+				// blank line, which is never wrapped, so it does not count as a leaf: a range
+				// holding nothing else, like the one `**\n\n**` would make, wraps nothing at all.
+				Event::Close { .. } | Event::Empty => {
+					self.after_url = false;
+					self.chars(Neighbor::LINE_END, Neighbor::LINE_END);
 				}
 			}
 		}
+	}
+
+	/// Read a sequence of inline content, like link text, recording every delimiter in it.
+	fn seq<S: Span>(&mut self, seq: &[SpannedElement<'_, S>]) {
+		for piece in seq {
+			self.piece(&piece.value);
+		}
+	}
+
+	/// Move past `piece`: a delimiter, which is recorded, or a leaf, which counts as one and
+	/// reads as its first and last characters.
+	fn piece<S: Span>(&mut self, piece: &Element<'_, S>) {
+		let after_url = std::mem::take(&mut self.after_url);
+		match piece {
+			Element::Delim(delim) => return self.delim(*delim, after_url),
+			Element::Text(text) => {
+				if let (Some(first), Some(last)) = (text.chars().next(), text.chars().last()) {
+					self.chars(Neighbor::Char(first), Neighbor::Char(last));
+				}
+			}
+			Element::Link(link) => {
+				self.chars(Neighbor::Atom, Neighbor::Atom);
+				self.after_url = link.kind == LinkKind::Detected;
+			}
+			_ => self.chars(Neighbor::Atom, Neighbor::Atom),
+		}
+		self.leaves += 1;
 	}
 
 	/// Record `delim` as a token, with the character before it; the one after it is filled in by
@@ -93,6 +133,10 @@ impl Collect {
 		let prev = self.prev;
 		let ch = Neighbor::Char(delim.ch.char());
 		self.chars(ch, ch);
+		// a scope with one delimiter has a few, to pair with it
+		if self.tokens.capacity() == 0 {
+			self.tokens.reserve(8);
+		}
 		self.tokens.push(Token {
 			delim,
 			prev,
@@ -106,171 +150,54 @@ impl Collect {
 		}
 	}
 
-	/// Move past `element`, which is not a delimiter: through the sequences of a container, or over
-	/// a leaf, which counts as one and reads as its first and last characters.
-	fn element<S: Span>(&mut self, element: &Element<'_, S>) {
-		// A delimiter just before a block reads its first character, as `*` does in `*1. foo`;
-		// one ending a block reads the line ending.
-		if element.is_container() {
-			for (_, content) in element.sequences() {
-				self.prev = Neighbor::LINE_END;
-				self.seq(content);
-				self.chars(Neighbor::LINE_END, Neighbor::LINE_END);
+	/// The second pass: pair what was recorded.
+	///
+	/// # Errors
+	/// As [`resolve`].
+	fn pair(
+		self,
+		allowed: SyntaxSet,
+		unmatched: Unmatched,
+	) -> Result<(Matches, RangeTree), Vec<Offset>> {
+		let tokens = self.tokens;
+		let (matches, ranges) = pair(&tokens, allowed);
+
+		if unmatched == Unmatched::Reject {
+			let unmatched: Vec<Offset> = tokens
+				.iter()
+				.enumerate()
+				.filter(|(index, token)| {
+					(token.delim.before_block || token.after_url)
+						&& matches.leftover(*index) == token.delim.len
+				})
+				.map(|(_, token)| token.delim.start)
+				.collect();
+			if !unmatched.is_empty() {
+				return Err(unmatched);
 			}
-			return;
 		}
 
-		match element {
-			Element::Text(text) => {
-				if let (Some(first), Some(last)) = (text.chars().next(), text.chars().last()) {
-					self.chars(Neighbor::Char(first), Neighbor::Char(last));
-				}
-			}
-			// A blank line is never wrapped (see `placement`), so it does not count: a range
-			// holding nothing else, like the one `**\n\n**` would make, wraps nothing at all.
-			Element::Empty => {
-				self.chars(Neighbor::LINE_END, Neighbor::LINE_END);
-				return;
-			}
-			_ => self.chars(Neighbor::Atom, Neighbor::Atom),
-		}
-		self.leaves += 1;
+		Ok((matches, ranges))
 	}
 }
 
-/// The innermost ranges open at the first and at the last leaf of some content.
-#[derive(Debug, Clone, Copy)]
-struct Reach {
-	first: Option<RangeId>,
-	last: Option<RangeId>,
+/// A modifier being built: one range, around the pieces of one sequence that it covers.
+struct Frame<'data, S: Span> {
+	range: RangeId,
+	content: Vec<SpannedInline<'data, S>>,
+	/// What the range's delimiters span, of those directly in the sequence, which the modifier
+	/// takes in.
+	delimiters: Option<S>,
 }
 
-impl Reach {
-	/// A single leaf, inside `open`.
-	fn leaf(open: Option<RangeId>) -> Self {
-		Self {
-			first: open,
-			last: open,
-		}
-	}
-
-	/// The innermost range open across all of it.
-	fn cover(self, ranges: &RangeTree) -> Option<RangeId> {
-		ranges.common(self.first, self.last)
-	}
-
-	/// Two pieces of content, one after the other, either of which may hold no leaf.
-	fn join(a: Option<Self>, b: Option<Self>) -> Option<Self> {
-		match (a, b) {
-			(Some(a), Some(b)) => Some(Self {
-				first: a.first,
-				last: b.last,
-			}),
-			_ => a.or(b),
-		}
-	}
-}
-
-/// Where a range covering a piece is wrapped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Placement {
-	/// Around the piece.
-	Here,
-	/// Inside the piece, which is a container.
-	Inside,
-	/// Not at all, as a blank line between blocks is left uncovered.
-	Nowhere,
-}
-
-/// Where a range covering `piece`, in a sequence holding `content`, is wrapped. Among blocks it
-/// never wraps the block itself, so no modifier holds one.
-fn placement<S: Span>(piece: &Element<'_, S>, content: Content) -> Placement {
-	match (content, piece) {
-		(Content::Blocks, Element::Empty) => Placement::Nowhere,
-		(Content::Blocks, element) if element.is_container() => Placement::Inside,
-		// leftover delimiters among blocks are wrapped inside the paragraph made for them
-		_ => Placement::Here,
-	}
-}
-
-/// What [`Place`] decides for one piece of a sequence.
-struct PieceInfo {
-	/// The innermost range wrapped around it in its sequence. The ranges around that one are too,
-	/// less any an ancestor already applies.
-	wrap: Option<RangeId>,
-	/// Its [`Element::sequences`], in order; empty unless it is a container.
-	seqs: Vec<SeqInfo>,
-}
-
-/// What [`Place`] decides for each piece of a sequence, in order.
-type SeqInfo = Vec<PieceInfo>;
-
-/// The third pass: where each range is wrapped.
-struct Place<'a> {
-	matches: MatchCursor<'a>,
-	ranges: &'a RangeTree,
-	/// The innermost range open where the walk is.
-	open: Option<RangeId>,
-}
-
-impl Place<'_> {
-	/// Decide where every range covering a piece of `seq`, which holds `content`, is wrapped, and
-	/// find how far into the ranges `seq` as a whole reaches.
-	#[tracing::instrument(name = "place", level = Level::TRACE, skip_all)]
-	fn seq<S: Span>(
-		&mut self,
-		seq: &[SpannedElement<'_, S>],
-		content: Content,
-	) -> (Option<Reach>, SeqInfo) {
-		let mut reach = None;
-		let mut info = Vec::with_capacity(seq.len());
-		for piece in seq {
-			let (piece_reach, seqs) = self.piece(&piece.value);
-			let cover = piece_reach.and_then(|reach| reach.cover(self.ranges));
-			reach = Reach::join(reach, piece_reach);
-			// a piece's placement is the same for every range, so the ranges wrapped around it are
-			// all of those covering it, or none
-			let wrap = (placement(&piece.value, content) == Placement::Here)
-				.then_some(cover)
-				.flatten();
-			info.push(PieceInfo { wrap, seqs });
-		}
-		(reach, info)
-	}
-
-	/// Walk past `node`, tracking which range is open: the reach of its leaves, and what is decided
-	/// for the sequences inside it.
-	fn piece<S: Span>(&mut self, node: &Element<'_, S>) -> (Option<Reach>, Vec<SeqInfo>) {
-		match node {
-			Element::Delim(delim) => {
-				let matched = self.matches.take(delim);
-				if let Some(&outer) = matched.closes.last() {
-					self.open = self.ranges[outer].parent;
-				}
-				// leftover characters are a leaf, between what it closes and what it opens
-				let reach = (matched.leftover > 0).then_some(Reach::leaf(self.open));
-				if let Some(&inner) = matched.opens.last() {
-					self.open = Some(inner);
-				}
-				(reach, Vec::new())
-			}
-			element if element.is_container() => {
-				let mut reach = None;
-				let mut seqs = Vec::new();
-				for (content, nodes) in element.sequences() {
-					let (content_reach, info) = self.seq(nodes, content);
-					reach = Reach::join(reach, content_reach);
-					seqs.push(info);
-				}
-				(reach, seqs)
-			}
-			_ => (Some(Reach::leaf(self.open)), Vec::new()),
-		}
-	}
-}
-
-/// The last pass: rebuild the tree with every range applied.
-struct Rebuild<'a> {
+/// The last pass: build the tree with every range applied.
+///
+/// A range covers every leaf between its delimiters, in whatever blocks those are, and is wrapped
+/// inside each sequence of inline content that holds any of them, so no modifier holds a block.
+/// The read knows which ranges are open at each leaf it passes, so it builds each sequence's
+/// modifiers as it goes: one is begun at the first leaf its range covers there, and finished
+/// where the range closes or the sequence ends.
+struct Rebuild<'a, 'data, S: Span> {
 	matches: MatchCursor<'a>,
 	ranges: &'a RangeTree,
 	allowed: SyntaxSet,
@@ -278,9 +205,20 @@ struct Rebuild<'a> {
 	base: Id,
 	/// The ids of the parse, for the link text resolved inside this scope.
 	ids: &'a mut Ids,
+	/// The innermost range open where the read is.
+	open: Option<RangeId>,
+	/// The modifiers around where the read is in the sequence of inline content it is in,
+	/// outermost first: each is a piece of the one before it, and the first is a piece of the
+	/// sequence. Empty between sequences.
+	frames: Vec<Frame<'data, S>>,
+	/// The ranges that a delimiter directly in that sequence opened, with its span.
+	opened: Vec<(RangeId, S)>,
+	/// Whether that sequence, as built so far, is one that [`flatten`] would change: with text
+	/// beside text, a modifier beside one it merges with, or one inside its own kind.
+	unflat: bool,
 }
 
-impl<'a> Rebuild<'a> {
+impl<'a, 'data, S: Span> Rebuild<'a, 'data, S> {
 	/// A rebuild of `ranges`, claiming their spoiler ids from `ids`.
 	fn new(
 		matches: &'a Matches,
@@ -296,249 +234,433 @@ impl<'a> Rebuild<'a> {
 			allowed,
 			base,
 			ids,
+			open: None,
+			frames: Vec::new(),
+			opened: Vec::new(),
+			unflat: false,
 		}
 	}
 
-	/// The ranges wrapped around a piece whose innermost is `wrap`, innermost first, less what the
-	/// `applied` outermost of them an ancestor already applies.
-	fn around(&self, wrap: Option<RangeId>, applied: usize) -> Vec<RangeId> {
-		self.ranges
-			.ancestors(wrap)
-			.take_while(|&range| self.ranges[range].depth > applied)
-			.collect()
-	}
-
-	/// Rebuild a sequence of blocks, whose ancestors already apply the outermost `applied` ranges
-	/// covering it. No range is wrapped around a block, only inside it.
-	#[tracing::instrument(name = "rebuild_blocks", level = Level::TRACE, skip(self, seq, info))]
-	fn blocks<'data, S: Span>(
-		&mut self,
-		seq: Vec<SpannedElement<'data, S>>,
-		info: SeqInfo,
-		applied: usize,
-	) -> Vec<SpannedBlock<'data, S>> {
-		let mut blocks = Vec::with_capacity(seq.len());
-		for (piece, info) in seq.into_iter().zip(info) {
-			let span = piece.span.clone();
-			if let Some(value) = self.block(piece, info, applied) {
-				blocks.push(Spanned { value, span });
-			}
+	/// Build the blocks that `events` begin with, up to where the container holding them closes
+	/// or the events end. No range is wrapped around a block, only inside it.
+	#[tracing::instrument(name = "rebuild_blocks", level = Level::TRACE, skip_all)]
+	fn blocks(&mut self, events: &mut Rest<'data, S>) -> Vec<SpannedBlock<'data, S>> {
+		let mut blocks = Vec::with_capacity(event::children(events.as_slice()));
+		while events
+			.as_slice()
+			.first()
+			.is_some_and(|event| !matches!(event.value, Event::Close { .. }))
+		{
+			let Some(event) = events.next() else {
+				break;
+			};
+			blocks.extend(self.block(event, events));
 		}
 		blocks
 	}
 
-	/// Rebuild one piece of a sequence of blocks, given what [`Place`] decided for it. [`None`] for
-	/// a paragraph left with nothing in it.
-	fn block<'data, S: Span>(
+	/// Build the block that `event` begins, with the rest of it from `events`. [`None`] for a
+	/// paragraph left with nothing in it.
+	fn block(
 		&mut self,
-		piece: SpannedElement<'data, S>,
-		info: PieceInfo,
-		applied: usize,
-	) -> Option<Block<'data, S>> {
-		// in the order of `Element::sequences`
-		let mut seqs = info.seqs.into_iter();
-		let mut next = move || seqs.next().expect("placed");
-		let Spanned { value, span } = piece;
-		Some(match value {
-			Element::Paragraph(content) => {
-				let content = self.inline_content(content, next(), applied);
+		event: SpannedEvent<'data, S>,
+		events: &mut Rest<'data, S>,
+	) -> Option<SpannedBlock<'data, S>> {
+		let Spanned { value, span } = event;
+		let (container, len) = match value {
+			Event::Open { container, len } => (container, len),
+			Event::Empty => {
+				return Some(Spanned {
+					value: Block::Empty,
+					span,
+				});
+			}
+			// Inline content among blocks -- leftover delimiters, the only kind the grammar puts
+			// here -- gets a paragraph, with the ranges around it inside. They span what they
+			// hold: a delimiter among blocks is in no sequence of inline content.
+			Event::Piece(piece) => {
+				let (inline, around) = match piece {
+					Element::Delim(delim) => {
+						let matched = self.matches.take(&delim);
+						self.close(matched);
+						// leftover characters sit between what it closes and what it opens
+						let around = self.open;
+						self.open(matched);
+						if matched.leftover == 0 {
+							return None;
+						}
+						(Inline::Text(delim.ch.run(matched.leftover)), around)
+					}
+					piece => (self.atom(piece), self.open),
+				};
+				let mut content = vec![Spanned {
+					value: inline,
+					span: span.clone(),
+				}];
+				for range in self.ranges.ancestors(around) {
+					content = vec![self.modifier(range, content, span.clone(), None)];
+				}
+				flatten(&mut content);
+				return Some(Spanned {
+					value: Block::Paragraph(Spanned {
+						value: content,
+						span: span.clone(),
+					}),
+					span,
+				});
+			}
+			Event::Close { .. } => unreachable!("a container closes after its content"),
+		};
+
+		let (value, span) = match container {
+			Container::Paragraph => {
+				let (content, span) = self.inline_content(events, len);
 				// nothing but delimiters, all of which were spent
 				if content.value.is_empty() {
 					return None;
 				}
-				Block::Paragraph(content)
+				(Block::Paragraph(content), span)
 			}
-			Element::Heading(Heading { level, content }) => Block::Heading(Heading {
-				level,
-				content: self.inline_content(content, next(), applied),
-			}),
-			Element::Subtext(Subtext { content }) => Block::Subtext(Subtext {
-				content: self.inline_content(content, next(), applied),
-			}),
-			Element::Quote(_, content) => {
-				Block::Quote(self.block_content(content, next(), applied))
+			Container::Heading { level } => {
+				let (content, span) = self.inline_content(events, len);
+				(Block::Heading(Heading { level, content }), span)
 			}
-			Element::List(List { kind, items }) => Block::List(List {
-				kind,
-				items: Spanned {
-					value: items
-						.value
-						.into_iter()
-						.map(|item| Item {
-							content: self.block_content(item.content, next(), applied),
-						})
-						.collect(),
-					span: items.span,
-				},
-			}),
-			Element::Empty => Block::Empty,
-			// Inline content among blocks -- leftover delimiters, the only kind the grammar puts
-			// here -- gets a paragraph, with the ranges around it inside.
-			value => {
-				let around = self.around(info.wrap, applied);
-				let inline = self.inline(
-					Spanned {
-						value,
-						span: span.clone(),
-					},
-					None,
-				)?;
-				Block::Paragraph(Spanned {
-					value: wrap(
-						vec![(inline, around)],
-						self.ranges,
-						self.base,
-						&HashMap::new(),
-					),
-					span,
-				})
+			Container::Subtext => {
+				let (content, span) = self.inline_content(events, len);
+				(Block::Subtext(Subtext { content }), span)
 			}
-		})
-	}
-
-	/// [`Self::blocks`] for the content of a container.
-	fn block_content<'data, S: Span>(
-		&mut self,
-		nodes: Elements<'data, S>,
-		info: SeqInfo,
-		applied: usize,
-	) -> Blocks<'data, S> {
-		Spanned {
-			value: self.blocks(nodes.value, info, applied),
-			span: nodes.span,
-		}
-	}
-
-	/// Rebuild a sequence of inline content, whose ancestors already apply the outermost `applied`
-	/// ranges covering it, wrapping it in the rest.
-	#[tracing::instrument(name = "rebuild_inlines", level = Level::TRACE, skip(self, seq, info))]
-	fn inlines<'data, S: Span>(
-		&mut self,
-		seq: Vec<SpannedElement<'data, S>>,
-		info: SeqInfo,
-		applied: usize,
-	) -> Vec<SpannedInline<'data, S>> {
-		let mut items = Vec::with_capacity(seq.len());
-		// the delimiters directly in this sequence, whose spans a node wrapped here takes in
-		let mut delimiters: HashMap<RangeId, Vec<S>> = HashMap::new();
-		for (piece, info) in seq.into_iter().zip(info) {
-			let around = self.around(info.wrap, applied);
-			if let Some(inline) = self.inline(piece, Some(&mut delimiters)) {
-				items.push((inline, around));
+			Container::Quote(_) => {
+				let content = self.blocks(events);
+				let (span, content_span) = closed(events);
+				let content = Spanned {
+					value: content,
+					span: content_span,
+				};
+				(Block::Quote(content), span)
 			}
-		}
-
-		wrap(items, self.ranges, self.base, &delimiters)
-	}
-
-	/// [`Self::inlines`] for the content of a container.
-	fn inline_content<'data, S: Span>(
-		&mut self,
-		nodes: Elements<'data, S>,
-		info: SeqInfo,
-		applied: usize,
-	) -> Inlines<'data, S> {
-		Spanned {
-			value: self.inlines(nodes.value, info, applied),
-			span: nodes.span,
-		}
-	}
-
-	/// Rebuild one piece of inline content. Leftover delimiters come back as text; [`None`] if a
-	/// delimiter was spent entirely.
-	fn inline<'data, S: Span>(
-		&mut self,
-		piece: SpannedElement<'data, S>,
-		delimiters: Option<&mut HashMap<RangeId, Vec<S>>>,
-	) -> Option<SpannedInline<'data, S>> {
-		let Spanned { value, span } = piece;
-		let value = match value {
-			Element::Delim(delim) => {
-				let matched = self.matches.take(&delim);
-				if let Some(delimiters) = delimiters {
-					for &range in matched.opens.iter().chain(&matched.closes) {
-						delimiters.entry(range).or_default().push(span.clone());
-					}
+			Container::List(kind) => {
+				let mut items = Vec::with_capacity(event::children(events.as_slice()));
+				while events
+					.as_slice()
+					.first()
+					.is_some_and(|event| matches!(event.value, Event::Open { .. }))
+				{
+					events.next();
+					let content = self.blocks(events);
+					let (_, span) = closed(events);
+					items.push(Item {
+						content: Spanned {
+							value: content,
+							span,
+						},
+					});
 				}
-				let leftover = matched.leftover;
-				if leftover == 0 {
-					return None;
-				}
-				Inline::Text(delim.ch.char().to_string().repeat(leftover).into())
+				let (span, items_span) = closed(events);
+				let items = Spanned {
+					value: items,
+					span: items_span,
+				};
+				(Block::List(List { kind, items }), span)
 			}
-			Element::Emoji(emoji) => Inline::Emoji(emoji),
-			Element::Timestamp(timestamp) => Inline::Timestamp(timestamp),
-			Element::Mention(mention) => Inline::Mention(mention),
-			// link text is a scope of its own
-			Element::Link(link) => Inline::Link(resolve_link(link, self.allowed, self.ids)),
-			Element::Code(code) => Inline::Code(code),
-			Element::CodeBlock(code_block) => Inline::CodeBlock(code_block),
-			Element::Text(text) => Inline::Text(text),
-			Element::Heading(_)
-			| Element::List(_)
-			| Element::Paragraph(_)
-			| Element::Quote(..)
-			| Element::Subtext(_)
-			| Element::Empty => {
-				unreachable!("inline content is parsed with the inline rules alone")
-			}
+			Container::Item => unreachable!("an item is read by its list"),
 		};
 		Some(Spanned { value, span })
 	}
-}
 
-/// Wrap each run of `items` sharing their outermost range in that range's node. Each item lists
-/// the ranges to wrap it in, innermost first.
-///
-/// A wrapping node spans its content and, of `delimiters` -- the spans of the delimiters beside
-/// `items` -- its own. A spoiler's id is the one of `base`'s block for its range.
-fn wrap<'data, S: Span>(
-	items: Vec<(SpannedInline<'data, S>, Vec<RangeId>)>,
-	ranges: &RangeTree,
-	base: Id,
-	delimiters: &HashMap<RangeId, Vec<S>>,
-) -> Vec<SpannedInline<'data, S>> {
-	let mut out = Vec::with_capacity(items.len());
-	let mut items = items.into_iter().peekable();
+	/// Build the content of a container of inline content that `events` begin with, which is
+	/// `len` events to where it closes, and move past that. Returns what the container spans
+	/// too.
+	fn inline_content(
+		&mut self,
+		events: &mut Rest<'data, S>,
+		len: usize,
+	) -> (Inlines<'data, S>, S) {
+		// everything before where it closes is a piece
+		let count = len - 1;
+		let delims = events.as_slice()[..count]
+			.iter()
+			.any(|event| matches!(event.value, Event::Piece(Element::Delim(_))));
+		let pieces = events.by_ref().take(count).map(|event| match event.value {
+			Event::Piece(piece) => Spanned {
+				value: piece,
+				span: event.span,
+			},
+			_ => unreachable!("a container of inline content holds pieces of it"),
+		});
 
-	while let Some((node, mut apply)) = items.next() {
-		let Some(range) = apply.pop() else {
-			out.push(node);
-			continue;
+		// Where no range covers any of it, each piece stands as it is: in a scope that pairs no
+		// range, where a delimiter is all leftover, or under no open range and with no delimiter
+		// to open one.
+		let content = if self.ranges.is_empty() || (self.open.is_none() && !delims) {
+			let mut content = Vec::with_capacity(count);
+			for piece in pieces {
+				content.extend(self.plain(piece));
+			}
+			// The pieces were read with the text among them joined, so only what a delimiter
+			// left over is still to merge.
+			if delims {
+				flatten(&mut content);
+			}
+			content
+		} else {
+			let mut content = self.wrapped(pieces, count);
+			// most markup is written as it is kept, with nothing in it to merge or collapse
+			if self.unflat {
+				flatten(&mut content);
+			} else {
+				debug_assert_eq!(flatten_owned(content.clone()), content);
+			}
+			content
 		};
 
-		let mut run = vec![(node, apply)];
-		while let Some((node, mut apply)) = items.next_if(|(_, apply)| apply.last() == Some(&range))
-		{
-			apply.pop();
-			run.push((node, apply));
-		}
+		let (span, content_span) = closed(events);
+		let content = Spanned {
+			value: content,
+			span: content_span,
+		};
+		(content, span)
+	}
 
-		let content = wrap(run, ranges, base, delimiters);
-		let mut content_span = content[0].span.clone();
-		content_span.merge(&content[content.len() - 1].span);
+	/// Move past the ranges a delimiter closes.
+	fn close(&mut self, matched: Matched<'_>) {
+		if let Some(&outer) = matched.closes.last() {
+			self.open = self.ranges[outer].parent;
+		}
+	}
+
+	/// Move into the ranges a delimiter opens.
+	fn open(&mut self, matched: Matched<'_>) {
+		if let Some(&inner) = matched.opens.last() {
+			self.open = Some(inner);
+		}
+	}
+
+	/// The modifier of `range` around `content`, which spans `content_span`. The node spans that
+	/// and `delimiters`, the range's own delimiters beside the content. A spoiler's id is the one
+	/// of [`Self::base`]'s block for its range, so every fragment of one range is one spoiler.
+	fn modifier(
+		&self,
+		range: RangeId,
+		content: Vec<SpannedInline<'data, S>>,
+		content_span: S,
+		delimiters: Option<&S>,
+	) -> SpannedInline<'data, S> {
 		let mut span = content_span.clone();
-		for delimiter in delimiters.get(&range).into_iter().flatten() {
-			span.merge(delimiter);
+		if let Some(delimiters) = delimiters {
+			span.merge(delimiters);
 		}
 		let mut modifier = Inline::modifier(
-			ranges[range].kind,
+			self.ranges[range].kind,
 			Spanned {
 				value: content,
 				span: content_span,
 			},
 		);
-		// every fragment of one range is one spoiler
 		if let Inline::Spoiler(spoiler) = &mut modifier {
-			spoiler.id = base.nth(range);
+			spoiler.id = self.base.nth(range);
 		}
-		out.push(Spanned {
+		Spanned {
 			value: modifier,
 			span,
-		});
+		}
 	}
 
-	out
+	/// Add a finished piece to the innermost modifier being built, or to `out`, the sequence
+	/// itself.
+	fn push(&mut self, out: &mut Vec<SpannedInline<'data, S>>, node: SpannedInline<'data, S>) {
+		let pieces = match self.frames.last_mut() {
+			Some(frame) => &mut frame.content,
+			None => out,
+		};
+		// what `flatten` would merge it into
+		self.unflat |= pieces.last().is_some_and(|last| {
+			match (last.value.modifier_kind(), node.value.modifier_kind()) {
+				(Some(last), Some(kind)) => last == kind && kind.merges(),
+				(None, None) => {
+					matches!(last.value, Inline::Text(_)) && matches!(node.value, Inline::Text(_))
+				}
+				_ => false,
+			}
+		});
+		pieces.push(node);
+	}
+
+	/// Finish the innermost modifier being built, which becomes a piece of whatever holds it.
+	fn finish(&mut self, out: &mut Vec<SpannedInline<'data, S>>) {
+		let Some(frame) = self.frames.pop() else {
+			return;
+		};
+		let content = frame.content;
+		let mut content_span = content[0].span.clone();
+		content_span.merge(&content[content.len() - 1].span);
+		let node = self.modifier(
+			frame.range,
+			content,
+			content_span,
+			frame.delimiters.as_ref(),
+		);
+		self.push(out, node);
+	}
+
+	/// Add `node`, a leaf, to the sequence being built, inside every range open where the read
+	/// is: the modifiers already begun for them, and one begun here for each of the rest.
+	fn leaf(&mut self, out: &mut Vec<SpannedInline<'data, S>>, node: SpannedInline<'data, S>) {
+		// The modifiers being built are of ranges still open, so the innermost of them is around
+		// every open range that has none yet.
+		let begun = self
+			.frames
+			.last()
+			.map_or(0, |frame| self.ranges[frame.range].depth);
+		let first = self.frames.len();
+		for range in self
+			.ranges
+			.ancestors(self.open)
+			.take_while(|&range| self.ranges[range].depth > begun)
+		{
+			let delimiters = self
+				.opened
+				.iter()
+				.rev()
+				.find(|(opened, _)| *opened == range)
+				.map(|(_, span)| span.clone());
+			// what `flatten` would collapse into the modifier around it
+			let kind = self.ranges[range].kind;
+			self.unflat |= self
+				.frames
+				.iter()
+				.any(|frame| self.ranges[frame.range].kind == kind);
+			self.frames.push(Frame {
+				range,
+				// most hold a single piece, and are sized to
+				content: Vec::with_capacity(1),
+				delimiters,
+			});
+		}
+		// found innermost first, and held outermost first
+		self.frames[first..].reverse();
+		self.push(out, node);
+	}
+
+	/// Build a sequence of inline content that is all of a scope, like link text.
+	#[tracing::instrument(name = "rebuild_inlines", level = Level::TRACE, skip_all)]
+	fn inlines(&mut self, seq: Vec<SpannedElement<'data, S>>) -> Vec<SpannedInline<'data, S>> {
+		// With no range to wrap anything in, each piece stands as it is. Collected straight from
+		// the sequence, they can take over its allocation.
+		if self.ranges.is_empty() {
+			return seq
+				.into_iter()
+				.filter_map(|piece| self.plain(piece))
+				.collect();
+		}
+		let count = seq.len();
+		self.wrapped(seq.into_iter(), count)
+	}
+
+	/// Build a piece of inline content that no range covers: itself, or what is left of a
+	/// delimiter. [`None`] for a delimiter with nothing left.
+	fn plain(&mut self, piece: SpannedElement<'data, S>) -> Option<SpannedInline<'data, S>> {
+		let Spanned { value, span } = piece;
+		let value = match value {
+			Element::Delim(delim) => {
+				let leftover = self.matches.take(&delim).leftover;
+				if leftover == 0 {
+					return None;
+				}
+				Inline::Text(delim.ch.run(leftover))
+			}
+			value => self.atom(value),
+		};
+		Some(Spanned { value, span })
+	}
+
+	/// Build a sequence of inline content from its `pieces`, of which there are `count`,
+	/// wrapping each run of them that a range covers in that range's modifier.
+	fn wrapped(
+		&mut self,
+		pieces: impl Iterator<Item = SpannedElement<'data, S>>,
+		count: usize,
+	) -> Vec<SpannedInline<'data, S>> {
+		// a span that records nothing has nothing to take in
+		let spans = size_of::<S>() > 0;
+		self.opened.clear();
+		self.unflat = false;
+		let mut out = Vec::with_capacity(count);
+		for Spanned { value, span } in pieces {
+			let Element::Delim(delim) = value else {
+				let node = Spanned {
+					value: self.atom(value),
+					span,
+				};
+				self.leaf(&mut out, node);
+				continue;
+			};
+
+			let matched = self.matches.take(&delim);
+			// innermost first, as the modifiers being built are from the last
+			for &range in matched.closes {
+				if let Some(frame) = self.frames.last_mut()
+					&& frame.range == range
+				{
+					match &mut frame.delimiters {
+						Some(delimiters) => delimiters.merge(&span),
+						None if spans => frame.delimiters = Some(span.clone()),
+						None => {}
+					}
+					self.finish(&mut out);
+				}
+			}
+			self.close(matched);
+			// leftover characters are a leaf, between what it closes and what it opens
+			if matched.leftover > 0 {
+				let text = Spanned {
+					value: Inline::Text(delim.ch.run(matched.leftover)),
+					span: span.clone(),
+				};
+				self.leaf(&mut out, text);
+			}
+			if spans {
+				for &range in matched.opens {
+					self.opened.push((range, span.clone()));
+				}
+			}
+			self.open(matched);
+		}
+
+		// whatever is still open carries on past the sequence
+		while !self.frames.is_empty() {
+			self.finish(&mut out);
+		}
+		out
+	}
+
+	/// Build one piece of inline content that is not a delimiter.
+	fn atom(&mut self, value: Element<'data, S>) -> Inline<'data, S> {
+		match value {
+			Element::Emoji(emoji) => Inline::Emoji(emoji),
+			Element::Timestamp(timestamp) => Inline::Timestamp(timestamp),
+			Element::Mention(mention) => Inline::Mention(mention),
+			// link text is a scope of its own
+			Element::Link(link) => {
+				Inline::Link(Box::new(resolve_link(*link, self.allowed, self.ids)))
+			}
+			Element::Code(code) => Inline::Code(code),
+			Element::CodeBlock(code_block) => Inline::CodeBlock(code_block),
+			Element::Text(text) => Inline::Text(text),
+			Element::Delim(_) => unreachable!("a delimiter is rebuilt from what it matched"),
+		}
+	}
+}
+
+/// Move past where a container closes, which is what `events` begin with: what the container
+/// spans, and what its content does.
+fn closed<S: Span>(events: &mut Rest<'_, S>) -> (S, S) {
+	match events.next() {
+		Some(Spanned {
+			value: Event::Close { content },
+			span,
+		}) => (span, content),
+		_ => unreachable!("a container closes after its content"),
+	}
 }
 
 /// Resolve link text on its own: the scope around it reads the link as one atom.
@@ -559,74 +681,33 @@ fn resolve_link<'data, S: Span>(
 	}
 }
 
-/// Flatten every sequence, bottom up, merging the text that leftover delimiters split.
-#[tracing::instrument(level = Level::TRACE, skip_all)]
-fn flatten_blocks<S: Span>(blocks: &mut [SpannedBlock<'_, S>]) {
-	for block in blocks {
-		match &mut block.value {
-			Block::Paragraph(content)
-			| Block::Heading(Heading { content, .. })
-			| Block::Subtext(Subtext { content }) => flatten(&mut content.value),
-			Block::Quote(content) => flatten_blocks(&mut content.value),
-			Block::List(list) => {
-				for item in &mut list.items.value {
-					flatten_blocks(&mut item.content.value);
-				}
-			}
-			Block::Empty => {}
-		}
-	}
+/// The first two passes for a scope of inline content: pair the delimiters in `nodes`.
+fn paired<S: Span>(nodes: &[SpannedElement<'_, S>], allowed: SyntaxSet) -> (Matches, RangeTree) {
+	let mut collect = Collect::new();
+	collect.seq(nodes);
+	// a scope of inline content holds no block syntax and detects no URL, so none of its
+	// delimiters was a guess
+	collect
+		.pair(allowed, Unmatched::Text)
+		.unwrap_or_else(|_| unreachable!("only a rejecting resolve fails"))
 }
 
-/// The passes before the rebuild: pair the delimiters in `nodes`, a scope holding `content`, and
-/// decide where each range is wrapped.
+/// The first two passes for a message: pair the delimiters in `events`.
 ///
 /// # Errors
 /// As [`resolve`].
-fn place<S: Span>(
-	nodes: &[SpannedElement<'_, S>],
+fn paired_events<S: Span>(
+	events: &[SpannedEvent<'_, S>],
 	allowed: SyntaxSet,
-	content: Content,
 	unmatched: Unmatched,
-) -> Result<(Matches, RangeTree, SeqInfo), Vec<Offset>> {
-	// a token still pending at the end keeps the line ending it was created with
-	let mut collect = Collect {
-		tokens: Vec::new(),
-		pending: 0,
-		prev: Neighbor::LINE_END,
-		leaves: 0,
-		after_url: false,
-	};
-	collect.seq(nodes);
-	let tokens = collect.tokens;
-	let (matches, ranges) = pair(&tokens, allowed);
-
-	if unmatched == Unmatched::Reject {
-		let unmatched: Vec<Offset> = tokens
-			.iter()
-			.zip(matches.iter())
-			.filter(|(token, matched)| {
-				(token.delim.before_block || token.after_url) && matched.leftover == token.delim.len
-			})
-			.map(|(token, _)| token.delim.start)
-			.collect();
-		if !unmatched.is_empty() {
-			return Err(unmatched);
-		}
-	}
-
-	let mut place = Place {
-		matches: matches.cursor(),
-		ranges: &ranges,
-		open: None,
-	};
-	let (_, info) = place.seq(nodes, content);
-	place.matches.assert_finished();
-	Ok((matches, ranges, info))
+) -> Result<(Matches, RangeTree), Vec<Offset>> {
+	let mut collect = Collect::new();
+	collect.events(events);
+	collect.pair(allowed, unmatched)
 }
 
-/// Pair every [`Element::Delim`] in a parsed scope of blocks, like a message, and apply the
-/// resulting ranges, producing the finished tree.
+/// Pair every [`Element::Delim`] in the events of a parsed scope of blocks, like a message, and
+/// build the finished tree from them with the resulting ranges applied.
 ///
 /// # Errors
 /// With [`Unmatched::Reject`], the offsets of any delimiter runs that matched nothing and that
@@ -636,18 +717,19 @@ fn place<S: Span>(
 /// again knowing they are not delimiters, as [`crate::parse`] does.
 ///
 /// Spoilers take their ids from `ids`.
-#[tracing::instrument(level = Level::TRACE, skip(nodes, ids), err(level = Level::TRACE, Debug))]
+#[tracing::instrument(level = Level::TRACE, skip(events, ids), err(level = Level::TRACE, Debug))]
 pub fn resolve<'data, S: Span>(
-	nodes: Vec<SpannedElement<'data, S>>,
+	events: Events<'data, S>,
 	allowed: SyntaxSet,
 	unmatched: Unmatched,
 	ids: &mut Ids,
 ) -> Result<Vec<SpannedBlock<'data, S>>, Vec<Offset>> {
-	let (matches, ranges, info) = place(&nodes, allowed, Content::Blocks, unmatched)?;
+	let (matches, ranges) = paired_events(events.as_slice(), allowed, unmatched)?;
 	let mut rebuild = Rebuild::new(&matches, &ranges, allowed, ids);
-	let mut blocks = rebuild.blocks(nodes, info, 0);
+	let mut events = events.into_iter();
+	let blocks = rebuild.blocks(&mut events);
+	debug_assert!(events.as_slice().is_empty(), "every container closes");
 	rebuild.matches.assert_finished();
-	flatten_blocks(&mut blocks);
 	Ok(blocks)
 }
 
@@ -659,13 +741,32 @@ pub fn resolve_inline<'data, S: Span>(
 	allowed: SyntaxSet,
 	ids: &mut Ids,
 ) -> Vec<SpannedInline<'data, S>> {
-	let (matches, ranges, info) = place(&nodes, allowed, Content::Inline, Unmatched::Text)
-		.unwrap_or_else(|_| unreachable!("only a rejecting resolve fails"));
+	let (matches, ranges) = paired(&nodes, allowed);
 	let mut rebuild = Rebuild::new(&matches, &ranges, allowed, ids);
-	let mut inlines = rebuild.inlines(nodes, info, 0);
+	let mut inlines = rebuild.inlines(nodes);
 	rebuild.matches.assert_finished();
 	flatten(&mut inlines);
 	inlines
+}
+
+/// The text a scope of inline content shows once resolved, like link text: what [`resolve_inline`]
+/// leaves of its delimiters, and the text of everything else, in order.
+///
+/// Only the pairing decides that, so nothing is rebuilt to read it.
+#[must_use]
+pub fn resolved_text<S: Span>(nodes: &[SpannedElement<'_, S>], allowed: SyntaxSet) -> String {
+	let (matches, _) = paired(nodes, allowed);
+	let mut matches = matches.cursor();
+	let mut text = String::new();
+	for node in nodes {
+		match &node.value {
+			Element::Delim(delim) => text.push_str(&delim.ch.run(matches.take(delim).leftover)),
+			Element::Text(content) | Element::Code(content) => text.push_str(content),
+			element => text.push_str(&element.content()),
+		}
+	}
+	matches.assert_finished();
+	text
 }
 
 #[cfg(test)]

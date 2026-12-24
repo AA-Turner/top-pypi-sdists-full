@@ -35,7 +35,7 @@ class TestCreateProductUnitDto(unittest.TestCase):
         model = CreateProductUnitDto()
         if include_optional:
             return CreateProductUnitDto(
-                name = 'Q!&h808cmu-h<I {ljZ4 0',
+                name = 'h-r*L7LnPhUO HH5gEuX+0',
                 description = '',
                 workspace_id = '',
                 type = 'Other',
@@ -59,7 +59,7 @@ class TestCreateProductUnitDto(unittest.TestCase):
             )
         else:
             return CreateProductUnitDto(
-                name = 'Q!&h808cmu-h<I {ljZ4 0',
+                name = 'h-r*L7LnPhUO HH5gEuX+0',
         )
         """
 

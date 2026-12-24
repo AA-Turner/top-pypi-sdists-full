@@ -827,6 +827,10 @@ class LiveSession:
     session: Optional[Session] = None
 
     _task: Optional[asyncio.Task[Any]] = field(default=None, init=False, repr=False)
+    #: While its pause runs (`stop`): what runs is cancelled and its memory
+    #: given the conversation before it says ``paused`` — no turn is taken
+    #: meanwhile, and no second pause.
+    _pausing: bool = field(default=False, init=False, repr=False)
     _queue: Optional[asyncio.Queue[Optional[str]]] = field(
         default=None, init=False, repr=False
     )
@@ -1583,7 +1587,13 @@ class LiveSession:
                 self._task.cancel()
 
     def _may_go_on(self) -> None:
-        """Refuse a turn of a session that is paused or ended, or whose turn runs."""
+        """Refuse a turn of a session that is paused or ended, being paused,
+        or whose turn runs.
+        """
+        if self._pausing:
+            raise SessionRefused(
+                409, f"Session {self.uid} is being paused: resume it to go on."
+            )
         if self.state == "paused":
             raise SessionRefused(
                 409, f"Session {self.uid} is paused: resume it before going on."
@@ -1610,6 +1620,7 @@ class LiveSession:
         head: str = "",
         counts: bool = True,
         takes_turn: bool = True,
+        woken_by: Optional[Dict[str, Any]] = None,
     ) -> AsyncIterator[str]:
         """Run ``work`` as the session's turn, and stream it.
 
@@ -1664,6 +1675,12 @@ class LiveSession:
             )
 
             enter_posting(author)
+            # Every turn runs in its session, the first and each one after:
+            # what reads the run's session — its memory above all — has it,
+            # an agent with no record of its own in its run too. The turn that
+            # opens a session a trigger woke says so here: this is where the
+            # session's record begins.
+            self.recorder.start(self.uid, woken_by=woken_by, facts=self.facts())
             # It remembers for whoever opened the session, each person apart,
             # a visitor not signed in nothing — a turn the agent's owner posts
             # after joining in the opener's memories, with the opener's token.
@@ -2332,6 +2349,7 @@ class LiveSession:
             wraps_run=self.host is not None or not opener,
             head=head,
             counts=bool(opener),
+            woken_by=woken_by,
         )
 
     async def _scheduled_code(self, name: str, opener: str) -> None:
@@ -2897,14 +2915,22 @@ class LiveSession:
             raise SessionRefused(
                 409, f"Session {self.uid} ended; an ended session is not stopped."
             )
+        if self._pausing:
+            raise SessionRefused(409, f"Session {self.uid} is being paused.")
         cancelled = {"turn": self.turn == "running", "question": self.turn == "waiting"}
-        await self._close()
-        await self._sync()
-        # What the conversation holds is given to its agent's memory first,
-        # when it has one: a session resumed, or a new one, has it.
-        self.remembered = await self._remember()
-        self.state = "paused"
-        self.turn = "idle"
+        # From here to ``paused`` it takes no turn (`_may_go_on`) and no
+        # second pause: giving its memory the conversation takes its time.
+        self._pausing = True
+        try:
+            await self._close()
+            await self._sync()
+            # What the conversation holds is given to its agent's memory
+            # first, when it has one: a session resumed, or a new one, has it.
+            self.remembered = await self._remember()
+            self.state = "paused"
+            self.turn = "idle"
+        finally:
+            self._pausing = False
         self.recorder.start(self.uid, facts=self.facts())
         self.recorder.paused(self.uid, cancelled=cancelled, remembered=self.remembered)
         if self.host is not None and self.session is not None:
@@ -3766,6 +3792,10 @@ class ChatTurn:
             _SAVING_ELSEWHERE.set(True)
             # What the person asked is its poster's, whatever the client said.
             enter_posting(self.author)
+            # The run is in its session, as any turn's is (`_start_turn`):
+            # what reads the run's session — its memory above all — has it,
+            # on the chat's second request as on its first.
+            self.live.recorder.start(self.live.uid, facts=self.live.facts())
             # It remembers for whoever opened the session, as any turn does.
             remember_for(self.live.opened_by, self.remembering)
             try:

@@ -25,6 +25,7 @@ from botocore.response import StreamingBody
 
 from .literals import (
     AccountTakeoverEventActionTypeType,
+    AdminResetUserPasswordMessageActionTypeType,
     AdvancedSecurityEnabledModeTypeType,
     AdvancedSecurityModeTypeType,
     AliasAttributeTypeType,
@@ -155,8 +156,12 @@ __all__ = (
     "AssetTypeOutputTypeDef",
     "AssetTypeTypeDef",
     "AssetTypeUnionTypeDef",
+    "AssociateManagedLoginBrandingRequestTypeDef",
+    "AssociateManagedLoginBrandingResponseTypeDef",
     "AssociateSoftwareTokenRequestTypeDef",
     "AssociateSoftwareTokenResponseTypeDef",
+    "AssociateTermsRequestTypeDef",
+    "AssociateTermsResponseTypeDef",
     "AttributeTypeTypeDef",
     "AuthEventTypeTypeDef",
     "AuthenticationResultTypeTypeDef",
@@ -256,6 +261,8 @@ __all__ = (
     "DeviceConfigurationTypeTypeDef",
     "DeviceSecretVerifierConfigTypeTypeDef",
     "DeviceTypeTypeDef",
+    "DisassociateManagedLoginBrandingRequestTypeDef",
+    "DisassociateTermsRequestTypeDef",
     "DomainDescriptionTypeTypeDef",
     "EmailConfigurationTypeTypeDef",
     "EmailMfaConfigTypeTypeDef",
@@ -334,6 +341,10 @@ __all__ = (
     "ListIdentityProvidersRequestPaginateTypeDef",
     "ListIdentityProvidersRequestTypeDef",
     "ListIdentityProvidersResponseTypeDef",
+    "ListManagedLoginBrandingAssociationsRequestTypeDef",
+    "ListManagedLoginBrandingAssociationsResponseTypeDef",
+    "ListManagedLoginBrandingsRequestTypeDef",
+    "ListManagedLoginBrandingsResponseTypeDef",
     "ListPointInTimeRecoveriesRequestTypeDef",
     "ListPointInTimeRecoveriesResponseTypeDef",
     "ListResourceServersRequestPaginateTypeDef",
@@ -341,6 +352,8 @@ __all__ = (
     "ListResourceServersResponseTypeDef",
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
+    "ListTermsAssociationsRequestTypeDef",
+    "ListTermsAssociationsResponseTypeDef",
     "ListTermsRequestTypeDef",
     "ListTermsResponseTypeDef",
     "ListUserImportJobsRequestTypeDef",
@@ -368,7 +381,9 @@ __all__ = (
     "LogConfigurationTypeTypeDef",
     "LogDeliveryConfigurationTypeTypeDef",
     "MFAOptionTypeTypeDef",
+    "ManagedLoginBrandingAssociationTypeTypeDef",
     "ManagedLoginBrandingTypeTypeDef",
+    "ManagedLoginBrandingsDescriptionTypeTypeDef",
     "MessageTemplateTypeTypeDef",
     "NewDeviceMetadataTypeTypeDef",
     "NotifyConfigurationTypeTypeDef",
@@ -435,6 +450,7 @@ __all__ = (
     "StopUserImportJobResponseTypeDef",
     "StringAttributeConstraintsTypeTypeDef",
     "TagResourceRequestTypeDef",
+    "TermsAssociationTypeTypeDef",
     "TermsDescriptionTypeTypeDef",
     "TermsTypeTypeDef",
     "TimestampTypeDef",
@@ -667,6 +683,7 @@ class AdminResetUserPasswordRequestTypeDef(TypedDict):
     UserPoolId: str
     Username: str
     ClientMetadata: NotRequired[Mapping[str, str]]
+    MessageAction: NotRequired[AdminResetUserPasswordMessageActionTypeType]
 
 
 class AdminRevokeUserSessionRequestTypeDef(TypedDict):
@@ -744,9 +761,35 @@ class AssetTypeOutputTypeDef(TypedDict):
 BlobTypeDef = Union[str, bytes, IO[Any], StreamingBody]
 
 
+class AssociateManagedLoginBrandingRequestTypeDef(TypedDict):
+    UserPoolId: str
+    ManagedLoginBrandingId: str
+    ClientId: str
+
+
+class ManagedLoginBrandingAssociationTypeTypeDef(TypedDict):
+    UserPoolId: str
+    ManagedLoginBrandingId: str
+    ClientId: str
+    CreationDate: datetime
+
+
 class AssociateSoftwareTokenRequestTypeDef(TypedDict):
     AccessToken: NotRequired[str]
     Session: NotRequired[str]
+
+
+class AssociateTermsRequestTypeDef(TypedDict):
+    UserPoolId: str
+    TermsId: str
+    ClientId: str
+
+
+class TermsAssociationTypeTypeDef(TypedDict):
+    UserPoolId: str
+    TermsId: str
+    ClientId: str
+    CreationDate: datetime
 
 
 class ChallengeResponseTypeTypeDef(TypedDict):
@@ -905,23 +948,23 @@ class ResourceServerScopeTypeTypeDef(TypedDict):
 
 class CreateTermsRequestTypeDef(TypedDict):
     UserPoolId: str
-    ClientId: str
     TermsName: str
     TermsSource: Literal["LINK"]
     Enforcement: Literal["NONE"]
+    ClientId: NotRequired[str]
     Links: NotRequired[Mapping[str, str]]
 
 
 class TermsTypeTypeDef(TypedDict):
     TermsId: str
     UserPoolId: str
-    ClientId: str
     TermsName: str
     TermsSource: Literal["LINK"]
     Enforcement: Literal["NONE"]
     Links: dict[str, str]
     CreationDate: datetime
     LastModifiedDate: datetime
+    ClientId: NotRequired[str]
 
 
 class CreateUserImportJobRequestTypeDef(TypedDict):
@@ -1187,6 +1230,18 @@ class DescribeUserPoolRequestTypeDef(TypedDict):
     UserPoolId: str
 
 
+class DisassociateManagedLoginBrandingRequestTypeDef(TypedDict):
+    UserPoolId: str
+    ManagedLoginBrandingId: str
+    ClientId: str
+
+
+class DisassociateTermsRequestTypeDef(TypedDict):
+    UserPoolId: str
+    TermsId: str
+    ClientId: str
+
+
 class EmailMfaConfigTypeTypeDef(TypedDict):
     Message: NotRequired[str]
     Subject: NotRequired[str]
@@ -1394,6 +1449,28 @@ class ProviderDescriptionTypeDef(TypedDict):
     CreationDate: NotRequired[datetime]
 
 
+class ListManagedLoginBrandingAssociationsRequestTypeDef(TypedDict):
+    UserPoolId: str
+    ManagedLoginBrandingId: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ListManagedLoginBrandingsRequestTypeDef(TypedDict):
+    UserPoolId: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
+
+
+class ManagedLoginBrandingsDescriptionTypeTypeDef(TypedDict):
+    ManagedLoginBrandingId: NotRequired[str]
+    ManagedLoginBrandingName: NotRequired[str]
+    UserPoolId: NotRequired[str]
+    UseCognitoProvidedValues: NotRequired[bool]
+    CreationDate: NotRequired[datetime]
+    LastModifiedDate: NotRequired[datetime]
+
+
 class ListPointInTimeRecoveriesRequestTypeDef(TypedDict):
     UserPoolId: str
     NextToken: NotRequired[str]
@@ -1414,6 +1491,13 @@ class ListResourceServersRequestTypeDef(TypedDict):
 
 class ListTagsForResourceRequestTypeDef(TypedDict):
     ResourceArn: str
+
+
+class ListTermsAssociationsRequestTypeDef(TypedDict):
+    UserPoolId: str
+    TermsId: str
+    MaxResults: NotRequired[int]
+    NextToken: NotRequired[str]
 
 
 class ListTermsRequestTypeDef(TypedDict):
@@ -1991,6 +2075,7 @@ class UserPoolAddOnsTypeTypeDef(TypedDict):
 
 class ManagedLoginBrandingTypeTypeDef(TypedDict):
     ManagedLoginBrandingId: NotRequired[str]
+    ManagedLoginBrandingName: NotRequired[str]
     UserPoolId: NotRequired[str]
     UseCognitoProvidedValues: NotRequired[bool]
     Settings: NotRequired[dict[str, Any]]
@@ -2012,6 +2097,28 @@ class SetUICustomizationRequestTypeDef(TypedDict):
     ClientId: NotRequired[str]
     CSS: NotRequired[str]
     ImageFile: NotRequired[BlobTypeDef]
+
+
+class AssociateManagedLoginBrandingResponseTypeDef(TypedDict):
+    ManagedLoginBrandingAssociation: ManagedLoginBrandingAssociationTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListManagedLoginBrandingAssociationsResponseTypeDef(TypedDict):
+    ManagedLoginBrandingAssociations: list[ManagedLoginBrandingAssociationTypeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
+class AssociateTermsResponseTypeDef(TypedDict):
+    TermsAssociation: TermsAssociationTypeTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class ListTermsAssociationsResponseTypeDef(TypedDict):
+    TermsAssociations: list[TermsAssociationTypeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 
 class AuthEventTypeTypeDef(TypedDict):
@@ -2493,6 +2600,12 @@ class ListIdentityProvidersResponseTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
+class ListManagedLoginBrandingsResponseTypeDef(TypedDict):
+    ManagedLoginBrandings: list[ManagedLoginBrandingsDescriptionTypeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+
 class ListPointInTimeRecoveriesResponseTypeDef(TypedDict):
     Restorations: list[RestorationDescriptionTypeTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -2938,7 +3051,8 @@ UserPoolPolicyTypeUnionTypeDef = Union[UserPoolPolicyTypeTypeDef, UserPoolPolicy
 
 class CreateManagedLoginBrandingRequestTypeDef(TypedDict):
     UserPoolId: str
-    ClientId: str
+    ClientId: NotRequired[str]
+    ManagedLoginBrandingName: NotRequired[str]
     UseCognitoProvidedValues: NotRequired[bool]
     Settings: NotRequired[Mapping[str, Any]]
     Assets: NotRequired[Sequence[AssetTypeUnionTypeDef]]
@@ -2947,6 +3061,7 @@ class CreateManagedLoginBrandingRequestTypeDef(TypedDict):
 class UpdateManagedLoginBrandingRequestTypeDef(TypedDict):
     UserPoolId: NotRequired[str]
     ManagedLoginBrandingId: NotRequired[str]
+    ManagedLoginBrandingName: NotRequired[str]
     UseCognitoProvidedValues: NotRequired[bool]
     Settings: NotRequired[Mapping[str, Any]]
     Assets: NotRequired[Sequence[AssetTypeUnionTypeDef]]

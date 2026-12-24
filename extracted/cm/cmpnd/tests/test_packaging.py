@@ -136,8 +136,7 @@ class TestGenerateSourceZip:
             assert "python" in manifest["dependency_versions"]
 
     def test_manifest_states_the_installed_dspy_release_not_its_module_version(self, monkeypatch):
-        """Serve chooses the kernel line from this value, and a release's
-        ``dspy.__version__`` can lag the release it ships in."""
+        """``dspy.__version__`` can lag the release it ships in."""
         import importlib.metadata
 
         real_version = importlib.metadata.version

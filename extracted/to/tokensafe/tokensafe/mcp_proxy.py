@@ -33,7 +33,7 @@ TAIL_LINES = 10
 # kept local so the stdio proxy never imports the whole server module.
 # tests/test_mcp_proxy.py asserts both lists stay in sync.
 DEFAULT_PROFILE_TOOLS = frozenset({
-    "smart_read_file", "scoped_search", "apply_edits", "repo_map",
+    "explore", "smart_read_file", "scoped_search", "apply_edits", "repo_map",
     "session_context", "oumv", "run_helper",
 })
 LEAN_PROFILE_TOOLS = frozenset({
@@ -48,7 +48,10 @@ def _looks_like_tokensafe(cmd: List[str]) -> bool:
 
 
 def _filter_tools_list(tools: List[Any], profile: str) -> List[Any]:
-    keep = LEAN_PROFILE_TOOLS if profile == "lean" else DEFAULT_PROFILE_TOOLS
+    if profile in ("lean", "ultra-lean"):
+        keep = LEAN_PROFILE_TOOLS
+    else:
+        keep = DEFAULT_PROFILE_TOOLS
     return [t for t in tools if isinstance(t, dict) and t.get("name") in keep]
 
 

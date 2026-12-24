@@ -67,11 +67,14 @@ class S3Session(FileSystemSession):
         if recursive:
             object_keys = (obj.key for obj in self.bucket.objects.filter(Prefix=prefix))
         else:
-            s3_client = self.bucket.meta.client
-            response = s3_client.list_objects_v2(
-                Bucket=self.bucket.name, Prefix=prefix, Delimiter="/"
+            paginator = self.bucket.meta.client.get_paginator("list_objects_v2")
+            object_keys = (
+                obj_dict["Key"]
+                for page in paginator.paginate(
+                    Bucket=self.bucket.name, Prefix=prefix, Delimiter="/"
+                )
+                for obj_dict in page.get("Contents", [])
             )
-            object_keys = (obj_dict["Key"] for obj_dict in response.get("Contents", []))
 
         for obj_key in object_keys:
             if obj_key == prefix:

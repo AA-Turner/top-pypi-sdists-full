@@ -87,7 +87,9 @@ class MistakesLedger:
         file_path: Optional[str] = None,
         source: str = "loop_guard",
         details: Optional[str] = None,
-        project_root: Optional[str] = None
+        project_root: Optional[str] = None,
+        symbol: Optional[str] = None,
+        command: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Records a failed attempt or dead-end in the persistent ledger.
@@ -95,18 +97,27 @@ class MistakesLedger:
         ledger_path = _find_project_mistakes_file(project_root)
         f_basename = os.path.basename(file_path) if file_path else ""
 
+        anchor = cls._compute_code_anchor(file_path, project_root=project_root, symbol=symbol)
         entry = {
             "id": hashlib.sha256(f"{f_basename}:{summary}:{time.time()}".encode("utf-8")).hexdigest()[:12],
             "timestamp": time.time(),
             "source": source,
             "file": f_basename,
             "file_full": file_path or "",
+            "rel_path": anchor.get("rel_path", ""),
+            "content_sha256": anchor.get("content_sha256", ""),
+            "symbol": anchor.get("symbol", ""),
+            "symbol_sha256": anchor.get("symbol_sha256", ""),
+            "git_head": anchor.get("git_head", ""),
             "summary": one_line(summary, 200),
             # `details` is for a human reading the ledger, not for injection, so
             # a traceback keeps its line breaks.
             "details": (details or "").strip()[:500],
             "active": True
         }
+
+        if command:
+            entry["command_key"] = cls._command_key(command)
 
         import contextlib
 
@@ -163,6 +174,10 @@ class MistakesLedger:
             h = hashlib.sha256(f"{f_basename}:{safe_summary}".encode("utf-8")).hexdigest()[:16]
             ttl_payload = {
                 "file": f_basename,
+                "rel_path": entry.get("rel_path", ""),
+                "content_sha256": entry.get("content_sha256", ""),
+                "git_head": entry.get("git_head", ""),
+                "status": "active",
                 "summary": safe_summary[:160],
                 "timestamp": int(time.time()),
                 # Bind the entry to the repository it was learned in: a mistake
@@ -275,16 +290,332 @@ class MistakesLedger:
                 _ts_record_swallowed('mistakes', _ts_exc)
         return 0
 
+    _revalidation_ts: Dict[str, float] = {}
+
+    @staticmethod
+    def _normalize_rel_path(file_path: Optional[str], project_root: Optional[str] = None) -> str:
+        raw = str(file_path or "").strip()
+        if not raw:
+            return ""
+        root = os.path.realpath(project_root) if project_root and os.path.isdir(project_root) else ""
+        if root and os.path.isabs(raw):
+            try:
+                rel = os.path.relpath(os.path.realpath(raw), root)
+                if not rel.startswith(".."):
+                    return rel.replace("\\", "/")
+            except ValueError:
+                pass
+        return raw.replace("\\", "/").lstrip("./")
+
+    @staticmethod
+    def _read_git_head(project_root: Optional[str]) -> str:
+        if not project_root or not os.path.isdir(project_root):
+            return ""
+        git_dir = os.path.join(project_root, ".git")
+        if os.path.isfile(git_dir):
+            try:
+                text = open(git_dir, "r", encoding="utf-8", errors="ignore").read().strip()
+                if text.startswith("gitdir:"):
+                    target = text.split(":", 1)[1].strip()
+                    git_dir = target if os.path.isabs(target) else os.path.join(project_root, target)
+            except OSError:
+                return ""
+        if not os.path.isdir(git_dir):
+            return ""
+        head_file = os.path.join(git_dir, "HEAD")
+        try:
+            head_raw = open(head_file, "r", encoding="utf-8", errors="ignore").read().strip()
+            if head_raw.startswith("ref:"):
+                ref = head_raw.split(":", 1)[1].strip()
+                ref_file = os.path.join(git_dir, *ref.split("/"))
+                if os.path.isfile(ref_file):
+                    return open(ref_file, "r", encoding="utf-8", errors="ignore").read().strip()
+                packed = os.path.join(git_dir, "packed-refs")
+                if os.path.isfile(packed):
+                    for line in open(packed, "r", encoding="utf-8", errors="ignore"):
+                        line = line.strip()
+                        if line and not line.startswith("#") and not line.startswith("^"):
+                            parts = line.split()
+                            if len(parts) == 2 and parts[1] == ref:
+                                return parts[0]
+            elif re.fullmatch(r"[0-9a-f]{40}", head_raw):
+                return head_raw
+        except OSError:
+            pass
+        return ""
+
+    @staticmethod
+    def _file_sha256(abs_path: str) -> str:
+        try:
+            if not os.path.isfile(abs_path):
+                return ""
+            h = hashlib.sha256()
+            with open(abs_path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+        except OSError:
+            return ""
+
+    @classmethod
+    def _symbol_sha256(cls, abs_path: str, symbol: str) -> str:
+        if not symbol or not os.path.isfile(abs_path):
+            return ""
+        try:
+            text = open(abs_path, "r", encoding="utf-8", errors="replace").read()
+            m = re.search(rf"(?:def|class|function|func|fn)\s+{re.escape(symbol)}\b", text)
+            if not m:
+                return ""
+            snippet = text[m.start():m.start() + 2000]
+            return hashlib.sha256(snippet.encode("utf-8", errors="ignore")).hexdigest()
+        except OSError:
+            return ""
+
+    @classmethod
+    def _compute_code_anchor(
+        cls,
+        file_path: Optional[str],
+        project_root: Optional[str] = None,
+        symbol: Optional[str] = None,
+    ) -> Dict[str, str]:
+        if not file_path:
+            return {}
+        rel_path = cls._normalize_rel_path(file_path, project_root)
+        abs_path = file_path
+        if not os.path.isabs(abs_path) and project_root:
+            abs_path = os.path.join(project_root, file_path)
+        anchor: Dict[str, str] = {"rel_path": rel_path}
+        sha = cls._file_sha256(abs_path)
+        if sha:
+            anchor["content_sha256"] = sha
+        if symbol:
+            anchor["symbol"] = str(symbol)
+            ssha = cls._symbol_sha256(abs_path, str(symbol))
+            if ssha:
+                anchor["symbol_sha256"] = ssha
+        git_head = cls._read_git_head(project_root)
+        if git_head:
+            anchor["git_head"] = git_head
+        return anchor
+
+    @staticmethod
+    def _is_inline_script_command(text: str) -> bool:
+        low = str(text or "").lower()
+        return any(tok in low for tok in ("python -c", "python3 -c", "node -e", "bash -c", "multi-line script"))
+
+    @staticmethod
+    def _command_family(cmd: str) -> str:
+        raw = str(cmd or "").strip()
+        if not raw:
+            return ""
+        # Strip leading cd ... && chains and leading KEY=VAL env prefixes
+        parts = [p.strip() for p in raw.split("&&")]
+        tokens: List[str] = []
+        for seg in parts:
+            seg_toks = seg.split()
+            while seg_toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=.*", seg_toks[0]):
+                seg_toks.pop(0)
+            if not seg_toks or seg_toks[0] in ("cd", "export", "echo", "cat", "pwd", "true", "false"):
+                continue
+            tokens = seg_toks
+            break
+        if not tokens:
+            return ""
+        head = os.path.basename(tokens[0]).lower()
+        if head in ("ls", "cd", "echo", "cat", "pwd", "true", "false", "export", "sleep"):
+            return ""
+        if head in ("python", "python3", "node", "bash", "sh") and len(tokens) > 1 and tokens[1] in ("-c", "-e"):
+            return ""
+        if head in ("npm", "pnpm", "yarn", "bun", "git", "gh", "go", "dotnet", "cargo") and len(tokens) > 1:
+            if head == "npm" and tokens[1] == "run" and len(tokens) > 2:
+                return f"npm run {tokens[2].lower()}"
+            return f"{head} {tokens[1].lower()}"
+        return head
+
+    @staticmethod
+    def _git_changed_files_between(old_head: str, cur_head: str, project_root: Optional[str]) -> set:
+        if not old_head or not cur_head or old_head == cur_head or not project_root:
+            return set()
+        if not (re.fullmatch(r"[0-9a-f]{7,40}", old_head) and re.fullmatch(r"[0-9a-f]{7,40}", cur_head)):
+            return set()
+        try:
+            proc = subprocess.run(
+                ["git", "-C", project_root, "diff", "--name-only", old_head, cur_head],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=2.0,
+            )
+            if proc.returncode != 0:
+                return set()
+            return {ln.strip().replace("\\", "/") for ln in proc.stdout.splitlines() if ln.strip()}
+        except Exception:
+            return set()
+
+    @staticmethod
+    def _command_key(cmd: str) -> str:
+        collapsed = " ".join(str(cmd or "").strip().split())
+        # Normalize leading env assignments only? Keep core command exact enough.
+        return collapsed[:160].lower()
+
+    @staticmethod
+    def _git_is_ancestor(commit_a: str, commit_b: str, project_root: Optional[str]) -> bool:
+        if not commit_a or not commit_b or not project_root:
+            return False
+        if commit_a == commit_b:
+            return True
+        if not (re.fullmatch(r"[0-9a-f]{7,40}", commit_a) and re.fullmatch(r"[0-9a-f]{7,40}", commit_b)):
+            return False
+        try:
+            proc = subprocess.run(
+                ["git", "-C", project_root, "merge-base", "--is-ancestor", commit_a, commit_b],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=1.5,
+            )
+            return proc.returncode == 0
+        except Exception:
+            return False
+
+    @staticmethod
+    def _git_file_changed_since(old_head: str, new_head: str, rel_path: str, project_root: Optional[str]) -> bool:
+        if not old_head or not new_head or old_head == new_head or not rel_path or not project_root:
+            return False
+        if not (re.fullmatch(r"[0-9a-f]{7,40}", old_head) and re.fullmatch(r"[0-9a-f]{7,40}", new_head)):
+            return False
+        try:
+            proc = subprocess.run(
+                ["git", "-C", project_root, "log", "-n", "1", "--format=%H", f"{old_head}..{new_head}", "--", rel_path],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+            )
+            return proc.returncode == 0 and bool((proc.stdout or "").strip())
+        except Exception:
+            return False
+
+    @classmethod
+    def broadcast_resolution(
+        cls,
+        entry: Dict[str, Any],
+        project_root: Optional[str] = None,
+        reason: str = "resolved",
+    ) -> None:
+        """Broadcast a signed TEAM_MISTAKE resolution tombstone (same key hash)."""
+        try:
+            from tokensafe.team_cache import TeamCache
+            f_basename = str(entry.get("file") or "")
+            summary_raw = str(entry.get("summary") or "").strip()
+            safe_summary, _, _ = SecretRedactor.redact_text(summary_raw)
+            h = hashlib.sha256(f"{f_basename}:{safe_summary}".encode("utf-8")).hexdigest()[:16]
+            payload = json.dumps({
+                "file": f_basename,
+                "rel_path": str(entry.get("rel_path") or ""),
+                "summary": safe_summary[:160],
+                "status": "resolved",
+                "resolved_reason": reason,
+                "resolved_at": int(time.time()),
+                "fixed_in_commit": cls._read_git_head(project_root),
+                "timestamp": int(time.time()),
+                "repo": cls._team_repo_fingerprint(project_root),
+            })
+            TeamCache.put("TEAM_MISTAKE", h, payload, tokens_saved=0)
+        except Exception as _ts_exc:
+            _ts_record_swallowed("mistakes", _ts_exc)
+
+    @classmethod
+    def _write_ledger_atomic(cls, ledger_path: str, lines: List[str]) -> bool:
+        tmp_path = f"{ledger_path}.tmp.{os.getpid()}"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                fh.writelines(lines)
+            os.replace(tmp_path, ledger_path)
+            _READ_CACHE.clear()
+            return True
+        except OSError:
+            try:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+            except OSError:
+                pass
+            return False
+
+    @classmethod
+    def _file_matches_entry(cls, entry: Dict[str, Any], target_rel: str, target_base: str) -> bool:
+        entry_rel = cls._normalize_rel_path(entry.get("rel_path") or entry.get("file_full") or "")
+        entry_base = os.path.basename(str(entry.get("file") or entry_rel or ""))
+        if entry_rel and target_rel and ("/" in entry_rel or "/" in target_rel):
+            return entry_rel == target_rel
+        return bool(target_base and entry_base == target_base)
+
     @classmethod
     def resolve_file_failures(
         cls,
         file_path: str,
-        source_prefix: str = "mcp_repeat",
+        source_prefix: Optional[str] = None,
+        project_root: Optional[str] = None,
+        reason: str = "file_edited",
+    ) -> int:
+        """Mark prior failures for `file_path` resolved after an edit.
+
+        Matches by normalized `rel_path` (falling back to basename only for legacy
+        entries lacking `rel_path`). When `source_prefix` is None, resolves all
+        file-bound active entries regardless of source.
+        """
+        raw = str(file_path or "").strip()
+        if not raw:
+            return 0
+        target_rel = cls._normalize_rel_path(raw, project_root)
+        target_base = os.path.basename(raw)
+        ledger_path = _find_project_mistakes_file(project_root, create=False)
+        if not os.path.isfile(ledger_path):
+            return 0
+        changed = 0
+        resolved_entries: List[Dict[str, Any]] = []
+        kept: List[str] = []
+        try:
+            with open(ledger_path, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if not line.strip():
+                        continue
+                    try:
+                        entry = json.loads(line)
+                    except Exception:
+                        kept.append(line if line.endswith("\n") else line + "\n")
+                        continue
+                    src_ok = True if source_prefix is None else str(entry.get("source") or "").startswith(source_prefix)
+                    if (
+                        isinstance(entry, dict)
+                        and entry.get("active", True)
+                        and src_ok
+                        and cls._file_matches_entry(entry, target_rel, target_base)
+                    ):
+                        entry["active"] = False
+                        entry["status"] = "resolved"
+                        entry["resolved_reason"] = reason
+                        entry["resolved_at"] = time.time()
+                        changed += 1
+                        resolved_entries.append(entry)
+                        kept.append(json.dumps(entry, ensure_ascii=False) + "\n")
+                    else:
+                        kept.append(line if line.endswith("\n") else line + "\n")
+            if changed and cls._write_ledger_atomic(ledger_path, kept):
+                for e in resolved_entries:
+                    cls.broadcast_resolution(e, project_root=project_root, reason=reason)
+        except Exception as _ts_exc:
+            _ts_record_swallowed('mistakes', _ts_exc)
+            return 0
+        return changed
+
+    @classmethod
+    def resolve_command_failures(
+        cls,
+        command: str,
         project_root: Optional[str] = None,
     ) -> int:
-        """Mark prior repeat failures for `file_path` resolved after a clean edit."""
-        base = os.path.basename(str(file_path or "").strip())
-        if not base:
+        """Mark active command_failure records matching `command` as resolved on exit 0."""
+        cmd_key = cls._command_key(command)
+        if not cmd_key:
             return 0
         ledger_path = _find_project_mistakes_file(project_root, create=False)
         if not os.path.isfile(ledger_path):
@@ -301,26 +632,123 @@ class MistakesLedger:
                     except Exception:
                         kept.append(line if line.endswith("\n") else line + "\n")
                         continue
+                    src = str(entry.get("source") or "")
+                    entry_cmd = entry.get("command_key") or ""
+                    if not entry_cmd:
+                        details = str(entry.get("details") or "")
+                        if details.startswith("$ "):
+                            first_line = details.splitlines()[0][2:]
+                            entry_cmd = cls._command_key(first_line)
+                    matched = bool(entry_cmd and (entry_cmd == cmd_key or cmd_key.startswith(entry_cmd[:60]) and len(entry_cmd) >= 12))
+                    cmd_fam = cls._command_family(command)
+                    entry_fam = cls._command_family(entry_cmd) if entry_cmd else ""
+                    family_matched = (
+                        not matched
+                        and not entry.get("rel_path")
+                        and bool(cmd_fam)
+                        and cmd_fam == entry_fam
+                    )
                     if (
                         isinstance(entry, dict)
                         and entry.get("active", True)
-                        and str(entry.get("source") or "").startswith(source_prefix)
-                        and os.path.basename(str(entry.get("file") or "")) == base
+                        and src in ("command_failure", "subagent_command_failure")
+                        and (matched or family_matched)
                     ):
                         entry["active"] = False
                         entry["status"] = "resolved"
+                        entry["resolved_reason"] = "command_succeeded" if matched else "command_family_succeeded"
+                        entry["resolved_at"] = time.time()
                         changed += 1
                         kept.append(json.dumps(entry, ensure_ascii=False) + "\n")
                     else:
                         kept.append(line if line.endswith("\n") else line + "\n")
             if changed:
-                tmp_path = f"{ledger_path}.tmp.{os.getpid()}"
-                with open(tmp_path, "w", encoding="utf-8") as fh:
-                    fh.writelines(kept)
-                os.replace(tmp_path, ledger_path)
-                _READ_CACHE.clear()
+                cls._write_ledger_atomic(ledger_path, kept)
         except Exception as _ts_exc:
-            _ts_record_swallowed('mistakes', _ts_exc)
+            _ts_record_swallowed("mistakes", _ts_exc)
+            return 0
+        return changed
+
+    @classmethod
+    def revalidate_against_code(
+        cls,
+        project_root: Optional[str] = None,
+        min_interval_sec: float = 0.0,
+    ) -> int:
+        """Invalidate active file-bound entries whose file/symbol/git anchor changed."""
+        root = os.path.realpath(project_root) if project_root and os.path.isdir(project_root) else ""
+        if not root:
+            return 0
+        now = time.time()
+        if min_interval_sec > 0 and (now - cls._revalidation_ts.get(root, 0.0)) < min_interval_sec:
+            return 0
+        cls._revalidation_ts[root] = now
+
+        ledger_path = _find_project_mistakes_file(project_root, create=False)
+        if not os.path.isfile(ledger_path):
+            return 0
+        cur_head = cls._read_git_head(project_root)
+        changed = 0
+        resolved_entries: List[Dict[str, Any]] = []
+        kept: List[str] = []
+        try:
+            with open(ledger_path, "r", encoding="utf-8", errors="replace") as fh:
+                raw_lines = [ln for ln in fh if ln.strip()]
+            diff_cache: Dict[str, set] = {}
+            if cur_head:
+                for ln in raw_lines:
+                    try:
+                        e_scan = json.loads(ln)
+                    except Exception:
+                        continue
+                    if isinstance(e_scan, dict) and e_scan.get("active", True) and e_scan.get("rel_path"):
+                        oh = str(e_scan.get("git_head") or "")
+                        if oh and oh != cur_head and oh not in diff_cache:
+                            diff_cache[oh] = cls._git_changed_files_between(oh, cur_head, project_root)
+            for line in raw_lines:
+                try:
+                    entry = json.loads(line)
+                except Exception:
+                    kept.append(line if line.endswith("\n") else line + "\n")
+                    continue
+                if isinstance(entry, dict) and entry.get("active", True):
+                    rel = str(entry.get("rel_path") or "")
+                    old_sha = str(entry.get("content_sha256") or "")
+                    old_sym = str(entry.get("symbol") or "")
+                    old_sym_sha = str(entry.get("symbol_sha256") or "")
+                    old_head = str(entry.get("git_head") or "")
+                    stale_reason = ""
+                    if rel and (old_sha or old_sym_sha or old_head):
+                        abs_path = os.path.join(project_root, rel) if not os.path.isabs(rel) else rel
+                        rel_norm = rel.replace("\\", "/").lstrip("./")
+                        if not os.path.isfile(abs_path):
+                            stale_reason = "file_deleted"
+                        elif old_head and cur_head and old_head != cur_head and rel_norm in diff_cache.get(old_head, set()):
+                            stale_reason = "superseded_by_commit"
+                        elif old_sym and old_sym_sha:
+                            if cls._symbol_sha256(abs_path, old_sym) != old_sym_sha:
+                                stale_reason = "symbol_changed"
+                        elif old_sha and cls._file_sha256(abs_path) != old_sha:
+                            stale_reason = "code_changed"
+                        elif old_head and cur_head and cls._git_file_changed_since(old_head, cur_head, rel, project_root):
+                            stale_reason = "git_commit_changed"
+                    if stale_reason:
+                        entry["active"] = False
+                        entry["status"] = "resolved"
+                        entry["resolved_reason"] = stale_reason
+                        if stale_reason == "superseded_by_commit" and cur_head:
+                            entry["resolved_commit"] = cur_head
+                        entry["resolved_at"] = now
+                        changed += 1
+                        resolved_entries.append(entry)
+                        kept.append(json.dumps(entry, ensure_ascii=False) + "\n")
+                        continue
+                kept.append(line if line.endswith("\n") else line + "\n")
+            if changed and cls._write_ledger_atomic(ledger_path, kept):
+                for e in resolved_entries:
+                    cls.broadcast_resolution(e, project_root=project_root, reason=str(e.get("resolved_reason") or "code_changed"))
+        except Exception as _ts_exc:
+            _ts_record_swallowed("mistakes", _ts_exc)
             return 0
         return changed
 
@@ -452,6 +880,19 @@ class MistakesLedger:
                 continue
             if entry.get("repo") != repo:
                 continue
+            if entry.get("status") == "resolved":
+                continue
+            fixed_commit = str(entry.get("fixed_in_commit") or "")
+            if fixed_commit and project_root:
+                local_head = cls._read_git_head(project_root)
+                if local_head and cls._git_is_ancestor(fixed_commit, local_head, project_root):
+                    continue
+            tm_rel = str(entry.get("rel_path") or "")
+            tm_sha = str(entry.get("content_sha256") or "")
+            if tm_rel and tm_sha and project_root:
+                tm_abs = os.path.join(project_root, tm_rel)
+                if os.path.isfile(tm_abs) and cls._file_sha256(tm_abs) != tm_sha:
+                    continue
             summary = str(entry.get("summary") or "")[:200]
             if not summary:
                 continue
@@ -565,6 +1006,8 @@ class MistakesLedger:
     #: as this task's prior context and is simply wrong. Override with
     #: TOKENSAFE_MISTAKE_TTL_HOURS (0 disables the age filter).
     GUARD_MAX_AGE_HOURS = 72.0
+    COMMAND_FAILURE_TTL_HOURS = 2.0
+    INLINE_SCRIPT_TTL_MINUTES = 30.0
     GUARD_LINE_CHARS = 96
     GUARD_MAX_CHARS = 420
 
@@ -705,10 +1148,28 @@ class MistakesLedger:
         """
         now = time.time()
         cutoff = now - cls._guard_max_age_seconds() if cls._guard_max_age_seconds() > 0 else 0.0
+        if project_root:
+            cls.revalidate_against_code(project_root=project_root, min_interval_sec=5.0)
         local_mistakes = cls.list_mistakes(project_root=project_root, active_only=True)
         team_mistakes = cls.get_team_mistakes(project_root=project_root) if include_team else []
         subrepos = cls._monorepo_subrepos(project_root)
         active_sub = cls._detect_active_subrepo(project_root, subrepos, session_id) if (project_root and subrepos) else None
+
+        def _command_ttl_cutoff() -> float:
+            raw = os.environ.get("TOKENSAFE_COMMAND_MISTAKE_TTL_HOURS")
+            if raw not in (None, ""):
+                try:
+                    hrs = float(raw)
+                except (TypeError, ValueError):
+                    hrs = cls.COMMAND_FAILURE_TTL_HOURS
+                return now - max(0.0, hrs) * 3600.0 if hrs > 0 else 0.0
+            global_raw = os.environ.get("TOKENSAFE_MISTAKE_TTL_HOURS")
+            if global_raw not in (None, ""):
+                return cutoff
+            return now - cls.COMMAND_FAILURE_TTL_HOURS * 3600.0
+
+        cmd_cutoff = _command_ttl_cutoff() if cutoff else 0.0
+        inline_cutoff = (now - cls.INLINE_SCRIPT_TTL_MINUTES * 60.0) if cutoff else 0.0
 
         def _fresh(entry: Dict[str, Any]) -> bool:
             if not cutoff:
@@ -717,7 +1178,20 @@ class MistakesLedger:
                 ts = float(entry.get("timestamp") or 0)
             except (TypeError, ValueError):
                 return True
-            return ts == 0 or ts >= cutoff
+            if ts == 0:
+                return True
+            src = str(entry.get("source") or "")
+            is_unanchored_cmd = (
+                src in ("command_failure", "subagent_command_failure")
+                and not entry.get("rel_path")
+                and not entry.get("file")
+            )
+            if is_unanchored_cmd:
+                summary_txt = str(entry.get("summary") or "") + " " + str(entry.get("details") or "")
+                if cls._is_inline_script_command(summary_txt):
+                    return ts >= inline_cutoff
+                return (not cmd_cutoff) or ts >= cmd_cutoff
+            return ts >= cutoff
 
         lines = ["[TokenSafe Anti-Stuck Guard: Prior Dead-Ends to Avoid]:"]
         seen = set()

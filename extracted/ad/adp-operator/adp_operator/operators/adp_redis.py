@@ -21,29 +21,6 @@ from adp_operator.c2c.socket_channel import (
 )
 
 
-class _RecoveringPipeline(redis.client.Pipeline):
-    def execute(self, *args, **kwargs):
-        try:
-            return super().execute(*args, **kwargs)
-        except (redis.exceptions.ConnectionError, redis.exceptions.TimeoutError):
-            ADPRedis.reset_client(expected_pool=self.connection_pool)
-            raise
-
-
-class _RecoveringRedis(redis.StrictRedis):
-    def execute_command(self, *args, **kwargs):
-        try:
-            return super().execute_command(*args, **kwargs)
-        except (redis.exceptions.ConnectionError, redis.exceptions.TimeoutError):
-            ADPRedis.reset_client(expected_pool=self.connection_pool)
-            raise
-
-    def pipeline(self, transaction=True, shard_hint=None):
-        return _RecoveringPipeline(
-            self.connection_pool, self.response_callbacks, transaction, shard_hint,
-        )
-
-
 class ADPRedis(PermanentOperator):
     proxy_port = int(os.getenv("ADP_REDIS_PORT", "49999"))
     _client = None
@@ -84,6 +61,9 @@ class ADPRedis(PermanentOperator):
             "channels": {
                 "redis": {
                     "port": cls.proxy_port,
+                    # Redis 需要由客户端重新认证和 SELECT，不能将旧字节流
+                    # 接到一个可能已经重启的 Redis 后端。
+                    "resumable": False,
                     "socket_env": "ADP_REDIS_SOCKET",
                     "config": {
                         "REDIS_PASSWORD": os.getenv("REDIS_PASSWORD", ""),
@@ -97,18 +77,11 @@ class ADPRedis(PermanentOperator):
     def get_client(cls):
         with cls._client_lock:
             socket_path = os.environ.get("ADP_REDIS_SOCKET")
-            # HTTP calls run in separate processes: inherit neither stale channel
-            # configuration nor a different local REDIS_DB from the caller.
-            if os.environ.get("C2C_CHANNEL_CONTROL_SOCKET"):
-                try:
-                    socket_path = request_local_channel("ADPRedis")
-                except (ConnectionError, OSError) as error:
-                    if cls._client is not None:
-                        cls._client.connection_pool.disconnect()
-                    cls._client = None
-                    cls._client_socket_identity = None
-                    raise RuntimeError("ADPRedis 通道不可用") from error
-            if not local_endpoint_available(socket_path):
+            # 首次使用时由本进程的管理器绑定路由和关闭回调。继承的
+            # socket 或发现广播创建的监听器可能还没有这两个回调。
+            if not local_endpoint_available(socket_path) or (
+                cls._client is None and os.environ.get("C2C_CHANNEL_CONTROL_SOCKET")
+            ):
                 if cls._client is not None:
                     cls._client.connection_pool.disconnect()
                     cls._client = None
@@ -138,16 +111,21 @@ class ADPRedis(PermanentOperator):
                 connection = (
                     {"host": endpoint[0], "port": endpoint[1]}
                     if endpoint is not None
-                    else {"unix_socket_path": socket_path}
+                    else {
+                        "connection_class": redis.UnixDomainSocketConnection,
+                        "path": socket_path,
+                    }
                 )
-                cls._client = _RecoveringRedis(
+                pool = redis.BlockingConnectionPool(
                     **connection,
                     db=int(os.getenv("REDIS_DB", "0")),
                     password=os.getenv("REDIS_PASSWORD", ""),
                     socket_connect_timeout=5,
                     socket_timeout=5,
-                    max_connections=int(os.getenv("ADP_REDIS_MAX_CONNECTIONS", "16")),
+                    max_connections=1,
+                    timeout=float(os.getenv("ADP_REDIS_POOL_WAIT_TIMEOUT", "60")),
                 )
+                cls._client = redis.StrictRedis(connection_pool=pool)
                 cls._client_socket_identity = identity
             return cls._client
 
@@ -215,8 +193,8 @@ class ADPRedis(PermanentOperator):
                     return
                 self._relay_connections.add(upstream)
             relay_sockets(client, upstream)
-        except OSError:
-            logging.debug("[Redis] 转发连接结束", exc_info=True)
+        except OSError as error:
+            logging.warning("[Redis] 后端连接失败: pid=%s error=%s", os.getpid(), error)
         finally:
             for connection in (client, upstream):
                 if connection is not None:
@@ -242,6 +220,7 @@ class ADPRedis(PermanentOperator):
                 return
             if not self._relay_slots.acquire(blocking=False):
                 client.close()
+                logging.warning("[Redis] 代理转发槽已满，拒绝新连接: pid=%s", os.getpid())
                 continue
             try:
                 self._start_thread(

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cayu
-Version: 0.32.0
+Version: 0.33.0
 Summary: Python runtime for long-running agents: durable sessions that survive restarts, human approval before side effects, spend caps, multi-agent collaboration, and Claude Code or Codex runs recorded as sessions.
 Project-URL: Homepage, https://cayu.dev
 Project-URL: Repository, https://github.com/cayu-dev/cayu

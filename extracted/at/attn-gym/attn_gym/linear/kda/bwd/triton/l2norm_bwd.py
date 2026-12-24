@@ -25,6 +25,7 @@ import triton.language as tl
 
 from attn_gym._backends.triton.tune import TritonTuner
 from attn_gym._backends.triton.utils import ptr_offset
+from attn_gym.utils import next_power_of_2
 
 
 @triton.jit(
@@ -86,9 +87,7 @@ def l2norm_bwd_kernel(
         dy_offsets = ptr_offset(o_bthd, DY_STRIDES)
     b_x = tl.load(x + x_offsets, mask=mask, other=0.0).to(tl.float32)
     b_dy = tl.load(dy + dy_offsets, mask=mask, other=0.0).to(tl.float32)
-    b_rstd = tl.load(rstd + ptr_offset((o_row,), RSTD_STRIDES), mask=m_row, other=0.0).to(
-        tl.float32
-    )
+    b_rstd = tl.load(rstd + ptr_offset((o_row,), RSTD_STRIDES), mask=m_row, other=0.0).to(tl.float32)
 
     b_y = b_x * b_rstd[:, None]
     b_dot = tl.sum(b_dy * b_y, 1)
@@ -104,16 +103,12 @@ def l2norm_bwd_kernel(
 L2NORM_BWD = TritonTuner(
     l2norm_bwd_kernel,
     # The first config is the pinned autotune=False schedule: BT=8 with two warps.
-    [
-        triton.Config({"BT": bt}, num_warps=num_warps)
-        for num_warps in (2, 1, 4, 8, 16)
-        for bt in (8, 16, 32, 64, 128)
-    ],
+    [triton.Config({"BT": bt}, num_warps=num_warps) for num_warps in (2, 1, 4, 8, 16) for bt in (8, 16, 32, 64, 128)],
     # Tune per power of two of the row count, not per shape.
     key=lambda args: (
         args["x"].dtype,
         args["D"],
-        triton.next_power_of_2(args["N_ROWS"]),
+        next_power_of_2(args["N_ROWS"]),
         args["IS_VARLEN"],
     ),
 )

@@ -89,6 +89,8 @@ TARGETS = (
     Target("agent/src/probe/generated/hold_reasons.py", make_file_render("hold_reasons.py")),
     # Whether a run's code can be rebuilt from git, in words (agent feedback D77): the run reads, the alert and the CLI.
     Target("agent/src/probe/generated/code_state.py", make_file_render("code_state.py")),
+    # Which held output files are still held: `probe run check` and the server count them by one rule.
+    Target("agent/src/probe/generated/held_outputs.py", make_file_render("held_outputs.py")),
 )
 
 

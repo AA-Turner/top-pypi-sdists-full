@@ -89,6 +89,7 @@ __all__ = [
     "ListingResult",
     "ParsedCacheStats",
     "SdistArchiveHold",
+    "read_bound_listing",
     "read_fresh_listing",
 ]
 
@@ -111,8 +112,7 @@ class ParsedCacheStats:
     present but was not served (a stale digest, a different build, corruption,
     or no records in it).
 
-    ``rebuild`` says the blob did not answer, not that one was written: on a
-    304 the fallback reparses the raw body and leaves the blob in place.
+    A ``rebuild`` counts the rejected blob even if writing its replacement fails.
     """
 
     __slots__ = ("hit", "miss", "rebuild")
@@ -288,6 +288,14 @@ def read_fresh_listing(
         return None
     if not (policy.is_fresh() or offline):
         return None
+
+    return read_bound_listing(cache, package, policy)
+
+
+def read_bound_listing(
+    cache: CacheBackend, package: str, policy: CachePolicy
+) -> ListingResult | None:
+    """Read a parsed listing after the caller has checked policy freshness."""
     blob = cache.get_simple_parsed(package)
     if blob is None:
         return None
@@ -295,6 +303,15 @@ def read_fresh_listing(
     if parsed is None or not parsed.files:
         return None
     return parsed
+
+
+def _verified_sdist_metadata(
+    data: bytes, digest: tuple[str, str] | None
+) -> tuple[str | None, str | None] | None:
+    """Verify the complete download before opening the archive."""
+    if digest is not None:
+        verify_sdist_hash(data, digest)
+    return read_sdist_metadata(data)
 
 
 class SdistArchiveHold:
@@ -445,6 +462,10 @@ class CachedAsyncSimpleClient:
         self._transport = transport
         self._owns_transport = owns_transport
         self._cache = cache
+        # Subclasses can override individual reads or require caller-thread writes.
+        self._disk_cache: OnDiskCache | None = (
+            cache if type(cache) is OnDiskCache else None
+        )
         self._prepared_metadata = prepared_metadata
         base_url = DEFAULT_INDEX_URL if index_url is None else index_url
         self._index_url = base_url.rstrip("/") + "/"
@@ -520,7 +541,12 @@ class CachedAsyncSimpleClient:
         :class:`OfflineError` offline. A cold offline cache also raises that
         error.
         """
-        policy = self._cache.get_simple_policy(package)
+        if self._disk_cache is not None:
+            policy, negative = self._disk_cache.get_response_policy(package)
+        else:
+            policy = self._cache.get_simple_policy(package)
+            negative = None
+
         corrupt_positive = False
         if policy is not None:
             serve_cached = (
@@ -547,14 +573,14 @@ class CachedAsyncSimpleClient:
                     return listing
                 corrupt_positive = True
 
-        if not corrupt_positive:
+        if self._disk_cache is None and not corrupt_positive:
             negative = self._cache.get_negative(package)
-            if negative is not None and (
-                negative.is_fresh()
-                or self._offline
-                or self._floor_keeps_fresh(negative, package, "absent-name sentinel")
-            ):
-                return ListingResult([])
+        if negative is not None and (
+            negative.is_fresh()
+            or self._offline
+            or self._floor_keeps_fresh(negative, package, "absent-name sentinel")
+        ):
+            return ListingResult([])
 
         if self._offline:
             msg = f"No cached listing for {package} (offline mode)"
@@ -693,10 +719,8 @@ class CachedAsyncSimpleClient:
     ) -> None:
         """Write a parsed blob for the listing bound to the on-disk ``body``.
 
-        An older policy carries no ``body_digest``; the blob would never bind,
-        so the digest is computed here and stamped into the refreshed policy so
-        the next read hits. A policy that already carries a digest reuses it,
-        sparing the body a rehash.
+        A cache backend can return a body without its digest. Bind the
+        parsed listing to that body before publishing it.
         """
         # Nothing to store, so skip the rehash and the policy write too.
         if not listing.files:
@@ -761,7 +785,14 @@ class CachedAsyncSimpleClient:
         data = self._decode_cached_listing(body, package)
         if data is None:
             return None
-        return parse_listing(data, self._index_url, package, page_url=policy.page_url)
+
+        listing = parse_listing(
+            data, self._index_url, package, page_url=policy.page_url
+        )
+        self._store_parsed(
+            package, policy.body_digest, listing, page_url=policy.page_url
+        )
+        return listing
 
     async def _revalidate_simple(
         self,
@@ -777,7 +808,7 @@ class CachedAsyncSimpleClient:
         url = listing_url(self._index_url, package)
         headers = {"Accept": simple_accept_header(self._serialization)}
 
-        # Older cache entries may have an ETag without the page that supplied it.
+        # Only send a validator when we can check which page it confirms.
         if (
             policy.page_url is not None
             and policy.etag is not None
@@ -866,7 +897,7 @@ class CachedAsyncSimpleClient:
     ) -> None:
         """Own a disk write until completion, including after caller cancellation."""
         # Custom backends keep their thread contract; close admits no new workers.
-        if type(self._cache) is not OnDiskCache or self._closed:
+        if self._disk_cache is None or self._closed:
             operation(*args, **kwargs)
             return
 
@@ -915,7 +946,10 @@ class CachedAsyncSimpleClient:
         """Store the body before its parsed records and negative-entry removal."""
         digest = self._cache.put_simple(package, body, policy)
         self._store_parsed(package, digest, listing, page_url=policy.page_url)
-        self._cache.drop_negative(package)
+
+        # Publishing the disk policy already replaced any 404 in the same slot.
+        if self._disk_cache is None:
+            self._cache.drop_negative(package)
 
     async def get_metadata_text(
         self,
@@ -1136,29 +1170,22 @@ class CachedAsyncSimpleClient:
         if cached is not None:
             return cached
 
-        # Legacy keys contain the caller's unnormalized version.
-        legacy_key = (
-            "artifact-" + hashlib.sha256(f"{version}\0{sdist_url}".encode()).hexdigest()
-        )
-        if legacy_key != source_key:
-            cached = self._cache.get_sdist_files(package, legacy_key)
-            if cached is not None:
-                self._cache.put_sdist_files(package, source_key, *cached)
-                return cached
-
         if self._offline:
             msg = f"No cached sdist PKG-INFO for {package}=={version} (offline mode)"
             raise OfflineError(msg)
 
         response = await self._transport.get(sdist_url, headers=IDENTITY_HEADERS)
         raise_unless_ok(response, sdist_url)
-        selected = select_artifact_hash(sdist_hashes)
-        if selected is not None:
-            verify_sdist_hash(response.content, selected)
-        files = read_sdist_metadata(response.content)
+
+        # A compressed archive can take seconds to scan. Keep the fetch loop
+        # available for other requests and publish results back on this thread.
+        data = response.content
+        files = await asyncio.to_thread(
+            _verified_sdist_metadata, data, select_artifact_hash(sdist_hashes)
+        )
 
         if self._sdist_archive_hold is not None:
-            self._sdist_archive_hold.put(package, source_key, response.content)
+            self._sdist_archive_hold.put(package, source_key, data)
 
         if files is None:
             return (None, None)
@@ -1175,30 +1202,37 @@ class CachedAsyncSimpleClient:
     ) -> bytes:
         """Return the raw bytes of an sdist archive.
 
-        Used by the ``BUILD_REMOTE`` path when a real backend invocation
-        is required.  A :class:`SdistArchiveHold` answers when this version's
-        PKG-INFO read already downloaded the archive.  No on-disk caching is
-        performed: archives are large, builds are rare, and the in-memory
-        index already deduplicates within a single resolve.  Offline mode
-        raises :class:`OfflineError` because there is no slot to read from.
-
-        When ``sdist_hashes`` carries an acceptable published digest, the
-        archive is verified before its bytes are returned, whether it was
-        downloaded here or held. A mismatch raises
-        :class:`SdistHashMismatchError`.
+        Only a build requests the full archive. Prefer bytes held from the
+        metadata read, then a disk record matching the published hash.
+        Offline builds still require a held archive.
         """
-        content = self._held_archive(package, sdist_artifact_key(version, sdist_url))
+        source_key = sdist_artifact_key(version, sdist_url)
+        content = self._held_archive(package, source_key)
+        selected = select_artifact_hash(sdist_hashes)
+        cache = self._disk_cache
+
         if content is None:
             if self._offline:
                 msg = f"sdist archive fetch unavailable in offline mode ({sdist_url})"
                 raise OfflineError(msg)
+
+            if cache is not None and selected is not None:
+                cached = await asyncio.to_thread(
+                    cache.get_build_sdist, package, source_key, selected
+                )
+                if cached is not None:
+                    return cached
+
             response = await self._transport.get(sdist_url, headers=IDENTITY_HEADERS)
             raise_unless_ok(response, sdist_url)
             content = response.content
 
-        selected = select_artifact_hash(sdist_hashes)
         if selected is not None:
             verify_sdist_hash(content, selected)
+            if cache is not None:
+                await self._write_cache(
+                    cache.put_build_sdist, package, source_key, content
+                )
         return content
 
     def _held_archive(self, package: str, version: str) -> bytes | None:

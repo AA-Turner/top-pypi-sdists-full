@@ -13,7 +13,7 @@ class AssetComment(UniversalBaseModel):
 
     content_json: str = pydantic.Field()
     """
-    Raw rich-text (TipTap JSON) content of the comment
+    The comment's content as it is stored: markdown, with a mention as a `[@Name](mention://...)` link. A comment written before comments were markdown holds a TipTap document as JSON (an object whose `type` is `doc`).
     """
 
     created_at: typing.Optional[str] = pydantic.Field(default=None)

@@ -99,6 +99,18 @@ def test_the_lead_picture_is_full_width_and_a_later_one_is_a_small_table_cell_wi
     assert html.count("<img ") == 2 and "background-image" not in html and "url(" not in html
 
 
+def test_a_later_picture_floats_right_before_its_words_in_one_table_cell_so_the_text_wraps_and_the_next_story_never_rides_up():
+    html = _mail(PICTURE_WORDS).html
+    second = html[html.index('src="https://m.example/assets/responsive/assets/b/cover-1024.png"'):]
+    tag = second[:second.index("/>")]
+    assert 'align="right"' in tag and "hspace=" in tag and "float:right" in tag and 'class="em-thumb"' in tag
+    cell_start = html.rindex("<td", 0, html.index('src="https://m.example/assets/responsive/assets/b/cover-1024.png"'))
+    cell = html[cell_start:html.index("</td>", cell_start)]
+    assert cell.index("<img") < cell.index("Second") and "<td" not in cell[3:]
+    assert "float" not in html[html.index('src="https://m.example/assets/responsive/assets/a/cover-1366.png"'):].split("/>")[0]
+    assert ".em-thumb { float: none !important;" in html
+
+
 def test_a_story_with_no_picture_is_text_only_and_the_plain_text_is_the_same_with_or_without_pictures():
     bare = "\n\n".join(block.split("\n")[0] for block in PICTURE_WORDS.split("\n\n"))
     assert _mail(PICTURE_WORDS).text == _mail(bare).text
@@ -118,3 +130,13 @@ def test_an_issue_storys_title_is_the_subject_once_a_person_changed_it_and_never
     assert (made["title"], made["summary"]) == ("The weekly from Machines, December 14", "1 story from the past week.")
     named = roundup_email.roundup_facts(row, "# What broke this week\n\n[A story](https://a.example/s) Its words.", {"weekly": entry}, "Machines", "https://a.example/")
     assert (named["title"], named["summary"]) == ("What broke this week", "1 story from the past week.")
+
+
+def test_the_closing_line_is_not_counted_as_a_story_and_the_intro_says_how_many_did_not_fit():
+    words = "\n\n".join([f"[One]({'https://example.com/a/1/one'}) First.", f"[Two]({'https://example.com/a/2/two'}) Second.",
+                         "[30 more stories didn't fit in this email. Read all of The weekly on the web.](https://example.com/issues/x/y/)"])
+    issue = roundup_email.parse(words)
+    assert issue.stories == 2 and issue.left_out == 30
+    assert roundup_email.intro_of(issue, {"cadence": "weekly"}) == "2 of the 32 stories from the past week."
+    whole = roundup_email.parse("[One](https://example.com/a/1/one) First.")
+    assert roundup_email.intro_of(whole, {"cadence": "daily"}) == "1 story from the past day."

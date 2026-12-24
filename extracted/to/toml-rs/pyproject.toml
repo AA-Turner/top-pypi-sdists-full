@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin == 1.16.0"]
+requires = ["maturin == 1.17.0"]
 build-backend = "maturin"
 
 [tool.maturin]
@@ -50,18 +50,18 @@ Issues = "https://github.com/lava-sh/toml-rs/issues"
 Changelog = "https://github.com/lava-sh/toml-rs/blob/main/CHANGELOG.md"
 
 [dependency-groups]
-typos = ["typos == 1.52.2"]
-zizmor = ["zizmor == 1.32.0"]
-rumdl = ["rumdl == 0.3.5"]
+typos = ["typos == 1.53.0"]
+zizmor = ["zizmor == 1.33.1"]
+rumdl = ["rumdl == 0.4.3"]
 maturin = [
-    "maturin == 1.16.0 ; sys_platform != 'linux'",
-    "maturin[patchelf] == 1.16.0 ; sys_platform == 'linux'",
+    "maturin == 1.17.0 ; sys_platform != 'linux'",
+    "maturin[patchelf] == 1.17.0 ; sys_platform == 'linux'",
 ]
 pytest = ["pytest == 9.2.0"]
 tomli-w = ["tomli-w == 1.2.0"]
 wasm-test = [
     { include-group = "pytest" },
-    "pytest-pyodide == 0.60.0",
+    "pytest-pyodide == 0.60.1",
     "pytest-httpserver == 1.2.1",
 ]
 # https://pypi.org/project/tomli/2.3.2
@@ -72,8 +72,8 @@ tomli-1 = ["tomli == 2.3.2"]
 tomli-1-1 = ["tomli == 2.5.0"]
 nox = ["nox == 2026.10.20"]
 ci = [
-    "ty == 0.0.107",
-    "ruff == 0.17.6",
+    "ty == 1.5.0",
+    "ruff == 0.17.8",
     { include-group = "nox" },
     { include-group = "pytest" },
     { include-group = "maturin" },
@@ -81,7 +81,7 @@ ci = [
     { include-group = "tomli-1-1" },
 ]
 dev = [
-    "rust-just == 1.59.0",
+    "rust-just == 1.60.0",
     { include-group = "ci" },
     { include-group = "nox" },
     { include-group = "typos" },
@@ -97,7 +97,7 @@ bench = [
     "rtoml",
     { include-group = "tomli-1-1" },
     "tomli-w",
-    "polars[plot] == 2.1.0",
+    "polars[plot] == 2.2.0",
     "vl-convert-python == 1.9.0.post1",
     "py-cpuinfo2 == 10.1.1",
 ]

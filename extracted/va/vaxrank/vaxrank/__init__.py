@@ -101,6 +101,22 @@ if TYPE_CHECKING:
         predict_epitopes as predict_epitopes,
         predict_epitopes_batch as predict_epitopes_batch,
     )
+    from .external_rescoring import (
+        detect_external_input_format as detect_external_input_format,
+    )
+    from .fusion_input import (
+        FusionAdmissionPolicy as FusionAdmissionPolicy,
+        antigens_from_fusions as antigens_from_fusions,
+        evaluate_antigen_admission as evaluate_antigen_admission,
+        load_fusion_input as load_fusion_input,
+        separate_target_antigens as separate_target_antigens,
+    )
+    from .run_state import (
+        RankedRun as RankedRun,
+        RunState as RunState,
+        rank_inputs as rank_inputs,
+        replay_saved_design as replay_saved_design,
+    )
     from .host_reference import HostReference as HostReference
     from .identifiers import (
         normalize_ensembl_gene_id as normalize_ensembl_gene_id,
@@ -143,6 +159,7 @@ if TYPE_CHECKING:
         OncovirusProtein as OncovirusProtein,
         bundled_oncovirus_fasta_path as bundled_oncovirus_fasta_path,
         bundled_oncovirus_metadata as bundled_oncovirus_metadata,
+        classify_ranked_ligands as classify_ranked_ligands,
         ligand_source as ligand_source,
         load_oncovirus_catalog as load_oncovirus_catalog,
         parse_viral_fasta as parse_viral_fasta,
@@ -160,9 +177,14 @@ if TYPE_CHECKING:
         resolve_purity_evidence as resolve_purity_evidence,
     )
     from .reference_proteome import (
+        DiskProteinSourceSnapshot as DiskProteinSourceSnapshot,
         clear_reference_proteome_caches as clear_reference_proteome_caches,
         ensembl_dataset_cache_identity as ensembl_dataset_cache_identity,
+        load_source_proteome_cache as load_source_proteome_cache,
+        prebake_reference_proteome as prebake_reference_proteome,
+        save_source_proteome_cache as save_source_proteome_cache,
         self_reference_matches as self_reference_matches,
+        source_proteome_cache_dir as source_proteome_cache_dir,
     )
     from .risk_ligand import (
         PROTEIN_RESOLUTION_ALL_ISOFORMS as PROTEIN_RESOLUTION_ALL_ISOFORMS,
@@ -386,6 +408,7 @@ _LAZY_EXPORTS = {
     "resolve_cta_reference_evidence": (".cta_admission", "resolve_cta_reference_evidence"),
     "cta_fragments_from_bundle": (".cta_targeting", "cta_fragments_from_bundle"),
     "self_proteome_from_bundle": (".cta_targeting", "self_proteome_from_bundle"),
+    "DiskProteinSourceSnapshot": (".reference_proteome", "DiskProteinSourceSnapshot"),
     "clear_reference_proteome_caches": (
         ".reference_proteome",
         "clear_reference_proteome_caches",
@@ -394,7 +417,11 @@ _LAZY_EXPORTS = {
         ".reference_proteome",
         "ensembl_dataset_cache_identity",
     ),
+    "load_source_proteome_cache": (".reference_proteome", "load_source_proteome_cache"),
+    "prebake_reference_proteome": (".reference_proteome", "prebake_reference_proteome"),
+    "save_source_proteome_cache": (".reference_proteome", "save_source_proteome_cache"),
     "self_reference_matches": (".reference_proteome", "self_reference_matches"),
+    "source_proteome_cache_dir": (".reference_proteome", "source_proteome_cache_dir"),
     "to_proteome": (".proteome", "to_proteome"),
     "PURITY_EVIDENCE_SCHEMA": (".purity_evidence", "PURITY_EVIDENCE_SCHEMA"),
     "ResolvedPurityEvidence": (".purity_evidence", "ResolvedPurityEvidence"),
@@ -402,8 +429,11 @@ _LAZY_EXPORTS = {
     "resolve_purity_evidence": (".purity_evidence", "resolve_purity_evidence"),
     "RNAFeatureEvidence": (".rna_support", "RNAFeatureEvidence"),
     "rollup_transcript_tpm_to_gene": (".proxy_expression", "rollup_transcript_tpm_to_gene"),
+    "FusionAdmissionPolicy": (".fusion_input", "FusionAdmissionPolicy"),
     "antigens_from_fusions": (".fusion_input", "antigens_from_fusions"),
+    "evaluate_antigen_admission": (".fusion_input", "evaluate_antigen_admission"),
     "load_fusion_input": (".fusion_input", "load_fusion_input"),
+    "separate_target_antigens": (".fusion_input", "separate_target_antigens"),
     "detect_external_input_format": (".external_rescoring", "detect_external_input_format"),
     "LigandSourceClassification": (".oncovirus", "LigandSourceClassification"),
     "OncovirusCatalog": (".oncovirus", "OncovirusCatalog"),
@@ -411,9 +441,14 @@ _LAZY_EXPORTS = {
     "OncovirusProtein": (".oncovirus", "OncovirusProtein"),
     "bundled_oncovirus_fasta_path": (".oncovirus", "bundled_oncovirus_fasta_path"),
     "bundled_oncovirus_metadata": (".oncovirus", "bundled_oncovirus_metadata"),
+    "classify_ranked_ligands": (".oncovirus", "classify_ranked_ligands"),
     "ligand_source": (".oncovirus", "ligand_source"),
     "load_oncovirus_catalog": (".oncovirus", "load_oncovirus_catalog"),
     "parse_viral_fasta": (".oncovirus", "parse_viral_fasta"),
+    "RankedRun": (".run_state", "RankedRun"),
+    "RunState": (".run_state", "RunState"),
+    "rank_inputs": (".run_state", "rank_inputs"),
+    "replay_saved_design": (".run_state", "replay_saved_design"),
 }
 
 __all__ = ["__version__", *list(_LAZY_EXPORTS)]

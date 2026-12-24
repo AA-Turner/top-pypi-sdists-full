@@ -557,7 +557,7 @@ class GoogleHotelsDetailsData(BaseModel):
     price_per_night: float | None = Field(
         default=None,
         alias="pricePerNight",
-        description="Lowest nightly price for the requested dates and guests, in the response currency, or null when no price is offered. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="Lowest nightly price for the requested dates and guests, in the response currency, or null when no price is offered. It can be with or without local taxes and fees, and the answer does not say which: Google shows it either way, so the same hotel can cost more on one request than on the next. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     prices: list[GoogleHotelsDetailsPrice] | None = Field(
         default=None,
@@ -581,7 +581,7 @@ class GoogleHotelsDetailsData(BaseModel):
     total_price: float | None = Field(
         default=None,
         alias="totalPrice",
-        description="Lowest total price for the whole stay, in the response currency, or null when unknown.",
+        description="Lowest total price for the whole stay, in the response currency, or null when unknown. With or without local taxes and fees, like pricePerNight.",
     )
     website: str | None = Field(
         default=None,
@@ -655,7 +655,7 @@ class GoogleHotelsSearchHotel(BaseModel):
     price_per_night: float | None = Field(
         default=None,
         alias="pricePerNight",
-        description="Lowest nightly price for the requested dates and guests, in the response currency, or null when no price is offered. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="Lowest nightly price for the requested dates and guests, in the response currency, or null when no price is offered. It can be with or without local taxes and fees, and the answer does not say which: Google shows it either way, so the same hotel can cost more on one request than on the next. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     property_token: str = Field(
         alias="propertyToken",
@@ -677,7 +677,7 @@ class GoogleHotelsSearchHotel(BaseModel):
     total_price: float | None = Field(
         default=None,
         alias="totalPrice",
-        description="Lowest total price for the whole stay, in the response currency, or null when unknown.",
+        description="Lowest total price for the whole stay, in the response currency, or null when unknown. With or without local taxes and fees, like pricePerNight.",
     )
 
 
@@ -700,7 +700,7 @@ class GoogleHotelsNamespace:
         check-in times as normalized JSON.
 
         Example:
-            res = client.google_hotels.details(checkIn="2027-01-22", checkOut="2027-01-24", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
+            res = client.google_hotels.details(checkIn="2027-01-23", checkOut="2027-01-25", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.details", dict(input), options
@@ -720,7 +720,7 @@ class GoogleHotelsNamespace:
         class and photos as normalized JSON.
 
         Example:
-            res = client.google_hotels.search(checkIn="2027-01-22", checkOut="2027-01-24", country="us", query="hotels near times square new york")
+            res = client.google_hotels.search(checkIn="2027-01-23", checkOut="2027-01-25", country="us", query="hotels near times square new york")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.search", dict(input), options
@@ -747,7 +747,7 @@ class AsyncGoogleHotelsNamespace:
         check-in times as normalized JSON.
 
         Example:
-            res = client.google_hotels.details(checkIn="2027-01-22", checkOut="2027-01-24", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
+            res = client.google_hotels.details(checkIn="2027-01-23", checkOut="2027-01-25", country="us", propertyToken="ChcImaG28Zbom8uuARoKL20vMDNncTd2NBAB")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.details", dict(input), options
@@ -767,7 +767,7 @@ class AsyncGoogleHotelsNamespace:
         class and photos as normalized JSON.
 
         Example:
-            res = client.google_hotels.search(checkIn="2027-01-22", checkOut="2027-01-24", country="us", query="hotels near times square new york")
+            res = client.google_hotels.search(checkIn="2027-01-23", checkOut="2027-01-25", country="us", query="hotels near times square new york")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_hotels.search", dict(input), options

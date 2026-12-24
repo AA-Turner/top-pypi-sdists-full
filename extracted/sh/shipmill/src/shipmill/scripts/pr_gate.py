@@ -168,7 +168,8 @@ and record it with `shipmill readings record`.
 
 A spec pull request (spec 053), one that adds a file docs/specs/NNN-<slug>.md (the files API's
 `status: added`; an edit, a rename, or a copy is not checked), names its feature issue (spec 160):
-the `item spec_for=` pair that opens shipmill's body (`shipmill spec open` writes it), or the
+the `item spec_for=` pair that opens shipmill's body (`shipmill spec open` writes it, and
+`shipmill spec adopt` into a body from before the pair, #3441), or the
 `read spec_for=` of the reading bound to a person's body, from its thread's read; `owner/repo#N`
 of the same repo reads the same, and N is an open issue of the repo, not a pull request. A `Spec
 for #N` line counts for nothing. Without one it is REFUSED, `  spec: names no feature issue: ...`,
@@ -280,7 +281,9 @@ and none waits on approval (action_required: green checks another app writes pro
 and its own judgment, this gate's on that read without this step, once a pass, reads READY or
 PENDING only on checks still running, the READY-only steps (its review, the behind check, a
 revert, an incident) run on it then too: a fork refused, blocked, asked about, never, or
-unreviewed can't land itself, so it holds nothing (D-219, #3258). The lowest-numbered such fork lands
+unreviewed can't land itself, so it holds nothing (D-219, #3258). Neither does one that waits on an
+item still open, by its waits-on record or its body's reading (S-160-23, #3385), whose states are
+one more read: the watch parks it, so nobody lands it until then. The lowest-numbered such fork lands
 first: every other PR into that base that would otherwise read READY reads QUEUED, `  queued:
 fork #<n> lands first: its approved run at <sha7> holds every other landing and branch update
 (D-218)`, code FORK_FIRST, with no `behind:` line, so no session lands it or updates its branch,
@@ -470,6 +473,8 @@ from shipmill import (
     verdicts,
 )
 from shipmill.domain import author as author_rules
+from shipmill.domain.grammar import BACKTICKED, FILES_LINE
+from shipmill.domain.measures import covered
 from shipmill.errors import ReleaseError
 from shipmill.forge import permission
 from shipmill.operations import Code, Next, Refusal
@@ -543,6 +548,20 @@ NO_ISSUE = (
     "names no feature issue: open it with the `spec open` command, or record the reading of a person's body "
     "(`readings record <PR> --of body ... spec_for=#N`) for the open issue it specifies"
 )
+# shipmill's own body (D-62), which holds no prose to record a reading of (#3441): what clears it
+# depends on whether `spec adopt` can write the pair into it
+ADOPT = (
+    "names no feature issue: no `item spec_for=` pair opens its body; run `spec adopt`, which checks the spec and the "
+    "issue its `Spec for #N` line names and writes the pair"
+)
+NOT_OPEN = (
+    "names no feature issue: the `item spec_for=` pair that opens its body names no open issue of the repo; reopen "
+    "that issue, or open the spec's pull request for another with `spec open`"
+)
+NOT_THE_APPS = (
+    "names no feature issue: its body carries the agent marker with no `item spec_for=` pair, and shipmill's App "
+    "didn't open it, so no command writes the pair; open the spec's pull request with `spec open`"
+)
 GRAPHQL_INT = 2**31 - 1  # an issue number past it is no issue, and GraphQL refuses the query
 # a base check that finished so is not red: the PR's green, and a run cancelled or gone stale (D-75)
 NOT_RED = GREEN | {"CANCELLED", "STALE"}
@@ -557,13 +576,16 @@ class GateError(Exception):
 
 class Reason(str):
     """A reason line's text with the code --json gives it (spec 154): a str, so the line prints
-    as it always has, and the code rides beside it from where the reason is found"""
+    as it always has, and the code rides beside it from where the reason is found; so does the
+    command that clears it when that isn't the code's own, "" for none (refusals)"""
 
     code: Code
+    fix: str | None
 
-    def __new__(cls, code: Code, text: str) -> Self:
+    def __new__(cls, code: Code, text: str, fix: str | None = None) -> Self:
         made = super().__new__(cls, text)
         made.code = code
+        made.fix = fix
         return made
 
 
@@ -2081,7 +2103,11 @@ def repository_of(
 
 
 def spec_problems(
-    data: dict[str, Any], number: int, repo: str | None, reading: Callable[[], model.Marker | None] = lambda: None
+    data: dict[str, Any],
+    number: int,
+    repo: str | None,
+    reading: Callable[[], model.Marker | None] = lambda: None,
+    bot_login: str | None = None,
 ) -> list[str]:
     """Why a spec PR is refused (spec 053): it adds a spec file, and its body names no open issue
     of the repo it is the spec for (spec_refs: its `item spec_for=` pair, or a person's `read
@@ -2090,10 +2116,12 @@ def spec_problems(
     if not added_specs(data, number, repo):
         return []
     body = str(data.get("body") or "")
-    refs = spec_refs(body, None if item_marks.signed(body) else reading())
+    own = item_marks.signed(body)
+    refs = spec_refs(body, None if own else reading())
+    refused = [own_refusal(data, body, number, bot_login) if own else NO_ISSUE]
     numbers = sorted({n for _, n in refs if 0 < n <= GRAPHQL_INT})
     if not numbers:
-        return [NO_ISSUE]
+        return refused
     name, nodes = issues_of(numbers, number, repo, SPEC_STATE)
     for owner_repo, n in refs:
         if owner_repo is not None and owner_repo.lower() != name.lower():
@@ -2101,7 +2129,19 @@ def spec_problems(
         node = nodes.get(n)
         if isinstance(node, dict) and node.get("__typename") == "Issue" and node.get("state") == "OPEN":
             return []
-    return [NO_ISSUE]
+    return refused
+
+
+def own_refusal(data: dict[str, Any], body: str, number: int, bot_login: str | None) -> Reason:
+    """Why shipmill's own spec pull request names no open issue, with the command that clears it
+    (#3441), "" when none does: `spec adopt` only on a body with no pair, in a pull request the App
+    opened. Its `Spec for` line is prose, which `spec adopt` reads and this doesn't (S-160-21)"""
+    if item_marks.spec_for(body) is not None:
+        return Reason(Code.SPEC_NO_ISSUE, NOT_OPEN, "")
+    author = author_of(data.get("author") or {})
+    if author != bot_login if bot_login is not None else not author.endswith("[bot]"):
+        return Reason(Code.SPEC_NO_ISSUE, NOT_THE_APPS, "")
+    return Reason(Code.SPEC_NO_ISSUE, ADOPT, f"{shipmill.UVX} spec adopt {number}")
 
 
 @dataclass(frozen=True)
@@ -2222,13 +2262,16 @@ def open_forks(branch: str, number: int, repo: str | None) -> list[int]:
     return sorted(e["number"] for e in data if e["isCrossRepository"] and not e["isDraft"])
 
 
-def approved_fork(fork: int, repo: str | None, judged: Callable[[int, dict[str, Any]], Gate]) -> str | None:
+def approved_fork(
+    fork: int, repo: str | None, judged: Callable[[int, dict[str, Any]], Judgment], bot_login: str | None
+) -> str | None:
     """The fork's head when its pull request holds the base (D-218): open, not a draft, not
     conflicting, waiting on no person (a needs-decision, role:maintainer or human label on it, or
     needs-decision on an issue it closes), its head's checks all green or pending with at least
     one, its head's pull_request workflow runs approved (approved_runs), and its own judgment,
     judged's on the one read of it and without this step, letting it land (lands_itself), its
-    head holding the base's tip included; None otherwise"""
+    head holding the base's tip included, and no item it waits on still open (waits_on_an_item);
+    None otherwise"""
     cmd = ["gh", "pr", "view", str(fork), "--json", FORK_FIELDS]
     if repo:
         cmd += ["-R", repo]
@@ -2257,7 +2300,35 @@ def approved_fork(fork: int, repo: str | None, judged: Callable[[int, dict[str, 
     if any(DECISION_LABEL in issue_labels(str(e["url"]), fork) for e in closing):  # #1942: its question
         return None
     data["files"] = tuple(str(f["path"]) for f in data.get("files") or ())  # as fetch reads them
-    return head if lands_itself(judged(fork, data)) else None
+    own = judged(fork, data)
+    if not lands_itself(own.gate) or own.thread is None:
+        return None
+    return None if waits_on_an_item(own.thread, fork, repo, bot_login) else head
+
+
+def waits_on_an_item(thread: dict[str, Any], fork: int, repo: str | None, bot_login: str | None) -> bool:
+    """Whether a fork's pull request depends on an item still open, by its waits-on record or its
+    body's reading, as the watch parks it WAITS_ON (pull_depends, S-160-23; #3385): nobody lands it
+    until that item closes, so it can't hold its base meanwhile, least of all from the pull request
+    it waits on. The states are one read, only when it names an item; an item GitHub gives no state
+    for counts as open, as the watch reads it, and an answer with no data stops the gate"""
+    ts = triage_state()
+    owner, _, name = dig_repo(thread, fork).partition("/")
+    refs = sorted(set(ts.pull_depends({**thread, "number": fork}, (owner, name), bot_login)))
+    if not refs:
+        return False
+    cmd, env = api(["graphql", "-f", f"query={ts.states_query(refs)}"], repo)
+    proc = gh_run(cmd, env)  # an item it can't read is an error beside the others' states, exit 1
+    try:
+        answer = json.loads(proc.stdout) if proc.stdout.strip() else None
+    except json.JSONDecodeError:
+        answer = None
+    data = answer.get("data") if isinstance(answer, dict) else None
+    if not isinstance(data, dict):
+        why = proc.stderr.strip() or proc.stdout.strip()[:200]
+        raise GateError(f"the states of what fork #{fork} waits on can't be read: {why}")
+    states, _ = ts.read_states(data, refs)
+    return any(states[ref] not in item_rules.HOLD_CLOSED for ref in refs)
 
 
 def lands_itself(g: Gate) -> bool:
@@ -2333,13 +2404,19 @@ class First:
     holder: tuple[int, str] | None
 
 
-def fork_first(branch: str, number: int, repo: str | None, judged: Callable[[int, dict[str, Any]], Gate]) -> First:
+def fork_first(
+    branch: str,
+    number: int,
+    repo: str | None,
+    judged: Callable[[int, dict[str, Any]], Judgment],
+    bot_login: str | None,
+) -> First:
     """The fork's pull request that lands first into branch, with its head (D-218, #3166): the
     lowest-numbered one approved_fork reads as holding the base; number is the pull request whose
     judgment reads it; judged, a fork's own judgment without this step, once a pass"""
     forks = open_forks(branch, number, repo)
     for fork in forks:
-        head = approved_fork(fork, repo, judged)
+        head = approved_fork(fork, repo, judged, bot_login)
         if head is not None:
             return First(True, (fork, head))
     return First(bool(forks), None)
@@ -2369,7 +2446,7 @@ class PassReads:
     incidents: Incidents
     heads: dict[str, BaseRead] = field(default_factory=dict)
     firsts: dict[str, First] = field(default_factory=dict)
-    forks: dict[int, Gate] = field(default_factory=dict)
+    forks: dict[int, Judgment] = field(default_factory=dict)
 
 
 RELEASE_KEYS = ("dispatch", "after_publish")  # a lane's workflows shipmill dispatches for a tag
@@ -2771,9 +2848,11 @@ def commit_closes(ts: ModuleType, message: str) -> list[tuple[str | None, int]]:
     commit reaches the default branch (D-79, #988): any of triage_state.py's KEYWORDS as a whole
     word, in any case, an optional colon, whitespace, then #N, owner/repo#N, or an issue's URL
     https://github.com/owner/repo/issues/N (#993; a /pull/N URL names nothing), anywhere in the
-    message, mid-line, in backticks, and in a fence too. Each with its owner/repo, None for #N"""
+    message, mid-line, in backticks, and in a fence too. Each with its owner/repo, None for #N; a
+    number past 18 digits (`domain.grammar`'s NUMBER) names nothing"""
     closer = re.compile(
-        rf"\b{ts.KEYWORDS}:?\s+(?:([\w.-]+/[\w.-]+)?#([0-9]+)|https://github\.com/([\w.-]+/[\w.-]+)/issues/([0-9]+))\b",
+        rf"\b{ts.KEYWORDS}:?\s+(?:([\w.-]+/[\w.-]+)?#([0-9]{{1,18}})"
+        r"|https://github\.com/([\w.-]+/[\w.-]+)/issues/([0-9]{1,18}))\b",
         re.IGNORECASE,
     )
     return [(owner or url_owner or None, int(n or url_n)) for owner, n, url_owner, url_n in closer.findall(message)]
@@ -3115,11 +3194,6 @@ def comments_of(node: dict[str, Any], where: str) -> tuple[list[dict[str, Any]],
     return nodes, info.get("hasPreviousPage") is False
 
 
-def metrics() -> ModuleType:
-    """metrics.py's logic, imported on first use: no load from a file (S-148-9)"""
-    return importlib.import_module("shipmill.scripts.metrics")
-
-
 # spec 085: the comments whose first line gives an issue's allowed files, and the gate's lines for them
 ALLOWING = ("Triage: **implement**", "Proposed plan:")
 FILES_SHOWN = 20  # the outside paths printed one a line; the rest are counted
@@ -3183,15 +3257,14 @@ def files_lines(body: str) -> tuple[tuple[str, ...] | None, str]:
     bullet (metrics.py's FILES_LINE), adds its backticked paths (BACKTICKED); the first such line
     files_problem refuses gives the why. None with no `Files:` line. shipmill gh's write-side check
     reads a verdict by it too, before it is posted (#2708)"""
-    mt = metrics()
     paths: list[str] = []
     count = 0
     for line in unfenced(body):
-        found = mt.FILES_LINE.match(line)
+        found = FILES_LINE.match(line)
         if found is None:
             continue
         count += 1
-        named = mt.BACKTICKED.findall(found.group("paths"))
+        named = BACKTICKED.findall(found.group("paths"))
         why = files_problem(named)
         if why:
             return None, why
@@ -3338,7 +3411,6 @@ def outside_of(allowances: Iterable[Allowance], changed: Iterable[str], fragment
     if not declared:
         return None
     union = [p for a in declared for p in a.paths or ()]
-    covered = metrics().covered
 
     def fragment(path: str) -> bool:
         return fragments is not None and PurePosixPath(path).parent.as_posix() == fragments
@@ -3465,7 +3537,6 @@ def spec_allowed(
                     criteria.add(f"{spec_id}-{int(found.group(2))}")
     if not named and not criteria:
         return outside
-    covered = metrics().covered
     own: list[dict[bytes, LineChange] | None] = []
 
     def proves(path: str) -> bool:
@@ -4897,7 +4968,7 @@ def refusals(gate: Gate) -> list[Refusal]:
     found += [(Code.BASE_CHECK_FAILED, line) for line in gate.base_red]
     found += [(Code.BASE_CHECK_RERUNNING, line) for line in gate.base_pending]
     found += coded(gate.refused, Code.PLAN_REFUSED)
-    found += [(Code.SPEC_NO_ISSUE, reason) for reason in gate.spec]
+    found += coded(gate.spec, Code.SPEC_NO_ISSUE)
     found += [(Code.APPROVED_SPEC_CHANGED, reason) for reason in gate.spec_asks]
     found += [(Code.ZONE_NEVER, reason) for reason in gate.never]
     found += coded(gate.asks, Code.ZONE_ASK)
@@ -4916,7 +4987,7 @@ def refusals(gate: Gate) -> list[Refusal]:
         Refusal(
             code,
             str(message),
-            fixes.get(code),
+            (message.fix or None) if isinstance(message, Reason) and message.fix is not None else fixes.get(code),
             Next.MAINTAINER if code is Code.NO_CHECKS and parked else nexts.get(code, Next.GATE),
         )
         for code, message in found
@@ -5427,7 +5498,7 @@ def judge_all(
                 key = (number, str(data["headRefOid"]), str(data.get("body") or ""))
                 if key not in specs:
                     reading_of = functools.partial(thread_reading, read_threads, args.bot_login)
-                    specs[key] = tuple(spec_problems(data, number, args.repo, reading_of))
+                    specs[key] = tuple(spec_problems(data, number, args.repo, reading_of, args.bot_login))
                 spec = specs[key]
                 pulled, _ = read_threads()  # its closing references and part_of (spec 160 E1, E5)
                 links = (tuple(closing_refs(pulled, number)), tuple(parts_of(data, pulled, args.bot_login)))
@@ -5560,7 +5631,7 @@ def judge_all(
                 branch = str(data["baseRefName"])
                 if branch not in reads.firsts:
                     judging = functools.partial(own_judgment, reads)
-                    reads.firsts[branch] = fork_first(branch, number, args.repo, judging)
+                    reads.firsts[branch] = fork_first(branch, number, args.repo, judging, args.bot_login)
                 first = reads.firsts[branch]
                 if first.forks:  # S-159-3: with no fork's PR open the list holds nothing a key misses
                     unkeyed(f"the open fork pull requests into {branch}")
@@ -5595,13 +5666,13 @@ def judge_all(
                     judged = replace(judged, queued=window.queued(labels, now))
             return Judgment(judged, base, before, held, last, thread)
 
-        def own_judgment(reads: PassReads, fork: int, data: dict[str, Any]) -> Gate:
+        def own_judgment(reads: PassReads, fork: int, data: dict[str, Any]) -> Judgment:
             """A fork's own judgment without the fork-first step, once a pass (D-219), data its read:
             its reads go to no key's inputs, since a judgment beside an open fork keeps nothing"""
             if fork not in reads.forks:
                 token = INPUTS.set(Inputs())
                 try:
-                    reads.forks[fork] = judged_pr(fork, data, datetime.now(UTC), reads, fork_step=False).gate
+                    reads.forks[fork] = judged_pr(fork, data, datetime.now(UTC), reads, fork_step=False)
                 finally:
                     INPUTS.reset(token)
             return reads.forks[fork]

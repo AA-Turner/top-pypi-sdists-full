@@ -6,9 +6,11 @@ from dataclasses import (
     replace,
 )
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] -- fixed, bounded Git reads and the bundled formatter adapter.
 from typing import TYPE_CHECKING
@@ -22,20 +24,24 @@ from . import directive_formatter, suppression_descriptions
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 
 _SUFFIXES = frozenset({".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"})
 _MAX_FILE_BYTES = 2 * 1024 * 1024
 _MAX_INPUT_BYTES = 32 * 1024 * 1024
 _MAX_FILES = 512
+_BLOB_HEADER = re.compile(rb"[0-9a-f]+ blob ([0-9]+)\n")
 _GIT_OID_LENGTHS = frozenset({40, 64})
 
 
 @dataclass(frozen=True, slots=True)
 class _Revisions:
     before: str
-    after: str
+    after: str | Mapping[str, str]
+
+    def current(self, path: str) -> str:
+        return f"{self.after}:{path}" if isinstance(self.after, str) else self.after.get(path, "").partition(" ")[2]
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,7 +225,7 @@ def _revisions(root: Path, *, staged: bool, environment: dict[str, str]) -> _Rev
     if staged:
         return _Revisions(
             _git(root, environment, "rev-parse", "HEAD").decode().strip(),
-            _git(root, environment, "write-tree").decode().strip(),
+            _staged_blobs(root, environment),
         )
     base = os.environ.get("SARJ_STANDARDS_BASE", "")  # ruff: ignore[banned-api] -- use the same explicit PR comparison selected by the baseline guard.
     if len(base) not in _GIT_OID_LENGTHS or any(character not in "0123456789abcdef" for character in base):
@@ -229,14 +235,22 @@ def _revisions(root: Path, *, staged: bool, environment: dict[str, str]) -> _Rev
     return _Revisions(_git(root, environment, "merge-base", base, head).decode().strip(), head)
 
 
+def _staged_blobs(root: Path, environment: dict[str, str]) -> Mapping[str, str]:
+    entries: dict[str, str] = {}
+    for record in _git(root, environment, "ls-files", "--stage", "--full-name", "-z").decode().split("\0")[:-1]:
+        entry, _, path = record.partition("\t")
+        blob, _, stage = entry.rpartition(" ")
+        if stage != "0":
+            msg = "format-only comparison requires a merged index"
+            raise ValueError(msg)
+        entries[path] = blob
+    return entries
+
+
 def _request(
     root: Path, path: str, revisions: _Revisions, environment: dict[str, str], entrypoint: Path
 ) -> _Request | None:
-    try:
-        original = _blob(root, environment, f"{revisions.before}:{path}")
-        current = _blob(root, environment, f"{revisions.after}:{path}")
-    except subprocess.CalledProcessError:
-        return None
+    original, current = _blobs(root, environment, f"{revisions.before}:{path}", revisions.current(path))
     if original is None or current is None:
         return None
     with (root / path).open("rb") as stream:
@@ -246,19 +260,30 @@ def _request(
     return _Request(path, original.decode("utf-8"), current.decode("utf-8"), str(entrypoint))
 
 
-def _blob(root: Path, environment: dict[str, str], identity: str) -> bytes | None:
-    if int(_git(root, environment, "cat-file", "-s", identity)) > _MAX_FILE_BYTES:
-        return None
-    return _git(root, environment, "show", identity)
+def _blobs(root: Path, environment: dict[str, str], *identities: str) -> list[bytes | None]:
+    if any("\n" in identity for identity in identities):
+        return [None] * len(identities)
+    stream = BytesIO(_git(root, environment, "cat-file", "--batch", source=os.fsencode("\n".join(identities))))
+    blobs: list[bytes | None] = []
+    for _ in identities:
+        header = _BLOB_HEADER.fullmatch(stream.readline())
+        if header is None:
+            blobs.append(None)
+            continue
+        blob = stream.read(int(header.group(1)))
+        stream.readline()
+        blobs.append(blob if len(blob) <= _MAX_FILE_BYTES else None)
+    return blobs
 
 
-def _git(root: Path, environment: dict[str, str], *arguments: str) -> bytes:
+def _git(root: Path, environment: dict[str, str], *arguments: str, source: bytes = b"") -> bytes:
     git = shutil.which("git")
     if git is None:
         msg = "Git is unavailable for immutable formatter input reads"
         raise ValueError(msg)
-    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed read-only Git argv, except materializing the active index tree; no shell or replacement objects.
+    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed read-only Git argv; no shell or replacement objects.
         (git, "--no-replace-objects", "--no-lazy-fetch", *arguments),
+        input=source,
         cwd=root,
         env=environment,
         capture_output=True,

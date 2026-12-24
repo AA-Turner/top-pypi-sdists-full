@@ -28,6 +28,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 {%- if cookiecutter.license != "None" %}
 license = "{{cookiecutter.license}}"
@@ -36,9 +37,9 @@ license-files = [ "LICENSE" ]
 requires-python = ">=3.10"
 dependencies = [
     {%- if cookiecutter.faker_extra %}
-    "singer-sdk[faker]~=0.54.8",
+    "singer-sdk[faker]~=0.55.0",
     {%- else %}
-    "singer-sdk~=0.54.8",
+    "singer-sdk~=0.55.0",
     {%- endif %}
     "typing-extensions>=4.5.0; python_version < '3.13'",
 ]
@@ -64,8 +65,8 @@ test = [
     "singer-sdk[testing]",
 ]
 typing = [
-    "mypy>=1.19.1",
-    "ty>=0.0.18",
+    "mypy>=2.1",
+    "ty>=1",
 ]
 
 {%- if cookiecutter.variant != "None (Skip)" %}
@@ -91,6 +92,7 @@ warn_unused_configs = true
 warn_unused_ignores = true
 
 [tool.ty.rules]
+missing-override-decorator = "error"
 unused-type-ignore-comment = "ignore"
 
 [tool.pytest]
@@ -109,12 +111,12 @@ testpaths = [
 
 [tool.ruff]
 line-length = 100
-required-version = ">=0.15"
+required-version = ">=0.16.0"
 
 [tool.ruff.lint]
 future-annotations = true
 ignore = [
-    "COM812",  # missing-trailing-comma
+    "missing-trailing-comma",
 ]
 select = ["ALL"]
 
@@ -123,7 +125,7 @@ allow-star-arg-any = true
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = [
-  "S101",  # assert is used by pytest
+  "assert",
 ]
 
 [tool.ruff.lint.pydocstyle]
@@ -132,14 +134,12 @@ convention = "google"
 # This configuration can be used to customize tox environments
 [tool.tox]
 requires = [
-    "tox>=4.43",
-    "tox-uv",
+    "tox>=4.53",
+    "tox-uv>=1.35",
 ]
 env_list = [
     "typing",
-    { product = [
-        { prefix = "3.", start = 10 },
-    ] },
+    { prefix = "3.", start = 10 },
 ]
 
 [tool.tox.env_run_base]

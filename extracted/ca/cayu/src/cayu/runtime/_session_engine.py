@@ -193,10 +193,6 @@ from cayu._validation import (
     copy_json_value,
     require_clean_nonblank,
 )
-from cayu.approvals.tools import (
-    ResolutionActor,
-    resolution_actor_payload,
-)
 from cayu.approvals.user_input import (
     user_input_lifecycle_authority_from_checkpoint,
 )
@@ -258,7 +254,7 @@ from cayu.deadlines import (
     effective_deadline,
     expired_execution_deadline,
 )
-from cayu.egress.authority import EgressAuthorityChangeKind, EgressAuthorityTransitionState
+from cayu.egress.authority import EgressAuthorityTransitionState
 from cayu.egress.runtime import (
     reactivate_parked_egress_environment,
     repark_unclaimed_egress_environment_handoff,
@@ -285,6 +281,7 @@ from cayu.events import (
     EventType,
     copy_event,
     event_payload_authority_is_runtime_generated,
+    event_with_durable_sequence,
     event_with_runtime_envelope_authority,
     event_with_runtime_generated_id,
     event_with_runtime_payload_authority,
@@ -370,7 +367,6 @@ from cayu.runtime._foreground_subagent_recovery import ForegroundSubagentRecover
 from cayu.runtime._interruption_coordinator import (
     _INTERRUPTIBLE_SESSION_STATUSES,
     _PENDING_INTERRUPTION_CASCADE_CHECKPOINT_KEY,
-    _PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY,
 )
 from cayu.runtime._invocation_lifecycle import (
     InvocationContext,
@@ -438,6 +434,7 @@ from cayu.runtime._session_run.fork_profile import (
 )
 from cayu.runtime._session_run.profile_replay import (
     _active_transition_matches_profile_decision,
+    _validate_replayed_profile_decision,
 )
 from cayu.runtime._session_run.queued_messages import (
     _QueuedCompletionResult,
@@ -526,6 +523,7 @@ from cayu.sessions._checkpoint_preservation import (
 from cayu.sessions._checkpoint_publication import (
     _initial_transcript_pending_interaction_id,
 )
+from cayu.sessions._deadline_replacement import ExecutionDeadlineAdmission
 from cayu.sessions._execution_profile_checkpoint import (
     ActiveInvocationExecutionProfile,
     active_invocation_execution_profile_from_checkpoint,
@@ -1061,6 +1059,9 @@ class SessionEngine(BeforeStopPolicies):
         candidate_profile: ExecutionProfileIdentity,
         intent: ExecutionProfileAdoptionIntent,
         adoption_request_fingerprint: str | None,
+        expected_session_instance_id: str,
+        expected_run_epoch: int | None = None,
+        participant_context: CollaborationAccessContext | None = None,
     ) -> Event | None:
         if adoption_request_fingerprint is None:
             raise AssertionError("Adoption replay requires a request fingerprint.")
@@ -1076,75 +1077,32 @@ class SessionEngine(BeforeStopPolicies):
         )
         if not records:
             return None
+        current = await self.session_store.load(session.id)
+        if current is None or current.instance_id != expected_session_instance_id:
+            raise SessionStatusConflict("The session was replaced before this turn could resume.")
+        if expected_run_epoch is not None and current.run_epoch != expected_run_epoch:
+            raise SessionRunFenced(
+                f"Resume expected run epoch {expected_run_epoch}, "
+                f"but the session is at {current.run_epoch}."
+            )
+        from cayu.runtime._continuation_deadline import _require_execution_authority
+
+        await _require_execution_authority(self, current, participant_context)
         event = records[0].event
-        payload = event.payload
-        try:
-            kind = ExecutionProfileDecisionKind(payload["decision"])
-            expected_profile = ExecutionProfileIdentity.model_validate(payload["expected_profile"])
-            persisted_candidate = ExecutionProfileIdentity.model_validate(
-                payload["candidate_profile"]
-            )
-            changed = tuple(
-                ExecutionProfileComponentClass(component)
-                for component in payload["changed_component_classes"]
-            )
-            authority_decision = ExecutionProfileAuthorityDecision(payload["authority_decision"])
-            persisted_egress_authority_change = (
-                None
-                if "egress_authority_change" not in payload
-                else EgressAuthorityChangeKind(payload["egress_authority_change"])
-            )
-            persisted_actor = payload["actor"]
-            policy_identity = payload["policy_identity"]
-            policy_reason = payload["policy_reason"]
-            reason = payload["reason"]
-            idempotency_identity = payload["idempotency_identity"]
-            persisted_request_fingerprint = payload["adoption_request_fingerprint"]
-        except (KeyError, TypeError, ValueError):
-            raise RuntimeError(
-                "Durable execution-profile adoption evidence is malformed."
-            ) from None
-        if (
-            event.session_id != session.id
-            or event.agent_name != session.agent_name
-            or event.environment_name != session.environment_name
-            or persisted_candidate != candidate_profile
-            or changed
-            != changed_execution_profile_components(expected_profile, persisted_candidate)
-            or persisted_actor != resolution_actor_payload(intent.requested_by)
-            or reason != intent.reason
-            or idempotency_identity != intent.idempotency_key
-            or persisted_request_fingerprint != adoption_request_fingerprint
-            or type(policy_identity) is not str
-            or not policy_identity.strip()
-            or type(policy_reason) is not str
-        ):
-            raise ValueError(
-                "Execution-profile adoption idempotency key was already used for a "
-                "different request."
-            )
-        replayed = ExecutionProfileDecision(
-            kind=kind,
-            expected_profile=expected_profile,
-            candidate_profile=persisted_candidate,
-            changed_component_classes=changed,
-            policy_identity=policy_identity,
-            policy_reason=policy_reason,
-            authority_decision=authority_decision,
-            egress_authority_change=persisted_egress_authority_change,
-            idempotency_identity=idempotency_identity,
-            adoption_request_fingerprint=persisted_request_fingerprint,
-            actor=ResolutionActor.model_validate(persisted_actor),
-            reason=reason,
+        kind, expected_profile, persisted_candidate, changed = _validate_replayed_profile_decision(
             event=event,
+            session=session,
+            candidate_profile=candidate_profile,
+            intent=intent,
+            adoption_request_fingerprint=adoption_request_fingerprint,
         )
-        if replayed.kind in {
+        if kind in {
             ExecutionProfileDecisionKind.MIGRATION_REQUIRED,
             ExecutionProfileDecisionKind.REJECTED,
         }:
             error_type = (
                 ExecutionProfileMigrationRequired
-                if replayed.kind is ExecutionProfileDecisionKind.MIGRATION_REQUIRED
+                if kind is ExecutionProfileDecisionKind.MIGRATION_REQUIRED
                 else ExecutionProfileAdoptionRejected
             )
             raise error_type(
@@ -1159,7 +1117,7 @@ class SessionEngine(BeforeStopPolicies):
                     self._profile_classifier.policy_identity is not None
                 ),
             )
-        return copy_event(event)
+        return event_with_durable_sequence(event, records[0].sequence)
 
     def discard_workflow_structured_output(self, session_id: str) -> None:
         self._workflow_structured_output_handoff.discard(session_id)
@@ -1168,25 +1126,9 @@ class SessionEngine(BeforeStopPolicies):
         self._workflow_structured_output_handoff.record(session_id, output)
 
     async def _has_promoted_safe_stop(self, session: Session) -> bool:
-        """Recognize this invocation's runtime-owned cooperative interruption.
+        from cayu.runtime._session_steering import has_promoted_safe_stop
 
-        Unlike hard interruption, safe steering never sends Task.cancel(). A
-        cancellation arriving during its settlement therefore still belongs to
-        the caller, even though the durable interrupted outcome must finish.
-        """
-        from cayu.runtime._session_steering import steering_operation_key
-
-        checkpoint = await self.session_store.load_checkpoint(session.id)
-        profile = active_invocation_execution_profile_from_checkpoint(checkpoint)
-        pending = (checkpoint or {}).get(_PENDING_SESSION_INTERRUPT_CHECKPOINT_KEY)
-        return (
-            profile is not None
-            and profile.session_id == session.id
-            and profile.run_epoch == session.run_epoch
-            and type(pending) is dict
-            and pending.get("interruption_request_id")
-            == steering_operation_key(session.instance_id, profile.interaction_id)
-        )
+        return await has_promoted_safe_stop(self.session_store, session)
 
     async def _issue_targeted_tool_grants(
         self,
@@ -1371,9 +1313,12 @@ class SessionEngine(BeforeStopPolicies):
         execution_to_wait: _ExecutionToWait | _ExternalExecutionToWait | None = None,
         producer_output: _ProducerExecution | None = None,
         on_admitted: Callable[[Session], None] | None = None,
+        creation_handoff: Any = None,
     ) -> AsyncGenerator[Event, None]:
         if type(pause_after_initial_transcript) is not bool:
             raise TypeError("pause_after_initial_transcript must be a bool.")
+        if creation_handoff is not None:
+            creation_handoff.validate_run(request, participant_execution_key, execution_to_wait)
         if producer_output is not None and (
             type(producer_output) is not _ProducerExecution
             or producer_output.app._runtime_session_store is not self.session_store
@@ -1762,6 +1707,8 @@ class SessionEngine(BeforeStopPolicies):
                     creation_command, external_execution
                 )
             else:
+                if creation_handoff is not None:
+                    await creation_handoff.prepare_creation(creation_command, invocation_context)
                 admission_baseline = current_cancellation_requests()
                 try:
                     created = await self.session_store.apply_invocation_lifecycle_command(
@@ -1778,6 +1725,8 @@ class SessionEngine(BeforeStopPolicies):
                     raise
             if type(created) is not InvocationMutationResult:
                 raise RuntimeError("Invocation create returned an invalid result.")
+            if creation_handoff is not None and created.replayed:
+                return
             session = created.session
             invocation_context = invocation_context.with_admitted_session(session)
         else:
@@ -3686,6 +3635,8 @@ class SessionEngine(BeforeStopPolicies):
         continuation_handoff: _ResumeAdmissionHandoff | None = None,
         participant_context: CollaborationAccessContext | None = None,
         execution_to_wait: _ExternalExecutionToWait | None = None,
+        deadline_admission: ExecutionDeadlineAdmission | None = None,
+        deadline_blocked: bool = False,
     ) -> _ResumePreparation:
         if request.failover is not None:
             self.session_store._require_model_failover_stage_protocol()
@@ -3828,6 +3779,8 @@ class SessionEngine(BeforeStopPolicies):
             loaded_session=loaded_session,
             recovery_required=loaded_session.status
             in {SessionStatus.RUNNING, SessionStatus.INTERRUPTING},
+            deadline_admission=deadline_admission,
+            deadline_blocked=deadline_blocked,
         )
 
     async def resume(
@@ -4130,10 +4083,19 @@ class SessionEngine(BeforeStopPolicies):
                 candidate_profile=replay_candidate_profile,
                 intent=request.profile_adoption,
                 adoption_request_fingerprint=adoption_request_fingerprint,
+                expected_session_instance_id=loaded_session.instance_id,
+                expected_run_epoch=(
+                    request.expected_run_epoch
+                    if preparation.stale_deadline_fence is not None
+                    else None
+                ),
+                participant_context=participant_context,
             )
             if replayed_profile_decision is not None:
                 yield replayed_profile_decision
                 return
+        if preparation.stale_deadline_fence is not None:
+            raise preparation.stale_deadline_fence
         if loaded_session.status not in _session_checkpoint_admission._RESUMABLE_SESSION_STATUSES:
             if loaded_session.status in {SessionStatus.RUNNING, SessionStatus.INTERRUPTING}:
                 from cayu.sessions.recovery import SessionExecutionInProgress
@@ -4531,6 +4493,20 @@ class SessionEngine(BeforeStopPolicies):
             clock=self._clock,
         )
         validate_resumable_checkpoint(loaded_session, checkpoint)
+        deadline_admission = preparation.deadline_admission
+
+        def advance_after_own_repair(from_epoch: int, repaired: Session) -> None:
+            nonlocal deadline_admission
+            if (
+                deadline_admission is not None
+                and from_epoch == deadline_admission.expected_run_epoch
+                and repaired.instance_id == deadline_admission.session_instance_id
+                and repaired.status is deadline_admission.expected_status
+            ):
+                deadline_admission = deadline_admission.model_copy(
+                    update={"expected_run_epoch": repaired.run_epoch}
+                )
+
         (
             loaded_session,
             checkpoint,
@@ -4538,8 +4514,11 @@ class SessionEngine(BeforeStopPolicies):
             session=loaded_session,
             checkpoint=checkpoint,
             expected_run_epoch=(
-                loaded_session.run_epoch if request.expected_run_epoch is not None else None
+                loaded_session.run_epoch
+                if request.expected_run_epoch is not None or deadline_admission is not None
+                else None
             ),
+            on_own_repair=advance_after_own_repair if deadline_admission is not None else None,
         )
         validate_resumable_checkpoint(loaded_session, checkpoint)
 
@@ -5311,6 +5290,14 @@ class SessionEngine(BeforeStopPolicies):
             targeted_tool_grants=prepared_targeted_tool_grants,
         )
         try:
+            if preparation.deadline_blocked:
+                raise SessionRunFenced(
+                    f"Session {loaded_session.id} changed before resume could be admitted."
+                )
+            if deadline_admission is not None:
+                from cayu.sessions._deadline_replacement import require_execution_deadline_admission
+
+                require_execution_deadline_admission(loaded_session, deadline_admission)
             if foreground_before_mutation is not None:
                 await foreground_before_mutation()
             admission_command = AdmitInvocationCommand(
@@ -5339,6 +5326,7 @@ class SessionEngine(BeforeStopPolicies):
                 execution_profile_decision=execution_profile_decision,
                 adopted_runtime_identity=adopted_runtime_identity,
                 expected_active_profile=admission_source_active_profile,
+                deadline_admission=deadline_admission,
             )
             if execution_to_wait is not None:
                 if continuation_handoff is not None:
@@ -5348,7 +5336,11 @@ class SessionEngine(BeforeStopPolicies):
                 admission_result = await execution_to_wait.admit_resume(
                     admission_command, prepared_invocation_context
                 )
-            elif continuation_handoff is None:
+            elif (
+                prepare_admission := getattr(continuation_handoff, "prepare_admission", None)
+            ) is not None or continuation_handoff is None:
+                if prepare_admission is not None:
+                    await prepare_admission(admission_command, prepared_invocation_context)
                 admission_baseline = current_cancellation_requests()
                 try:
                     admission_result = await self.session_store.apply_invocation_lifecycle_command(
@@ -5388,12 +5380,17 @@ class SessionEngine(BeforeStopPolicies):
                     ) from admission_error
             if request.profile_adoption is not None and candidate_execution_profile is not None:
                 current_session = await self.session_store.load(loaded_session.id)
-                if current_session is not None:
+                if (
+                    current_session is not None
+                    and current_session.instance_id == loaded_session.instance_id
+                ):
                     replayed_profile_decision = await self._replay_execution_profile_decision(
                         session=current_session,
                         candidate_profile=candidate_execution_profile,
                         intent=request.profile_adoption,
                         adoption_request_fingerprint=adoption_request_fingerprint,
+                        expected_session_instance_id=loaded_session.instance_id,
+                        participant_context=participant_context,
                     )
                     if replayed_profile_decision is not None:
                         yield replayed_profile_decision
@@ -7711,6 +7708,7 @@ class SessionEngine(BeforeStopPolicies):
                     active_run=active_run,
                     execution_profile=execution_profile,
                     invocation_context=invocation_context,
+                    publish_interruption=publish_limit_interruption,
                 ):
                     yield event
                 if evaluation.decision is not None:
@@ -8332,6 +8330,7 @@ class SessionEngine(BeforeStopPolicies):
                         active_run=active_run,
                         execution_profile=execution_profile,
                         invocation_context=invocation_context,
+                        publish_interruption=publish_limit_interruption,
                     ):
                         yield event
                     if limit_evaluation.decision is not None:

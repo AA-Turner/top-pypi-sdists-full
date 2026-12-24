@@ -28,7 +28,7 @@ OFFERED = [k for k, v in _PK.items() if not v.get('internal')]
 def said_kinds() -> str: return ', '.join(KINDS[k][0] for k in OFFERED)
 def kinds_guide() -> str: return "THE REST OF `propose`'S KINDS:\n" + ''.join(f'- {k}: {KINDS[k][1]}\n' for k in OFFERED if KINDS[k][1])
 # ...AND WHAT EACH KIND NEEDS, said in propose's schema and checked by fit (needs): task 1381's agent was refused twice "run_tool needs type"
-BY_KIND = {'propose': {'system': ('type',), 'git': ('how',), 'setting': ('changes',), 'break_out': ('title',), 'routine': ('routine',)}}
+BY_KIND = {'propose': {'system': ('type',), 'git': ('how',), 'setting': ('changes',), 'break_out': ('title',), 'forget': ('memories',), 'routine': ('routine',)}}
 # ...A GIT JOB'S `how`, AS THE ACT ITS CARD ASKS (the design audit, 2026-11-27: "git push", "pr" and "push" were guessed as a free-text `action`) -
 # the landing card's own answers (landing.HOW) for work in a checkout, and the GitHub issue's comment or close - a push is the agent's own
 # `git push` (landing.PUSHED_BY_SHELL), or Taskuary's as him where the agent is walled (shellgate.push_for)
@@ -202,7 +202,8 @@ TOOLS = {
                          "has is a card for his press, showing his SKILL.md beside the new one. `file`: a SKILL.md, a skill's folder or a .zip "
                          "you may read; or `text`: the SKILL.md whole. `skill`: the name of his skill it changes - none adds a new one. A routine "
                          "that uses it can carry it instead (propose kind routine, `skill` its path or `skill_text` the SKILL.md): its one card saves both.",
-                  _S({'file': _STR, 'text': _STR, 'skill': {**_STR, 'description': 'his skill this changes; none: a new one'}}),
+                  _S({'file': _STR, 'text': _STR, 'skill': {**_STR, 'description': 'his skill this changes; none: a new one'},
+                      'browser': {'type': 'boolean', 'description': 'it works a website in the browser'}}),
                   ('POST', '/api/agent/propose')),
     # ...and his routines, read as they are saved (the owner, 2026-11-26): what one does, when, with what - and the skill it uses, by name
     'routines': ('read', "The owner's routines, reports and dashboards as they are saved: with no `routine`, the list - each with when it runs "
@@ -276,18 +277,18 @@ TOOLS = {
                        _S({'why': _STR, 'card': _STR}, ('why',)), ('POST', '/api/agent/withdraw-draft')),
     # THE BROWSER IS A TOOL OF TASKUARY'S, ON EVERY ROAD (the owner, 2026-11-29, after walk 27): driven from a shell, `agent-browser fill @e10 ...`
     # lost its control to PowerShell, answered "Done" and typed nothing. Its acts and fields are data here, and each answer says what the page holds
-    'browser': ('own', "This task's browser. act: open `url` (`tab`: a new tab) | read (words, controls, refs) | "
-                       "fill `fields` [{ref, text}] | select `ref` `option` | click `ref` (`wait=true`: create a review card without clicking) | press `key` | "
-                       "upload `ref`, `files` | signup (Taskuary keeps its password) | screenshot. Each answer is the page after it, or that "
-                       "the press waits for his.",
+    'browser': ('own', "Task browser: open url (tab=true for new tab), read controls and refs, fill fields [{ref,text}], "
+                       "select ref option, click ref (wait=true for review without clicking), press key, upload ref files "
+                       "(paths or 'attachment 12'), signup (password saved), screenshot. Returns page or pending approval.",
                 _S({'act': {'type': 'string', 'enum': ['open', 'read', 'fill', 'select', 'click', 'press', 'upload', 'signup', 'screenshot']},
                     'url': _STR, 'tab': {'type': 'boolean'}, 'from': _INT, 'ref': _STR, 'key': _STR, 'option': _STR, 'wait': {'type': 'boolean'},
                     'fields': {'type': 'array', 'items': _S({'ref': _STR, 'text': _STR}, ('ref', 'text'))},
                     'files': {'type': 'array', 'items': _STR}}, ('act',)), ('GET', '/api/tasks/1')),
-    'hand_over': ('own', "A step on your browser's page only the owner can do - a sign-in or code, an \"I'm not a robot\" check, a payment, a "
-                         "fact only he knows. Taskuary signs in itself where it keeps what is needed, else hands him ONE card on that page.",
-                  _S({'what': {**_STR, 'description': 'the step, as the page shows it'}, 'site': {**_STR, 'description': 'its domain, for a sign-in'},
-                      'account': {**_STR, 'description': 'the saved account to sign in with, by its user name, where the site keeps several'}},
+    'hand_over': ('own', "Browser step only the owner can do (login, code, CAPTCHA, payment). Tries saved logins first.",
+                  _S({'what': {**_STR, 'description': 'Step shown on page'}, 'site': {**_STR, 'description': 'Login domain'},
+                      'browser_reason': {**_STR, 'description': 'Why the connected tool cannot do this step'},
+                      'account': {**_STR, 'description': 'Username if multiple logins are saved'},
+                      'login': {**_STR, 'description': 'Saved address to use here, or none'}},
                      ('what',)), ('POST', '/api/agent/hand-over')),
     # THE FORM A MAIL BRINGS (the owner, 2026-11-04: a permission slip to sign for their kid - "the agent should sign it and say 'do you
     # want me to send it out'"): signed with the picture the owner saved, which the agent never sees (handsign)
@@ -350,19 +351,19 @@ TOOLS = {
                                  'description': 'One post across destinations. Share text and media at the top level. Each {network} gets a tab and separate approval. Override text, media, subreddit or title only to adapt the same story. Propose unrelated posts in separate calls.'},
                     'media': {'type': 'string', 'description': 'post: a picture or video by path, wherever you may read it'}, 'link': _STR,
                     'title': _STR, 'skill': {**_STR, 'description': 'routine: link an existing skill by name or supply a SKILL.md path'},
-                    'routine': {**_STR, 'description': 'routine: its title. Before creating one, use the find-skills skill if available.'},
+                    'routine': {**_STR, 'description': 'routine: its title'},
                     'skill_text': {**_STR, 'description': 'routine: a new SKILL.md (name and description frontmatter), saved with the routine at his press'},
-                    'daily_at': _STR, 'cron': _STR, 'every_minutes': {'type': 'integer', 'description': 'routine: repeat every N minutes'}, 'browser': {'type': 'boolean'},
+                    'daily_at': _STR, 'cron': _STR, 'every_minutes': {'type': 'integer', 'description': 'routine: repeat every N minutes'}, 'browser': {'type': 'boolean', 'description': 'routine: it works a website in the browser'},
+                    'presses': {'type': 'array', 'items': {'type': 'object'}, 'description': 'routine: [{site, button}] its runs click without waiting'},
                     'goal': {'type': 'string', 'description': 'Requested end result, including any action requiring approval'},
                     'done_when': {'type': 'string', 'description': 'Evidence that the requested end result was achieved'},
                     'how': {'type': 'string', 'enum': list(GIT_HOW)},
                     'attach': _ATTACH, 'why': {'type': 'string', 'description': 'your note to him, shown on the card over its words'}, 'replaces': {'type': 'string', 'description': 'an unsent card: its id, or who it was to'}},
                  'additionalProperties': True}, ('POST', '/api/agent/propose')),
     # ...and THE DOOR TO THE REST (listing, roster): the tools it names, whole and listed from then on; services, skills and routines by words
-    'find_tools': ('read', "Hands the tools you name (a name, or select:a,b) whole and lists them for you; words find tools, a service not "
-                           "connected and its way in, his skills, routines and how-tos.",
+    'find_tools': ('read', "Find and load tools by name or task. Also finds connection setup, skills, routines and guides.",
                    _S({'query': {**_STR, 'description': "a tool's or connector's name, or words for the job"},
-                       'run': {'type': 'object', 'description': "its arguments: runs the tool `query` names now, where your list lacks it"}}, ('query',)), ('GET', '/api/tasks/1')),
+                       'run': {'type': 'object', 'description': "Arguments to run the named tool immediately, even if unlisted"}}, ('query',)), ('GET', '/api/tasks/1')),
 }
 # ...`reach`: a read of a system outside Taskuary (run_system) - its answer can change under the agent, and a save it runs is a write
 ANNOTATIONS = {'read': {'readOnlyHint': True, 'openWorldHint': False}, 'reach': {'readOnlyHint': True, 'openWorldHint': True},
@@ -1072,9 +1073,10 @@ def delivered(store, tid, given: list, gone: bool = False) -> None:
         else: events.commit(store, tid, ids=ids)
 def _came_of(store, tid, rids, land, said_, gone):
     """What came of the cards `rids` once settled, told here once - or handed on (handed_on) where the call that waited is over by now. ITS
-    CARD'S OWN EVENTS (the owner's ruling, 2026-12-09), with what Taskuary said of that press and his line that moved the chat past it: a mail
-    that came while the call waited is no part of its answer - it stays untold, and reaches the agent as the event it is."""
-    from . import events, presswait
+    CARD'S OWN EVENTS (the owner's ruling, 2026-12-09), with what Taskuary said of that press and his line that moved the chat past it: a message
+    that moved the chat past it is told in it the same way (the owner, 2026-12-23); one that waited behind a card he settled stays untold, and
+    reaches the agent as the event it is."""
+    from . import events, presswait, proposals
     from .workerstate import STOP
     over = lambda: STOP.is_set() or bool(gone and gone())          # ...its turn or session over, or the app going down
     if over(): return handed_on(store, tid, rids)
@@ -1085,13 +1087,24 @@ def _came_of(store, tid, rids, land, said_, gone):
     for _ in range(int(3 / presswait.SETTLE_EVERY)):
         if {e['rid'] for e in told()} >= set(rids) and not (land and not said_()): break
         time.sleep(presswait.SETTLE_EVERY)
-    rows = sorted(told() + said_(), key=lambda e: e['id'])
+    came_in = news(store, tid) if any(proposals.greyed_by_input(store.get_review(r)) for r in rids) or land else []
+    rows = sorted(told() + said_() + came_in, key=lambda e: e['id'])
     said = events.render(rows, fresh=True).removeprefix(events.HEAD).strip()
     if over(): return handed_on(store, tid, rids)                        # ...over while its words were put together
     ids = [e['id'] for e in events.pending(store, tid) if e['kind'] == 'card' and e.get('rid') in rids or e in rows]
     if (box := GIVEN.get()) is not None: box.append(ids)         # ...told once its door hands it back (delivered)
     else: delivered(store, tid, [ids])
     return said
+def news(store, tid) -> list:
+    "The messages on task `tid` its agent was not told yet: what moved the chat past a card is told in the answer of the call held at it."
+    from . import events
+    return [e for e in events.pending(store, tid) if e['kind'] == 'message']
+def with_news(store, tid, why: str) -> str:
+    "`why` a call that waits for his Approve (presswait.wait) was let go unrun, with the messages that moved the chat past its card - told once."
+    from . import events
+    if not (rows := news(store, tid)): return why
+    delivered(store, tid, [[e['id'] for e in rows]])
+    return f"{why}\n\n{events.render(rows, fresh=True).removeprefix(events.HEAD).strip()}"
 def held(store, tid, out, raised: list, s):
     """`out` once every card the call raised (`raised`, as the store filed them - and the standing card a call made again was answered with)
     is settled - with what came of each (wait_for) - else `out`."""
@@ -1154,7 +1167,7 @@ def came(store, rids, said: str = None, base: dict = None, results: list = None)
     # ...a card he never answered is no call that went, and why it was set aside is its record's - his line itself where his line did it, from
     # the transcript (the owner, 2026-12-07: his words rode only on an event that had not come yet, and the agent said again it waited on him)
     asks = {r['ReviewId']: events._asked(store, r).get('ask') for r in rows}
-    line = his_line(store, rows[0]['TaskId']) if any(proposals.greyed_by_input(r) for r in rows) else next((a['line'] for a in asks.values() if a and a.get('line')), '')
+    line = his_line(store, rows[0]['TaskId']) if any(proposals.greyed_by_line(store, r) for r in rows) else next((a['line'] for a in asks.values() if a and a.get('line')), '')
     def one(r) -> dict:
         st, n = 'failed' if card.press_failed(r) else card.result_state(r), f"rv{r['ReviewId']}"
         what = events.stands(store, [r['ReviewId']]) or f'{n} {(card.settled_as(r) or st).replace("_", " ")}'
@@ -1167,7 +1180,7 @@ def came(store, rids, said: str = None, base: dict = None, results: list = None)
             has = carries(store, r['ReviewId']).get('card_attachments') if r.get('Kind') != 'action' else None
             return {'not_done': f'{n} waits for his press - nothing of it went' + (f", carrying {', '.join(has)}" if has else '') + (f' ({what})' if what.startswith('Card ') else ''), 'next': lists}
         if st == 'set_aside':
-            why = f'set aside by his line: "{line}"' if line and proposals.greyed_by_input(r) else proposals.passed_why(store, r) or 'set aside'
+            why = f'set aside by his line: "{line}"' if line and proposals.greyed_by_line(store, r) else proposals.passed_why(store, r) or 'set aside'
             return {'not_done': f'{n} was never answered ({why}) - nothing of it went' + (f' ({what})' if what.startswith('Card ') else ''), 'next': 'propose raises what still applies as a new card'}
         if st == 'failed':
             return {'not_done': what, 'next': _after_failure(r, n)}
@@ -1660,7 +1673,7 @@ def example(name: str, given: dict = None, bad=()) -> dict:
             and (p.get('type') != 'integer' or _NUM.fullmatch(str(v)))}
     return {**kept, **{k: UNLISTED[k]() if k in UNLISTED and k not in ps else _sample(k, ps.get(k) or {})
                        for k in dict.fromkeys(keys) if (k in ps or s.get('additionalProperties')) and k not in kept}}
-UNLISTED = {'changes': lambda: __import__('taskuary.proposals', fromlist=['a_change']).a_change()}     # ...a needed field the listing leaves out
+UNLISTED = {'changes': lambda: __import__('taskuary.proposals', fromlist=['a_change']).a_change(), 'memories': lambda: ['<a memory, word for word>']}     # ...a needed field the listing leaves out
 def needs(name: str, a: dict) -> list:
     "The fields call `a` of tool `name` needs: its schema's required (or an anyOf's first, where it carries no `items`), and its kind's (BY_KIND)."
     return [*((s := spec(name)[1]).get('required') or ([] if a.get('items') else next((x['required'] for x in s.get('anyOf') or []), []))),
@@ -2149,7 +2162,8 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
         from . import browserview
         if browserview.disabled(store.get_task(tid)): raise ValueError(browserview.OFF_MESSAGE)
         was = set(_waiting(store, tid))
-        out = browserview.hand_over(store, tid, str(a.get('what') or ''), str(a.get('site') or ''), account=str(a.get('account') or ''))
+        out = browserview.hand_over(store, tid, str(a.get('what') or ''), str(a.get('site') or ''), account=str(a.get('account') or ''), login=str(a.get('login') or ''),
+                                    browser_reason=str(a.get('browser_reason') or ''))
         return raised_says(store, out, [r for r in _waiting(store, tid) if r not in was])
     if name == 'sign_form':
         out = doors['sign'](tid, a)
@@ -2282,6 +2296,7 @@ def _review(store, tid: int, a: dict, doors: dict) -> str:
     if k == 'system': rest = {**rest, 'action': 'run_tool'}
     if k == 'setting': rest = {**rest, 'action': 'settings'}
     if k == 'break_out': rest = {'action': 'break_out', **{x: a[x] for x in ('title', 'summary', 'messages', 'why') if a.get(x)}, 'items': a.get('todos') or []}
+    if k == 'forget': rest = {'action': 'forget_memory', **{x: a[x] for x in ('memories', 'why') if a.get(x)}}
     old, was, p = a.get('replaces'), verdicts.unsent(store, tid), post_of(rest) if k == 'post' else rest
     out = doors['propose'](tid, p)
     return _j(replaced(store, doors, tid, was, out, old, 'a new proposal takes its place'))
@@ -2289,7 +2304,7 @@ def _review(store, tid: int, a: dict, doors: dict) -> str:
 
 # AN OLD SESSION'S `kind: act` IS THE KIND ITS ACTION IS NOW (the design audit, 2026-11-27): a saved session goes on calling it so - each act an
 # agent may ask for is read as the kind that asks it; any other names the kinds, never every act Taskuary itself raises
-ACT_KIND = {'run_tool': 'system', 'settings': 'setting', 'break_out': 'break_out', 'save_routine': 'routine', 'change_routine': 'routine',
+ACT_KIND = {'run_tool': 'system', 'settings': 'setting', 'break_out': 'break_out', 'forget_memory': 'forget', 'save_routine': 'routine', 'change_routine': 'routine',
             **{x: 'git' for x in ('push', 'push_direct', 'deploy', 'open_pr', 'land', 'comment_issue', 'close_issue')}}
 def old_act(a: dict) -> tuple:
     "(the call as its kind takes it, that kind) - a ValueError naming the kinds for an act no agent asks for."
@@ -2318,7 +2333,7 @@ def git_act(store, tid: int, a: dict) -> dict:
 
 # A ROUTINE IS NAMED BY ONE FIELD, AND ONE CALL MAKES OR CHANGES IT (walk 26: five calls to change one routine - "save_routine" with its name,
 # "change_routine" refused for `routine`, a `title` that renamed it): one he has by that title or number is changed, a new title is a new one
-ROUTINE = ('prompt', 'script', 'reads', 'flow', 'skill', 'browser', 'daily_at', 'cron', 'every_minutes', 'goal', 'done_when', 'rename', 'why')
+ROUTINE = ('prompt', 'script', 'reads', 'flow', 'skill', 'browser', 'presses', 'daily_at', 'cron', 'every_minutes', 'goal', 'done_when', 'rename', 'why')
 def routine_act(store, a: dict, tid=None) -> dict:
     from . import skills, workflows
     from .proposals import ADDS
@@ -2352,6 +2367,8 @@ def add_skill(store, tid, a: dict) -> str:
     pk = skill_pack(store, tid, a.get('file') or '', a.get('text') or '', str(a.get('skill') or ''))
     if origin.of_task(store, tid)[0] == 'stranger':
         raise ValueError(refusal('a skill is not added from work a stranger started - nothing was saved', "go on with the task; the owner's Trust of its sender opens it"))
+    from . import webtools
+    if a.get('browser') is True and (why := webtools.untried(tid)): raise ValueError(why)
     if pk.get('into'):          # ...his own skill, changed: its card, which the call waits at like any card it raises
         if not (q := proposals.queue(store, int(tid), {'action': proposals.SKILL_CHANGE, ADDS: pk}, 'agent', refused=(miss := []))):
             raise ValueError(refusal(miss[0] if miss else 'no card was raised - nothing was saved', 'fix what it says and call again'))
@@ -2394,7 +2411,7 @@ def skill_pack(store, tid, raw: str = '', text: str = '', into: str = '') -> dic
 # A FIELD THE CARD DOES NOT USE IS SAID SO IN ITS ANSWER (the design audit, 2026-11-27: `subject` rode on almost every reply, `title` on others -
 # each left the agent sure it had set something). Locked rule 1: it is ignored, never a refusal - the card stands, and the answer names it
 USES = {'routine': ('routine', 'text', *ROUTINE), 'git': ('how', 'cwd', 'repo', 'why', 'title', 'text'),
-        'setting': ('changes', 'why'), 'command': ('text', 'cwd', 'why'), 'break_out': ('title', 'summary', 'messages', 'todos', 'why')}
+        'setting': ('changes', 'why'), 'command': ('text', 'cwd', 'why'), 'break_out': ('title', 'summary', 'messages', 'todos', 'why'), 'forget': ('memories', 'why')}
 # ...AND EVERY FIELD A KIND TAKES IS NAMED WHERE ITS CALL IS WRITTEN (a live task, 2026-12-07: a push refused "give `cwd`" four times - cwd was in no field the
 # agent was shown, so each retry sent the title alone and it told him the app would not push): what a kind needs, then in brackets what else it
 # takes that is not a field of its own - from USES, the table its answer is checked against, so the two cannot drift. A routine's own fields are

@@ -5,25 +5,31 @@ from probe.sdk.delivery.outbox.kept_key.kept_key import (
     KEY_VARIABLES,
     KeptKey,
     clear_kept_keys,
+    find_key_to_keep,
     get_kept_env,
     has_possible_key,
     keep_key_while_queued,
     list_kept_key_queues,
     list_unheld_kept_key_queues,
     pick_own_variables,
+    replace_with_kept_key,
     use_kept_key,
 )
+from probe.sdk.delivery.outbox.kept_key.watch_claims import WatchClaims
 
 __all__ = [
     "KEY_FILE",
     "KEY_VARIABLES",
     "KeptKey",
+    "WatchClaims",
     "clear_kept_keys",
+    "find_key_to_keep",
     "get_kept_env",
     "has_possible_key",
     "keep_key_while_queued",
     "list_kept_key_queues",
     "list_unheld_kept_key_queues",
     "pick_own_variables",
+    "replace_with_kept_key",
     "use_kept_key",
 ]

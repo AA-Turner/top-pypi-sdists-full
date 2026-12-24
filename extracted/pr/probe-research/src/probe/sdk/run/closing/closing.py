@@ -304,6 +304,7 @@ class ClosingMixin:
             self._close_on_interrupt(
                 self._interrupted_status(interrupt, status), summary, strict=strict
             )
+            self._end_watch()
             # Cut short before it stopped the hardware collector (read capture
             # hashing comes first): it must not go on sampling a closed run.
             monitor = getattr(self, "_hw_monitor", None)
@@ -347,6 +348,9 @@ class ClosingMixin:
                 strict=strict,
             )
             raise
+        finally:
+            self._end_capture()
+            self._end_watch()
 
     def _interrupted_status(self, interrupt: BaseException, requested: str) -> str:
         """The verdict for a close interrupted before it delivered anything:

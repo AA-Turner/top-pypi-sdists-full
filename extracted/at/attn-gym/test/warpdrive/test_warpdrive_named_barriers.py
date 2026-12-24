@@ -3,6 +3,9 @@
 A runtime toy uses a one-shot flag between roles and a sync within one role.
 """
 
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -11,14 +14,17 @@ import torch
 pytest.importorskip("cutlass.cute")
 
 import cutlass
-from cutlass import cute
+from cutlass import Int32, cute
 from probe_kernels import probe_kernel
+from protocol_probe import compile_probe
 
 from attn_gym.testing.warpdrive import raises_protocol as _raises_protocol
 from attn_gym.warpdrive import (
     Consumer,
     CtaPair,
+    Instance,
     NamedBarrier,
+    NamedBarriers,
     Producer,
     Ring,
     Threads,
@@ -99,17 +105,13 @@ class FlagToy(WarpSpecialized):
         if cutlass.const_expr(self.mode == "host_id"):
             print(self.pair_sync.id)  # host code: no native call joins the barrier
         self.kernel.set_name_prefix(f"warpdrive_named_barrier_toy_{self.mode}")
-        self.kernel(out, value, delay).launch(
-            grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream
-        )
+        self.kernel(out, value, delay).launch(grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream)
 
 
 @jit_cache
 def compile_flag_toy(op):
     out = make_fake_compact_tensor(cutlass.Int32, (32, 2), assumed_align=4)
-    return compile_tvm_ffi(
-        op, out, cutlass.Int32(0), cutlass.Int64(0), name=f"named_barrier_toy_{op.mode}"
-    )
+    return compile_tvm_ffi(op, out, cutlass.Int32(0), cutlass.Int64(0), name=f"named_barrier_toy_{op.mode}")
 
 
 @pytest.mark.parametrize("mode", ["ok", "native"])
@@ -277,9 +279,7 @@ class PairProbe(WarpSpecialized):
 
     @cute.jit
     def __call__(self, out: cute.Tensor, stream):
-        self.kernel.set_name_prefix(
-            f"warpdrive_named_barrier_pair_{self.x.threads}_{int(self.native)}"
-        )
+        self.kernel.set_name_prefix(f"warpdrive_named_barrier_pair_{self.x.threads}_{int(self.native)}")
         self.kernel(out).launch(**self.launch_config(grid=(2, 1, 1)), stream=stream)
 
 
@@ -307,3 +307,70 @@ def compile_pair_probe(op):
 def test_named_barrier_users_are_counted_per_cta(native, message):
     _raises_protocol(message, lambda: compile_pair_probe(PairProbe(64, native=native)))
     compile_pair_probe(PairProbe(32))
+
+
+class NamedProbe(WarpSpecialized):
+    def __init__(self, mode: str):
+        self.mode = mode
+        if mode == "prod_cons":
+            self.bar = NamedBarrier(threads=96)
+        self.group = NamedBarriers(2, threads=32)
+
+    @role(warps=[range(1), range(1, 2)], shared_body=True)
+    @cute.jit
+    def use(self, ctx, i: Instance):
+        if cutlass.const_expr(self.mode == "zero"):
+            named_barrier(0, 32)
+        elif cutlass.const_expr(self.mode == "prod_cons"):
+            self.bar.arrive(aligned=True)
+
+    @role(warps=2)
+    @cute.jit
+    def peer(self, ctx):
+        if cutlass.const_expr(self.mode == "prod_cons"):
+            self.bar.sync(aligned=True)
+        elif cutlass.const_expr(self.mode == "dynamic"):
+            self.group[ctx.index].sync()
+
+    @cute.kernel
+    def kernel(self, index: Int32):
+        self.begin_roles()
+        self.run_roles(SimpleNamespace(index=index))
+
+    @cute.jit
+    def __call__(self, unused: cute.Tensor, index: Int32, stream):
+        self.kernel(index).launch(**self.launch_config(grid=(1, 1, 1)), stream=stream)
+
+
+def test_named_barrier_rejects_reserved_id_zero(requires_blackwell):
+    _raises_protocol(r"named_barrier\(0\).*owned by", lambda: compile_probe(NamedProbe("zero")))
+
+
+def test_named_barrier_allows_aligned_producer_consumer_pattern(requires_blackwell):
+    """Pair aligned bar.arrive/bar.sync across converged roles; see Note [aligned named barriers] in named.py."""
+    fn = compile_probe(NamedProbe("prod_cons"))
+    unused = torch.empty(1, dtype=torch.int32, device="cuda")
+    fn(unused, 0)
+    torch.cuda.synchronize()
+
+
+@pytest.mark.parametrize("index", [-1, 2])
+def test_checked_dynamic_barrier_index_traps(requires_blackwell, index):
+    # A device assertion poisons its CUDA context. Run legal boundary indices first in the same build.
+    env = {k: v for k, v in os.environ.items() if "COREDUMP" not in k}
+    p = subprocess.run(
+        [sys.executable, __file__, str(index)], capture_output=True, text=True, timeout=60, env=env, check=False
+    )
+    assert p.returncode != 0 and "legal indices passed" in p.stdout, (p.stdout, p.stderr)
+    assert "Assertion" in p.stderr and "NamedBarriers group" in p.stderr, p.stderr
+
+
+if __name__ == "__main__":
+    fn = compile_probe(NamedProbe("dynamic", checked=True))
+    unused = torch.empty(1, dtype=torch.int32, device="cuda")
+    for index in (0, 1):
+        fn(unused, index)
+        torch.cuda.synchronize()
+    print("legal indices passed", flush=True)
+    fn(unused, int(sys.argv[1]))
+    torch.cuda.synchronize()

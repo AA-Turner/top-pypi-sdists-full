@@ -73,6 +73,17 @@ impl PyPtyTerminal {
     }
 }
 
+/// Ending the session waits for its child and reader thread, for seconds at
+/// worst, so it runs without the GIL. Where the interpreter cannot be attached
+/// to, the session ends in place.
+impl Drop for PyPtyTerminal {
+    fn drop(&mut self) {
+        let idle = pty_session::PtySession::new(1, 1, 0);
+        let mut session = Some(std::mem::replace(self.inner.get_mut(), idle));
+        Python::try_attach(|py| py.detach(|| drop(session.take())));
+    }
+}
+
 // ARC-003/QA-001: unified Terminal access so shared methods can be emitted once
 // (see `python_bindings::common`).
 impl crate::python_bindings::common::TerminalAccess for PyPtyTerminal {
@@ -114,6 +125,40 @@ impl PyPtyTerminal {
 // ARC-003/QA-001 validation: shared getters generated from one definition.
 crate::python_bindings::common::impl_terminal_simple_getters!(PyPtyTerminal);
 crate::python_bindings::common::impl_terminal_query_getters!(PyPtyTerminal);
+
+/// How long `wait()` waits, after the child exited, for the reader to apply
+/// the rest of its output.
+const OUTPUT_END_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl PyPtyTerminal {
+    /// Sleeps with neither the GIL nor the session lock held, so the reader
+    /// and its callbacks keep running.
+    fn await_output_end(&self, py: pyo3::Python<'_>) -> PyResult<()> {
+        let started = std::time::Instant::now();
+        // ConPTY keeps the pipe open after the child exits, so on Windows a
+        // quiet screen is the end of the output.
+        #[cfg(windows)]
+        let mut quiet = (self.session().update_generation(), started);
+        loop {
+            // A statement of its own: the lock is released before the sleep.
+            let ended = self.session().output_ended();
+            if ended || started.elapsed() >= OUTPUT_END_LIMIT {
+                return Ok(());
+            }
+            #[cfg(windows)]
+            {
+                let generation = self.session().update_generation();
+                if generation != quiet.0 {
+                    quiet = (generation, std::time::Instant::now());
+                } else if quiet.1.elapsed() >= std::time::Duration::from_millis(100) {
+                    return Ok(());
+                }
+            }
+            py.check_signals()?;
+            py.detach(|| std::thread::sleep(std::time::Duration::from_millis(2)));
+        }
+    }
+}
 
 // Geometry getters served from PtySession's wait-free mirror (ENH-023):
 // a polling UI calling size()/cursor_position() many times per second never
@@ -301,12 +346,8 @@ impl PyPtyTerminal {
 
         py.detach(move || {
             let mut session = self.inner.lock();
-            // Set environment variables if provided
-            for (key, value) in env.into_iter().flatten() {
-                session.set_env(&key, &value);
-            }
-            // `cwd` applies to this spawn only, not to later ones.
-            session.spawn_with_env(command, &args_refs, None, cwd.as_deref())?;
+            // `env` and `cwd` apply to this spawn only, not to later ones.
+            session.spawn_with_env(command, &args_refs, env.as_ref(), cwd.as_deref())?;
             self.spawner_pid.store(std::process::id(), Ordering::SeqCst);
             Ok(())
         })
@@ -433,7 +474,11 @@ impl PyPtyTerminal {
 
     /// Wait for the process to exit and return its exit code
     ///
-    /// This blocks until the process exits
+    /// This blocks until the process exits, then until what it wrote is on the
+    /// screen. The second wait is bounded at 2 seconds: a background process
+    /// that keeps the PTY open (or, on Windows, ConPTY itself) means the
+    /// output never ends, and output can still arrive after this returns.
+    /// try_wait() does not wait for output.
     ///
     /// Returns:
     ///     Exit code of the process
@@ -448,16 +493,18 @@ impl PyPtyTerminal {
         // Polling rather than a blocking wait: the GIL is released between
         // polls and signals (Ctrl-C) are still delivered.
         let mut pause = std::time::Duration::from_millis(1);
-        loop {
+        let code = loop {
             // A statement of its own: the lock is released before the sleep.
             let status = self.session().try_wait()?;
             if let Some(code) = status {
-                return Ok(code);
+                break code;
             }
             py.check_signals()?;
             py.detach(move || std::thread::sleep(pause));
             pause = (pause * 2).min(std::time::Duration::from_millis(20));
-        }
+        };
+        self.await_output_end(py)?;
+        Ok(code)
     }
 
     /// Try to get the exit status without blocking
@@ -1099,6 +1146,7 @@ impl PyPtyTerminal {
 
     fn __exit__(
         &self,
+        py: pyo3::Python<'_>,
         _exc_type: Option<&Bound<'_, PyAny>>,
         _exc_value: Option<&Bound<'_, PyAny>>,
         _traceback: Option<&Bound<'_, PyAny>>,
@@ -1108,7 +1156,7 @@ impl PyPtyTerminal {
         if self.spawner_pid.load(Ordering::SeqCst) == std::process::id()
             && self.session().is_running()
         {
-            let _ = self.session().kill();
+            let _ = self.kill(py);
         }
         Ok(false) // Don't suppress exceptions
     }
@@ -1936,6 +1984,132 @@ mod tests {
     // Output callback tests
     // -------------------------------------------------------------------------
 
+    /// A PtyTerminal whose reader sleeps `stall` after its first chunk.
+    #[cfg(unix)]
+    fn stalled_reader(stall: std::time::Duration) -> PyPtyTerminal {
+        let term = PyPtyTerminal::new(80, 24, 100).expect("terminal");
+        let first = std::sync::atomic::AtomicBool::new(true);
+        term.session()
+            .set_output_callback(std::sync::Arc::new(move |_: &[u8]| {
+                if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(stall);
+                }
+            }));
+        term
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_returns_after_a_late_reader_applied_the_last_line() {
+        pyo3::Python::attach(|py| {
+            let term = stalled_reader(std::time::Duration::from_millis(1000));
+            let script = "echo A; sleep 0.3; echo FINAL";
+            let args = Some(vec!["-c".into(), script.into()]);
+            term.spawn(py, "/bin/sh", args, None, None).expect("spawn");
+            assert_eq!(term.wait(py).expect("wait"), 0);
+            assert!(term.terminal.read().content().contains("FINAL"));
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wait_is_bounded_when_the_reader_does_not_finish() {
+        pyo3::Python::attach(|py| {
+            let term = stalled_reader(std::time::Duration::from_secs(8));
+            term.spawn(py, "/bin/echo", Some(vec!["x".into()]), None, None)
+                .expect("spawn");
+            let started = std::time::Instant::now();
+            assert_eq!(term.wait(py).expect("wait"), 0);
+            assert!(started.elapsed() < std::time::Duration::from_secs(6));
+        });
+    }
+
+    /// Dropping the last reference waits up to 2 s for the reader thread;
+    /// other Python threads must run meanwhile.
+    #[cfg(unix)]
+    #[test]
+    fn dropping_the_terminal_releases_the_gil() {
+        use std::time::{Duration, Instant};
+
+        pyo3::Python::attach(|py| {
+            let term = Py::new(py, stalled_reader(Duration::from_secs(8))).expect("object");
+            let args = Some(vec!["ready".into()]);
+            term.get()
+                .spawn(py, "/bin/echo", args, None, None)
+                .expect("spawn");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !term.get().terminal.read().content().contains("ready") {
+                assert!(Instant::now() < deadline, "no output");
+                py.detach(|| std::thread::sleep(Duration::from_millis(10)));
+            }
+            let (go, started) = std::sync::mpsc::channel::<()>();
+            let other = std::thread::spawn(move || {
+                started.recv().expect("signal");
+                let asked = Instant::now();
+                pyo3::Python::attach(|_| asked.elapsed())
+            });
+            go.send(()).expect("signal");
+            let dropping = Instant::now();
+            drop(term);
+            let dropped = dropping.elapsed();
+            let waited = py.detach(|| other.join().expect("join"));
+            assert!(
+                dropped > Duration::from_secs(1),
+                "the reader did not stall the drop: {dropped:?}"
+            );
+            assert!(
+                waited < Duration::from_secs(1),
+                "the drop held the GIL for {waited:?}"
+            );
+        });
+    }
+
+    /// Leaving a `with` block kills the child, which takes over half a second
+    /// when the child ignores SIGHUP; other Python threads must run meanwhile.
+    #[cfg(unix)]
+    #[test]
+    fn leaving_the_context_releases_the_gil() {
+        use std::time::{Duration, Instant};
+
+        pyo3::Python::attach(|py| {
+            let term = PyPtyTerminal::new(80, 24, 100).expect("terminal");
+            let term = Py::new(py, term).expect("object");
+            let script = "trap '' HUP; echo ready; while :; do sleep 1; done";
+            let args = Some(vec!["-c".into(), script.into()]);
+            term.get()
+                .spawn(py, "/bin/sh", args, None, None)
+                .expect("spawn");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !term.get().terminal.read().content().contains("ready") {
+                assert!(Instant::now() < deadline, "no output");
+                py.detach(|| std::thread::sleep(Duration::from_millis(10)));
+            }
+            let (go, started) = std::sync::mpsc::channel::<()>();
+            let other = std::thread::spawn(move || {
+                started.recv().expect("signal");
+                let asked = Instant::now();
+                pyo3::Python::attach(|_| asked.elapsed())
+            });
+            let none = || py.None();
+            go.send(()).expect("signal");
+            let leaving = Instant::now();
+            term.bind(py)
+                .call_method1("__exit__", (none(), none(), none()))
+                .expect("exit");
+            let left = leaving.elapsed();
+            assert!(!term.get().session().is_running(), "the child survived");
+            let waited = py.detach(|| other.join().expect("join"));
+            assert!(
+                left > Duration::from_millis(200),
+                "the kill did not wait for the child: {left:?}"
+            );
+            assert!(
+                waited * 2 < left,
+                "the exit held the GIL for {waited:?} of {left:?}"
+            );
+        });
+    }
+
     #[test]
     fn test_set_output_callback() {
         use std::sync::Arc;
@@ -2075,6 +2249,7 @@ mod tests {
 
     /// RC-093: the object works, and can be killed, from another thread
     /// while its creator waits.
+    #[cfg(unix)]
     #[test]
     fn usable_and_killable_from_another_thread() {
         Python::attach(|py| {
@@ -2100,6 +2275,7 @@ mod tests {
 
     /// A `cwd` argument does not stick to the session, and `__exit__` leaves
     /// a process spawned by another process alone.
+    #[cfg(unix)]
     #[test]
     fn cwd_is_per_spawn_and_exit_skips_a_foreign_child() {
         Python::attach(|py| {
@@ -2136,6 +2312,7 @@ assert "cwd=" in term.content() and "cwd=/usr." not in term.content()
     }
 
     /// RC-093: writing and polling work while another thread is in `wait()`.
+    #[cfg(unix)]
     #[test]
     fn write_during_wait() {
         Python::attach(|py| {
@@ -2165,6 +2342,7 @@ assert "cwd=" in term.content() and "cwd=/usr." not in term.content()
 
     /// RC-093: while a `write()` is blocked on a child that reads nothing,
     /// a call from another thread must wait without the GIL.
+    #[cfg(unix)]
     fn assert_interpreter_runs_during(call: &std::ffi::CStr) {
         Python::attach(|py| {
             let term =
@@ -2264,6 +2442,7 @@ assert gap[0] < 1.0, 'the interpreter froze for %.1fs' % gap[0]
         });
     }
 
+    #[cfg(unix)]
     #[test]
     fn kill_interrupts_a_blocked_write_from_another_thread() {
         Python::attach(|py| {
@@ -2311,6 +2490,7 @@ assert raised, 'the blocked write returned without an error'
 
     /// Call every method that needed an exclusive borrow while another thread
     /// is inside `waiter`, and require that none is refused for the borrow.
+    #[cfg(unix)]
     fn assert_nothing_is_borrowed_during(waiter: &std::ffi::CStr) {
         Python::attach(|py| {
             let term =
@@ -2378,11 +2558,13 @@ assert not borrowed, 'Already borrowed: %s' % borrowed
         });
     }
 
+    #[cfg(unix)]
     #[test]
     fn no_method_is_borrowed_during_wait() {
         assert_nothing_is_borrowed_during(c"lambda: term.wait()");
     }
 
+    #[cfg(unix)]
     #[test]
     fn no_method_is_borrowed_during_wait_for_update() {
         assert_nothing_is_borrowed_during(
@@ -2390,6 +2572,7 @@ assert not borrowed, 'Already borrowed: %s' % borrowed
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn no_method_is_borrowed_during_wait_for_text() {
         assert_nothing_is_borrowed_during(c"lambda: term.wait_for_text('never', timeout=4.0)");
@@ -2479,21 +2662,25 @@ assert gap[0] < 1.0, 'the interpreter froze for %.1fs' % gap[0]
         });
     }
 
+    #[cfg(unix)]
     #[test]
     fn start_coprocess_does_not_freeze_behind_a_blocked_write() {
         assert_interpreter_runs_during(c"lambda: term.start_coprocess(CoprocessConfig('true'))");
     }
 
+    #[cfg(unix)]
     #[test]
     fn stop_coprocess_does_not_freeze_behind_a_blocked_write() {
         assert_interpreter_runs_during(c"lambda: term.stop_coprocess(9)");
     }
 
+    #[cfg(unix)]
     #[test]
     fn read_from_coprocess_does_not_freeze_behind_a_blocked_write() {
         assert_interpreter_runs_during(c"lambda: term.read_from_coprocess(9)");
     }
 
+    #[cfg(unix)]
     #[test]
     fn read_coprocess_errors_does_not_freeze_behind_a_blocked_write() {
         assert_interpreter_runs_during(c"lambda: term.read_coprocess_errors(9)");

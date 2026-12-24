@@ -521,12 +521,12 @@ fn decode_cache(bytes: &[u8], mac_key: &[u8; KEY_LEN]) -> Option<SwhForestCache>
     Some(SwhForestCache { entries })
 }
 
-fn normalize_entry_key(file: &Path, canonical_scope: &Path) -> String {
+fn normalize_entry_key(file: &Path, canonical_scope: &Path) -> Option<String> {
     let canonical_file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     let rel = canonical_file
         .strip_prefix(canonical_scope)
         .unwrap_or(&canonical_file);
-    rel.to_string_lossy().replace('\\', "/")
+    Some(rel.to_str()?.replace('\\', "/"))
 }
 
 #[cfg(windows)]
@@ -681,11 +681,18 @@ fn compute_signature_and_stat_from_disk(file: &Path, lang: SupportLang) -> Cache
             bits: u64::MAX,
         };
     };
+    // JSX syntax in `.tsx` files is parsed with the TSX grammar rather than `TypeScript`;
+    // fail open in the TypeScript Bloom filter so `.tsx` call sites inside JSX are never dropped.
+    let bits = if crate::backend_ast::ast_language_for_file(lang, file) != lang {
+        u64::MAX
+    } else {
+        compute_ast_signature(source, lang)
+    };
     CachedFileEntry {
         mtime_ns,
         change_time_ns,
         size: actual_size,
-        bits: compute_ast_signature(source, lang),
+        bits,
     }
 }
 
@@ -740,7 +747,7 @@ pub fn filter_candidates_with_stats(
 
     struct KeyedStat {
         idx: usize,
-        rel_key: String,
+        rel_key: Option<String>,
         stat: Option<(u64, u64, u64)>,
     }
 
@@ -759,9 +766,20 @@ pub fn filter_candidates_with_stats(
     let mut cache_hits = 0usize;
 
     for item in keyed_stats {
+        // JSX syntax in `.tsx` files is parsed with the TSX grammar rather than `TypeScript`;
+        // fail open even when a warmed cache holds an older signature for the file.
+        if crate::backend_ast::ast_language_for_file(lang, &files[item.idx]) != lang {
+            file_bits[item.idx] = u64::MAX;
+            continue;
+        }
+        // Fail open for non-UTF-8 Unix paths so distinct filenames can never collide via lossy U+FFFD.
+        let Some(rel_key) = item.rel_key else {
+            file_bits[item.idx] = u64::MAX;
+            continue;
+        };
         if let Some((mtime_ns, change_time_ns, size)) = item.stat {
             if change_time_ns != 0 {
-                if let Some(entry) = cache.entries.get(&(tag, item.rel_key.clone())) {
+                if let Some(entry) = cache.entries.get(&(tag, rel_key.clone())) {
                     if entry.change_time_ns != 0
                         && entry.mtime_ns == mtime_ns
                         && entry.change_time_ns == change_time_ns
@@ -773,7 +791,7 @@ pub fn filter_candidates_with_stats(
                     }
                 }
             }
-            to_parse.push((item.idx, item.rel_key));
+            to_parse.push((item.idx, rel_key));
         } else {
             file_bits[item.idx] = u64::MAX;
         }
@@ -1180,5 +1198,81 @@ mod tests {
         );
         assert_eq!(survivors, vec![py_file]);
         assert_eq!(stats.cache_misses, 1);
+    }
+
+    #[test]
+    fn swhforest_cache_fails_open_for_tsx_with_warmed_stale_signature() {
+        let dir = tempdir().unwrap();
+        let repo = dir.path();
+        fs::create_dir_all(repo.join(".git")).unwrap();
+
+        let tsx_file = repo.join("component.tsx");
+        fs::write(&tsx_file, "export const H = () => (<b>{foo(2)}</b>);\n").unwrap();
+
+        let (repo_root, canonical_scope, cache_path) = resolve_swhforest_cache_path(repo);
+        let key = machine_mac_key(&repo_root).unwrap();
+        let (mtime_ns, change_time_ns, size) = file_stat_metadata(&tsx_file).unwrap();
+        let rel_key = normalize_entry_key(&tsx_file, &canonical_scope).unwrap();
+        let tag = lang_tag(SupportLang::TypeScript);
+
+        let mut cache = SwhForestCache::default();
+        cache.entries.insert(
+            (tag, rel_key),
+            CachedFileEntry {
+                mtime_ns,
+                change_time_ns,
+                size,
+                bits: 0,
+            },
+        );
+        save_confined_cache(
+            &repo_root,
+            cache_path.file_name().unwrap(),
+            &mut cache,
+            &key,
+        )
+        .unwrap();
+
+        let pat = Pattern::try_new("foo($A)", SupportLang::TypeScript).unwrap();
+        let q_bits = extract_pattern_query_bits(&pat, SupportLang::TypeScript, false);
+        assert_ne!(q_bits, 0);
+
+        let (survivors, stats) = filter_candidates_with_stats(
+            repo,
+            SupportLang::TypeScript,
+            std::slice::from_ref(&tsx_file),
+            q_bits,
+        );
+        assert_eq!(survivors, vec![tsx_file]);
+        assert_eq!(stats.pruned_files, 0);
+        assert_eq!(stats.cache_hits, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn f04_normalize_entry_key_returns_none_for_non_utf8_paths() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let scope = Path::new("/tmp/scope");
+        let bad_a = scope.join(OsStr::from_bytes(b"a\xfe.py"));
+        let bad_b = scope.join(OsStr::from_bytes(b"a\xff.py"));
+        assert_eq!(normalize_entry_key(&bad_a, scope), None);
+        assert_eq!(normalize_entry_key(&bad_b, scope), None);
+        assert_eq!(
+            normalize_entry_key(&scope.join("ok.py"), scope),
+            Some("ok.py".to_string())
+        );
+    }
+
+    #[test]
+    fn f04_normalize_entry_key_accepts_valid_utf8() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("ok.py");
+        fs::write(&file, "x = 1\n").unwrap();
+        let canonical_scope = std::fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(
+            normalize_entry_key(&file, &canonical_scope),
+            Some("ok.py".to_string())
+        );
     }
 }

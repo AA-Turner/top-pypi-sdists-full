@@ -71,6 +71,7 @@ if TYPE_CHECKING:
     from cayu.runtime._incomplete_session_recovery import IncompleteSessionRecovery
     from cayu.runtime._pending_tool_round_recovery import RegisteredEnvironmentResolver
     from cayu.runtime._session_recovery import SessionRecovery
+    from cayu.runtime.human_attention import HumanAttentionReference
     from cayu.sessions.store import SessionStore
     from cayu.tasks.store import TaskStore
 
@@ -395,6 +396,24 @@ def abandoned_session_failure_payload(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def abandonment_settles(payload: dict[str, Any], reference: HumanAttentionReference) -> bool:
+    """Whether an abandoned session's failure ``payload`` ended what ``reference`` asked a
+    person for: the approval or question it was closed on, or a call it left unknown."""
+
+    if payload.get("error_type") != "SessionAbandoned":
+        return False
+    if reference.kind == "manual_recovery":
+        unknown = payload.get("tool_effect_outcome_unknown")
+        return isinstance(unknown, list) and any(
+            isinstance(call, dict)
+            and call.get("tool_round_id") == reference.round_id
+            and call.get("tool_call_id") == reference.tool_call_id
+            for call in unknown
+        )
+    field = "approval_id" if reference.kind == "tool_approval" else "input_id"
+    return payload.get("closed") is True and payload.get(field) == reference.action_id
+
+
 def _model_call_payload(record: dict[str, Any]) -> dict[str, Any]:
     """How the model work of a run abandoned inside it settled.
 
@@ -499,6 +518,15 @@ def _recorded_close(record: dict[str, Any]) -> tuple[str, ResolutionActor | None
         reason if type(reason) is str and reason.strip() else "Parent closed.",
         ResolutionActor.model_validate(actor) if type(actor) is dict else None,
     )
+
+
+# The session belongs to somebody else, who finishes what this pass left.
+_SKIPPED_FOR_AN_OWNER = frozenset(
+    {
+        IncompleteSessionRecoveryAction.SKIPPED_ACTIVE,
+        IncompleteSessionRecoveryAction.SKIPPED_EXECUTION_OWNER,
+    }
+)
 
 
 def _merged_recovery_results(
@@ -1045,7 +1073,7 @@ class SessionAbandonment:
                 raise SessionStatusConflict(
                     f"Session is {current.status.value}; interrupt it first, then close it."
                 )
-            if current.status in {SessionStatus.COMPLETED, SessionStatus.FAILED}:
+            if passes and current.status in {SessionStatus.COMPLETED, SessionStatus.FAILED}:
                 # Recovery found the session had already ended.
                 return _merged_recovery_results(passes)
             try:
@@ -1262,8 +1290,33 @@ class SessionAbandonment:
         metadata: dict[str, Any],
         passes: list[IncompleteSessionRecoveryResult],
     ) -> IncompleteSessionRecoveryResult:
-        """Publish an abandoned session's terminal evidence and release its environment."""
+        """Publish an abandoned session's terminal evidence and release its environment.
 
+        The abandonment is committed by now. When another finisher, such as the sweep
+        beside a person's close, takes the session over here, that one finishes it, so
+        this one reports the ended session and leaves the rest alone.
+        """
+
+        try:
+            return await self._finish_owned(session, metadata=metadata, passes=passes)
+        except SessionRunFenced:
+            logger.info("Failed session %s not finished: another owner", session.id)
+            passes.append(
+                _unresumed_close(
+                    session.id,
+                    IncompleteSessionRecoveryAction.SKIPPED_EXECUTION_OWNER,
+                    "The session has ended; another owner is finishing its cleanup.",
+                )
+            )
+            return _merged_recovery_results(passes)
+
+    async def _finish_owned(
+        self,
+        session: Session,
+        *,
+        metadata: dict[str, Any],
+        passes: list[IncompleteSessionRecoveryResult],
+    ) -> IncompleteSessionRecoveryResult:
         current = await self._session_store.load(session.id)
         record = abandoned_session_from_checkpoint(
             await self._session_store.load_checkpoint(session.id)
@@ -1806,6 +1859,8 @@ class SessionAbandonment:
                 IncompleteSessionRecoveryAction.FAILED,
                 f"Resuming the session's close failed: {type(exc).__name__}.",
             )
+        if not _SKIPPED_FOR_AN_OWNER.isdisjoint(result.actions):
+            return result
         return result.model_copy(
             update={
                 "actions": (IncompleteSessionRecoveryAction.CLOSED, *result.actions),

@@ -371,12 +371,17 @@ async def runner_agent_launch(
     connections: set[asyncio.Task[None]] = set()
     closing = False
     login_home: str | None = None
+    interrupted: str | None = None
 
     async def relay(process: RunnerInteractiveProcess, writer: asyncio.StreamWriter) -> None:
+        nonlocal interrupted
         while data := await process.read():
             writer.write(_shim_frame(b"o", data))
             await writer.drain()
-        writer.write(_shim_frame(b"x", struct.pack(">i", await process.wait())))
+        status = await process.wait()
+        # Kept before the stand-in exits, which is when the adapter asks.
+        interrupted = process.interrupted or interrupted
+        writer.write(_shim_frame(b"x", struct.pack(">i", status)))
         await writer.drain()
 
     async def forward(process: RunnerInteractiveProcess, reader: asyncio.StreamReader) -> None:
@@ -572,6 +577,7 @@ async def runner_agent_launch(
                 mcp_servers=dict(mcp_servers or {}),
                 codex_config_overrides=tuple(codex_config_overrides),
                 bind_secret_protector=bind_secret_protector,
+                interrupted=lambda: interrupted,
             )
         finally:
             from cayu.external_agents._cleanup import close_external_guest
@@ -622,8 +628,7 @@ async def runner_port_forward(
         await close_external_guest(forward.close)
 
 
-# Applied to every Codex run, with or without a model proxy.
-CODEX_RUN_OVERRIDES = ("project_doc_max_bytes=0", 'web_search="disabled"')
+CODEX_PROXY_PROVIDER = 'model_provider="cayu"'
 
 
 def codex_proxy_overrides(base_url: str) -> tuple[str, ...]:
@@ -631,11 +636,10 @@ def codex_proxy_overrides(base_url: str) -> tuple[str, ...]:
     if not base_url.startswith(("http://", "https://")):
         raise ValueError("Codex requires a service model proxy URL.")
     return (
-        'model_provider="cayu"',
+        CODEX_PROXY_PROVIDER,
         'model_providers.cayu.name="Cayu model proxy"',
         f"model_providers.cayu.base_url={json.dumps(base_url)}",
         'model_providers.cayu.wire_api="responses"',
         "model_providers.cayu.requires_openai_auth=false",
         'model_providers.cayu.env_key="CAYU_MODEL_PROXY_TOKEN"',
-        *CODEX_RUN_OVERRIDES,
     )

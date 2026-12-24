@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
@@ -56,6 +57,7 @@ from cayu.providers.retry_policy import RetryPolicy, copy_retry_policy
 from cayu.runtime.loop_policies import LoopPolicy, validate_loop_policies
 from cayu.runtime.tool_completion import ToolCompletionPolicy, copy_tool_completion_policy
 from cayu.session_metadata import (
+    INBOX_ASK_METADATA_KEY,
     MAX_SESSION_TITLE_LENGTH,
     SESSION_SETTINGS_METADATA_KEY,
     reject_session_display_metadata,
@@ -317,6 +319,29 @@ def runtime_session_settings(request: RunRequest) -> dict[str, Any] | None:
     return copy_durable_metadata(dict(holder.record))
 
 
+@dataclass(frozen=True, slots=True)
+class _RuntimeInboxAsk:
+    """Process-local proof that the inbox made the fork, with its record as JSON.
+
+    Fork preparation copies its request deeply, so this holds only text.
+    """
+
+    record: str
+
+
+def bind_inbox_ask(request: ForkSessionRequest, record: Mapping[str, Any]) -> None:
+    """Make the fork a side conversation about an inbox item, which only answers."""
+
+    request._runtime_inbox_ask = _RuntimeInboxAsk(json.dumps(copy_durable_metadata(dict(record))))
+
+
+def runtime_inbox_ask(request: ForkSessionRequest) -> dict[str, Any] | None:
+    """The record ``bind_inbox_ask`` put on ``request``; None for anything else."""
+
+    holder = request._runtime_inbox_ask
+    return json.loads(holder.record) if type(holder) is _RuntimeInboxAsk else None
+
+
 def runtime_model_slot(request: RunRequest) -> dict[str, str] | None:
     """The slot record session preparation bound to ``request``; None for anything else."""
 
@@ -469,6 +494,7 @@ class RunRequest(BaseModel):
                     TOOL_POLICY_REAUTHORIZATION_METADATA_KEY,
                     APPROVED_ARGUMENTS_REAUTHORIZATION_METADATA_KEY,
                     SESSION_SETTINGS_METADATA_KEY,
+                    INBOX_ASK_METADATA_KEY,
                 )
                 if key in copied
             ),
@@ -512,6 +538,8 @@ class RunRequest(BaseModel):
                 authority_name = "approved-arguments reauthorization authority"
             elif reserved_key == SESSION_SETTINGS_METADATA_KEY:
                 authority_name = "session-settings authority"
+            elif reserved_key == INBOX_ASK_METADATA_KEY:
+                authority_name = "inbox-ask authority"
             else:
                 authority_name = "prompt-transition authority"
             raise ValueError(f"metadata[{reserved_key!r}] is runtime-owned {authority_name}.")
@@ -705,6 +733,9 @@ class ResumeRequest(BaseModel):
     )
     _runtime_transport_metadata_authority: object | None = PrivateAttr(default=None)
     _input_redactions_applied: bool = PrivateAttr(default=False)
+    _renews_inherited_deadline: bool = PrivateAttr(default=False)
+    # A runtime DeadlineOutcomeAdmission: request models name no implementation type.
+    _observed_admission: Any = PrivateAttr(default=None)
 
     @field_validator("failover", mode="before")
     @classmethod
@@ -931,6 +962,8 @@ class ForkSessionRequest(BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
     metadata: dict[str, Any] = Field(default_factory=dict)
+    # Set by ``bind_inbox_ask``; never a field, so no caller can send it.
+    _runtime_inbox_ask: object | None = PrivateAttr(default=None)
 
     @field_validator("session_id")
     @classmethod
@@ -988,6 +1021,7 @@ class ForkSessionRequest(BaseModel):
                 "approved-arguments reauthorization authority"
             ),
             SESSION_SETTINGS_METADATA_KEY: "session-settings authority",
+            INBOX_ASK_METADATA_KEY: "inbox-ask authority",
         }
         reserved_key = next(
             (key for key in reserved_authority_kinds if key in copied),
@@ -1315,6 +1349,21 @@ def copy_run_request(request: RunRequest) -> RunRequest:
     return copied
 
 
+def resume_for_later_content(request: ResumeRequest, admission: Any) -> ResumeRequest:
+    """``request``, noting in the runtime's ``admission`` the run it is admitted as, if it is.
+
+    It also replaces a deadline the session only inherited: the limit of the task handler
+    its last turn started in. The caller's own limit is stored in its place in the admission
+    itself, so a resume that isn't admitted changes nothing. A deadline set for the session
+    holds.
+    """
+
+    copied = copy_resume_request(request)
+    copied._renews_inherited_deadline = True
+    copied._observed_admission = admission
+    return copied
+
+
 def copy_resume_request(request: ResumeRequest) -> ResumeRequest:
     if type(request) is not ResumeRequest:
         raise TypeError("Session resume requires a ResumeRequest.")
@@ -1392,6 +1441,8 @@ def copy_resume_request(request: ResumeRequest) -> ResumeRequest:
     ):
         copied._runtime_transport_metadata_authority = authority
     copied._input_redactions_applied = request._input_redactions_applied
+    copied._renews_inherited_deadline = request._renews_inherited_deadline
+    copied._observed_admission = request._observed_admission
     return copied
 
 
@@ -1462,6 +1513,7 @@ def copy_fork_session_request(request: ForkSessionRequest) -> ForkSessionRequest
         ),
         metadata=copy_durable_metadata(request.metadata),
     )
+    copied._runtime_inbox_ask = request._runtime_inbox_ask
     return copied
 
 

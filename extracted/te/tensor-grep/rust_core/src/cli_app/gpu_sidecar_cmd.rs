@@ -10,6 +10,7 @@ use clap::ValueEnum;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use hmac::{Hmac, Mac};
 use tensor_grep_rs::rg_passthrough::generated_scan_dir_names;
+use tensor_grep_rs::root_ignore::needs_per_root_gitignore_scoping_for_rg;
 // Bug #88/#480/#100: `implicit_search_walk_exceeds_ceiling` (the WALK-ceiling probe) moved to
 // `rg_passthrough.rs` (a library module, not this binary crate root) -- see the breadcrumb
 // comment above `parse_early_ripgrep_args`. `WalkBuilder`'s only remaining consumer in THIS file
@@ -239,8 +240,10 @@ pub(crate) fn handle_gpu_unavailable_cpu_fallback(
         "warning: {warning}; falling back to native CPU search; this CPU fallback output is not GPU acceleration proof"
     );
     let rg_available = ripgrep_is_available();
+    let rg_args = ripgrep_args_for_gpu_params(&params);
+    let effective_rg = rg_available && !needs_per_root_gitignore_scoping_for_rg(&rg_args);
     let decision =
-        RoutingDecision::native_cpu_gpu_fallback(rg_available, params.json || params.ndjson);
+        RoutingDecision::native_cpu_gpu_fallback(effective_rg, params.json || params.ndjson);
 
     // Task #131 F3: `--max-filesize`/`--color`/`--no-ignore-vcs` cannot be expressed by the
     // native CPU engine this fallback would otherwise silently run. Redirect to rg (when its
@@ -249,7 +252,7 @@ pub(crate) fn handle_gpu_unavailable_cpu_fallback(
         if !decision.allow_rg_fallback {
             search_error::exit_gpu_cpu_fallback_flag_unhonorable(
                 flag_name,
-                rg_available,
+                effective_rg,
                 params.json,
                 params.ndjson,
             );
@@ -257,7 +260,6 @@ pub(crate) fn handle_gpu_unavailable_cpu_fallback(
         if params.verbose {
             emit_verbose_metadata(RoutingDecision::ripgrep());
         }
-        let rg_args = ripgrep_args_for_gpu_params(&params);
         let exit_code = execute_ripgrep_search(&rg_args)?;
         if exit_code != 0 {
             std::process::exit(exit_code.max(1));
@@ -743,7 +745,7 @@ pub(crate) fn execute_gpu_native_route(
             params.path,
             params.gpu_device_ids,
             &routed_gpu_device_ids,
-            gpu_native_match_json_entries(&stats),
+            gpu_native_match_json_entries(&stats)?,
             // Task 316: this used to pass `None` with a comment claiming "this route observed no
             // walk of its own". That was FALSE -- `gpu_native_search_paths_multi` walks via
             // `collect_search_files` -> `collect_walked_files`; the count simply had nowhere to go.
@@ -866,7 +868,9 @@ pub(crate) fn handle_gpu_native_search(params: GpuSearchParams<'_>) -> anyhow::R
                         "warning: {}; falling back to native CPU search; this CPU fallback output is not GPU acceleration proof",
                         failure.message
                     );
-                    let rg_available = ripgrep_is_available();
+                    let rg_args = ripgrep_args_for_gpu_params(&params);
+                    let rg_available = ripgrep_is_available()
+                        && !needs_per_root_gitignore_scoping_for_rg(&rg_args);
                     let fallback_decision = RoutingDecision::native_cpu_gpu_fallback(
                         rg_available,
                         params.json || params.ndjson,
@@ -890,7 +894,7 @@ pub(crate) fn handle_gpu_native_search(params: GpuSearchParams<'_>) -> anyhow::R
                                 count: params.count,
                                 count_matches: false,
                                 line_number: params.line_number,
-                                no_line_number: false,
+                                no_line_number: !params.line_number,
                                 column: false,
                                 only_matching: false,
                                 context: params.context,
@@ -1457,5 +1461,40 @@ mod tests {
         assert!(parsed_complete.get("result_incomplete").is_none());
         assert!(parsed_complete.get("incomplete_reason_class").is_none());
         assert!(parsed_complete.get("incomplete_reason").is_none());
+    }
+
+    #[cfg(all(feature = "cuda", unix))]
+    #[test]
+    fn gpu_native_match_json_entries_rejects_non_utf8_unix_path() {
+        use std::os::unix::ffi::OsStrExt;
+        use tensor_grep_rs::gpu_native::{CudaDeviceInfo, GpuNativeSearchMatch};
+
+        let stats = GpuNativeSearchStats {
+            selected_device: CudaDeviceInfo {
+                device_id: 0,
+                name: "test".to_string(),
+                compute_capability: (8, 0),
+            },
+            selected_devices: Vec::new(),
+            device_stats: Vec::new(),
+            searched_files: 1,
+            matched_files: 1,
+            total_matches: 1,
+            transfer_bytes: 0,
+            pattern_count: 1,
+            matches: vec![GpuNativeSearchMatch {
+                path: PathBuf::from(OsStr::from_bytes(b"dir/\xfe.txt")),
+                line_number: 1,
+                raw: b"hit".to_vec(),
+                pattern_id: 0,
+                pattern_text: "hit".to_string(),
+            }],
+            pipeline: GpuPipelineStats::default(),
+            walk_errors: 0,
+        };
+        assert!(
+            gpu_native_match_json_entries(&stats).is_err(),
+            "CUDA JSON/NDJSON match entries must fail closed on non-UTF-8 Unix paths"
+        );
     }
 }

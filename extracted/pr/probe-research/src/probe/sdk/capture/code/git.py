@@ -4,18 +4,6 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
-from typing import Any
-
-
-def _NONINTERACTIVE_ENV() -> dict:
-    """Git env that fails fast instead of prompting for credentials."""
-    return {
-        **os.environ,
-        "GIT_TERMINAL_PROMPT": "0",
-        "GIT_SSH_COMMAND": os.environ.get(
-            "GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
-        ),
-    }
 
 
 def _read_only(env: dict | None = None) -> dict:
@@ -54,7 +42,7 @@ def _git(
     return proc.stdout.strip()
 
 
-def _repo_check(cwd: str) -> tuple[bool, str | None]:
+def _repo_check(cwd: str, *, timeout: float | None = None) -> tuple[bool, str | None]:
     """``(inside a work tree, why git could not say)``. The reason is set only
     when git could not answer -- no git executable, or git refusing the repo
     (``detected dubious ownership`` in a container) -- never for a plain
@@ -66,7 +54,10 @@ def _repo_check(cwd: str) -> tuple[bool, str | None]:
             env=_read_only(),
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired:
+        return False, "timeout"
     except OSError as exc:  # no git binary (a slim image), or not executable
         return False, f"git is not runnable here ({type(exc).__name__})"
     if proc.returncode == 0 and proc.stdout.strip() == "true":
@@ -93,64 +84,6 @@ def _dot_git_above(cwd: str) -> bool:
         if parent == here:
             return False
         here = parent
-
-
-def capture_git_snapshot(run_id: str | None = None, cwd: str | None = None) -> dict[str, Any]:
-    """Git PROVENANCE for the tree a run starts in: HEAD, branch, dirty.
-
-    READ-ONLY. Three reads under ``GIT_OPTIONAL_LOCKS=0`` (``rev-parse --verify -q
-    HEAD``, ``symbolic-ref --short -q HEAD``, ``status --porcelain``), so no object,
-    ref or index write happens and none of what used to break capture can: no
-    author identity (a bare pod), an unborn HEAD, a read-only ``.git``.
-
-    ``commit`` and ``ref`` are always None: the shadow commit is retired (see the
-    module docstring). They stay in the shape because callers read them.
-    ``run_id`` is accepted and unused, for the same reason.
-
-    Raises :class:`SnapshotError` if ``cwd`` is not a git repo.
-    """
-    cwd = cwd or os.getcwd()
-    if not is_git_repo(cwd):
-        raise SnapshotError(f"{cwd} is not a git repository")
-    return _git_state(cwd)[0]
-
-
-def _git_state(cwd: str) -> tuple[dict[str, Any], str | None]:
-    """HEAD, branch and dirty, plus why dirty is unknown (or None).
-
-    ``status`` reads the index and HEAD does not, so a corrupt index fails only
-    the dirty check: HEAD and the branch are still recorded, dirty is None
-    (unknown, never guessed) and git's reason is returned for ``git_error``.
-    """
-    head = _git(cwd, "rev-parse", "--verify", "-q", "HEAD", check=False) or None
-    # An unborn branch still has a name; a detached HEAD has none (None).
-    branch = _git(cwd, "symbolic-ref", "--short", "-q", "HEAD", check=False) or None
-    dirty: bool | None
-    try:
-        dirty, error = bool(_git(cwd, "status", "--porcelain", check=True)), None
-    except SnapshotError as exc:
-        dirty, error = None, str(exc)
-    return {"commit": None, "ref": None, "branch": branch, "head": head, "dirty": dirty}, error
-
-
-def git_provenance(cwd: str) -> tuple[dict[str, Any] | None, str | None]:
-    """``(capture_git_snapshot(...) or None, git_error or None)``, never raising.
-
-    Git is provenance, not the record, so it may never cost the capture: a repo
-    git cannot read is captured as a plain directory, and WHY is returned for
-    ``meta.git_error``. A plain directory is not an error.
-    """
-    in_repo, reason = _repo_check(cwd)
-    if not in_repo:
-        # Only a directory that IS a repo (a `.git` above it) is missing
-        # something; a plain folder has no provenance to lose.
-        return None, (reason if reason and _dot_git_above(cwd) else None)
-    try:
-        info, error = _git_state(cwd)
-    except (SnapshotError, OSError) as exc:
-        return None, str(exc) or type(exc).__name__
-    notice_old_snapshot_refs(cwd)
-    return info, error
 
 
 def is_same_as_head(cwd: str, path: str, sha256: str) -> bool:
@@ -181,4 +114,3 @@ def _common_dir(cwd: str) -> str | None:
         return None
     return os.path.abspath(common if os.path.isabs(common) else os.path.join(cwd, common))
 from probe.sdk.capture.code.code import SnapshotError  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.capture.code.snapshot_refs import notice_old_snapshot_refs  # noqa: E402 -- pieces need each other; the front door loads this one first

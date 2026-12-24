@@ -24,11 +24,20 @@ class EmailMarketingColdMailboxHold:
             staff (bool):
             reason (str): The staff hold reason code, empty when no staff hold is set.
             auto_until (datetime.datetime | None | Unset): When the CB-A3 bounce auto-pause ends; null when none is running.
+            cold_spam_stop (datetime.datetime | None | Unset): CB-A5: when the box's cold mail stopped because over 30% of
+                20+ warm-up emails read back landed in spam; warm-up keeps going and cold mail resumes by itself under 15%. Null
+                while cold mail is allowed.
+            domain_pause (str | Unset): CB-A6: the refusal key saying why the box's domain paused it,
+                `refusal.campaigns.coldPausedBlocklist` (domain on a blocklist) or `refusal.campaigns.coldPausedVendor` (mailbox
+                vendor reports the domain warning, failed or not paid); empty otherwise. The customer cannot resume it (409 with
+                that key); the box restarts by itself once the domain is healthy.
     """
 
     staff: bool
     reason: str
     auto_until: datetime.datetime | None | Unset = UNSET
+    cold_spam_stop: datetime.datetime | None | Unset = UNSET
+    domain_pause: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -44,6 +53,16 @@ class EmailMarketingColdMailboxHold:
         else:
             auto_until = self.auto_until
 
+        cold_spam_stop: None | str | Unset
+        if isinstance(self.cold_spam_stop, Unset):
+            cold_spam_stop = UNSET
+        elif isinstance(self.cold_spam_stop, datetime.datetime):
+            cold_spam_stop = self.cold_spam_stop.isoformat()
+        else:
+            cold_spam_stop = self.cold_spam_stop
+
+        domain_pause = self.domain_pause
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -54,6 +73,10 @@ class EmailMarketingColdMailboxHold:
         )
         if auto_until is not UNSET:
             field_dict["auto_until"] = auto_until
+        if cold_spam_stop is not UNSET:
+            field_dict["cold_spam_stop"] = cold_spam_stop
+        if domain_pause is not UNSET:
+            field_dict["domain_pause"] = domain_pause
 
         return field_dict
 
@@ -81,10 +104,31 @@ class EmailMarketingColdMailboxHold:
 
         auto_until = _parse_auto_until(d.pop("auto_until", UNSET))
 
+        def _parse_cold_spam_stop(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                cold_spam_stop_type_0 = datetime.datetime.fromisoformat(data)
+
+                return cold_spam_stop_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        cold_spam_stop = _parse_cold_spam_stop(d.pop("cold_spam_stop", UNSET))
+
+        domain_pause = d.pop("domain_pause", UNSET)
+
         email_marketing_cold_mailbox_hold = cls(
             staff=staff,
             reason=reason,
             auto_until=auto_until,
+            cold_spam_stop=cold_spam_stop,
+            domain_pause=domain_pause,
         )
 
         email_marketing_cold_mailbox_hold.additional_properties = d

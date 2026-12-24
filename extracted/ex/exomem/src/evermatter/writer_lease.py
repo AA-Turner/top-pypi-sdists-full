@@ -51,6 +51,8 @@ from . import (
     identity_change_log,
     mutation_journal,
     mutation_lock,
+    read_door,
+    read_gate,
     request_budget,
     save_answer,
     sidecar_store,
@@ -293,6 +295,25 @@ def lease_lock_waits(holding: Callable[[Any], Any]) -> Iterator[None]:
         yield
     finally:
         _LEASE_LOCK_HOLDING.reset(reset)
+
+
+class ClaimState(Enum):
+    """What the claim of a save's key says about that save (`IdempotencyStore.claim_state`)."""
+
+    #: No claim holds the key, or its retry window has passed.
+    FREE = auto()
+    #: It runs, or it committed and owes the report of that: the save may still land through it.
+    OPEN = auto()
+    #: Its outcome is unknown and nothing runs it any more: its own route may run the call again.
+    UNKNOWN = auto()
+    #: It ended without a complete saved result, and proves no commit: its own route answers without running anything.
+    SETTLED = auto()
+    #: It committed, and nothing here says that all of its work was saved.
+    COMMITTED = auto()
+    #: It committed all of its work, and its result is stored.
+    SAVED = auto()
+    #: The key belongs to a call with other arguments.
+    OTHER_INPUT = auto()
 
 
 class WriteEffect(Enum):
@@ -2076,6 +2097,8 @@ class _ExecutionAttempt:
     commit_secret: bytes
     handle: Any | None
     reconciling: bool = False
+    #: The unknown terminal that this attempt replaced, as the row stood; it stands again if the attempt writes nothing.
+    replaced: tuple[Any, ...] | None = None
 
 
 class _WindowsDPAPISecretProtector:
@@ -3462,6 +3485,9 @@ class LeaseCoordinatorClient:
             connection.close()
 
     def _json_request(self, method: str, route: str, body: dict | None) -> urllib.request.Request:
+        """The only place that adds the credential to a request. In the read door it builds the status read alone."""
+        if read_door.in_door() and (method, route) != ("GET", self._lease_route()):
+            raise RuntimeError("the read door asks the lease coordinator for its status only")
         url = f"{self.config.url}{route}"
         headers = {"Accept": "application/json", "User-Agent": _COORDINATOR_USER_AGENT}
         data = None
@@ -4253,23 +4279,48 @@ class IdempotencyStore:
         with self._connect() as conn:
             return conn.execute(query, (key,)).fetchone() is not None
 
-    def has_retained_claim(self, origin: ReplayOrigin) -> bool:
-        """Inspect an original mutation without taking over its execution or reconciling it."""
+    def claim_state(self, origin: ReplayOrigin) -> ClaimState:
+        """What the claim of `origin` says about its save, read without taking or reconciling it.
+
+        Any error means that the claim is unread, which never means free.
+        """
         now = self.clock()
-        threshold = now - origin.expires_after
         row = self._foreground_row(
-            "SELECT digest, state, CASE WHEN state IN ('completed', 'committed_failure') "
-            "AND updated_at <= ? THEN result END, updated_at "
-            "FROM mutations WHERE key = ?", (threshold, origin.key),
+            "SELECT digest, state, result, updated_at, owner, attempt_id FROM mutations WHERE key = ?", (origin.key,),
             subject="the original mutation claim",
         )
         if row is None:
-            return False
+            return ClaimState.FREE
+        updated_at = row[3]
+        fresh = (type(updated_at) in {int, float} and math.isfinite(updated_at)
+                 and updated_at > now - origin.expires_after)
+        try:
+            if not fresh and self._expired_row(row, now, origin.expires_after):
+                return ClaimState.FREE
+        except OpError:
+            return ClaimState.SETTLED  # its own route refuses a claim that it cannot read
         if row[0] != origin.digest:
-            return True  # only the original mutation route may refuse a conflicting key
-        if type(row[3]) in {int, float} and math.isfinite(row[3]) and row[3] > threshold:
-            return True
-        return not self._expired_row(row, now, origin.expires_after)
+            return ClaimState.OTHER_INPUT
+        state = row[1]
+        if state == "completed":
+            try:
+                completed = pickle.loads(row[2])  # noqa: S301 - trusted runtime state
+            except Exception:  # noqa: BLE001 - its own route decodes the older encoding, or refuses it
+                return ClaimState.SETTLED
+            if completed == _OUTCOME_UNKNOWN_TERMINAL:
+                return ClaimState.UNKNOWN
+            effect = _write_effect(completed)
+            if effect is WriteEffect.PARTIAL:
+                return ClaimState.COMMITTED
+            return ClaimState.SAVED if effect is WriteEffect.COMPLETE else ClaimState.SETTLED
+        if state in ("committed_failure", "canonically_committed", "committed_uncertain"):  # nosemgrep: ep-word-membership -- the table's own closed state set
+            return ClaimState.COMMITTED
+        if state == "refused":
+            return ClaimState.SETTLED
+        if state in ("pending", "reserved", "executing") and self._owner_dead(row, now):  # nosemgrep: ep-word-membership -- the table's own closed state set
+            return ClaimState.UNKNOWN
+        # Any other state of the table counts as open: nothing runs the call again while its claim may still settle it.
+        return ClaimState.OPEN
 
     def completed_claim(self, origin: ReplayOrigin) -> Any | None:
         """The original identity's completed result within its retry window, else None. Takes no claim.
@@ -4319,6 +4370,18 @@ class IdempotencyStore:
             return None
         # A refusal that lets the same identity run again settles nothing, so it is no final outcome.
         return None if refusal.pop("_intake_may_retry", False) else refusal
+
+    def drop_refusal(self, key: str, scope: str, receipt: str) -> None:
+        """Free a caller's own `key` of the refusal that a queued save left there, once its row holds that refusal.
+
+        A foreground call replays a stored refusal and never replaces it, so the key would refuse the call for good.
+        """
+        try:
+            with self._connect() as conn:
+                conn.execute("DELETE FROM mutations WHERE key = ? AND state = 'refused' AND refusal_scope = ? "
+                             "AND refusal_receipt = ?", (key, scope, receipt))
+        except (OSError, sqlite3.Error):
+            logger.warning("could not free the claim of a refused queued save", exc_info=True)
 
     def _retained_refusal_row(self, scope: str, receipt: str, generation: int) -> tuple[Any, ...] | None:
         return self._foreground_row(
@@ -4540,6 +4603,7 @@ class IdempotencyStore:
         claim_input: tuple[str, str | None] | None = None,
         on_unsettled_refusal: Callable[[Exception], None] | None = None,
         unknown_hold: Callable[[], Any] | None = None,
+        receipted: Callable[[], bool] | None = None,
         report_head: Callable[[Mapping[str, Any], str | None], Any] | None = None,
         head_receipt: Callable[[str], Any] | None = None,
     ) -> Any:
@@ -4550,10 +4614,12 @@ class IdempotencyStore:
         the claim's delete site, where an abandoned request keeps its input. `unknown_hold` is given for a call that
         the intake can keep: when the call meets its own unknown terminal, it reads the intake rows that may hold the
         call and returns their answer, a result or a refusal to raise, or None, which ends the terminal and runs the
-        call (OpenSpec settle-unknown-save-outcomes, decision 2). `report_head` checks a `_HeadUnreported` leaf's
-        head report for its commit binding and returns the receipt of the named request, or None. It raises that
-        leaf's error again while the coordinator lacks the head, and a lost outcome once the live store lacks the
-        commit. `head_receipt` reads that receipt again for every later retry of a settled record.
+        call (OpenSpec settle-unknown-save-outcomes, decision 2). If that run ends without a write, the terminal stands
+        again, unless the call is `receipted`: its open receipt runs it under this key, which must then be free.
+        `report_head` checks a `_HeadUnreported` leaf's head report for its commit binding and returns the receipt of
+        the named request, or None. It raises that leaf's error again while the coordinator lacks the head, and a lost
+        outcome once the live store lacks the commit. `head_receipt` reads that receipt again for every later retry of
+        a settled record.
         """
         from . import source_result_custody
 
@@ -4892,13 +4958,13 @@ class IdempotencyStore:
             ):
                 if not (existing_only is not None and self._keep_refusal(key, digest, error, attempt)):
                     self._keep_unsettled_refusal(on_unsettled_refusal, error)
-                    self._delete_executing(key, digest, attempt)
+                    self._take_back_claim(key, digest, attempt, receipted)
                 if commit_observed is not None and on_rollback is not None:
                     on_rollback(error)
             elif not leaf_started and not attempt.reconciling:
                 if isinstance(error, Exception):
                     self._keep_unsettled_refusal(on_unsettled_refusal, error)
-                self._delete_executing(key, digest, attempt)
+                self._take_back_claim(key, digest, attempt, receipted)
             elif not canonical_persisted:
                 # A returned leaf without a durable exact receipt is the
                 # unavoidable multi-store cut. Its released attempt makes the
@@ -4930,7 +4996,7 @@ class IdempotencyStore:
                 self._prune_refusals(key, now - expires_after)
             except (OSError, sqlite3.Error):
                 logger.warning("could not prune expired write refusals", exc_info=True)
-        retry_refused = False
+        retry_refused, replaced = False, None
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._prune_expired(conn, now, expires_after, key)
@@ -4977,12 +5043,13 @@ class IdempotencyStore:
 
                             close_rows(conn, kind="mutation", keys=(key,))
                             conn.execute("DELETE FROM mutations WHERE key = ?", (key,))
-                            row = None
+                            row, replaced = None, row
             if not retry_refused and existing_only is not None and existing_only():
                 return "outcome_unknown", None
             self._ensure_private_runtime_state()
             attempt = _new_attempt()
             attempt.reconciling = row is not None and not retry_refused
+            attempt.replaced = replaced
             try:
                 stored_commit_secret = self._stored_commit_secret(digest, attempt)
             except Exception as error:
@@ -5460,10 +5527,7 @@ class IdempotencyStore:
         commit_evidence=None,  # noqa: ANN001
     ) -> tuple[str, Any]:
         if row[0] != digest:
-            raise OpError(
-                "IDEMPOTENCY_KEY_REUSED",
-                "idempotency key was already used for different input",
-            )
+            raise key_reused_refusal()
         state = row[1]
         if state == "completed":
             try:
@@ -5993,9 +6057,23 @@ class IdempotencyStore:
             )
         self._notify_waiters()
 
-    def _delete_executing(self, key: str, digest: str, attempt: _ExecutionAttempt) -> None:
-        del attempt
-        self._delete_pending(key, digest)
+    def _take_back_claim(self, key: str, digest: str, attempt: _ExecutionAttempt,
+                         receipted: Callable[[], bool] | None) -> None:
+        """End the claim of an attempt that wrote nothing. An unknown terminal that it replaced stands again.
+
+        With the key left free, the next look would deny a save that the unknown attempt may have written.
+        """
+        if attempt.replaced is None or (receipted is not None and receipted()):
+            self._delete_pending(key, digest)
+            return
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE mutations SET state = ?, result = ?, updated_at = ?, owner = ?, attempt_id = ?, "
+                "commit_token = ?, commit_secret = ?, arguments = NULL "
+                "WHERE key = ? AND digest = ? AND state = 'executing' AND attempt_id = ?",
+                (*attempt.replaced[1:], key, digest, attempt.attempt_id),
+            )
+        self._notify_waiters()
 
     def _release_attempt(self, key: str, attempt: _ExecutionAttempt) -> None:
         current = self._attempts.get(key)
@@ -6123,6 +6201,22 @@ class IdempotencyStore:
             f"{subject} requires reconciliation",
             "Reconcile the local idempotency store before retrying this mutation.",
         )
+
+
+def key_reused_refusal() -> OpError:
+    """The refusal of a call whose idempotency key belongs to a call with other arguments."""
+    return OpError("IDEMPOTENCY_KEY_REUSED", "idempotency key was already used for different input")
+
+
+def committed_claim_refusal() -> OpError:
+    """The answer from a claim that proves a commit, while the store is too busy to read what it saved."""
+    error = _PartialResultLost(None)
+    error.message = "an identical save committed, and the store is too busy to say whether all of it was saved"
+    error.args = (f"{error.code}: {error.message}",)
+    error.remediation = ("Do not send it under a new idempotency key. Send the same call again shortly: "
+                         "its answer says what was saved.")
+    error.nothing_to_keep = True  # type: ignore[attr-defined]
+    return error
 
 
 def _namespaced_idempotency_key(kind: str, identity: str, public_key: str) -> str:
@@ -6642,6 +6736,8 @@ class _StoreAttempt:
     #: The caller left on `MUTATION_ACKNOWLEDGEMENT_PENDING` without an open receipt, so a later uncommitted refusal
     #: of this request keeps its input. Set under the store's condition, after it checks that the request is not done.
     abandoned: bool = False
+    #: The caller left with an open receipt, which runs the call under its own key if this request ends without a write.
+    receipted: bool = False
     #: The covered save's input, set where the request runs: the claim site and the completion hook keep it.
     kept: Any = None
 
@@ -7234,6 +7330,30 @@ class LeaseManager:
     def _note_renewal_failed(self) -> None:
         """With the lock held: a renewal that failed leaves no fresh grant until the next one arrives."""
         self._granted_monotonic = None
+
+    def _publish_door(self) -> None:
+        """With the lock held, after the token was dropped: the read door's gate must not keep naming it."""
+        runtime = self._collection_store
+        if runtime is not None:
+            read_gate.publish(runtime.root, runtime.door_state())
+
+    def door_lease(self, slots: int):
+        """A read door's lease on the served store (``read_gate``): ``slots`` windows that expire no later than
+        this grant stays fresh. None while no admitted store is served or no grant is fresh. The control socket's
+        handler reports the door's oldest window on it and ends it when that socket ends."""
+        from .collection_store import reader_gate
+
+        runtime = self._collection_store
+        if runtime is None:
+            return None
+        with self._lock:
+            served = runtime.door_state()
+            if served is None or self.config.enabled and not self._grant_fresh():
+                return None
+            granted = self._granted_monotonic if self.config.enabled else time.monotonic()
+            expires = granted + self.config.ttl_seconds - self._renew_interval_seconds()
+        return reader_gate.gate_for(runtime.path).lease(
+            read_gate.Lease(slots, expires, served[2]), runtime.path)
 
     def _grant_fresh(self) -> bool:
         """With the lock held: whether the held grant will outlast the next renewal.
@@ -7970,6 +8090,8 @@ class LeaseManager:
                 # that keeps its arguments without signed links names the claim by the claim's own digest.
                 key = intake_replay.claim.replay_key
                 digest = intake_replay.claim.replay_digest or digest
+                if intake_replay.claim.runs_through_claim:
+                    expires_after = intake_replay.claim.claim_window()
             elif key is not None and intake_replay is not None and intake_replay.commit_reached:
                 key = _existing_intake_claim(self.idempotency, key)
         # The receipt hooks below are reached only through the idempotent
@@ -8079,13 +8201,24 @@ class LeaseManager:
 
                 write_intake_kept.keep_abandoned(receipt_vault_root, kept_capture, error)
 
+        # A queued save that runs through its caller's claim ends an unknown one in its turn, as its own route does.
+        runs_through_claim = (key is not None and intake_replay is not None
+                              and intake_replay.claim.runs_through_claim)
+
         def hold_unknown() -> Any:
             # A call that the intake can keep ends its own unknown terminal unless an intake row holds it.
             from . import write_intake_kept
 
+            captured = kept_capture
+            if runs_through_claim:
+                captured = write_intake_kept.capture(receipt_vault_root, command, received_kwargs, settling=True)
+                if intake_replay.commit_reached or captured is None:
+                    # Its own attempt may have written, or it is no save that the intake can keep.
+                    return _mutation_outcome_unknown_error()
             held = write_intake_kept.claim_hold(
-                receipt_vault_root, kept_capture, key, command,
+                receipt_vault_root, captured, key, command,
                 window=expires_after or _IMPLICIT_RETRY_TTL_SECONDS,
+                replay=intake_replay.claim.id if runs_through_claim else None,
             )
             proof = _RESEND_COMMIT.get()
             if held.answer is None and held.second_copy is not None and proof is not None:
@@ -9147,7 +9280,9 @@ class LeaseManager:
                         on_rollback=record_definite_validation_refusal if intake_replay is not None else None,
                         claim_input=claim_input,
                         on_unsettled_refusal=keep_unsettled_refusal,
-                        unknown_hold=hold_unknown if key is not None and kept_capture is not None else None,
+                        unknown_hold=(hold_unknown if runs_through_claim or (key is not None and kept_capture is not None)
+                                      else None),
+                        receipted=lambda: store_attempt is not None and store_attempt.receipted,
                         report_head=self.report_collection_head,
                         head_receipt=self.collection_receipt,
                 )
@@ -9933,6 +10068,7 @@ class LeaseManager:
             if self._fencing_token == fencing_token:
                 self._fencing_token = None
                 self._expires_at = None
+                self._publish_door()
         self._raise_fenced(fencing_token)
 
     @staticmethod
@@ -10169,6 +10305,7 @@ class LeaseManager:
                             or record.fencing_token != token):
                         self._fencing_token = None
                         self._expires_at = None
+                        self._publish_door()
                         self._raise_fenced(token)
                     self._note_grant(record.expires_at)
                     self._last_renew_monotonic = time.monotonic()
@@ -10277,9 +10414,12 @@ class LeaseManager:
             if self._store_handoff:
                 return False
             self._store_handoff = True
+        # A step that keeps the lease moves nothing that a read door serves under.
+        door = runtime.door_transition() if release else read_gate.NO_DOOR
         try:
             # No boundary or manager lock is held while borrowers unwind.
             self._renew_collection_store(token)
+            door.begin(deadline)
             # The store thread's checkout is a borrow that a derivation turn parked at a yield still holds,
             # so this wait runs inside `awaiting_bulk()`, which releases the store thread's passes.
             with foreground_priority.awaiting_bulk(owner=foreground_priority.store_thread_owner(runtime.root)):
@@ -10289,13 +10429,15 @@ class LeaseManager:
                     with self._store_condition:
                         # A step that keeps the lease does not wait for the release pins of snapshot reads.
                         if (not self._store_borrowers and not (release and self._store_release_pins)
-                                and not self._active_mutations and not self._active_authority_guards):
+                                and not self._active_mutations and not self._active_authority_guards
+                                and door.ready()):
                             # The same critical section as the pin count, so a read pins before the move or
                             # finds it set. A held store thread keeps the flag clear: its borrow is waited on above.
                             self._store_lease_moving = release
                             break
                         self._store_condition.wait(min(0.05, max(0, deadline - time.monotonic())))
                     self._renew_collection_store(token, due_only=True)
+            door.bump()
             mutation = self._mutation_coordinator_for(runtime.root)
             boundary_deadline = min(deadline, time.monotonic() + self._mutation_timeout_seconds)
             with ExitStack() as boundary:
@@ -10353,6 +10495,7 @@ class LeaseManager:
                 self._store_handoff = False
                 self._store_lease_moving = False
                 self._store_condition.notify_all()
+            door.end()
 
     def _publish_collection_store(self, token, *, deadline, stage_new=True):
         """A9 coalesced replica publication outside the write path, keeping the lease.
@@ -10649,6 +10792,7 @@ class LeaseManager:
                     else:
                         self._fencing_token = None
                         self._expires_at = None
+                        self._publish_door()
                         self._record_lease_op("renew", "rejected")
                         self._log_lease_event("lease_renew_rejected")
             except OpError as error:
@@ -12792,6 +12936,11 @@ def start_server_lifecycle(*, serve_collection_store: bool = True) -> LeaseManag
     atexit.register(manager.close)
     if serve_collection_store:
         serve_vault_collection_store(manager)
+    from . import read_door_control
+    from .vault import resolve_vault
+
+    # A door gets no lease before the store is served, so the promotion path may serve it later.
+    read_door_control.listen(manager, resolve_vault)
     return manager
 
 

@@ -134,7 +134,7 @@ class RawMeetingsClient:
                     sort_by=sort_by,
                     sort_direction=sort_direction,
                     limit=limit,
-                    offset=offset + 1,
+                    offset=offset + len(_items),
                     request_options=request_options,
                 )
                 return SyncPager(
@@ -521,7 +521,7 @@ class AsyncRawMeetingsClient:
                         sort_by=sort_by,
                         sort_direction=sort_direction,
                         limit=limit,
-                        offset=offset + 1,
+                        offset=offset + len(_items),
                         request_options=request_options,
                     )
 

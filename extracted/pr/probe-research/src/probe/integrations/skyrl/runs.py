@@ -103,13 +103,13 @@ def get_config(train_config: Any) -> dict:
     scrubber (keys and values)."""
     import dataclasses
 
-    from probe.sdk.redaction import default_scrub
+    from probe.sdk.keep_secrets import scrub_unless_kept
 
     try:
         raw = dataclasses.asdict(train_config) if dataclasses.is_dataclass(train_config) else dict(train_config)
     except Exception:  # noqa: BLE001 -- a config Probe cannot read never costs the run
         return {}
-    return {"skyrl": default_scrub(raw)}
+    return {"skyrl": scrub_unless_kept(raw, "the SkyRL config", is_job=True)}
 
 
 def record_base_model(run: Any, train_config: Any) -> None:

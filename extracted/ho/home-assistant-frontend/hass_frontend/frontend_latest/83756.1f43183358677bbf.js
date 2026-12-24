@@ -1,0 +1,2 @@
+export const __rspack_esm_ids=[83756];export const __webpack_modules__={57543(t,e,a){a.a(t,async function(t,n){try{a.r(e);var s=a(96250),o=a(80056),i=a(14746),c=t([i]);i=(c.then?(await c)():c)[0];class r extends i.x{static async getConfigEditor(){return new((await a.e(32640).then(()=>a(8355))).StateLabelBadgeEditor)}setConfig(t){const e={type:"entity",entity:t.entity,color:t.color,show_name:t.show_name??!0};super.setConfig(e)}}r=s._([o.E("hui-state-label-badge")],r),a.d(e,{HuiStateLabelBadge:()=>r}),n()}catch(t){n(t)}})}};
+//# sourceMappingURL=83756.1f43183358677bbf.js.map

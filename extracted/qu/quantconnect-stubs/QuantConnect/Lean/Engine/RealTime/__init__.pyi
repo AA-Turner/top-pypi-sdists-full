@@ -27,7 +27,7 @@ class IRealTimeHandler(QuantConnect.Scheduling.IEventSchedule, metaclass=abc.ABC
         ...
 
     def exit(self) -> None:
-        """Trigger and exit signal to terminate real time event scanner."""
+        """Trigger an exit signal to terminate real time event scanner."""
         ...
 
     def on_securities_changed(self, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
@@ -341,7 +341,7 @@ class LiveTradingRealTimeHandler(QuantConnect.Lean.Engine.RealTime.BacktestingRe
 
     def wait_till_next_second(self, time: typing.Union[datetime.datetime, datetime.date]) -> None:
         """
-        Helper method to wait until the second passes, useful to testing
+        Helper method to wait until the second passes, useful for testing
         
         
         This Class is protected.
@@ -377,7 +377,7 @@ class ScheduledEventFactory(System.Object):
         :param end: The date to end the events
         :param end_of_day_delta: The time difference between the market close and the event, positive time will fire before market close
         :param current_utc_time: Specifies the current time in UTC, before which, no events will be scheduled. Specify null to skip this filter.
-        :returns: The new ScheduledEvent that will fire near market close each tradeable dat.
+        :returns: The new ScheduledEvent that will fire near market close each tradeable date.
         """
         warnings.warn("This method is deprecated. It will generate ScheduledEvents for the deprecated IAlgorithm.OnEndOfDay()", DeprecationWarning)
 
@@ -389,7 +389,7 @@ class ScheduledEventFactory(System.Object):
         
         :param name: An identifier for this event
         :param dates: The dates to set events for at the specified time. These act as a base time to which
-        the time_of_day is added to, that is, the implementation does not use .Date before
+        the time_of_day is added, that is, the implementation does not use .Date before
         the addition
         :param time_of_day: The time each tradeable date to fire the event
         :param callback: The delegate to call when an event fires
@@ -410,7 +410,7 @@ class ScheduledEventFactory(System.Object):
         :param end: The date to end the events
         :param end_of_day_delta: The time difference between the market close and the event, positive time will fire before market close
         :param current_utc_time: Specifies the current time in UTC, before which, no events will be scheduled. Specify null to skip this filter.
-        :returns: The new ScheduledEvent that will fire near market close each tradeable dat.
+        :returns: The new ScheduledEvent that will fire near market close each tradeable date.
         """
         ...
 

@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -17,6 +17,40 @@ from awkward_cpp.cpu_kernels import lib
 def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_1():
     carrylength = [123]
     carrylength = (ctypes.c_int64*len(carrylength))(*carrylength)
+    fromstarts = [5]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [2]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    lenstarts = 1
+    start = 9223372036854775807
+    stop = 9223372036854775807
+    step = 1
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_next_range_carrylength')
+    ret_pass = funcC(carrylength, fromstarts, fromstops, lenstarts, start, stop, step)
+    pytest_carrylength = [0]
+    assert carrylength[:len(pytest_carrylength)] == pytest.approx(pytest_carrylength)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_2():
+    carrylength = [123]
+    carrylength = (ctypes.c_int64*len(carrylength))(*carrylength)
+    fromstarts = [2147483647]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [-2147483648]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    lenstarts = 1
+    start = 9223372036854775807
+    stop = 9223372036854775807
+    step = 1
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_next_range_carrylength')
+    ret_pass = funcC(carrylength, fromstarts, fromstops, lenstarts, start, stop, step)
+    pytest_carrylength = [0]
+    assert carrylength[:len(pytest_carrylength)] == pytest.approx(pytest_carrylength)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_3():
+    carrylength = [123]
+    carrylength = (ctypes.c_int64*len(carrylength))(*carrylength)
     fromstarts = []
     fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
     fromstops = []
@@ -31,7 +65,7 @@ def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_1():
     assert carrylength[:len(pytest_carrylength)] == pytest.approx(pytest_carrylength)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_2():
+def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_4():
     carrylength = [123]
     carrylength = (ctypes.c_int64*len(carrylength))(*carrylength)
     fromstarts = [0, 2, 2, 3, 5]
@@ -48,7 +82,7 @@ def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_2():
     assert carrylength[:len(pytest_carrylength)] == pytest.approx(pytest_carrylength)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_3():
+def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_5():
     carrylength = [123]
     carrylength = (ctypes.c_int64*len(carrylength))(*carrylength)
     fromstarts = [0, 2, 2, 3, 5]
@@ -65,7 +99,7 @@ def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_3():
     assert carrylength[:len(pytest_carrylength)] == pytest.approx(pytest_carrylength)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_4():
+def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_6():
     carrylength = [123]
     carrylength = (ctypes.c_int64*len(carrylength))(*carrylength)
     fromstarts = [0, 2, 2, 3, 5]
@@ -82,7 +116,7 @@ def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_4():
     assert carrylength[:len(pytest_carrylength)] == pytest.approx(pytest_carrylength)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_5():
+def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_7():
     carrylength = [123]
     carrylength = (ctypes.c_int64*len(carrylength))(*carrylength)
     fromstarts = [0, 2, 2, 3, 5]
@@ -99,7 +133,7 @@ def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_5():
     assert carrylength[:len(pytest_carrylength)] == pytest.approx(pytest_carrylength)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_6():
+def test_unit_cpuawkward_ListArray64_getitem_next_range_carrylength_8():
     carrylength = [123]
     carrylength = (ctypes.c_int64*len(carrylength))(*carrylength)
     fromstarts = [0, 2, 2, 3, 5]

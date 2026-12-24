@@ -9,10 +9,16 @@ from ..core.http_response import AsyncHttpResponse, HttpResponse
 from ..core.jsonable_encoder import jsonable_encoder
 from ..core.pydantic_utilities import parse_obj_as
 from ..core.request_options import RequestOptions
+from ..core.serialization import convert_and_respect_annotation_metadata
 from ..errors.bad_request_error import BadRequestError
 from ..errors.conflict_error import ConflictError
+from ..errors.forbidden_error import ForbiddenError
 from ..errors.not_found_error import NotFoundError
+from ..errors.service_unavailable_error import ServiceUnavailableError
+from ..errors.unauthorized_error import UnauthorizedError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
+from ..types.app_preference_in import AppPreferenceIn
+from ..types.app_preferences_response_out import AppPreferencesResponseOut
 from ..types.delete_ssh_key_response_out import DeleteSshKeyResponseOut
 from ..types.me_email_preferences_response_out import MeEmailPreferencesResponseOut
 from ..types.me_sources_response_out import MeSourcesResponseOut
@@ -57,6 +63,215 @@ class RawUsersClient:
                     ),
                 )
                 return HttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def me_app_preferences(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[AppPreferencesResponseOut]:
+        """
+        The small settings the caller has kept in one app built on Athena (an application, an app on a computer, a user interface): every key they set there, with its value and when they set it. An app they have set nothing in answers an empty object. The settings are those of the user the credential signs in, never one the request names: no request can name another person. The app is whichever the path names among the apps that person may open; the credential does not say which app is calling. Not a place for secrets: never store a password, a token or a key here. A value is not sealed at rest and is returned as stored to any client signed in as the person.
+
+        Parameters
+        ----------
+        asset_id : str
+            The app's asset id: an application, a computer or a user interface.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[AppPreferencesResponseOut]
+            The caller's preferences in the app.
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/me/app-preferences/{jsonable_encoder(asset_id)}",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    AppPreferencesResponseOut,
+                    parse_obj_as(
+                        type_=AppPreferencesResponseOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def set_me_app_preferences(
+        self,
+        asset_id: str,
+        *,
+        remove: typing.Optional[typing.Sequence[str]] = OMIT,
+        set_: typing.Optional[typing.Dict[str, AppPreferenceIn]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[AppPreferencesResponseOut]:
+        """
+        Set and remove the caller's small settings in one app built on Athena, and answer what they hold there after the write. The request is applied whole or not at all. The last writer wins per key by changed_at (never later than the server's clock): a key whose stored change is the same or newer is left as it is, which is not an error. A removed key is gone, so setting it again later stores it whatever its changed_at. Limits: A key is 1 to 64 characters: a lowercase letter or digit first, then lowercase letters, digits, dots, underscores or hyphens. A value is JSON of at most 4096 bytes serialized; at most 32 keys in one request and 64 per person in one app after it. The settings are those of the user the credential signs in, never one the request names: no request can name another person. The app is whichever the path names among the apps that person may open; the credential does not say which app is calling. Not a place for secrets: never store a password, a token or a key here. A value is not sealed at rest and is returned as stored to any client signed in as the person.
+
+        Parameters
+        ----------
+        asset_id : str
+            The app's asset id: an application, a computer or a user interface.
+
+        remove : typing.Optional[typing.Sequence[str]]
+            The keys to remove. A key the person never set is not an error. A key cannot be both set and removed in one request.
+
+        set_ : typing.Optional[typing.Dict[str, AppPreferenceIn]]
+            The keys to set, each with its value and, optionally, when the person made the change. A key is 1 to 64 characters: a lowercase letter or digit first, then lowercase letters, digits, dots, underscores or hyphens. At most 32 keys in one request, set and removed together, and 64 per person in one app after it.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[AppPreferencesResponseOut]
+            The caller's preferences in the app, as written.
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/me/app-preferences/{jsonable_encoder(asset_id)}",
+            method="PUT",
+            json={
+                "remove": remove,
+                "set": convert_and_respect_annotation_metadata(
+                    object_=set_, annotation=typing.Dict[str, AppPreferenceIn], direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    AppPreferencesResponseOut,
+                    parse_obj_as(
+                        type_=AppPreferencesResponseOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
@@ -351,6 +566,215 @@ class AsyncRawUsersClient:
                     ),
                 )
                 return AsyncHttpResponse(response=_response, data=_data)
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def me_app_preferences(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[AppPreferencesResponseOut]:
+        """
+        The small settings the caller has kept in one app built on Athena (an application, an app on a computer, a user interface): every key they set there, with its value and when they set it. An app they have set nothing in answers an empty object. The settings are those of the user the credential signs in, never one the request names: no request can name another person. The app is whichever the path names among the apps that person may open; the credential does not say which app is calling. Not a place for secrets: never store a password, a token or a key here. A value is not sealed at rest and is returned as stored to any client signed in as the person.
+
+        Parameters
+        ----------
+        asset_id : str
+            The app's asset id: an application, a computer or a user interface.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[AppPreferencesResponseOut]
+            The caller's preferences in the app.
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/me/app-preferences/{jsonable_encoder(asset_id)}",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    AppPreferencesResponseOut,
+                    parse_obj_as(
+                        type_=AppPreferencesResponseOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def set_me_app_preferences(
+        self,
+        asset_id: str,
+        *,
+        remove: typing.Optional[typing.Sequence[str]] = OMIT,
+        set_: typing.Optional[typing.Dict[str, AppPreferenceIn]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[AppPreferencesResponseOut]:
+        """
+        Set and remove the caller's small settings in one app built on Athena, and answer what they hold there after the write. The request is applied whole or not at all. The last writer wins per key by changed_at (never later than the server's clock): a key whose stored change is the same or newer is left as it is, which is not an error. A removed key is gone, so setting it again later stores it whatever its changed_at. Limits: A key is 1 to 64 characters: a lowercase letter or digit first, then lowercase letters, digits, dots, underscores or hyphens. A value is JSON of at most 4096 bytes serialized; at most 32 keys in one request and 64 per person in one app after it. The settings are those of the user the credential signs in, never one the request names: no request can name another person. The app is whichever the path names among the apps that person may open; the credential does not say which app is calling. Not a place for secrets: never store a password, a token or a key here. A value is not sealed at rest and is returned as stored to any client signed in as the person.
+
+        Parameters
+        ----------
+        asset_id : str
+            The app's asset id: an application, a computer or a user interface.
+
+        remove : typing.Optional[typing.Sequence[str]]
+            The keys to remove. A key the person never set is not an error. A key cannot be both set and removed in one request.
+
+        set_ : typing.Optional[typing.Dict[str, AppPreferenceIn]]
+            The keys to set, each with its value and, optionally, when the person made the change. A key is 1 to 64 characters: a lowercase letter or digit first, then lowercase letters, digits, dots, underscores or hyphens. At most 32 keys in one request, set and removed together, and 64 per person in one app after it.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[AppPreferencesResponseOut]
+            The caller's preferences in the app, as written.
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/me/app-preferences/{jsonable_encoder(asset_id)}",
+            method="PUT",
+            json={
+                "remove": remove,
+                "set": convert_and_respect_annotation_metadata(
+                    object_=set_, annotation=typing.Dict[str, AppPreferenceIn], direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    AppPreferencesResponseOut,
+                    parse_obj_as(
+                        type_=AppPreferencesResponseOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)

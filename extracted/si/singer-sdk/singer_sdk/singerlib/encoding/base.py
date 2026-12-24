@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {"collections", "singer_sdk.singerlib"}
+
 import abc
 import enum
 import logging
@@ -15,6 +17,12 @@ if sys.version_info < (3, 11):
     from backports.datetime_fromisoformat import MonkeyPatch
 
     MonkeyPatch.patch_fromisoformat()
+
+__all__ = [
+    "GenericSingerReader",
+    "GenericSingerWriter",
+    "SingerMessageType",
+]
 
 logger = logging.getLogger(__name__)
 

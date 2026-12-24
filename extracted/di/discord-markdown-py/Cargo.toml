@@ -12,7 +12,7 @@ rust-version = "1.93.1"
 include = ["/src/**/*.rs", "/benches/*.rs", "/README.md", "/LICENSE"]
 
 [workspace]
-members = ["ffi/py", "packages/confusables", "packages/emoji", "packages/variant-struct"]
+members = ["ffi/py", "packages/confusables", "packages/emoji", "packages/bytes", "packages/href", "packages/input", "packages/variant-struct"]
 
 [lib]
 crate-type = ["lib", "cdylib"]
@@ -21,10 +21,13 @@ crate-type = ["lib", "cdylib"]
 derive-where = "1.7.0"
 discord-confusables = { version = "0.1.0", path = "packages/confusables" }
 discord-emoji = { version = "0.1.0", path = "packages/emoji" }
+discord-markdown-bytes = { version = "0.1.0", path = "packages/bytes" }
+discord-markdown-href = { version = "0.1.0", path = "packages/href" }
+discord-markdown-input = { version = "0.1.0", path = "packages/input" }
 enumset = { version = "1.1.5", features = ["alloc"] }
 icu_properties = "2.2.0"
-itertools = "0.14.0"
 memchr = "2.7.4"
+rustc-hash = "2.1.1"
 serde = { version = "1.0.204", optional = true, features = ["derive"] }
 tracing = "0.1.41"
 url = "2.5.0"
@@ -55,4 +58,4 @@ debug = true
 strip = false
 
 [features]
-serde = ["dep:serde", "url/serde", "enumset/serde"]
+serde = ["dep:serde", "discord-markdown-href/serde", "enumset/serde"]

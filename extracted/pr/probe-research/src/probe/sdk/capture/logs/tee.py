@@ -229,6 +229,9 @@ class _Tee:
             if helper.poll() is not None or os.path.exists(_meta_path(self.log_path)):
                 break
             time.sleep(0.02)
+        if helper.poll() is None:  # it forwards for a straggler, or watches this close (`logs.ClosingRecords`)
+            with contextlib.suppress(RuntimeError):  # the interpreter is ending: so is the helper's wait
+                threading.Thread(target=helper.wait, name="probe-log-reap", daemon=True).start()
         return read_stats(self.log_path)
 
 
@@ -242,6 +245,8 @@ def run_teed(
     recovery_entry: str | None = None,
     on_helper=None,
     teed_env: dict | None = None,
+    on_start=None,
+    on_end=None,
 ):
     """Run ``argv`` like ``subprocess.run(argv, check=False)``, teeing its
     stdout and stderr to this process's own and to ``log_path``.
@@ -252,8 +257,8 @@ def run_teed(
     Ctrl-C behaves as ``subprocess.run`` does: the child gets
     ``SIGINT_GRACE_SECONDS`` to exit, is then killed, and KeyboardInterrupt
     propagates. When the tee cannot be set up the command runs untouched and
-    ``stats`` is None. ``on_helper(pid)`` learns the helper's pid; ``teed_env``
-    is added to the child's environment only once the tee is live.
+    ``stats`` is None. ``on_helper(pid)`` learns the helper's pid, ``on_start(pid)`` the program's,
+    ``on_end(cgroup)`` the one it died in; ``teed_env`` is added to the child's environment only once the tee is live.
     """
     tee = _Tee(log_path, recovery_entry=recovery_entry)
     try:
@@ -261,7 +266,7 @@ def run_teed(
     except Exception:  # noqa: BLE001 -- capture is never a reason not to run the command
         from ...run.launch.program import run_program  # its start refusals prove the program never ran (X3)
 
-        return run_program(argv, cwd=cwd, env=env), None
+        return run_program(argv, cwd=cwd, env=env, on_start=on_start, on_end=on_end), None
     if teed_env:
         env = {**(os.environ if env is None else env), **teed_env}
     if on_helper is not None and tee.helper is not None:
@@ -280,6 +285,8 @@ def run_teed(
         raise
     tee.close_writers()  # only the child holds the writing ends now
     try:
+        if on_start is not None:
+            on_start(child.pid)
         try:
             returncode = child.wait()
         except KeyboardInterrupt:
@@ -290,6 +297,8 @@ def run_teed(
             child.kill()
             child.wait()
             raise
+        if on_end is not None:
+            on_end(child.ended_cgroup)
     finally:
         stats = tee.finish()
     return subprocess.CompletedProcess(argv, returncode), stats

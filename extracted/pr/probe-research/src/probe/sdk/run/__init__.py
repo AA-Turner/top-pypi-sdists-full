@@ -19,7 +19,6 @@ _PIECES = (
     "probe.sdk.run.config",
     "probe.sdk.run.files.capture",
     "probe.sdk.run.files.code_files",
-    "probe.sdk.run.files.code_upload",
     "probe.sdk.run.files.files",
     "probe.sdk.run.files.registry",
     "probe.sdk.run.files.snapshot",
@@ -39,26 +38,12 @@ _PIECES = (
 
 #: Every name the old module bound -> the piece that holds it (defines it, else imports it).
 _HOMES = {
-    # probe.sdk.run.files.code_upload
-    "contextvars": "probe.sdk.run.files.code_upload",
-    "re": "probe.sdk.run.files.code_upload",
-    "tempfile": "probe.sdk.run.files.code_upload",
-    "CODE_STORAGE_ENV": "probe.sdk.run.files.code_upload",
-    "CODE_STORAGE_ARCHIVE": "probe.sdk.run.files.code_upload",
-    "CODE_STORAGE_ARTIFACTS": "probe.sdk.run.files.code_upload",
-    "DEFAULT_CODE_STORAGE": "probe.sdk.run.files.code_upload",
-    "CAPTURE_DEADLINE_SECONDS": "probe.sdk.run.files.code_upload",
-    "_SIGNED_QUERY": "probe.sdk.run.files.code_upload",
-    "_code_storage": "probe.sdk.run.files.code_upload",
-    "_capture_deadline": "probe.sdk.run.files.code_upload",
-    "_redact_signed": "probe.sdk.run.files.code_upload",
-    "_warn_credential_skips": "probe.sdk.run.files.code_upload",
-    "_OWN_UPLOAD_WARNING": "probe.sdk.run.files.code_upload",
+    "re": "probe.sdk.run.files.code_files",
+    "tempfile": "probe.sdk.run.files.snapshot",
     # probe.sdk.run.files.files
     "errno": "probe.sdk.run.files.files",
     "nullcontext": "probe.sdk.run.files.files",
     "stat": "probe.sdk.run.files.files",
-    "CredentialInPath": "probe.sdk.run.files.files",
     "InspectionResult": "probe.sdk.run.files.files",
     "PreparedUpload": "probe.sdk.run.files.files",
     "unit_context": "probe.sdk.run.files.files",
@@ -95,16 +80,10 @@ _HOMES = {
     "Mapping": "probe.sdk.run.files.registry",
     "file_extension": "probe.sdk.run.files.registry",
     # probe.sdk.run.files.code_files
-    "ThreadPoolExecutor": "probe.sdk.run.files.code_files",
-    "as_completed": "probe.sdk.run.files.code_files",
     "datetime": "probe.sdk.run.files.code_files",
     "timezone": "probe.sdk.run.files.code_files",
-    "CredentialBlocked": "probe.sdk.run.files.code_files",
     "check_upload": "probe.sdk.run.files.code_files",
     "_snapshot": "probe.sdk.run.files.code_files",
-    "OUTAGE_MIN_WINDOW": "probe.sdk.run.files.code_files",
-    "CAPTURE_WINDOW": "probe.sdk.run.files.code_files",
-    "CAPTURE_PUT_WORKERS": "probe.sdk.run.files.code_files",
     "upload_capture_file": "probe.sdk.run.files.code_files",
     # probe.sdk.run.closing.heartbeat
     "math": "probe.sdk.run.closing.heartbeat",
@@ -170,8 +149,6 @@ _HOMES = {
     "RunConfig": "probe.sdk.run.config",
     # probe.sdk.run.files.snapshot
     "_launch": "probe.sdk.run.files.snapshot",
-    "ExecutionRecordCreate": "probe.sdk.run.files.snapshot",
-    "PATHS_TEXT_MAX_BYTES": "probe.sdk.run.files.snapshot",
     # probe.sdk.run.metadata
     "FailureContext": "probe.sdk.run.metadata",
     "UnitContext": "probe.sdk.run.metadata",

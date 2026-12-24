@@ -1726,7 +1726,9 @@ def register_generated_tools(mcp, _get_client):
             Args:
                 account_id: The Zernio account ID (from /v1/accounts) (required)
                 location_id: Override which location to query. If omitted, uses the account's selected location. Use GET /gmb-locations to list valid IDs.
-                read_mask: Comma-separated fields to return. Available: name, title, phoneNumbers, categories, storefrontAddress, websiteUri, regularHours, specialHours, serviceArea, serviceItems, profile, openInfo, metadata, moreHours.
+                read_mask: Comma-separated fields to return. Available: name, title, phoneNumbers, categories, storefrontAddress, websiteUri, regularHours, specialHours, serviceArea, serviceItems, latlng, profile, openInfo, metadata, moreHours, storeCode, languageCode, labels, relationshipData, adWordsLocationExtensions.
+
+        If omitted: name, title, phoneNumbers, categories, storefrontAddress, websiteUri, regularHours, specialHours, serviceArea, profile, openInfo, metadata, moreHours. Request any other field, such as `latlng` or `serviceItems`, by name.
 
         `title` and `metadata` are always included in the response so the `location` summary block can be populated, even if you omit them here.
 
@@ -7167,10 +7169,9 @@ def register_generated_tools(mcp, _get_client):
 
         No email verification code is sent. A clean application (tax id confirmed, funded usage balance or active auto-recharge, unrestricted industry) is approved at once; any other waits for Zernio's review (`pending`).
 
-        Ad accounts by Zernio are paid from the usage balance, so the workspace must be on usage-based billing. Send `switchBilling: true` to switch a per-seat workspace in the same request, with the rules and permission of `POST /v1/billing/upgrade-to-metronome`.
+        In the dashboard, unfunded workspaces add a first top-up or save a card for auto-recharge on the final step (skipped for already-funded owners and internal-billing workspaces).
 
-        - Only `legalName`, `website`, and `vatId` (tax ID) are required.
-        - When omitted, `entityType`, ...
+        Unfunded workspaces can still create an enrollment through the API. Its `201` response includes `next_action` with a hosted link for a first top-up. The owner can follow it to ...
 
         Platforms: meta, google
 
@@ -7233,6 +7234,7 @@ def register_generated_tools(mcp, _get_client):
         registration_document_key: str | None = None,
         representative_id_document_key: str | None = None,
         sector_licence_document_key: str | None = None,
+        replace_on_suspension: bool | None = None,
     ) -> str:
         """Add verification details to the application
 
@@ -7255,7 +7257,8 @@ def register_generated_tools(mcp, _get_client):
             registered_address
             registration_document_key: The `documentKey` of an uploaded company registration document.
             representative_id_document_key: The `documentKey` of an uploaded photo ID (passport, ID card or driving licence) of the authorized representative.
-            sector_licence_document_key: The `documentKey` of an uploaded sector licence or network certification for regulated verticals (pharma, online gambling, financial products, political ads). Await Zernio staff approval before launching ads."""
+            sector_licence_document_key: The `documentKey` of an uploaded sector licence or network certification for regulated verticals (pharma, online gambling, financial products, political ads). Await Zernio staff approval before launching ads.
+            replace_on_suspension: Whether a Meta or Google account closed for inactivity should be replaced automatically."""
         client = _get_client()
         try:
             response = client.ad_accounts.update_managed_ads_enrollment(
@@ -7264,6 +7267,7 @@ def register_generated_tools(mcp, _get_client):
                 registration_document_key=registration_document_key,
                 representative_id_document_key=representative_id_document_key,
                 sector_licence_document_key=sector_licence_document_key,
+                replace_on_suspension=replace_on_suspension,
             )
             return _format_response(response)
         except Exception as e:
@@ -7568,6 +7572,7 @@ def register_generated_tools(mcp, _get_client):
         )
     )
     def ad_accounts_list_managed_ad_reviews(
+        ad_id: str | None = None,
         account_id: str | None = None,
         enrollment_id: str | None = None,
         status: Literal["pending", "approved", "rejected", "paused"] | None = None,
@@ -7585,6 +7590,7 @@ def register_generated_tools(mcp, _get_client):
         Platforms: meta, google
 
         Args:
+            ad_id: Only the review for this ad (adId).
             account_id: Only reviews for this account (matches managedAdAccountId or the connected ads accountId).
             enrollment_id: Only reviews for accounts belonging to this business (enrollmentId).
             status: Only reviews with this status.
@@ -7593,6 +7599,7 @@ def register_generated_tools(mcp, _get_client):
         client = _get_client()
         try:
             response = client.ad_accounts.list_managed_ad_reviews(
+                ad_id=ad_id,
                 account_id=account_id,
                 enrollment_id=enrollment_id,
                 status=status,
@@ -7874,7 +7881,7 @@ def register_generated_tools(mcp, _get_client):
     def ad_accounts_resume_managed_ad_account(account_id: str) -> str:
         """Resume an ad account by Zernio
 
-        Ends your pause of an ad account by Zernio (`canResume`): the campaigns that were running when you paused it switch back on within about 30 minutes, once the balance allows. An account that is running or paused for its budget (balance or spend limit) is returned as it stands.
+        Ends your pause of an ad account by Zernio (`canResume`): the campaigns that were running when you paused it switch back on immediately in the background, once the balance allows. An account that is running or paused for its budget (balance or spend limit) is returned as it stands.
 
         ### Errors
 
@@ -10448,7 +10455,7 @@ def register_generated_tools(mcp, _get_client):
 
         ### Fields and errors
 
-        - `fields` is a raw-passthrough override; unknown fields return Meta's 400 verbatim.
+        - `fields` is a raw-passthrough override; an unknown field returns Meta's 400 message, followed by what to change.
         - A campaign the resolved connection cannot see comes back as Meta's own 400, not a 404.
 
         Platforms: meta
@@ -11493,7 +11500,7 @@ def register_generated_tools(mcp, _get_client):
         - dayparting (`adset_schedule`, `pacing_type`)
         - targeting
 
-        `fields` is a raw-passthrough override; unknown fields return Meta's 400 verbatim.
+        `fields` is a raw-passthrough override; an unknown field returns Meta's 400 message, followed by what to change.
 
         Platforms: meta
 
@@ -14492,6 +14499,7 @@ def register_generated_tools(mcp, _get_client):
         - Supported: a single image or existing video.id (each also with bodies[] / headlines[] Multiple Text Options), all-image placementAssets with per-rule copy and text pools, placementAssets with an existing video id in every slot and no thumbnails, or existingCreativeId.
         - Also supported: carouselCards whose cards are images or existing video.id videos, sent by URL with nothing uploaded.
         - Return 400: dynamicCreative, translations, carousel cards with video.url, placement videos by URL or with thumbnails, new video uploads, creatives[], adSetId, RESERVED buying.
+        - API v2 checks `creatives[]` and `adSetId`, on `api.zernio.com` with the same API key: `POST /v2/ad-accounts/{adAccountId}/ads/validations`. Send the same body without `accountId`, `adAccountId` and `validateOnly`.
         - Placement validation uses existing Instagram identities only. Existing campaign or creative nodes are marked skipped.
         - When Meta cannot dry-run the nested tree, the campaign and creative are validated alone and the adSet and ad nodes return unverified with the reason. This covers code 2, and two errors Meta returns but then creates normally (below).
         - Code 1 (unknown error) on an OFFSITE_CONVERSIONS ad set (some website-conversion ad sets), or an HTTP 500 one on any ad set with existingCampaignId. With existingCampaignId the ad set is validated alone in that campaign and only the ad returns unverified.
@@ -14507,7 +14515,7 @@ def register_generated_tools(mcp, _get_client):
         - Pixel and optimization event resolve on the advertiser, and the schedule and targeting build.
         - Not checked (marked `unverified` with the reason): the video (format, size, length, cover), the ad group as TikTok would create it (the budget minimum for the advertiser currency, location and audience ids, bid), a new campaign, and TikTok's review of the ad text, call to action and landing page.
         - A Brand Identity a real create would make from `brandIdentity` is not made: the `identity` node is `unverified`.
-        - Supported: the single standalone video ad. `smartPlus` and `adSetId` return 400.
+        - Supported: the single standalone video ad. `smartPlus` and `adSetId` return 400. API v2 checks `adSetId`, as on Meta.
                 budget_amount: Budget in WHOLE currency units (USD: 50 = $50.00), NOT cents. Meta's own Marketing API takes this number in minor units, an easy and expensive mix-up.
 
         Required on legacy, multi-creative and Performance Max shapes. Inherited on attach.
@@ -17719,6 +17727,10 @@ def register_generated_tools(mcp, _get_client):
 
         A rule with an hourly condition is saved only on an ad account that has them: on any other, creating or editing it returns 400. `hourlyWindows` says which case applies.
 
+        `hourlyWindows` can be true before the first hour is synced. The sync starts within about 15 minutes after the rule is saved. Until an hour has settled, the hourly conditions read as unknown and never match.
+
+        The number of ad accounts with hourly windows is limited, per workspace and in total. An ad account that is not synced yet can be refused.
+
         Platforms: meta, google
 
         Args:
@@ -19522,6 +19534,8 @@ def register_generated_tools(mcp, _get_client):
 
             `totals` sums the whole range for the applied filters (pass `accountId` for one account). With attribution \"publish\" they are the lifetime metrics of posts published in the range, with \"received\" the engagement that arrived in the range.
 
+            With \"received\", a post's first reading is the exception: it counts in `totals` only when the range holds the post's publish date.
+
             The newer way to read this is `GET /v1/metrics/accounts` with `granularity=day`, grouped by `account`, `platform` or `none`.
 
             Args:
@@ -19534,7 +19548,11 @@ def register_generated_tools(mcp, _get_client):
                 attribution: How each post's engagement is attributed to a day.
 
         - "publish" (default): sums each post's lifetime total on its publish date.
-        - "received": buckets the per-day increase in engagement by the day it actually arrived (engagement-over-time), so engagement on older posts appears on the day it was gained rather than the post's publish date."""
+        - "received": buckets the per-day increase in engagement by the day it actually arrived (engagement-over-time), so engagement on older posts appears on the day it was gained rather than the post's publish date.
+
+        With "received", a post's first reading is the exception: everything it had gained by then counts on its publish date, along with the post in `postCount`. Days before tracking started therefore show only that credit, for the posts published on them.
+
+        Days computed before 2026-12-17 keep an older split: everything a post had by the end of its first sync day counts on its publish date."""
         client = _get_client()
         try:
             response = client.analytics.get_daily_metrics(
@@ -19575,7 +19593,9 @@ def register_generated_tools(mcp, _get_client):
 
         ### Daily and total metrics
 
-        Daily and total metrics use received attribution: each day holds the engagement that arrived that day, on any post. So `totals` is always the sum of `daily`.
+        Daily and total metrics use received attribution: each day holds the engagement that arrived that day, on any post, and a post's first reading counts on its publish day. So `totals` is always the sum of `daily`.
+
+        Days computed before 2026-12-17 keep an older split: everything a post had by the end of its first sync day counts on its publish day.
 
         ### Post lists
 
@@ -26298,7 +26318,7 @@ def register_generated_tools(mcp, _get_client):
                 repeat_policy: Object with keys: mode (one of: once, every_comment; required); cooldownHours (integer) - every_comment only (400 with once). Hours after a DM during which the same person is not DMed again.
                 dedupe_same_text_hours: Skip the DM when this recipient already received identical DM text (after personalisation) from this account, from any automation, within this many hours. The skip is logged with status skipped.
                 public_reply_policy: 'after_dm' posts commentReply only after a successful DM. 'always' posts it whatever the audience rule, dedupe or DM outcome: the moment a comment matches, or after commentReplyDelaySeconds when set (raised to dmDelaySeconds, so it never precedes the DM attempt).
-                actions: Object with keys: likeComment (boolean) - Like the comment as the account. Facebook always; Instagram only for accounts connected through Facebook Login and allowlisted for likes while Meta reviews ...; hideComment (boolean) - Hide the comment once the first DM has been attempted, so the private reply is never sent to an already hidden comment.
+                actions: Object with keys: likeComment (boolean) - Like the comment as the account. Facebook always; Instagram only for accounts connected through Facebook Login and allowlisted for likes while Meta reviews ...; hideComment (boolean) - Hide the comment once the first DM has been attempted, so the private reply is never sent to an already hidden comment.; sendCheckout (object with keys storeAccountId, productId, variantId, quantity, buttonLabel) - Build a live product checkout from a connected store and DM the untouched checkout link card. Pass null on PATCH to clear.
                 quick_replies: Opt-in quick-reply chips on the DM (up to 13). Chips do not render in Message Requests, where a first DM to a cold commenter lands, so prefer buttons for first contact. Mutually exclusive with buttons and template (400). Each item is an object with keys: title (string, required); payload (string, required) - Delivered back via the messaging webhook when tapped.; imageUrl (string)
                 dm_media: Object with keys: type (one of: image, video, audio, file; required); url (string, required) - Publicly reachable http(s) URL Meta downloads the media from.
                 is_active: Create the automation paused with false. Once switched on, it answers only comments posted from that moment."""
@@ -26465,7 +26485,7 @@ def register_generated_tools(mcp, _get_client):
                 repeat_policy: Object with keys: mode (one of: once, every_comment; required); cooldownHours (integer) - every_comment only (400 with once). Hours after a DM during which the same person is not DMed again.
                 dedupe_same_text_hours: Skip the DM when this recipient already received identical DM text (after personalisation) from this account, from any automation, within this many hours. The skip is logged with status skipped. Send null to clear.
                 public_reply_policy: 'after_dm' posts commentReply only after a successful DM. 'always' posts it whatever the audience rule, dedupe or DM outcome: the moment a comment matches, or after commentReplyDelaySeconds when set (raised to dmDelaySeconds, so it never precedes the DM attempt).
-                actions: Object with keys: likeComment (boolean) - Like the comment as the account. Facebook always; Instagram only for accounts connected through Facebook Login and allowlisted for likes while Meta reviews ...; hideComment (boolean) - Hide the comment once the first DM has been attempted, so the private reply is never sent to an already hidden comment.
+                actions: Object with keys: likeComment (boolean) - Like the comment as the account. Facebook always; Instagram only for accounts connected through Facebook Login and allowlisted for likes while Meta reviews ...; hideComment (boolean) - Hide the comment once the first DM has been attempted, so the private reply is never sent to an already hidden comment.; sendCheckout (object with keys storeAccountId, productId, variantId, quantity, buttonLabel) - Build a live product checkout from a connected store and DM the untouched checkout link card. Pass null on PATCH to clear.
                 quick_replies: Opt-in quick-reply chips on the DM (up to 13). Chips do not render in Message Requests, where a first DM to a cold commenter lands, so prefer buttons for first contact. Mutually exclusive with buttons and template (400). Send null to clear. Each item is an object with keys: title (string, required); payload (string, required) - Delivered back via the messaging webhook when tapped.; imageUrl (string)
                 dm_media: Object with keys: type (one of: image, video, audio, file; required); url (string, required) - Publicly reachable http(s) URL Meta downloads the media from."""
         client = _get_client()
@@ -30567,6 +30587,8 @@ def register_generated_tools(mcp, _get_client):
 
         **Failure params:** the browser goes to the same redirect_url with `error` and `platform` appended (always present). `error_message`, `is_user_fixable`, `reason`, `dashboard_url`, `missing_scopes`, `error_reason` and the `platform_error*` params are conditional: treat them as optional.
 
+        An error Instagram shows on its own page never reaches redirect_url, for example when the user cancels the switch to a professional account. If no redirect arrives in time, offer a retry with a new connect URL.
+
         Your own query params are kept on every redirect, but ours overwrite one of yours with the same name. On an error redirect we remove the internal `headless`, `adsConnect`, `adsScope`, `reconnectAccountId`, `expectedPlatformUserId` and `expectedUsername` markers added during the flow.
 
         **Correlation** params appear on every redirect from an OAuth callback (success and failure) and on the `redirect_url` returned by the selection endpoints such as POST /v1/connect/facebook/select-page:
@@ -31149,9 +31171,7 @@ def register_generated_tools(mcp, _get_client):
 
         ### Scopes
 
-        Requested scopes are `read_content`, `write_content`, `read_products` and `write_products` (content and products only; no customer or order data).
-
-        Connecting the same profile to a store ...
+        Every install requests `read_content`, `write_content`, `read_products`, `write_products`, `write_pixels` and `read_customer_events`. The last two are only used by tracking pixels: ...
 
         Args:
             profile_id: Your Zernio profile ID (get from /v1/profiles). (required)
@@ -45716,6 +45736,7 @@ def register_generated_tools(mcp, _get_client):
         display_name: str | None = None,
         contact: dict[str, Any] | None = None,
         call_forwarding_number: str | None = None,
+        auto_presence: Literal["off", "read", "typing"] | None = None,
     ) -> str:
         """Update an iMessage sender
 
@@ -45724,12 +45745,14 @@ def register_generated_tools(mcp, _get_client):
         - Display name, used in the inbox and API responses.
         - Contact card (vCard) recipients see when they save the sender. It is also what a contactCard send shares.
         - Call forwarding number. Available on phone senders ordered through Zernio (`callForwardingAvailable: true`); it must be in the same country as the sender.
+        - What contacts see as soon as their message arrives (`autoPresence`): nothing, \"Read\" or a typing indicator. Your own inbox still shows the message as unread.
 
         Args:
             sender_id: (required)
             display_name
             contact: Object with keys: firstName (string, required); lastName (string); photoUrl (string) - Square image. The filename in the URL can have at most 64 characters.
-            call_forwarding_number: E.164 number (leading +) that calls to this sender ring through to, in the same country as the sender. null turns forwarding off."""
+            call_forwarding_number: E.164 number (leading +) that calls to this sender ring through to, in the same country as the sender. null turns forwarding off.
+            auto_presence: What a contact sees as soon as their message arrives: off (nothing), read, or typing, which also marks the conversation read."""
         client = _get_client()
         try:
             response = client.imessage.update_imessage_sender(
@@ -45737,6 +45760,7 @@ def register_generated_tools(mcp, _get_client):
                 display_name=display_name,
                 contact=contact,
                 call_forwarding_number=call_forwarding_number,
+                auto_presence=auto_presence,
             )
             return _format_response(response)
         except Exception as e:
@@ -48974,6 +48998,7 @@ def register_generated_tools(mcp, _get_client):
         reply_to: str | None = None,
         location: dict[str, Any] | None = None,
         contacts: list[dict[str, Any]] | None = None,
+        commerce: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
     ) -> str:
         """Send message
@@ -49017,6 +49042,7 @@ def register_generated_tools(mcp, _get_client):
             reply_to: Platform message id to quote-reply to (WhatsApp wamid, Telegram message id; threads on Slack). Ignored on Instagram and Facebook.
             location: WhatsApp and iMessage. A pin, {latitude, longitude, name, address}.
             contacts: WhatsApp only. Contact cards, each {name: {formatted_name}, phones, emails}.
+            commerce: Object with keys: type (one of: product; required); storeAccountId (string, required) - Connected commerce store account ID (Shopify or WooCommerce).; productId (string) - Single product ID from the connected store. Mutually exclusive with productIds.; productIds (list of string) - Up to 10 ...
             idempotency_key: Optional key (e.g. a UUID), one per message. Retrying a timed-out send with the same key within 24 hours returns the first result instead of sending twice."""
         client = _get_client()
         try:
@@ -49047,6 +49073,7 @@ def register_generated_tools(mcp, _get_client):
                 reply_to=reply_to,
                 location=location,
                 contacts=contacts,
+                commerce=commerce,
                 idempotency_key=idempotency_key,
             )
             return _format_response(response)
@@ -51557,9 +51584,8 @@ def register_generated_tools(mcp, _get_client):
         - `groupBy`: `account` (the default, one row per account and period), `platform` or `none`.
         - `granularity`: `total` (the default), `day`, `week` (rows start on Monday) or `month`. A row's `date` is the start of its period, never before `fromDate`.
         - `attribution`: `publish` (the default) counts each post on the day it was published; `received` counts each interaction on the day it arrived, for windows up to 92 days.
-        - `granularity=week&groupBy=platform&metrics=postCount,engagementRate`: how many posts each platform got per week and their pooled engagement rate. The newer way to read `GET /v1/analytics/posting-frequency`.
-
-        Without `fromDate` and ...
+        - With `received`, a post's first reading counts on its publish day and later readings count the increase on the day it arrived, so days before tracking started show only that first credit, for the posts published on them.
+        - Days of ...
 
         Args:
             account_id: Comma-separated account ids, up to 25.
@@ -53749,7 +53775,7 @@ def register_generated_tools(mcp, _get_client):
                 external_id: Your own identifier for this post (a CMS id, a job id, a campaign item). Returned on every read and filterable with `GET /v1/posts?externalId=`. Leading and trailing spaces are trimmed.
 
         Not unique: several posts can share one value (for example the same article posted twice), and the filter returns all of them. To avoid creating a post twice on retries, send an `Idempotency-Key` header instead.
-                tiktok_settings: Root-level TikTok settings applied to the TikTok platforms sent in the same request. Merged into each platform's platformSpecificData, with platform-specific settings taking precedence. Object with keys: draft (boolean) - Sends media as a draft (not publish_type). Business app drafts land in mobile Inbox > System notifications (not Profile > Drafts or desktop Studio; do not ...; privacyLevel (string) - One of the values returned by the TikTok creator info API for the account. Accounts connected through the TikTok for Business app publish videos as public ...; allowComment (boolean) - Allow comments on the post; allowDuet (boolean) - Allow duets (required for video posts); allowStitch (boolean) - Allow stitches (required for video posts); commercialContentType (one of: none, brand_organic, brand_content) - Type of commercial content disclosure. Sufficient on its own: \"brand_organic\" (\"Your Brand\") implies isBrandOrganicPost and \"brand_content\" (\"Branded ...; brandPartnerPromote (boolean) - Whether the post promotes a brand partner (branded content / paid partnership). Only needed to disclose BOTH types at once (set it alongside ...; isBrandOrganicPost (boolean) - Whether the post promotes the creator's own brand (brand organic). Only needed to disclose BOTH types at once (set it alongside commercialContentType ...; contentPreviewConfirmed (boolean) - User has confirmed they previewed the content; expressConsentGiven (boolean) - User has given express consent for posting; mediaType (one of: video, photo) - Optional override. Defaults based on provided media items.; videoCoverTimestampMs (integer) - Optional for video posts. Timestamp in milliseconds to select which frame to use as thumbnail (defaults to 1000ms/1 second). Ignored when the ...; videoCoverImageUrl (string) - Optional for video posts. URL of a custom thumbnail image (JPG, PNG, or WebP, max 20MB). Any downloadable URL works: we rehost it ourselves. Overrides ...; photoCoverIndex (integer) - Optional for photo carousels. Index of image to use as cover, 0-based (defaults to 0/first image).; autoAddMusic (boolean) - Lets TikTok add recommended music to photo posts. Defaults to true when omitted without musicSoundInfo; explicit false is respected (photo posts then need ...; musicSoundInfo (object with keys musicSoundId, musicSoundVolume, musicSoundStart, musicSoundEnd) - Commercial Music Library track to attach. Business app accounts only; developer-app accounts fail at publish time. Pick musicSoundId from GET ...; videoOriginalSoundVolume (integer) - Volume of the video's own sound when a commercial track is attached (0 to 100). Requires musicSoundInfo. Video posts only. Omitted, TikTok keeps its API ...; videoMadeWithAi (boolean) - Set true to disclose AI-generated content. Accounts connected through the TikTok for Business app carry the disclosure on video posts only. The business photo ...; locationId (string) - Location tag to attach, as the id of a result from GET /v1/accounts/{accountId}/tiktok/locations. Requires locationName. Ignored on drafts, where TikTok ...; locationName (string) - Display name of the location tag, as returned next to its id. Required with locationId; a locationId without it is rejected at creation.; isAdsOnly (boolean) - Set true to publish the video as an \"Only show in ads\" post: it is kept off the profile and exists to be used as a Spark Ad. Accounts connected through the ...; description (string) - Optional long-form caption for photo posts (max 4000 chars). Recommended when content exceeds 90 chars, as photo titles are auto-truncated. Falls back to the ...
+                tiktok_settings: Root-level TikTok settings applied to the TikTok platforms sent in the same request. Merged into each platform's platformSpecificData, with platform-specific settings taking precedence. Object with keys: draft (boolean) - Sends media as a draft (not publish_type). Business app drafts land in mobile Inbox > System notifications (not Profile > Drafts or desktop Studio; do not ...; privacyLevel (string) - One of the values returned by the TikTok creator info API for the account. Accounts connected through the TikTok for Business app publish videos as public ...; allowComment (boolean) - Allow comments on the post; allowDuet (boolean) - Allow duets (required for video posts); allowStitch (boolean) - Allow stitches (required for video posts); commercialContentType (one of: none, brand_organic, brand_content) - Type of commercial content disclosure. Sufficient on its own: \"brand_organic\" (\"Your Brand\") implies isBrandOrganicPost and \"brand_content\" (\"Branded ...; brandPartnerPromote (boolean) - Whether the post promotes a brand partner (branded content / paid partnership). Only needed to disclose BOTH types at once (set it alongside ...; isBrandOrganicPost (boolean) - Whether the post promotes the creator's own brand (brand organic). Only needed to disclose BOTH types at once (set it alongside commercialContentType ...; contentPreviewConfirmed (boolean) - User has confirmed they previewed the content; expressConsentGiven (boolean) - User has given express consent for posting; mediaType (one of: video, photo) - Optional override. Defaults based on provided media items.; videoCoverTimestampMs (integer) - Optional for video posts. Timestamp in milliseconds to select which frame to use as thumbnail (defaults to 1000ms/1 second). Ignored when the ...; videoCoverImageUrl (string) - Optional for video posts. URL of a custom thumbnail image (JPG, PNG, or WebP, max 20MB). Any downloadable URL works: we rehost it ourselves. Overrides ...; photoCoverIndex (integer) - Optional for photo carousels. Index of image to use as cover, 0-based (defaults to 0/first image).; autoAddMusic (boolean) - Lets TikTok add recommended music to photo posts. Defaults to true when omitted without musicSoundInfo; explicit false is respected (photo posts then need ...; musicSoundInfo (object with keys musicSoundId, musicSoundVolume, musicSoundStart, musicSoundEnd) - Commercial Music Library track to attach to a video post or photo carousel (carousels use musicSoundId only). Pick musicSoundId from GET ...; videoOriginalSoundVolume (integer) - Volume of the video's own sound when a commercial track is attached (0 to 100). Requires musicSoundInfo. Video posts only. Omitted, TikTok keeps its API ...; videoMadeWithAi (boolean) - Set true to disclose AI-generated content. Accounts connected through the TikTok for Business app carry the disclosure on video posts only. The business photo ...; locationId (string) - Location tag to attach, as the id of a result from GET /v1/accounts/{accountId}/tiktok/locations. Requires locationName. Ignored on drafts, where TikTok ...; locationName (string) - Display name of the location tag, as returned next to its id. Required with locationId; a locationId without it is rejected at creation.; isAdsOnly (boolean) - Set true to publish the video as an \"Only show in ads\" post: it is kept off the profile and exists to be used as a Spark Ad. Accounts connected through the ...; description (string) - Optional long-form caption for photo posts (max 4000 chars). Recommended when content exceeds 90 chars, as photo titles are auto-truncated. Falls back to the ...
                 facebook_settings: Root-level Facebook settings applied to the Facebook platforms sent in the same request. Merged into each platform's platformSpecificData.facebookSettings, with platform-specific settings taking precedence. Object with keys: draft (boolean) - When true, saves the post as a draft in Facebook Publishing Tools instead of publishing. Feed posts (text, link, image, video) and reels, not stories. Drafts ...; carouselCards (list of objects with keys link, name, description) - Renders the post as a multi-link carousel (organic Page post). Mutually exclusive with contentType=story|reel. - mediaItems must be provided with the same ...; carouselLink (string) - Optional top-level \"See more\" destination shown on the carousel end card. Defaults to the first card's link when omitted. Only used together with carouselCards.; textFormatPresetId (string) - Facebook-defined preset ID that renders the post as large text on a colored background (Graph `text_format_preset_id`). Supply the raw numeric ID from Meta; ...
                 recycling: Object with keys: enabled (boolean) - Set to false to disable recycling on this post; gap (integer) - Number of interval units between each repost. Required when enabling recycling.; gapFreq (one of: week, month) - Interval unit for the gap. Defaults to 'month'.; startDate (string) - The first copy is scheduled one `gap` after the later of this date and the post's publish time.; expireCount (integer) - Stop recycling after this many copies have been created. Send null on update to clear this limit.; expireDate (string) - Stop recycling after this date, regardless of count. Send null on update to clear this limit.; contentVariations (list of string) - Content variations for recycled copies. Each recycle uses the next variation, in round-robin order. Recommended for X and Pinterest to avoid duplicate content ...
                 queued_from_profile: Profile ID to schedule via queue. When provided without scheduledFor, the post is auto-assigned to the next available slot. Do not call /v1/queue/next-slot and use that time in scheduledFor, as that bypasses queue locking.
@@ -53875,7 +53901,7 @@ def register_generated_tools(mcp, _get_client):
             external_id: Your own identifier for this post (see `externalId` on create). Send `null` to clear it. Also accepted on published posts.
             queued_from_profile: Profile ID to schedule via queue.
             queue_id: Specific queue ID to use when scheduling via queue.
-            tiktok_settings: Root-level TikTok settings applied to the TikTok platforms sent in the same request. Merged into each platform's platformSpecificData, with platform-specific settings taking precedence. Returns 400 if sent without a platforms array. Object with keys: draft (boolean) - Sends media as a draft (not publish_type). Business app drafts land in mobile Inbox > System notifications (not Profile > Drafts or desktop Studio; do not ...; privacyLevel (string) - One of the values returned by the TikTok creator info API for the account. Accounts connected through the TikTok for Business app publish videos as public ...; allowComment (boolean) - Allow comments on the post; allowDuet (boolean) - Allow duets (required for video posts); allowStitch (boolean) - Allow stitches (required for video posts); commercialContentType (one of: none, brand_organic, brand_content) - Type of commercial content disclosure. Sufficient on its own: \"brand_organic\" (\"Your Brand\") implies isBrandOrganicPost and \"brand_content\" (\"Branded ...; brandPartnerPromote (boolean) - Whether the post promotes a brand partner (branded content / paid partnership). Only needed to disclose BOTH types at once (set it alongside ...; isBrandOrganicPost (boolean) - Whether the post promotes the creator's own brand (brand organic). Only needed to disclose BOTH types at once (set it alongside commercialContentType ...; contentPreviewConfirmed (boolean) - User has confirmed they previewed the content; expressConsentGiven (boolean) - User has given express consent for posting; mediaType (one of: video, photo) - Optional override. Defaults based on provided media items.; videoCoverTimestampMs (integer) - Optional for video posts. Timestamp in milliseconds to select which frame to use as thumbnail (defaults to 1000ms/1 second). Ignored when the ...; videoCoverImageUrl (string) - Optional for video posts. URL of a custom thumbnail image (JPG, PNG, or WebP, max 20MB). Any downloadable URL works: we rehost it ourselves. Overrides ...; photoCoverIndex (integer) - Optional for photo carousels. Index of image to use as cover, 0-based (defaults to 0/first image).; autoAddMusic (boolean) - Lets TikTok add recommended music to photo posts. Defaults to true when omitted without musicSoundInfo; explicit false is respected (photo posts then need ...; musicSoundInfo (object with keys musicSoundId, musicSoundVolume, musicSoundStart, musicSoundEnd) - Commercial Music Library track to attach. Business app accounts only; developer-app accounts fail at publish time. Pick musicSoundId from GET ...; videoOriginalSoundVolume (integer) - Volume of the video's own sound when a commercial track is attached (0 to 100). Requires musicSoundInfo. Video posts only. Omitted, TikTok keeps its API ...; videoMadeWithAi (boolean) - Set true to disclose AI-generated content. Accounts connected through the TikTok for Business app carry the disclosure on video posts only. The business photo ...; locationId (string) - Location tag to attach, as the id of a result from GET /v1/accounts/{accountId}/tiktok/locations. Requires locationName. Ignored on drafts, where TikTok ...; locationName (string) - Display name of the location tag, as returned next to its id. Required with locationId; a locationId without it is rejected at creation.; isAdsOnly (boolean) - Set true to publish the video as an \"Only show in ads\" post: it is kept off the profile and exists to be used as a Spark Ad. Accounts connected through the ...; description (string) - Optional long-form caption for photo posts (max 4000 chars). Recommended when content exceeds 90 chars, as photo titles are auto-truncated. Falls back to the ...
+            tiktok_settings: Root-level TikTok settings applied to the TikTok platforms sent in the same request. Merged into each platform's platformSpecificData, with platform-specific settings taking precedence. Returns 400 if sent without a platforms array. Object with keys: draft (boolean) - Sends media as a draft (not publish_type). Business app drafts land in mobile Inbox > System notifications (not Profile > Drafts or desktop Studio; do not ...; privacyLevel (string) - One of the values returned by the TikTok creator info API for the account. Accounts connected through the TikTok for Business app publish videos as public ...; allowComment (boolean) - Allow comments on the post; allowDuet (boolean) - Allow duets (required for video posts); allowStitch (boolean) - Allow stitches (required for video posts); commercialContentType (one of: none, brand_organic, brand_content) - Type of commercial content disclosure. Sufficient on its own: \"brand_organic\" (\"Your Brand\") implies isBrandOrganicPost and \"brand_content\" (\"Branded ...; brandPartnerPromote (boolean) - Whether the post promotes a brand partner (branded content / paid partnership). Only needed to disclose BOTH types at once (set it alongside ...; isBrandOrganicPost (boolean) - Whether the post promotes the creator's own brand (brand organic). Only needed to disclose BOTH types at once (set it alongside commercialContentType ...; contentPreviewConfirmed (boolean) - User has confirmed they previewed the content; expressConsentGiven (boolean) - User has given express consent for posting; mediaType (one of: video, photo) - Optional override. Defaults based on provided media items.; videoCoverTimestampMs (integer) - Optional for video posts. Timestamp in milliseconds to select which frame to use as thumbnail (defaults to 1000ms/1 second). Ignored when the ...; videoCoverImageUrl (string) - Optional for video posts. URL of a custom thumbnail image (JPG, PNG, or WebP, max 20MB). Any downloadable URL works: we rehost it ourselves. Overrides ...; photoCoverIndex (integer) - Optional for photo carousels. Index of image to use as cover, 0-based (defaults to 0/first image).; autoAddMusic (boolean) - Lets TikTok add recommended music to photo posts. Defaults to true when omitted without musicSoundInfo; explicit false is respected (photo posts then need ...; musicSoundInfo (object with keys musicSoundId, musicSoundVolume, musicSoundStart, musicSoundEnd) - Commercial Music Library track to attach to a video post or photo carousel (carousels use musicSoundId only). Pick musicSoundId from GET ...; videoOriginalSoundVolume (integer) - Volume of the video's own sound when a commercial track is attached (0 to 100). Requires musicSoundInfo. Video posts only. Omitted, TikTok keeps its API ...; videoMadeWithAi (boolean) - Set true to disclose AI-generated content. Accounts connected through the TikTok for Business app carry the disclosure on video posts only. The business photo ...; locationId (string) - Location tag to attach, as the id of a result from GET /v1/accounts/{accountId}/tiktok/locations. Requires locationName. Ignored on drafts, where TikTok ...; locationName (string) - Display name of the location tag, as returned next to its id. Required with locationId; a locationId without it is rejected at creation.; isAdsOnly (boolean) - Set true to publish the video as an \"Only show in ads\" post: it is kept off the profile and exists to be used as a Spark Ad. Accounts connected through the ...; description (string) - Optional long-form caption for photo posts (max 4000 chars). Recommended when content exceeds 90 chars, as photo titles are auto-truncated. Falls back to the ...
             facebook_settings: Root-level Facebook settings applied to the Facebook platforms sent in the same request. Merged into each platform's platformSpecificData.facebookSettings, with platform-specific settings taking precedence. Returns 400 if sent without a platforms array. Object with keys: draft (boolean) - When true, saves the post as a draft in Facebook Publishing Tools instead of publishing. Feed posts (text, link, image, video) and reels, not stories. Drafts ...; carouselCards (list of objects with keys link, name, description) - Renders the post as a multi-link carousel (organic Page post). Mutually exclusive with contentType=story|reel. - mediaItems must be provided with the same ...; carouselLink (string) - Optional top-level \"See more\" destination shown on the carousel end card. Defaults to the first card's link when omitted. Only used together with carouselCards.; textFormatPresetId (string) - Facebook-defined preset ID that renders the post as large text on a colored background (Graph `text_format_preset_id`). Supply the raw numeric ID from Meta; ...
             recycling: Object with keys: enabled (boolean) - Set to false to disable recycling on this post; gap (integer) - Number of interval units between each repost. Required when enabling recycling.; gapFreq (one of: week, month) - Interval unit for the gap. Defaults to 'month'.; startDate (string) - The first copy is scheduled one `gap` after the later of this date and the post's publish time.; expireCount (integer) - Stop recycling after this many copies have been created. Send null on update to clear this limit.; expireDate (string) - Stop recycling after this date, regardless of count. Send null on update to clear this limit.; contentVariations (list of string) - Content variations for recycled copies. Each recycle uses the next variation, in round-robin order. Recommended for X and Pinterest to avoid duplicate content ..."""
         client = _get_client()

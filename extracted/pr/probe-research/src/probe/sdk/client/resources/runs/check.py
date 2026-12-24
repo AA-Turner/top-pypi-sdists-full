@@ -2,7 +2,20 @@
 app/runs)."""
 
 from __future__ import annotations
+from .....generated.code_state import (
+    CHANGES_NOT_SAVED,
+    CHANGES_UPLOADING,
+    DIFF_MISSING,
+    NOT_PUSHED,
+    apply_diff_state,
+    has_only_files_left_out,
+)
+from .....generated.held_outputs import ALLOW_FILE, MISSING_OUTPUTS, PENDING_OUTPUTS
 from ....artifact.kinds import KIND_LABEL_KEY
+from .allow_file import RunRecords, fetch_held_list, find_newest
+
+#: What the server adds to another warning's reason when the changes are lost too.
+_LOST_WORDS = apply_diff_state({"state": NOT_PUSHED, "reason": None, "checked": None}, DIFF_MISSING)["reason"]
 
 
 class RunCheckMixin:
@@ -57,11 +70,17 @@ class RunCheckMixin:
         # run's oldest, so past a cut bundle they are asked for by kind (final review of #3792).
         is_cut = isinstance(bundle.get("artifact_total"), int) and bundle["artifact_total"] > len(artifacts)
         snapshot_rows: list[dict] | None = [item for item in artifacts if item.get("kind") == "code_snapshot"]
-        if not snapshot_rows and is_cut:
+        if is_cut:  # what it holds may be an older snapshot's
             snapshot_rows = self._list_kind(run_id, "code_snapshot")  # None: the read failed
         # A read that failed proves nothing either way: never missing, never verified complete.
-        is_unread = snapshot_rows is None
-        if snapshot_rows == []:
+        is_unread, snapshot_row = snapshot_rows is None, None
+        records = RunRecords(self, {"id": run_id, **run}, snapshot_rows)
+        if snapshot_rows is not None:
+            try:
+                snapshot_row = records.find_snapshot_row()
+            except Exception:  # noqa: BLE001 -- unread
+                is_unread = True
+        if snapshot_row is None and not is_unread:
             missing.append("code_snapshot_artifact")  # absent, not merely unread
         failed_uploads = _failed_uploads(artifacts)
         if verify and is_cut:
@@ -76,18 +95,20 @@ class RunCheckMixin:
             missing.append("portable_artifact_bytes")
 
         # Free (the manifest summary rides on the meta): bytes nobody stored are as lost as a dead reference.
-        snapshot_meta: dict = next(((item.get("meta") or {}) for item in snapshot_rows or []), {})
+        snapshot_meta: dict = (snapshot_row or {}).get("meta") or {}
         pending = snapshot_meta.get("n_pending_upload")
         if isinstance(pending, int) and pending > 0:
             missing.append("pending_code_bytes")
-        elif _is_archive_still_queued(snapshot_meta, artifacts):
-            # Run open queues its code-bytes archive (non-blocking): until that upload lands as
-            # a `code_bytes` row the bytes exist only in one machine's outbox.
-            landed_rows = self._list_kind(run_id, "code_bytes") if is_cut else artifacts
-            if landed_rows is None:
+        elif _is_archive_queued(snapshot_meta):
+            # An older client's archive, queued as the run opened: until it lands its bytes are in one machine's outbox.
+            has_landed = _has_old_archive(self, run_id, snapshot_meta["code_bytes"].get("archive_sha256"))
+            if has_landed is None:
                 is_unread = True
-            elif _is_archive_still_queued(snapshot_meta, landed_rows):
+            elif not has_landed:
                 missing.append("pending_code_bytes")
+
+        code_state = run.get("code_state") if isinstance(run.get("code_state"), dict) else None
+        missing.extend(_get_missing_diffs(code_state, snapshot_meta))
 
         advisories: list[str] = []
         launch = metadata.get("launch") or {}
@@ -101,10 +122,23 @@ class RunCheckMixin:
             if launch.get("errors"):
                 advisories.append("launch_errors")
         advisories.extend(_get_input_advisories(self, run_id, launch))
-        withheld, allowed = _get_held_files(self, run_id, snapshot_meta)
-        if any(item["is_alerted"] for item in withheld):
-            # D14 b: files held back as possible keys; each names the command that uploads it.
+        held = fetch_held_list(self, records, snapshot_meta, should_list_added=True)
+        outputs = _list_outputs(self, run_id, artifacts, is_cut)
+        held.add_kept_outputs(outputs)
+        pending_outputs = held.describe_pending()
+        if pending_outputs is not None:
+            missing.append(PENDING_OUTPUTS)
+        missing_outputs = held.describe_missing()
+        if missing_outputs is not None:
+            missing.append(MISSING_OUTPUTS)
+        if held.is_notable:
+            # D14 b, FO-3: files held back as possible keys; each names the commands that settle it.
             advisories.append("withheld_files")
+        if held.is_unread:
+            advisories.append("withheld_files_unread")
+        redacted = run.get("redacted_fields") or {}
+        if redacted.get("count"):
+            advisories.append("redacted_fields")  # stored as `<redacted>`: named, never a verdict flip
         n_lockfiles = snapshot_meta.get("n_lockfiles")
         if isinstance(n_lockfiles, int) and n_lockfiles == 0:
             advisories.append("no_lockfiles")
@@ -134,6 +168,9 @@ class RunCheckMixin:
             if self_contained:
                 # Self-contained manifest: complete WITHOUT a network probe; a stale `base_commit` must not fail it.
                 verified = True
+            elif code_state is not None and (code_state.get("is_warning") or _has_unsaved_files(snapshot_meta, held.allowed)):
+                # Git alone cannot rebuild it, and `code_state` says so: not proven complete, never a failure (D64).
+                verified = False
             elif base_commit and remote:
                 # Captured while git referencing was live: only the probe tells a live reference from a dead one.
                 verified = _snapshot.commit_on_remote(str(remote), str(base_commit))
@@ -147,7 +184,7 @@ class RunCheckMixin:
         ingest = _read_run_ingest(self, run_id)
         if missing:
             state = "incomplete"
-        elif verify and verified and not is_unread:
+        elif verify and verified and not is_unread and not (held.is_notable or held.is_unread):
             state = "complete"
         else:
             state = "unverified"
@@ -155,6 +192,8 @@ class RunCheckMixin:
             "run_id": run_id,
             "state": state,
             "missing": missing,
+            # Whether git can rebuild the code, in words, and what to do when it cannot; None for an older run.
+            "code_state": code_state,
             "local_only_artifacts": failed_uploads,
             "verified_code_reference": verified,
             "advisories": advisories,
@@ -164,9 +203,21 @@ class RunCheckMixin:
             # Why that data is not stored yet ("accepted 40 s ago; waiting 3 min: ..."); None
             # when nothing is pending or the server says nothing about it (an older one).
             "storing": _describe_storing(ingest),
-            # Files the snapshot held back as possible keys (D14 b), and the held files let through and how.
-            "withheld": withheld,
-            "allowed": allowed,
+            # Files the snapshot and the output sweep held back as possible keys, those let through and how, and
+            # those left out for good (`probe run allow-file --skip`).
+            "withheld": held.withheld,
+            "allowed": held.allowed,
+            "skipped": held.skipped,
+            # Fields a secret check hid, and those kept as sent (`PROBE_KEEP_SECRETS`): each path and rule, never a
+            # value. None: none, or an older server.
+            "redacted_fields": run.get("redacted_fields"),
+            # Archives that went up without a whole secret check, in one line; None when there is none.
+            "partly_checked": _describe_partly_checked(outputs),
+            # A machine still sends the run's output files, or died at it, in words; None: each that said it began is
+            # done.
+            "pending_outputs": pending_outputs,
+            # Output files no machine will send any more, in words, with the commands that settle it; None: none.
+            "missing_outputs": missing_outputs,
             # The SDK the run's own process recorded with; None when the server does not know (or is older).
             "sdk_version": run.get("sdk_version"),
         }
@@ -219,63 +270,28 @@ def _get_input_advisories(client, run_id: str, launch: dict) -> list[str]:
     return found
 
 
-def _get_held_files(client, run_id: str, snapshot_meta: dict) -> tuple[list[dict], list[dict]]:
-    """``(withheld, allowed)`` from the code-snapshot row (D14 b, c rev). A held file with a complete capture row at
-    its path was let through after the run (`probe run allow-file`); `meta.allowed` lists those `.probeallow`
-    released at capture. ``is_alerted``: what the stderr warning and the chat alert name (content, an unfinished
-    scan, a tracked file's name); an untracked `.env` is expected and listed only."""
-    import shlex
-
-    from ....capture import code as _snapshot
-    from .allow_file import HELD_REASONS
-
-    allowed = [
-        {"path": item.get("path"), "how": item.get("how") or _snapshot.ALLOWED_BY_FILE}
-        for item in snapshot_meta.get("allowed") or [] if isinstance(item, dict)
-    ]
-    held = [
-        item for item in snapshot_meta.get("skipped") or []
-        if isinstance(item, dict) and item.get("reason") in HELD_REASONS and not str(item.get("path")).startswith("<")
-    ]
-    if not held:
-        return [], allowed
-    try:
-        names = _load_captured_names(client, run_id, [_snapshot.wire_name(str(item.get("path"))) for item in held])
-    except Exception:  # noqa: BLE001 -- unread: every held file is still listed as held
-        names = set()
-    withheld: list[dict] = []
-    for item in held:
-        path = str(item.get("path"))
-        if _snapshot.wire_name(path) in names:
-            allowed.append({"path": path, "how": "allow-file"})
-            continue
-        withheld.append({
-            "path": path,
-            "held_because": _snapshot.describe_hold(item),
-            "lines": list(item.get("lines") or []),
-            "command": f"probe run allow-file {run_id} {shlex.quote(path)}",
-            "is_alerted": item.get("found_in") in ("content", "scan_time") or bool(item.get("tracked")),
-        })
-    return withheld, allowed
+def _get_missing_diffs(code_state: dict | None, snapshot_meta: dict) -> list[str]:
+    """What the run's changes on top of its commit still lack. Twin: `app/runs/reads/reproduce.py`; the server reads
+    each diff's row, a client its verdict in ``code_state``. One file left out is a warning there, never missing here."""
+    if code_state is None:
+        return []
+    if code_state.get("state") == CHANGES_UPLOADING:
+        return ["pending_code_diff"]
+    reason = code_state.get("reason")
+    if code_state.get("state") == CHANGES_NOT_SAVED:
+        is_lost = not reason or not has_only_files_left_out(snapshot_meta)  # no reason: the server's own finding
+    else:
+        is_lost = _LOST_WORDS in str(reason or "")
+    return ["code_diff"] if is_lost else []
 
 
-#: Held files asked for by name, one read each; past this, one read of every capture row (a close's check stays short).
-_NAMED_READS_MAX = 20
-
-
-def _load_captured_names(client, run_id: str, names: list[str]) -> set[str]:
-    """Which of ``names`` have a complete capture row on the run."""
-    from ....run.readback.restore import capture_rows
-
-    if len(names) > _NAMED_READS_MAX:
-        return {row.get("name") for row in capture_rows(client, run_id)} & set(names)
-    found: set[str] = set()
-    for name in names:
-        rows = client.list_run_artifacts(run_id, kind="code", name=name) or []
-        if any((row.get("meta") or {}).get("capture") == "code-snapshot" and row.get("status") == "complete"
-               for row in rows):
-            found.add(name)
-    return found
+def _has_unsaved_files(snapshot_meta: dict, allowed: list[dict]) -> bool:
+    """A file sent after the run is on it, whatever the record says; one sent as a file of the run is not its code."""
+    let_through = {item["path"] for item in allowed if item["how"] == ALLOW_FILE}
+    return any(
+        isinstance(file, dict) and file.get("not_saved") and not file.get("is_optional") and file.get("path") not in let_through
+        for file in snapshot_meta.get("changed_files") or []
+    )
 
 
 def _read_run_ingest(client, run_id: str) -> dict | None:
@@ -303,6 +319,38 @@ def _describe_storing(ingest: dict | None) -> str | None:
     return describe_storing(ingest) or None
 
 
+def _list_outputs(client, run_id: str, artifacts: list[dict], is_cut: bool) -> list[dict]:
+    """The run's output files: the bundle's, or asked for when it holds only the newest."""
+    from ....capture.outputs import OUTPUT_PREFIX
+
+    if is_cut:
+        try:
+            return client.list_run_artifacts(run_id, prefix=OUTPUT_PREFIX.rstrip("/")) or []
+        except Exception:  # noqa: BLE001 -- the bundle's own rows still say what they know
+            pass
+    return artifacts
+
+
+def _describe_partly_checked(outputs: list[dict]) -> str | None:
+    """The output archives the job uploaded and could not check whole for secrets. Information only: the job does not
+    say it (a big checkpoint is one at every save), and it never changes the verdict."""
+    from .....generated.hold_reasons import quote_name
+
+    from ....capture.outputs import PARTLY_CHECKED
+
+    names = sorted(
+        name for name, row in find_newest(outputs).items()
+        if PARTLY_CHECKED.items() <= (meta := row.get("meta") or {}).items()
+        and meta.get("inspected_sha256") in (None, row.get("content_hash"))  # None: it went up in parts, hashed later
+    )
+    if not names:
+        return None
+    count = "1 output archive" if len(names) == 1 else f"{len(names)} output archives"
+    shown = ", ".join(quote_name(name) for name in names[:3])
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    return f"{count} could not be checked whole for secrets: {shown}{more}"
+
+
 def _failed_uploads(artifacts: list[dict]) -> list:
     """References from a FAILED managed upload: a capture gap (an intentional one is not: meta.upload)."""
     return [
@@ -312,25 +360,26 @@ def _failed_uploads(artifacts: list[dict]) -> list:
     ]
 
 
-def _is_archive_still_queued(snapshot_meta: dict, artifacts: list[dict]) -> bool:
-    """The code-snapshot row says its archive was queued (run open), and no landed upload of
-    THAT archive (its hash; a failed upload's reference row does not count) is in ``artifacts``.
-    A row the capture backfill converted to per-file storage holds its bytes elsewhere.
-    Twin: `app/runs/reads/reproduce.py` `_has_code_archive`."""
-    from ....run.files.code_upload import CODE_STORAGE_ARTIFACTS
+#: `meta.storage` of a snapshot that stored one row per file.
+_STORED_AS_FILES = "artifacts"
 
+
+def _is_archive_queued(snapshot_meta: dict) -> bool:
+    """Whether this older client's row only says that its archive was queued: another row must show that it landed. Not
+    for a run converted to one row per file. Twin: `app/files/artifacts/capture/old_copies/old_copies.py`."""
     code_bytes = snapshot_meta.get("code_bytes")
     if not isinstance(code_bytes, dict) or not code_bytes.get("queued"):
         return False
-    if CODE_STORAGE_ARTIFACTS in (snapshot_meta.get("storage"), code_bytes.get("storage")):
-        return False
-    archive_sha256 = code_bytes.get("archive_sha256")
-    if not isinstance(archive_sha256, str):
-        return True  # no usable hash: no landed row can be shown to be it
-    return not any(
-        item.get("kind") == "code_bytes"
-        and not item.get("is_reference")
-        and item.get("status", "complete") == "complete"
-        and item.get("content_hash") == archive_sha256
-        for item in artifacts
-    )
+    return _STORED_AS_FILES not in (snapshot_meta.get("storage"), code_bytes.get("storage"))
+
+
+def _has_old_archive(client, run_id: str, sha256: object) -> bool | None:
+    """Whether the run holds that very archive; None when the read failed, which says nothing about it."""
+    from ....run.readback.old_copy import load_old_copy
+
+    if not isinstance(sha256, str):
+        return False  # no usable hash: no archive can be shown to be it
+    try:
+        return any(archive.get("content_hash") == sha256 for archive in load_old_copy(client, run_id, paths=[""]).archives)
+    except Exception:  # noqa: BLE001 -- unread is not absent
+        return None

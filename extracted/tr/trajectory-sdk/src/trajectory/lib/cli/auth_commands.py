@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 from trajectory.lib.auth.credentials import DEFAULT_BASE_URL, AuthError, CredentialStore
-from trajectory.lib.auth.device import DeviceAuth
+from trajectory.lib.auth.device import MAX_DEVICE_LOGIN_TIMEOUT_SECONDS, DeviceAuth
 
 
 class AuthCommands:
@@ -46,7 +46,7 @@ class AuthCommands:
   def login(
     self,
     no_browser: bool = False,
-    timeout: float = 600,
+    timeout: float = MAX_DEVICE_LOGIN_TIMEOUT_SECONDS,
     expected_organization_key: str | None = None,
   ) -> dict[str, Any]:
     if expected_organization_key is not None and not expected_organization_key.strip():
@@ -210,7 +210,16 @@ def configure_parser(subparsers: Any) -> None:
     help="Require this organization key before accepting or saving a login",
   )
   login.add_argument("--no-browser", action="store_true")
-  login.add_argument("--timeout", type=float, default=600)
+  login.add_argument(
+    "--timeout",
+    type=float,
+    default=MAX_DEVICE_LOGIN_TIMEOUT_SECONDS,
+    help=(
+      "Seconds to wait for device login (default: %(default)s seconds). "
+      f"Maximum: {MAX_DEVICE_LOGIN_TIMEOUT_SECONDS} seconds "
+      f"({MAX_DEVICE_LOGIN_TIMEOUT_SECONDS // 60} minutes), the server's device code lifetime."
+    ),
+  )
   subparsers.add_parser("logout", help="Revoke a saved login")
   subparsers.add_parser("whoami", help="Verify credentials and show the current organization")
   profiles = subparsers.add_parser("profiles", help="List or select saved login profiles")

@@ -18,7 +18,7 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -33,6 +33,7 @@ from cayu.applications import CayuApp
 from cayu.approvals.actors import ResolutionActor, ResolutionActorSource
 from cayu.budgets.base import BudgetLimit, BudgetReservation
 from cayu.budgets.pricing import PriceBook, load_price_book
+from cayu.deadlines import ExecutionDeadlineExceeded
 from cayu.events import EventType
 from cayu.fork_controllers import (
     FORK_CONTROLLER_READ_DEFAULT_BYTES,
@@ -338,6 +339,15 @@ async def _stream(events):
     except (ForkControllerDenied, KeyError):
         await events.aclose()
         raise HTTPException(status_code=403, detail=_DENIED) from None
+    except ExecutionDeadlineExceeded:
+        await events.aclose()
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "execution_deadline_expired",
+                "message": "The execution deadline for this operation has expired.",
+            },
+        ) from None
     except ExecutionProfileAdoptionRejected:
         await events.aclose()
         raise HTTPException(
@@ -773,6 +783,7 @@ _FORK_BUDGET_VARIABLES = (
 )
 FORK_CONTROLLER_TOTAL_BUDGET_USD_VARIABLE = "CAYU_FORK_CONTROLLER_TOTAL_BUDGET_USD"
 FORK_CONTROLLER_TOTAL_BUDGET_EPOCH_VARIABLE = "CAYU_FORK_CONTROLLER_TOTAL_BUDGET_EPOCH"
+FORK_CONTROLLER_TOTAL_BUDGET_PERIOD_VARIABLE = "CAYU_FORK_CONTROLLER_TOTAL_BUDGET_PERIOD"
 FORK_CONTROLLER_PRICE_BOOK_VARIABLE = "CAYU_FORK_CONTROLLER_PRICE_BOOK"
 #: The variables ``fork_controller_from_environment`` reads, all reserved for it.
 FORK_CONTROLLER_ENVIRONMENT_VARIABLES = (
@@ -790,6 +801,7 @@ FORK_CONTROLLER_ENVIRONMENT_VARIABLES = (
     *_FORK_BUDGET_VARIABLES,
     FORK_CONTROLLER_TOTAL_BUDGET_USD_VARIABLE,
     FORK_CONTROLLER_TOTAL_BUDGET_EPOCH_VARIABLE,
+    FORK_CONTROLLER_TOTAL_BUDGET_PERIOD_VARIABLE,
     FORK_CONTROLLER_PRICE_BOOK_VARIABLE,
 )
 #: A controller enrolled from the environment acts as ``fork-controller:<name>``.
@@ -936,6 +948,15 @@ def _environment_total_budget_limit(
         raise ValueError(f"The controller total is invalid: {exc}") from None
 
 
+def _monthly_period(configured: Mapping[str, str]) -> Literal["month"] | None:
+    raw = configured.get(FORK_CONTROLLER_TOTAL_BUDGET_PERIOD_VARIABLE)
+    if raw is None:
+        return None
+    if raw.strip() != "month":
+        raise ValueError(f"{FORK_CONTROLLER_TOTAL_BUDGET_PERIOD_VARIABLE} must be 'month'.")
+    return "month"
+
+
 def _environment_total_budget_epoch(configured: Mapping[str, str]) -> str | None:
     """Read the total's epoch, which names the ledger the total charges."""
 
@@ -1077,6 +1098,7 @@ def fork_controller_from_environment(
                 configured, fork_budget_limit, cap_pricing
             ),
             total_budget_epoch=_environment_total_budget_epoch(configured),
+            total_budget_period=_monthly_period(configured),
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"The CAYU_FORK_CONTROLLER_* enrollment is invalid: {exc}") from None

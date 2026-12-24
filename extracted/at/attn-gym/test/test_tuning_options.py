@@ -9,24 +9,32 @@ import torch
 from attn_gym import linear, mla, sparse
 from attn_gym.linear import gdn, kda
 from attn_gym.linear import types as linear_types
+from attn_gym.linear.short_conv import types as short_conv_types
 from attn_gym.mla import api as mla_api
 from attn_gym.mla import paged_mla_decode
 from attn_gym.sparse.gather_attn import api as gather_attn_api
 from attn_gym.sparse.indexer import api as indexer_api
-from attn_gym.types import TUNING_OPTION_SPEC, TuningOptions, validate_kernel_options
+from attn_gym.types import (
+    BATCH_INVARIANT_OPTION_SPEC,
+    TUNING_OPTION_SPEC,
+    BatchInvariantOptions,
+    TuningOptions,
+    validate_kernel_options,
+)
 
 
 def short_conv_specs(decode: bool) -> tuple[dict, type]:
-    cute = pytest.importorskip("attn_gym.linear.short_conv.cute")
     if decode:
-        return cute.DECODE_KERNEL_OPTION_SPEC, cute.ShortConvDecodeKernelOptions
-    return cute.KERNEL_OPTION_SPEC, cute.ShortConvKernelOptions
+        return short_conv_types.DECODE_KERNEL_OPTION_SPEC, short_conv_types.ShortConvDecodeKernelOptions
+    return short_conv_types.KERNEL_OPTION_SPEC, short_conv_types.ShortConvKernelOptions
 
 
 # Each specification with the TypedDict that documents it.
 OPTION_SPECS = {
     "tuning": lambda: (TUNING_OPTION_SPEC, TuningOptions),
-    "chunk_gdn": lambda: (linear_types.SPLIT_OPTION_SPEC, linear_types.SplitOptions),
+    "batch_invariant": lambda: (BATCH_INVARIANT_OPTION_SPEC, BatchInvariantOptions),
+    "l2norm": lambda: (linear_types.L2NORM_OPTION_SPEC, linear_types.L2NormKernelOptions),
+    "chunk_gdn": lambda: (linear_types.GDN_KERNEL_OPTION_SPEC, linear_types.GDNKernelOptions),
     "chunk_kda": lambda: (linear_types.KERNEL_OPTION_SPEC, linear_types.KernelOptions),
     "recurrent": lambda: (
         linear_types.RECURRENT_OPTION_SPEC,
@@ -40,9 +48,13 @@ OPTION_SPECS = {
         indexer_api.KERNEL_OPTION_SPEC,
         indexer_api.IndexerKernelOptions,
     ),
-    "paged_mla_decode": lambda: (mla_api.KERNEL_OPTION_SPEC, TuningOptions),
+    "paged_mla_decode": lambda: (mla_api.KERNEL_OPTION_SPEC, mla.PagedMLADecodeKernelOptions),
     "causal_conv1d": lambda: short_conv_specs(decode=False),
     "causal_conv1d_decode": lambda: short_conv_specs(decode=True),
+    "paged_causal_conv1d": lambda: (
+        short_conv_types.PAGED_KERNEL_OPTION_SPEC,
+        short_conv_types.ShortConvPagedKernelOptions,
+    ),
 }
 # Module and name, because the staged and context-parallel operations load lazily.
 TUNED_OPERATIONS = [
@@ -61,6 +73,7 @@ TUNED_OPERATIONS = [
     (gdn, "chunk_gdn_prepare"),
     (gdn, "chunk_gdn_prepare_backward"),
     (gdn, "context_parallel_gdn"),
+    (linear, "causal_conv1d"),
 ]
 
 
@@ -91,9 +104,7 @@ def test_kernel_options_follow_one_contract(make_spec):
         for value in valid:
             assert resolve({name: value}) == {**defaults, name: value}
         for value in wrong:
-            with pytest.raises(
-                error, match=rf"kernel_options\['{name}'\] must be .*{re.escape(expected)}"
-            ):
+            with pytest.raises(error, match=rf"kernel_options\['{name}'\] must be .*{re.escape(expected)}"):
                 resolve({name: value})
 
     documented = {
@@ -120,7 +131,7 @@ REFERENCE_OPTIONS = {
     "chunk_kda": (
         linear.chunk_kda,
         kda_inputs,
-        {"autotune": False, "backend": "warpdrive", "exact_recompute": True},
+        {"autotune": False, "backend": "warpdrive", "exact_recompute": True, "device_plan": True},
     ),
     "recurrent_kda": (
         linear.recurrent_kda,
@@ -130,7 +141,7 @@ REFERENCE_OPTIONS = {
     "chunk_gdn": (
         linear.chunk_gdn,
         delta_rule_inputs,
-        {"autotune": False, "backend": "warpdrive"},
+        {"autotune": False, "backend": "warpdrive", "device_plan": True},
     ),
     "recurrent_gdn": (
         linear.recurrent_gdn,
@@ -140,9 +151,7 @@ REFERENCE_OPTIONS = {
 }
 
 
-@pytest.mark.parametrize(
-    "operation,make_inputs,options", REFERENCE_OPTIONS.values(), ids=REFERENCE_OPTIONS
-)
+@pytest.mark.parametrize("operation,make_inputs,options", REFERENCE_OPTIONS.values(), ids=REFERENCE_OPTIONS)
 def test_reference_validates_and_ignores_kernel_options(operation, make_inputs, options):
     """Kernel options choose how fused kernels run, so one dict serves both implementations."""
     inputs = make_inputs()
@@ -161,9 +170,31 @@ def test_kda_validates_exact_recompute(name, value):
         operation(*kda_inputs(), kernel_options={"exact_recompute": value})
 
 
+@pytest.mark.parametrize("op", [linear.recurrent_kda_decode, linear.recurrent_gdn_decode])
+def test_decode_validates_kernel_options(op):
+    tensors = [torch.empty(0)] * 7
+    with pytest.raises(TypeError, match="batch_invariant"):
+        op(*tensors, kernel_options={"batch_invariant": 1})
+    with pytest.raises(ValueError, match="autotune"):
+        op(*tensors, kernel_options={"autotune": True})
+
+
+def test_gate_validates_and_ignores_reference_options():
+    args = torch.randn(1, 4, 1, 8), torch.randn(1), torch.randn(1, 8)
+    expected = kda.bound_gate(*args, impl="reference")
+    actual = kda.bound_gate(*args, impl="reference", kernel_options={"batch_invariant": True})
+    assert torch.equal(actual, expected)
+    with pytest.raises(TypeError, match="batch_invariant"):
+        kda.bound_gate(*args, impl="reference", kernel_options={"batch_invariant": 1})
+
+
 def test_paged_mla_decode_validates_its_kernel_options():
     tensors = [torch.empty(0)] * 7
-    for kernel_options, error in (({"autotune": 1}, TypeError), ({"tune": True}, ValueError)):
+    for kernel_options, error in (
+        ({"autotune": 1}, TypeError),
+        ({"batch_invariant": 1}, TypeError),
+        ({"tune": True}, ValueError),
+    ):
         with pytest.raises(error, match="kernel_options|kernel options"):
             paged_mla_decode(
                 *tensors,
@@ -174,9 +205,7 @@ def test_paged_mla_decode_validates_its_kernel_options():
             )
 
 
-@pytest.mark.parametrize(
-    ("module", "name"), TUNED_OPERATIONS, ids=[name for _, name in TUNED_OPERATIONS]
-)
+@pytest.mark.parametrize(("module", "name"), TUNED_OPERATIONS, ids=[name for _, name in TUNED_OPERATIONS])
 def test_autotune_keyword_argument_is_gone(module, name):
     pytest.importorskip("triton")
     pytest.importorskip("cutlass")

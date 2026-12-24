@@ -3,12 +3,15 @@ import json
 import logging
 import os
 import re
-import tempfile
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, ClassVar
 
 from tensor_grep.backends.base import BackendExecutionError, ComputeBackend
+from tensor_grep.backends.cache_identity import (
+    read_persisted_search_cache,
+    write_persisted_search_cache,
+)
 from tensor_grep.core.config import SearchConfig, configured_positive_int, validate_max_count
 from tensor_grep.core.lang_suffixes import JS_TS_SUFFIXES, TS_SUFFIXES
 from tensor_grep.core.result import MatchLine, SearchResult, split_source_lines
@@ -40,6 +43,7 @@ _AST_EXTENSION_LANGUAGES = {
     **dict.fromkeys(JS_TS_SUFFIXES - TS_SUFFIXES, "javascript"),  # .js .jsx .mjs .cjs
     **dict.fromkeys(TS_SUFFIXES - {".tsx"}, "typescript"),  # .ts .mts .cts
     ".tsx": "tsx",
+    ".rs": "rust",
 }
 
 
@@ -397,8 +401,11 @@ class AstBackend(ComputeBackend):
             return None
 
         try:
-            payload = json.loads(cache_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            payload = json.loads(read_persisted_search_cache(cache_path).decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+
+        if not isinstance(payload, dict):
             return None
 
         signature = payload.get("file_signature")
@@ -417,28 +424,79 @@ class AstBackend(ComputeBackend):
 
         matches = []
         for match in matches_payload:
+            if not isinstance(match, dict):
+                return None
             try:
-                start_byte = (
-                    int(match["start_byte"]) if match.get("start_byte") is not None else None
-                )
-                end_byte = int(match["end_byte"]) if match.get("end_byte") is not None else None
+                raw_start_byte = match.get("start_byte")
+                raw_end_byte = match.get("end_byte")
+                raw_line_number = match["line_number"]
+                if (
+                    isinstance(raw_line_number, bool)
+                    or not isinstance(raw_line_number, int)
+                    or raw_line_number < 1
+                    or (
+                        raw_start_byte is not None
+                        and (
+                            isinstance(raw_start_byte, bool)
+                            or not isinstance(raw_start_byte, int)
+                            or raw_start_byte < 0
+                        )
+                    )
+                    or (
+                        raw_end_byte is not None
+                        and (
+                            isinstance(raw_end_byte, bool)
+                            or not isinstance(raw_end_byte, int)
+                            or raw_end_byte < 0
+                        )
+                    )
+                    or (
+                        raw_start_byte is not None
+                        and raw_end_byte is not None
+                        and raw_end_byte < raw_start_byte
+                    )
+                ):
+                    return None
+                start_byte = raw_start_byte
+                end_byte = raw_end_byte
+                line_number = raw_line_number
+                raw_text = match["text"]
+                raw_file = match["file"]
+                if not isinstance(raw_text, str) or not isinstance(raw_file, str):
+                    return None
+                text = raw_text
+                match_file = raw_file
             except (KeyError, TypeError, ValueError):
                 return None
             matches.append(
                 MatchLine(
-                    line_number=int(match["line_number"]),
-                    text=str(match["text"]),
-                    file=str(match["file"]),
+                    line_number=line_number,
+                    text=text,
+                    file=match_file,
                     start_byte=start_byte,
                     end_byte=end_byte,
                     citation_matched=True,
                 )
             )
 
+        raw_total_files = payload.get("total_files", 0)
+        raw_total_matches = payload.get("total_matches", len(matches))
+        if (
+            isinstance(raw_total_files, bool)
+            or not isinstance(raw_total_files, int)
+            or raw_total_files < 0
+            or isinstance(raw_total_matches, bool)
+            or not isinstance(raw_total_matches, int)
+            or raw_total_matches < 0
+            or raw_total_matches != len(matches)
+            or raw_total_files != (1 if matches else 0)
+        ):
+            return None
+
         return SearchResult(
             matches=matches,
-            total_files=int(payload.get("total_files", 0)),
-            total_matches=int(payload.get("total_matches", len(matches))),
+            total_files=raw_total_files,
+            total_matches=raw_total_matches,
             routing_backend="AstBackend",
             routing_reason="ast_structural_match_cached",
             routing_distributed=False,
@@ -471,27 +529,9 @@ class AstBackend(ComputeBackend):
         file_path: str,
         cache_label: str,
     ) -> None:
-        tmp_path: Path | None = None
-        try:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=cache_path.parent,
-                prefix=f".{cache_path.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as tmp_file:
-                tmp_path = Path(tmp_file.name)
-                tmp_file.write(json.dumps(payload, indent=2, sort_keys=True))
-            os.replace(tmp_path, cache_path)
-        except OSError:
-            logger.debug("Failed to write %s for %s", cache_label, file_path, exc_info=True)
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        encoded = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
+        if not write_persisted_search_cache(cache_path, encoded):
+            logger.debug("Failed to write %s for %s", cache_label, file_path)
 
     def _persist_result_cache(
         self,
@@ -592,8 +632,11 @@ class AstBackend(ComputeBackend):
             return None
 
         try:
-            payload = json.loads(cache_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            payload = json.loads(read_persisted_search_cache(cache_path).decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+
+        if not isinstance(payload, dict):
             return None
 
         if payload.get("file_signature") != list(cache_signature):
@@ -617,7 +660,10 @@ class AstBackend(ComputeBackend):
                 if (
                     not isinstance(span, list)
                     or len(span) != 3
-                    or any(not isinstance(value, int) for value in span)
+                    or any(isinstance(value, bool) or not isinstance(value, int) for value in span)
+                    or span[0] < 1
+                    or span[1] < 0
+                    or span[2] < span[1]
                 ):
                     return None
                 normalized_spans.append((int(span[0]), int(span[1]), int(span[2])))

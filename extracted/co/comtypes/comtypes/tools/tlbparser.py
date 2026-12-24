@@ -3,10 +3,9 @@ import sys
 import warnings
 from _ctypes import COMError
 from collections.abc import Mapping
-from ctypes import alignment, c_void_p, sizeof, windll
+from ctypes import POINTER, addressof, alignment, c_void_p, cast, sizeof, windll
 from ctypes.wintypes import MAX_PATH
-from typing import Any, Optional, TypeVar
-from typing import Union as _UnionT
+from typing import Any, TypeVar
 
 from comtypes import IUnknown, automation, typeinfo
 from comtypes.tools import typedesc
@@ -16,7 +15,7 @@ is_64bits = sys.maxsize > 2**32
 
 
 ################################
-_PT = TypeVar("_PT", bound=_UnionT["ParsedType", "SpecType"])
+_PT = TypeVar("_PT", bound="ParsedType | SpecType")
 
 
 def PTR(typ: _PT) -> typedesc.PointerType[_PT]:
@@ -49,7 +48,6 @@ HRESULT_type = typedesc.Typedef("HRESULT", ulong_type)
 VARIANT_type = typedesc.Structure(
     "VARIANT",
     align=alignment(automation.VARIANT) * 8,
-    members=[],
     size=sizeof(automation.VARIANT) * 8,
 )
 
@@ -83,7 +81,6 @@ IDISPATCH_type.extend_members(
 DECIMAL_type = typedesc.Structure(
     "DECIMAL",
     align=alignment(automation.DECIMAL) * 8,
-    members=[],
     size=sizeof(automation.DECIMAL) * 8,
 )
 
@@ -135,25 +132,25 @@ COMTYPES = {
 # automation.VT_ARRAY = 8192
 # automation.VT_BYREF = 16384
 
-ParsedType = _UnionT[
-    typedesc.TypeLib,
-    typedesc.Constant,
-    typedesc.External,
-    typedesc.CoClass,
-    typedesc.ComInterface,
-    typedesc.DispInterface,
-    typedesc.Typedef["_UnionT[ParsedType, SpecType]"],
-    typedesc.Structure,
-    typedesc.Union,
-    typedesc.Enumeration,
-]
+ParsedType = (
+    typedesc.TypeLib
+    | typedesc.Constant
+    | typedesc.External
+    | typedesc.CoClass
+    | typedesc.ComInterface
+    | typedesc.DispInterface
+    | typedesc.Typedef["ParsedType | SpecType"]
+    | typedesc.Structure
+    | typedesc.Union
+    | typedesc.Enumeration
+)
 
-SpecType = _UnionT[
-    typedesc.FundamentalType,
-    typedesc.PointerType["_UnionT[ParsedType, SpecType]"],
-    typedesc.ArrayType["_UnionT[ParsedType, SpecType]"],
-    typedesc.SAFEARRAYType["_UnionT[ParsedType, SpecType]"],
-]
+SpecType = (
+    typedesc.FundamentalType
+    | typedesc.PointerType["ParsedType | SpecType"]
+    | typedesc.ArrayType["ParsedType | SpecType"]
+    | typedesc.SAFEARRAYType["ParsedType | SpecType"]
+)
 ################################################################
 
 
@@ -168,17 +165,26 @@ class Parser:
 
     def make_type(
         self, tdesc: typeinfo.TYPEDESC, tinfo: typeinfo.ITypeInfo
-    ) -> _UnionT[ParsedType, SpecType]:
+    ) -> ParsedType | SpecType:
         if tdesc.vt in COMTYPES:
             return COMTYPES[tdesc.vt]
         if tdesc.vt == automation.VT_CARRAY:
             arraydesc: typeinfo.tagARRAYDESC = tdesc._.lpadesc[0]
             typ = self.make_type(arraydesc.tdescElem, tinfo)
-            for i in range(arraydesc.cDims):
+            # `rgbounds` is declared as `SAFEARRAYBOUND * 1`, but it holds
+            # `cDims` entries, so read them through a pointer to its memory.
+            bounds = cast(
+                addressof(arraydesc) + typeinfo.tagARRAYDESC.rgbounds.offset,
+                POINTER(typeinfo.SAFEARRAYBOUND),
+            )
+            # The bounds are in declaration order (`m[4][3]` -> 4, 3).  Wrap
+            # the last one first, so that `m[4][3]` becomes
+            # `(c_double * 3) * 4`, matching the C memory layout.
+            for i in reversed(range(arraydesc.cDims)):
                 typ = typedesc.ArrayType(
                     typ,
-                    arraydesc.rgbounds[i].lLbound,
-                    arraydesc.rgbounds[i].cElements - 1,
+                    bounds[i].lLbound,
+                    bounds[i].cElements - 1,
                 )
             return typ
         elif tdesc.vt == automation.VT_PTR:
@@ -196,7 +202,7 @@ class Parser:
                     f"\n\tgenerating type '{type_name}' instead"
                 )
                 warnings.warn(message, UserWarning)
-                result = typedesc.Structure(type_name, align=8, members=[], size=0)
+                result = typedesc.Structure(type_name, align=8, size=0)
                 return result
             result = self.parse_typeinfo(ti)
             assert result is not None, ti.GetDocumentation(-1)[0]
@@ -230,33 +236,25 @@ class Parser:
     def ParseRecord(
         self, tinfo: typeinfo.ITypeInfo, ta: typeinfo.TYPEATTR
     ) -> typedesc.Structure:
-        members = []  # will be filled later
         struct_name, doc, helpcntext, helpfile = tinfo.GetDocumentation(-1)
-        struct = typedesc.Structure(
-            struct_name,
-            align=ta.cbAlignment * 8,
-            members=members,
-            size=ta.cbSizeInstance * 8,
-        )
-        self._register(struct_name, struct)
-
         tlib, _ = tinfo.GetContainingTypeLib()
         tlib_ta = tlib.GetLibAttr()
         # If this is a 32-bit typlib being loaded in a 64-bit process, then the
         # size and alignment are incorrect. Set the size to None to disable
         # size checks and correct the alignment.
         if is_64bits and tlib_ta.syskind == typeinfo.SYS_WIN32:
-            struct.size = None
-            struct.align = 64
-
+            size, align = None, 64
+        else:
+            size, align = ta.cbSizeInstance * 8, ta.cbAlignment * 8
         if ta.guid:
-            struct._recordinfo_ = (
-                str(tlib_ta.guid),
-                tlib_ta.wMajorVerNum,
-                tlib_ta.wMinorVerNum,
-                tlib_ta.lcid,
-                str(ta.guid),
-            )
+            ma, mi, lcid = tlib_ta.wMajorVerNum, tlib_ta.wMinorVerNum, tlib_ta.lcid
+            guids = str(tlib_ta.guid), ma, mi, lcid, str(ta.guid)
+        else:
+            guids = None
+        struct = typedesc.Structure(
+            struct_name, align=align, size=size, recordinfo=guids
+        )
+        self._register(struct_name, struct)
 
         for i in range(ta.cVars):
             vd = tinfo.GetVarDesc(i)
@@ -265,7 +263,7 @@ class Parser:
             assert vd.varkind == typeinfo.VAR_PERINSTANCE
             typ = self.make_type(vd.elemdescVar.tdesc, tinfo)
             field = typedesc.Field(name, typ, None, offset)  # bits
-            members.append(field)
+            struct.add_member(field)
         return struct
 
     # TKIND_MODULE = 2
@@ -314,7 +312,7 @@ class Parser:
     # TKIND_INTERFACE = 3
     def ParseInterface(
         self, tinfo: typeinfo.ITypeInfo, ta: typeinfo.TYPEATTR
-    ) -> Optional[typedesc.ComInterface]:
+    ) -> typedesc.ComInterface | None:
         itf_name, itf_doc = tinfo.GetDocumentation(-1)[0:2]
         assert ta.cImplTypes <= 1
         if ta.cImplTypes == 0 and itf_name != "IUnknown":
@@ -608,23 +606,17 @@ class Parser:
         self, tinfo: typeinfo.ITypeInfo, ta: typeinfo.TYPEATTR
     ) -> typedesc.Union:
         union_name, doc, helpcntext, helpfile = tinfo.GetDocumentation(-1)
-        members = []
-        union = typedesc.Union(
-            union_name,
-            align=ta.cbAlignment * 8,
-            members=members,
-            size=ta.cbSizeInstance * 8,
-        )
-        self._register(union_name, union)
-
         tlib, _ = tinfo.GetContainingTypeLib()
         tlib_ta = tlib.GetLibAttr()
         # If this is a 32-bit typlib being loaded in a 64-bit process, then the
         # size and alignment are incorrect. Set the size to None to disable
         # size checks and correct the alignment.
         if is_64bits and tlib_ta.syskind == typeinfo.SYS_WIN32:
-            union.size = None
-            union.align = 64
+            size, align = None, 64
+        else:
+            size, align = ta.cbSizeInstance * 8, ta.cbAlignment * 8
+        union = typedesc.Union(union_name, align=align, size=size)
+        self._register(union_name, union)
 
         for i in range(ta.cVars):
             vd = tinfo.GetVarDesc(i)
@@ -633,12 +625,12 @@ class Parser:
             assert vd.varkind == typeinfo.VAR_PERINSTANCE
             typ = self.make_type(vd.elemdescVar.tdesc, tinfo)
             field = typedesc.Field(name, typ, None, offset)  # bits
-            members.append(field)
+            union.add_member(field)
         return union
 
     ################################################################
 
-    def _typelib_module(self, tlib: Optional[typeinfo.ITypeLib] = None) -> str:
+    def _typelib_module(self, tlib: typeinfo.ITypeLib | None = None) -> str:
         if tlib is None:
             tlib = self.tlib
         # return a string that uniquely identifies a typelib.
@@ -647,9 +639,9 @@ class Parser:
 
     def _register(
         self,
-        name: Optional[str],
+        name: str | None,
         value: ParsedType,
-        tlib: Optional[typeinfo.ITypeLib] = None,
+        tlib: typeinfo.ITypeLib | None = None,
     ) -> None:
         modname = self._typelib_module(tlib)
         fullname = f"{modname}.{name}"
@@ -661,7 +653,7 @@ class Parser:
             raise ValueError(f"Bug: Multiple registered name '{name}': {value!r}")
         self.items[fullname] = value
 
-    def parse_typeinfo(self, tinfo: typeinfo.ITypeInfo) -> Optional[ParsedType]:
+    def parse_typeinfo(self, tinfo: typeinfo.ITypeInfo) -> ParsedType | None:
         name = tinfo.GetDocumentation(-1)[0]
         modname = self._typelib_module()
         try:
@@ -706,7 +698,7 @@ class Parser:
 
     def _parse_DualInterface(
         self, tinfo: typeinfo.ITypeInfo
-    ) -> Optional[typedesc.ComInterface]:
+    ) -> typedesc.ComInterface | None:
         ta = tinfo.GetTypeAttr()
         assert ta.typekind == typeinfo.TKIND_INTERFACE
         return self.ParseInterface(tinfo, ta)
@@ -801,7 +793,7 @@ class TypeLibParser(Parser):
 # path = r"c:\vc98\include\activscp.tlb"
 
 
-def get_tlib_filename(tlib: typeinfo.ITypeLib) -> Optional[str]:
+def get_tlib_filename(tlib: typeinfo.ITypeLib) -> str | None:
     # seems if the typelib is not registered, there's no way to
     # determine the filename.
     la = tlib.GetLibAttr()

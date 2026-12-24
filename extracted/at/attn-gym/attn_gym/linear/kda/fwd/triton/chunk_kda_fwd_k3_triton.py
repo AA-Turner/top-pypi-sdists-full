@@ -13,7 +13,7 @@ import triton
 import triton.language as tl
 from torch._subclasses.fake_tensor import FakeTensor
 
-from attn_gym._backends.triton.utils import ptr_offset, requires_int64_offsets
+from attn_gym._backends.triton.utils import launch_addressed, ptr_offset
 from attn_gym.linear._delta_rule.triton.chunk_scheduler import (
     RaggedChunkMetadata,
     load_ragged_chunk_count,
@@ -497,46 +497,35 @@ def chunk_kda_fwd_k3b_triton(
     if isinstance(q, FakeTensor) or capacity == 0:
         return akk_od
 
-    q_view, k_view, gate_view = q[0], k[0], gate[0]
-    beta_view, output_view = beta[0], aqk[0]
     cu_seqlens = None if metadata is None else metadata.cu_seqlens
     chunk_offsets = None if metadata is None else metadata.chunk_offsets
-    chunk_kda_fwd_k3_triton_kernel[(capacity, heads)](
-        q_view,
-        k_view,
-        gate_view,
-        beta_view,
-        output_view,
+    launch_addressed(
+        chunk_kda_fwd_k3_triton_kernel[(capacity, heads)],
+        q,
+        k,
+        gate,
+        beta,
+        aqk,
         akk_od,
         cu_seqlens,
         chunk_offsets,
         0 if metadata is None else metadata.cu_seqlens.shape[0] - 1,
         float(scale),
-        q_view.stride(0),
-        q_view.stride(1),
-        k_view.stride(0),
-        k_view.stride(1),
-        gate_view.stride(0),
-        gate_view.stride(1),
-        beta_view.stride(0),
-        beta_view.stride(1),
-        output_view.stride(0),
-        output_view.stride(1),
+        q.stride(1),
+        q.stride(2),
+        k.stride(1),
+        k.stride(2),
+        gate.stride(1),
+        gate.stride(2),
+        beta.stride(1),
+        beta.stride(2),
+        aqk.stride(1),
+        aqk.stride(2),
         H=heads,
         K=key_dim,
         BT=_CHUNK_SIZE,
         BC=_SUBCHUNK_SIZE,
         BK=32,
-        USE_INT64_OFFSETS=requires_int64_offsets(
-            q_view,
-            k_view,
-            gate_view,
-            beta_view,
-            output_view,
-            akk_od,
-            cu_seqlens,
-            chunk_offsets,
-        ),
         FASTMATH=fastmath,
         enable_reflect_ftz=fastmath,
         num_warps=4,

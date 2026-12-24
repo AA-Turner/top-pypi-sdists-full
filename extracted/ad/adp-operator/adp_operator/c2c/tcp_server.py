@@ -206,7 +206,7 @@ def start_tcp_server(
                 handle_tcp_client(
                     connection, address, node_id, registry, state, executor,
                     request_tracker, stop_event, event_bus, instance_id,
-                    liveness_monitor,
+                    connections, liveness_monitor,
                 )
             finally:
                 with clients_lock:
@@ -239,6 +239,7 @@ def handle_tcp_client(
     stop_event: threading.Event,
     event_bus: EventBus,
     instance_id: str,
+    connections: set[socket.socket],
     liveness_monitor=None,
 ) -> None:
     session = False
@@ -398,7 +399,8 @@ def handle_tcp_client(
             session = message.get("session", False)
             _handle_tcp_message(
                 connection, address, node_id, registry, state, executor,
-                request_tracker, stop_event, event_bus, instance_id, message,
+                request_tracker, stop_event, event_bus, instance_id,
+                connections, message,
                 peer,
             )
             if not session:
@@ -462,7 +464,8 @@ def handle_tcp_client(
 
 def _handle_tcp_message(
     connection, address, node_id, registry, state, executor,
-    request_tracker, stop_event, event_bus, instance_id, message, peer_handshake,
+    request_tracker, stop_event, event_bus, instance_id, connections, message,
+    peer_handshake,
 ):
     node_id, instance_id = state.identity()
     message_type = message.get("type")
@@ -470,46 +473,58 @@ def _handle_tcp_message(
     route_supplied = message_type != "probe" and "route" in message
     route = message.get("route") if message_type != "probe" else None
     resolve_executor = getattr(executor, "resolve_executor", None)
-    target_executor = (
-        resolve_executor(message.get("operator_name"))
-        if callable(resolve_executor)
-        else executor
-    )
-    def executor_online(candidate) -> bool:
-        return not getattr(candidate, "remote_endpoint", False) or bool(
-            getattr(candidate, "business_online", False)
-        )
-    # 多 Generation 底层的最终两跳是底层 instance_id -> Generation instance_id。
-    if (
-        callable(resolve_executor)
-        and isinstance(route, list)
-        and len(route) == 2
-        and route[0] in (node_id, instance_id)
-    ):
-        generation_executor = resolve_executor(route[1])
-        if generation_executor is not None:
-            target_executor = generation_executor
-            message["_generation_instance_id"] = route[1]
-    if message_type == "channel" and target_executor is executor:
-        resolve_channel = getattr(executor, "resolve_channel", None)
-        if callable(resolve_channel):
-            target_executor = resolve_channel(message.get("channel"))
     parent_terminal_route = (
         isinstance(route, list)
         and route in ([node_id], [instance_id])
     )
+    # 两跳可能是父层 -> Generation，也可能是父层 -> 另一个父层。
+    last_hop = (
+        isinstance(route, list)
+        and len(route) == 2
+        and route[0] in (node_id, instance_id)
+    )
+    is_channel = message_type in {"channel", "channel_close"}
+    if is_channel and callable(resolve_executor):
+        # resolve_executor(None) 会选中默认 Generation，可能把外部请求
+        # 送回发起连接的业务进程。只有目标在本机时才交给业务进程。
+        target_executor = None
+        if last_hop or parent_terminal_route or not route_supplied:
+            target = route[-1] if route_supplied else message.get("identifier")
+            if target in (None, node_id, instance_id):
+                target = message.get("operator_name")
+            if target:
+                target_executor = resolve_executor(target)
+                if target_executor is not None and target != target_executor.operator_name:
+                    message["_generation_instance_id"] = target
+            elif not last_hop:
+                target_executor = executor.resolve_channel(message.get("channel"))
+                if target_executor is None:
+                    send_routing_error(
+                        connection, message, node_id,
+                        f"无法唯一确定通道提供者: {message.get('channel')}",
+                    )
+                    return
+    else:
+        target_executor = (
+            resolve_executor(message.get("operator_name"))
+            if callable(resolve_executor)
+            else executor
+        )
+        if last_hop and callable(resolve_executor):
+            generation_executor = resolve_executor(route[1])
+            if generation_executor is not None:
+                target_executor = generation_executor
+                message["_generation_instance_id"] = route[1]
+
+    def executor_online(candidate) -> bool:
+        return not getattr(candidate, "remote_endpoint", False) or bool(
+            getattr(candidate, "business_online", False)
+        )
+
     if (
         getattr(target_executor, "remote_endpoint", False)
         and message_type in BUSINESS_ENDPOINT_TYPES
-        and (
-            not route_supplied
-            or parent_terminal_route
-            or (
-                isinstance(route, list)
-                and len(route) == 2
-                and route[0] in (node_id, instance_id)
-            )
-        )
+        and (not route_supplied or parent_terminal_route or last_hop)
     ):
         if not executor_online(target_executor):
             runtime_info = target_executor.get_runtime_info()
@@ -563,7 +578,7 @@ def _handle_tcp_message(
         # 业务进程只接收标准业务消息，不需要认识宿主的内部实例 ID。
         business_message = dict(message)
         business_message.pop("route", None)
-        if message_type == "subscription_stream":
+        if is_channel or message_type == "subscription_stream":
             # identifier 指向已经消费本次路由的物理父层。继续传给
             # Generation 会让它把长连接重新路由回父层，形成循环。
             business_message.pop("identifier", None)
@@ -1103,27 +1118,55 @@ def _handle_tcp_message(
         return
     if message_type == "channel":
         channel = message.get("channel")
+        channel_session_id = message.get("channel_session_id")
+        channel_started = time.monotonic()
+        logging.info(
+            "[通道] 收到请求: node_id=%s instance_id=%s peer_instance_id=%s "
+            "channel=%s session_id=%s remote=%s:%s active_connections=%s",
+            node_id,
+            instance_id,
+            (peer_handshake or {}).get("instance_id"),
+            channel,
+            channel_session_id,
+            address[0],
+            address[1],
+            len(connections),
+        )
         try:
             channels = target_executor.get_runtime_info().get("channels", {}) if target_executor else {}
             config = channels.get(channel, {})
             port = config.get("port") if isinstance(config, dict) else None
             if not isinstance(port, int):
                 raise ValueError(f"节点 {node_id} 未提供通道: {channel}")
-            event_bus.publish(make_run_event(
-                message, "run_start", "started", node_id=node_id,
-            ))
-            try:
-                # Channel 已经有独立的 TCP 服务端口；它不是算子业务任务。
-                # 若进入 OperatorExecutor 队列和 business_execution_lock，
-                # 一个长连接会占住全局执行锁，后续 channel 在收到 ACK 前
-                # 就超时。当前连接处理线程直接完成握手并 relay，各 channel
-                # 之间以及 channel 与普通 run/call 之间保持并发。
-                open_tcp_channel(connection, message, port)
-            finally:
-                event_bus.publish(make_run_event(
-                    message, "run_end", "completed", node_id=node_id,
-                ))
+            # Channel 是原始 TCP 转发连接，不是算子 run。把每次建连都
+            # 发布成 run_start/run_end 会污染运行事件并放大跨节点事件流。
+            # 当前连接处理线程直接完成握手并 relay，各 channel 之间以及
+            # channel 与普通 run/call 之间保持并发。
+            open_tcp_channel(connection, message, port)
+            logging.info(
+                "[通道] 连接结束: node_id=%s instance_id=%s peer_instance_id=%s "
+                "channel=%s session_id=%s elapsed=%.3fs active_connections=%s",
+                node_id,
+                instance_id,
+                (peer_handshake or {}).get("instance_id"),
+                channel,
+                channel_session_id,
+                time.monotonic() - channel_started,
+                len(connections),
+            )
         except Exception as error:
+            logging.warning(
+                "[通道] 建立或转发失败: node_id=%s instance_id=%s "
+                "peer_instance_id=%s channel=%s session_id=%s error=%s "
+                "active_connections=%s",
+                node_id,
+                instance_id,
+                (peer_handshake or {}).get("instance_id"),
+                channel,
+                channel_session_id,
+                error,
+                len(connections),
+            )
             try:
                 send_json(connection, {
                     "type": "channel_ack",

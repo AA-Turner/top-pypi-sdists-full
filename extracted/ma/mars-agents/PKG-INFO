@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mars-agents
-Version: 0.51.1
+Version: 0.52.0
 Classifier: Development Status :: 3 - Alpha
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Rust
@@ -8,7 +8,6 @@ Classifier: Topic :: Software Development :: Build Tools
 License-File: LICENSE
 Summary: Agent package manager for .agents/ directories
 Keywords: agents,package-manager,ai,cli
-Home-Page: https://github.com/haowjy/mars-agents
 License: MIT
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM

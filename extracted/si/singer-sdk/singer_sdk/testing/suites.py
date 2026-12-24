@@ -43,6 +43,7 @@ from .target_tests import (
     TargetSchemaNoProperties,
     TargetSchemaUpdates,
     TargetSpecialCharsInAttributes,
+    TargetStringFormats,
 )
 from .templates import TestTemplate
 
@@ -74,7 +75,7 @@ class SingerTestSuite(t.Generic[T]):
         "tap_stream_attribute",
         "target",
     ]
-    tests: list[type[T]]
+    tests: t.Sequence[type[T]]
 
 
 # Tap Test Suites
@@ -132,5 +133,6 @@ target_tests = SingerTestSuite(
         TargetSchemaNoProperties,
         TargetSchemaUpdates,
         TargetSpecialCharsInAttributes,
+        TargetStringFormats,
     ],
 )

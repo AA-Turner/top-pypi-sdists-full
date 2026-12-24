@@ -168,11 +168,14 @@ class CodexSource:
 
     # --- actions ------------------------------------------------------------------------------
 
-    def start(self, cwd: str, name: str | None) -> Session:
+    def start(self, cwd: str, name: str | None, *, model: str | None = None, effort: str | None = None) -> Session:
         """A new headless thread in `cwd`; its first message starts it working."""
         if not self._connected and not self._connect():
             raise Unavailable("the Codex app-server is not running")
-        started = self.port.request("thread/start", {"cwd": cwd, **self.options})
+        params: dict[str, Any] = {"cwd": cwd, **self.options}
+        if model:
+            params["model"] = model
+        started = self.port.request("thread/start", params)
         raw = started.get("thread")
         if not isinstance(raw, dict):
             raise Unavailable("the Codex app-server started no thread")
@@ -181,6 +184,7 @@ class CodexSource:
             raw["name"] = name
         with self._lock:
             thread = self._adopt(raw, [])
+            thread.effort = effort
             self.store.save(list(self.threads))
             return to_session(thread, self.shared, self.errors)
 
@@ -227,11 +231,14 @@ class CodexSource:
         if text.strip() or not message:  # a picture alone goes without words
             message.append({"type": "text", "text": text})
         with self._lock:
-            turn_id = self._thread(session_id).turn_id
+            thread = self._thread(session_id)
+            turn_id, effort = thread.turn_id, thread.effort
         if turn_id:  # working: add to the turn in flight
             self.port.request("turn/steer", {"threadId": session_id, "expectedTurnId": turn_id, "input": message})
         else:
-            self.port.request("turn/start", {"threadId": session_id, "input": message})
+            picked = {"effort": effort} if effort else {}  # for this turn and those after it: thread/start takes none
+            self.port.request("turn/start", {"threadId": session_id, "input": message, **picked})
+            thread.effort = None
 
     def _saved(self, images: list[ImageInput]) -> list[str]:
         """The pictures' paths, each saved before anything is sent: the app-server reads the files itself, from a

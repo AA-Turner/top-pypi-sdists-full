@@ -1,6 +1,6 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: adp_operator
-Version: 1.3.55
+Version: 1.3.63
 Summary: ADP operator management and C2C runtime tools
 Requires-Python: >=3.9
 Description-Content-Type: text/markdown
@@ -20,8 +20,15 @@ Requires-Dist: cryptography
 Requires-Dist: watchdog
 Requires-Dist: websockets
 Requires-Dist: clickhouse_driver
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: requires-dist
+Dynamic: requires-python
+Dynamic: summary
 
 # ADP Operator
+
+[使用指南](docs/index.md) · [发现与路由](docs/04-c2c-routing.md) · [数据库通道](docs/06-channels-and-files.md) · [节点业务订阅](docs/15-node-subscriptions.md)
 
 ## C2C 连接首包
 
@@ -103,7 +110,7 @@ C2C TCP 连接建立后，双方必须先交换固定长度的二进制首包。
 
 `route_probe` 返回的 `route` 只包含探测请求实际经过的 `instance_id`。注册表中的 `via`、远端服务目录或历史可达信息只能用于选择探测方向，不能用于拼接或压缩返回路径。因此返回路径中的任意两个相邻实例都必须能够作为实际业务转发的相邻跳。`route_probe` 收到第一条有效路径后立即返回，不等待全网结果，也不保证该路径最短。
 
-单目标 `route_probe` 不缓存完整路径。每次自动寻址都会重新沿当前 `event_peers()` 传播边界探测，避免复用已经注销的 Generation `instance_id`。`route_probe_group` 同样在请求窗口内收集当前同名实例。
+`route_probe` 和 `route_probe_group` 在父层之间传播。目标父层可直接返回本机 Generation 末跳，跨网时由 Bridge Generation 承载虚拟父层的传输。普通 Generation 不参与路由探测扩散。单目标网络探测按 `identifier` 合并并发请求，路径和空结果均缓存 30 秒。分组探测独立收集响应。
 
 #### 指定路径的有指向指令
 
@@ -151,7 +158,7 @@ session.sync_files(
 
 省略 `route` 时保持原有行为：按 `operator_name` 主动探测并使用第一条有效路径。
 
-传入的明确 `route` 不是永久缓存。通常情况下，如果本地目录已经找不到旧路径的下一跳，发送端会使用最后一项 `instance_id` 重新执行 `route_probe`。当前源码还有一个例外：运行时如果已经把该 Generation 路径标记失效，`_select_route()` 会按 `operator_name` 重新探测，结果可能指向另一个同名实例。这个分支不保证仍到达原实例；未明确指定路径时，每次发送都重新探测。
+传入的明确 `route` 不是永久缓存。通常情况下，如果本地目录已经找不到旧路径的下一跳，发送端会使用最后一项 `instance_id` 重新执行 `route_probe`。当前源码还有一个例外：运行时如果已经把该 Generation 路径标记失效，`_select_route()` 会按 `operator_name` 重新探测，结果可能指向另一个同名实例。这个分支不保证仍到达原实例；未明确指定路径时，自动寻址可复用上述短期探测结果。
 
 #### 无指向指令
 
@@ -165,7 +172,7 @@ session.sync_files(
 | 同名实例路径集合 | `route_probe_group` | 搜索内部网络和本地 Bridge 可达网络，返回全部同名实例的真实路径 |
 | 全量聚合 | `scan` | 在响应窗口内收集所有扫描节点的结果，依次合并并去重 |
 | 注册表扇出聚合 | 无 `identifier` 的 `kill` | 向当前已知节点发送终止请求，合并终止数量和错误 |
-| 全域广播 | `event` | 所有可达节点处理并继续传播，每一跳只返回传输确认，不收集业务结果 |
+| 事件传播 | `event` | 按候选节点、目标和中继条件逐跳发送，确认传输，不收集业务结果 |
 
 `scan` 和 `kill` 都会合并多个结果，但实现不同：`scan` 是具有 TTL 和请求去重的网络传播波；`kill` 根据当前注册表向已知节点扇出有指向请求。
 
@@ -181,16 +188,14 @@ session.sync_files(
 | 多响应合并 | `scan`、全网 `kill` | 收集多个节点的结果后合并 |
 | 广播与逐跳确认 | `event` | 每一跳返回 `event_ack`，不返回业务处理结果 |
 
-`run` 的响应可能包含 `run_ack`、`run_start`、`run_running`、`log`、`run_result` 和 `run_end`；`call` 的响应可能包含 `call_ack`、`log`、`call_result` 和 `call_end`。因此它们虽然只执行一个目标，却不是普通的一问一答。
+`run` 的响应可能包含 `run_ack`、`run_start`、`run_running`、`log`、`run_result` 和 `run_end`；`call` 的响应可能包含 `call_accepted`、`call_ack`、`log`、`call_result` 和 `call_end`。因此它们虽然只执行一个目标，却不是普通的一问一答。
 
-### 全域传播机制
-
-C2C 当前存在四类全域传播机制：
+### 网络探测与事件传播
 
 1. `route_probe`：寻找指定身份和第一条可达路径，不执行目标业务。
 2. `route_probe_group`：寻找全部同名实例，返回每个实例的真实路径。
 3. `probe`：携带业务条件寻找确认节点；默认第一条确认生效，`multiple=True` 时返回窗口内的全部确认。
-4. `event`：向所有可达节点广播业务事件，不等待业务结果。
+4. `event` 按 EventBus 规则传播，不等待业务结果。
 
 `route_probe_group` 的每个结果包含 `node_id`、`operator_name`、`instance_id`、`weight` 和 `route`。相同 `instance_id` 只保留一条路径，结果按照权重 `high`、`medium`、`low` 排序，同一权重下优先路径较短的实例。该排序只影响组查询结果，不改变普通 `route_probe` 的“第一条有效路径”规则。
 
@@ -228,6 +233,12 @@ for ack in session.probe(
 定向 `call` 可使用 `c2c_route=route`；`run` 直接在消息中携带 `route`。该约束
 同样适用于租约申请、失败补偿和租约释放。
 
+### 业务执行与通道
+
+同一 Generation 串行处理 `run`。独立请求的 `call` 可并发执行，`http_stream` 也通过 `executor.call()` 调用 HTTP 处理方法。`channel` 独立转发字节流，不产生 `run` 生命周期事件。
+
+`ADPRedis.get_client()` 在业务进程内共享单连接阻塞池。`ADPPostgres.get_client()` 复用本地代理，每次返回独立数据库会话。多条 SQL 应尽量复用同一连接，用完后关闭。详见[服务通道与文件传输](docs/06-channels-and-files.md)。
+
 ### EventBus 业务事件
 
 EventBus 不维护业务事件类型枚举。节点可以发布任意具有非空 `type` 的事件：
@@ -260,6 +271,8 @@ C2C 使用固定的顶层 `event` 指令封装业务事件：
 
 EventBus 负责生成 `event_id`、补充来源身份、设置 TTL、逐跳确认、根据 `event_id` 防环和去重，并在直连、反向连接和多跳网络中继续传播。监听器只能观察和处理事件，不能通过返回值阻止传播；单个监听器异常也不会中断网络扩散。
 
+无目标事件发给符合转发条件的观察邻居、反向节点、Bridge 入口和内部 Generation。普通业务 Generation 不参与物理观察选举。指定 `target_instance_ids` 时，EventBus 在当前跳候选中按实例筛选，不会自动探测目标路径。
+
 业务 Generation 发布事件时，通过已经维持其父子生命周期的控制连接单向发送
 `generation_parent_event`。父层收到后交给自身 EventBus，继续广播给相邻父层和除
 来源外的兄弟 Generation。该事件帧不是父层控制请求，不等待响应；控制连接断开仍
@@ -284,45 +297,13 @@ Panel 的 WebSocket 监听端口是独立的面板协议，不是 C2C TCP 端口
 
 ### 节点业务订阅
 
-节点可声明由 Panel WebSocket 转发的长连接订阅：
+浏览器连接 `C2CPanelNode` 的 WebSocket（默认端口 `61000`），通过 `node_subscribe` 指定父层 `instance_id`、`operator_name`、`topic` 和 `params`。每条订阅在当前 WebSocket 内使用独立的 `subscription_id`。
 
-```python
-class MetricsNode(PermanentOperator):
-    subscription_routes = ({
-        "topic": "metrics",
-        "handler": "subscribe_metrics",
-    },)
+Panel 复用相同订阅的 `subscription_stream`。有常驻业务实例时，订阅方法可直接读取该实例的状态。完整快照主题可以声明 `replay_latest=True`，后加入的页面可收到最近一次推送。最后一个订阅者取消或断开后，Panel 关闭上游并释放快照。订阅数据无需经过 EventBus。
 
-    def subscribe_metrics(self, params, emit):
-        listener = metrics.add_listener(
-            lambda value: emit({"value": value})
-        )
-        return lambda: metrics.remove_listener(listener)
-```
+参见[节点业务订阅与状态回放](docs/15-node-subscriptions.md)，包含处理方法、浏览器消息、主动取消和断线回收示例。
 
-handler 在订阅建立时执行一次，接收订阅参数和线程安全的 `emit(data)`。
-它必须返回清理函数或 `None`。浏览器断开、显式取消、C2C 路由断开或节点退出时，
-连接 EOF 会触发该清理函数；业务代码不应依赖前端额外发送取消请求。
-
-浏览器连接 `C2CPanelNode.websocket_port`（默认 61000）后发送：
-
-```json
-{
-  "type": "node_subscribe",
-  "subscription_id": "page-local-id",
-  "instance_id": "目标物理节点 instance_id",
-  "operator_name": "MetricsNode",
-  "topic": "metrics",
-  "params": {"scope": "system"}
-}
-```
-
-Panel 返回 `node_subscribe_ack`，后续推送 `node_subscription_event`。客户端可发送
-`node_unsubscribe` 和本地 `subscription_id` 主动取消；直接关闭页面也会得到相同的
-资源回收结果。相同目标、算子、topic 和 params 的多个浏览器订阅在 Panel 内复用
-一条 `subscription_stream`，最后一个浏览器离开时才关闭上游 C2C socket。
-
-订阅数据不进入 EventBus，不使用 TTL、全网传播或事件去重。
+### 网络控制消息
 
 UDP 发现入口处理 `announce` 和 `leave`；观察者心跳使用 TCP `observe` 长连接。反向控制连接内部使用 `reverse_request`、`reverse_response` 和 `reverse_error`。Bridge 使用 `bridge_lane_attach` 把长期 TLS 数据 lane 绑定到对应控制 transport，lane 内部再按 `stream_id` 传输二进制帧。`bridge_sync` 用于短连接目录同步。它们都不是算子应该直接发送的业务指令。
 
@@ -382,7 +363,7 @@ VMess 的 `uuid`、`alterId`、`cipher`、`network` 和 `ws-opts` 均不再需�
 
 ## 聚合启动节点
 
-`C2CCollect` 可以在同一进程中聚合多个节点类。成员仍保留各自的执行队列、依赖、后台服务和业务实现；Collect 只合并 C2C 网络层，因此整组只监听一套 UDP/TCP 端口并维护一套观察者连接。
+`C2CCollect` 在同一个物理父层下聚合多个节点类。成员的 Generation 在独立进程中运行，保留各自的 `run` 队列、依赖和后台服务。父层统一监听对外的 C2C UDP/TCP 端口并维护观察关系。
 
 ```python
 from adp_operator.collect import C2CCollect
@@ -397,7 +378,7 @@ C2CCollect(
 ).serve()
 ```
 
-同组成员之间的 `call`、`run` 和 HTTP handler 调用走进程内分发；成员自己启动的 WebSocket、HTTP 或其他通道仍按原逻辑监听。网络中的其他节点只观察到 `GatewayPanel` 这个物理节点，但仍可按成员的 `operator_name` 探测和调用。C2C Panel 会把物理节点绘制成 Collect 容器，成员显示在容器内部；TCP/观察者/Bridge 连线属于容器，业务依赖线连接到具体成员。
+同组成员之间的 `call`、`run` 和 HTTP 请求由父层转交目标 Generation。成员自己启动的 WebSocket、HTTP 或其他通道仍按原逻辑监听。网络中的其他节点只观察到 `GatewayPanel` 这个物理节点，但仍可按成员的 `operator_name` 探测和调用。C2C Panel 会把物理节点绘制成 Collect 容器，成员显示在容器内部；TCP/观察者/Bridge 连线属于容器，业务依赖线连接到具体成员。
 
 ## C2C 网络的后续方向
 
@@ -470,15 +451,15 @@ dispatch = AdpCpuDispatch(operator_directory=["/opt/operators/local", "/opt/oper
 
 算子可通过 `dependent = ["ADPRedis"]` 声明依赖，名称匹配 C2C 节点的 `operator_name`。默认空列表保持原有行为。
 
-依赖节点未发现、已过期或通告 `dependency_ready = false` 时，节点冻结：不执行新的业务指令，`ActiveOperator` 暂停后续采样。发现、路由、身份查询和生命周期管理继续运行，依赖恢复后自动解冻。保留中转节点以支持跨网段路由，不按依赖列表裁剪网络拓扑。
+依赖缺失时节点冻结，暂停执行新的业务指令，`ActiveOperator` 暂停后续采样。发现、路由、身份查询和生命周期管理继续运行，依赖恢复后自动解冻。保留中转节点以支持跨网段路由，不按依赖列表裁剪网络拓扑。
 
-节点通告包含 `dependent`、`missing_dependencies` 和 `dependency_ready`，便于诊断。冻结业务请求不会返回业务响应，调用方可能收到连接关闭或超时。冻结不会强制中断已经开始的任务。依赖判断基于发现信息及 TTL，不保证依赖服务在实际调用瞬间可用，因此算子仍应处理调用中的连接错误。
+节点通告包含 `dependent`、`missing_dependencies` 和 `dependency_ready`，便于诊断。冻结业务请求不会返回业务响应，调用方可能收到连接关闭或超时。冻结不会强制中断已经开始的任务。依赖判断检查服务目录中的 `dependency_ready`、`business_status` 以及必要的路由探测结果。物理节点不会因 UDP 通告超时被淘汰。算子仍应处理调用时的连接错误。
 
 
 ### Bridge 网络隔离
 
-普通节点的常驻节点表仅维护本地网络。Bridge 通告远端服务目录（`remote_services`），普通节点可按名称发起主动探测，但不会把远端物理地址长期保存为本地直连邻居。`route_probe` 和 `route_probe_group` 可以临时返回跨 Bridge 的完整真实路径；返回路径只用于当前业务发送，不写入普通节点的长期路由缓存。
+普通节点通过 Bridge 的服务目录发现远端服务，不把远端物理地址长期保存为本地直连邻居。`route_probe` 和 `route_probe_group` 可返回跨 Bridge 的完整路径。单目标网络探测的 30 秒缓存同样适用于跨网路径。
 
-未指定 `route` 的普通业务请求可在跨越 Bridge 时由 Bridge 继续选路；调用方明确提供的真实 `route` 则严格逐跳执行，任何相邻下一跳不可用都会立即返回路由错误，不会静默压缩路径或改选同名实例。
+跨 Bridge 的业务转发必须保留中间跳。显式路径失效后，`_select_route()` 的恢复分支可能按名称重新选择实例。必须保持会话亲和性时，请检查路径末跳和预期的 Generation ID 是否一致。
 
 依赖状态与通道发现使用 Bridge 提供的服务目录；本地 Bridge 不可用时，其代理服务也不可用。远端完整拓扑单独保存在面板展示缓存，不参与普通节点邻居选择或拓扑转发。只有 Bridge 互相交换跨网络节点信息。

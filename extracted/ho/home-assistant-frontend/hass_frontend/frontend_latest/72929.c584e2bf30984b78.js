@@ -1,0 +1,2 @@
+export const __rspack_esm_ids=[72929];export const __webpack_modules__={64696(e,t,r){r.r(t);var s=r(96250),a=r(44190),i=r(80056);class _ extends a.m{static async generate(e){return{type:"panel",title:e.title,cards:[{type:"iframe",url:e.url}]}}}_.registryDependencies=[],_=s._([i.E("iframe-view-strategy")],_),r.d(t,{IframeViewStrategy:()=>_})}};
+//# sourceMappingURL=72929.c584e2bf30984b78.js.map

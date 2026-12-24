@@ -217,13 +217,17 @@ def _tables(store):
                 store.cx.execute(f"INSERT OR REPLACE INTO signin_vault ({', '.join(COLS)}) VALUES ({','.join('?' * len(COLS))})",
                                  tuple(acct(vault.unseal(r['User']) if r.get('User') else '') if k == 'Acct' else r.get(k) for k in COLS))
             store.cx.execute('DROP TABLE signin_vault_by_site')
+        # An owner can authorize another exact login origin for this account.
+        # Replacing the credential clears these permissions by default.
+        if 'AllowedOrigins' not in {r[1] for r in store.cx.execute('PRAGMA table_info(signin_vault)')}:
+            store.cx.execute('ALTER TABLE signin_vault ADD COLUMN AllowedOrigins TEXT')
         store.cx.commit()
 
 
 def accounts(store, site) -> list:
     "Every sign-in kept for `site`, one row an account, the newest kept first."
     _tables(store)
-    return store._rows(f"SELECT {', '.join(COLS)} FROM signin_vault WHERE Site=? ORDER BY SavedAt DESC", (str(site or '').lower(),))
+    return store._rows(f"SELECT {', '.join(COLS)}, AllowedOrigins FROM signin_vault WHERE Site=? ORDER BY SavedAt DESC", (str(site or '').lower(),))
 
 
 def saved(store, site, user=None) -> dict | None:
@@ -234,12 +238,19 @@ def saved(store, site, user=None) -> dict | None:
     return next((r for r in rows if r['Acct'] == acct(user)), rows[0] if not acct(user) and len(rows) == 1 else None)
 
 
+def allowed_origins(row):
+    try: values = json.loads(row.get('AllowedOrigins') or '[]')
+    except (ValueError, TypeError): return []
+    if not isinstance(values, list): return []
+    return [o for o in values if isinstance(o, str) and o.startswith('https://') and origin_of(o) == o]
+
+
 def pinned(row, origin) -> bool:
     """Is `origin` where this saved sign-in is typed: its own origin - or, for one he saved by the site's bare name, any https page of that site
     (the owner, 2026-12-17: he saved a portal by its name, its login page is on a name under it, and the agent was asked to sign in again)."""
     o, p = str(origin or '').lower(), (row or {}).get('Origin')
     if not p: return False
-    return p == o or (p == f"https://{row.get('Site')}" and o.startswith('https://') and on_site(o, row.get('Site')))
+    return p == o or o in allowed_origins(row) or (p == f"https://{row.get('Site')}" and o.startswith('https://') and on_site(o, row.get('Site')))
 
 
 # ONE VAULT FOR EVERY LOGIN (the owner, 2026-11-23: "if the agent made a login it should save it in the agent vault same as login I give it"):
@@ -263,8 +274,14 @@ def kept(store, site, origin=None) -> list:
     its sign-up form taken) - kept on an origin (pinned), and on `origin` where one is named."""
     from . import ledger
     known = ledger.sites(store)
-    return [r for r in accounts(store, site) if r.get('Origin') and (origin is None or pinned(r, origin))
+    # ...and one kept for another site that he allowed on this very origin (set_origin)
+    rows = accounts(store, site) + ([r for r in everywhere(store) if r['Site'] != site and origin in allowed_origins(r)] if origin else [])
+    return [r for r in rows if r.get('Origin') and (origin is None or pinned(r, origin))
             and ((r.get('SavedBy') or 'owner') not in MADE_BY or _taken(r, known))]
+def everywhere(store) -> list:
+    "Every row of the vault, by its site - what a page no saved login is for may be offered (matching)."
+    _tables(store)
+    return store._rows(f"SELECT {', '.join(COLS)}, AllowedOrigins FROM signin_vault ORDER BY Site, SavedAt DESC")
 def names(store, site, origin=None) -> list:
     "The user names of those accounts - what a card offers him and a tool's answer names. Never a password."
     return [_user(r) for r in kept(store, site, origin)]
@@ -290,10 +307,11 @@ def listing(store) -> list:
     from .store import task_ref
     from . import ledger
     _tables(store); known = ledger.sites(store)
-    return [{'site': r['Site'], 'user': _user(r), 'saved': r['SavedAt'], 'used': r['LastUsed'], 'code': bool(r['Totp']), 'fields': sorted(extra_of(r)),
+    return [{'site': r['Site'], 'user': _user(r), 'origin': r['Origin'], 'allowed': allowed_origins(r),
+             'saved': r['SavedAt'], 'used': r['LastUsed'], 'code': bool(r['Totp']), 'fields': sorted(extra_of(r)),
              'by': 'agent' if (r.get('SavedBy') or '') in MADE_BY else 'owner', 'confirmed': confirmed(r, known),
              **({'task': int(r['Task']), 'ref': task_ref(int(r['Task']))} if r.get('Task') else {})}
-            for r in store._rows('SELECT Site, User, SavedAt, SavedBy, LastUsed, Totp, Extra, Task FROM signin_vault ORDER BY Site, SavedAt')]
+            for r in store._rows('SELECT Site, User, SavedAt, SavedBy, LastUsed, Totp, Extra, Task, Origin, AllowedOrigins FROM signin_vault ORDER BY Site, SavedAt')]
 
 
 def reveal(store, site, user=None) -> str | None:
@@ -502,14 +520,20 @@ def on_signin_page(sid: str, conn=None) -> bool:
     try: f = c.fields('') or {}
     finally:
         if conn is None: c.close()
-    return bool(f.get('top') and (f.get('password') or code_step(f)))      # ...or its code box: the second step of one is a sign-in page too
+    return login_step(f)
+
+
+def login_step(f: dict) -> bool:
+    """A username alone is ambiguous. Require explicit login semantics for a username-first page."""
+    return bool(f.get('top') and (f.get('password') or code_step(f) or
+                (f.get('usernameFirst') and f.get('named') and f.get('user') and not f.get('fresh'))))
 
 
 def shows_signin(sid: str, conn=None):
-    """Does the page show a box only a sign-in has - a password or a one-time code? None when it cannot be read. A box that merely reads as a
+    """Does the page show a password, a one-time code or an explicit username-first sign-in? None when it cannot be read. A box that merely reads as a
     user name is no sign-in (walk 11, 2026-11-23: a post's title box was, and the saved user name went into it and the post was sent)."""
     f = fields_of(sid, conn)
-    return None if f is None else bool(f.get('top') and (f.get('password') or code_step(f)))
+    return None if f is None else login_step(f)
 
 
 def set_aside(store, tid: int, sid: str) -> bool:
@@ -636,17 +660,23 @@ def fills(store, sid: str, site: str) -> bool:
 
 
 HANDED_ON = 6
-def needs(store, tid: int, sid: str, claimed: str = '', fill=None, watch=..., what: str = '', account: str = '') -> dict:
+def needs(store, tid: int, sid: str, claimed: str = '', fill=None, watch=..., what: str = '', account: str = '', login: str = '', pick: bool = False) -> dict:
     """The agent ended its turn asking to be signed in. Record the ask on the existing road and, when the owner keeps a sign-in for
     the site the browser is actually on, fill it at once on its own thread. `fill`: the filler (tests stand one in). `what`: the step in the
     agent's own words, where it handed the page over as its turn (browserview.your_turn) - the ask says that, never "sign in". What the agent
     said stands as it said it: Taskuary never takes an answer back (locked rule 6). `account`: which of the site's saved accounts, by its user name,
-    where it keeps several - with none named the choice is his, on the card (use)."""
+    where it keeps several - with none named the choice is his, on the card (use). `login`: the saved address its agent chose for a page none is
+    kept for, 'none' where none fits; `pick`: it can still be asked which (matching)."""
     from . import browserview, workerstate as ws
     if watch is ...: watch = globals()['watch']
     st = browserview.state(sid, fresh=True)
     site, said = (site_of(st.get('url')) if st.get('open') else ''), clean_claim(claimed)
     origin = origin_of(st.get('url')) if site else ''          # ...a saved sign-in is typed only on the origin it was kept on (pinned)
+    # A redirect can finish after the browser status read. Resolve the actual
+    # top-level form before selecting a credential, never from the agent's claim.
+    live = fields_of(sid) if site and everywhere(store) else None
+    if live and login_step(live) and on_site(live.get('href'), site):
+        origin = origin_of(live['href'])
     if not site:
         # no page to sign in on (or not one a password goes to): the owner reads the agent's words, and no fill is ever offered
         # ...said as what to DO (2026-10-25): "a sign-in page Taskuary can fill" explained the app, and plain-http portals are common
@@ -665,6 +695,13 @@ def needs(store, tid: int, sid: str, claimed: str = '', fill=None, watch=..., wh
     # ...AN ACCOUNT THE SITE KEEPS NONE UNDER is answered with the names it keeps, and nothing is raised: the choice was its agent's, and stays so
     if account is not None and not usable(store, site, origin, account) and (have := names(store, site, origin)):
         return {'site': site, 'auto': False, 'accounts': have, 'unknown': account}
+    # ...NO SAVED LOGIN IS FOR THIS ADDRESS: WHICH TO TRY IS ITS AGENT'S TO SAY (the owner, 2026-12-23: "tell ai this is list of saved url's which
+    # ones should it try" - "first check exact match of course"), from the addresses and user names, never a password. What it picks is typed only
+    # once he allows that address on the card: a page can talk its reader into any pick
+    if pick and not login and (have := matching(store, site, live)):
+        return {'site': site, 'auto': False, 'origin': origin, 'choose': [' '.join(x for x in (m['source'], m['account'] and f"({m['account']})") if x) for m in have]}
+    logins = [m for m in matching(store, site, live) if (origin_from(login) == m['source'] and account in (None, m['account']) if login else m['site'] == site)]
+    if login and not logins and login.lower() != 'none' and not kept(store, site, origin): return {'site': site, 'auto': False, 'nologin': login}
     text = f'{ws.NAMED_STEP} on {name}: {what}' if what else step_words(sid, name, (kept(store, site, origin) or [None])[0])     # ...named: the page says these words (workerstate)
     # "Signed in" as a CHOICE only where an answer arrives as words (the chat's own agent): a pty's choices are a chooser, answered
     # by number (workerstate.answer). A pty's ask still has the press - the card draws it for every `signin:` ask, and its answer goes
@@ -675,7 +712,10 @@ def needs(store, tid: int, sid: str, claimed: str = '', fill=None, watch=..., wh
     # ...ONLY A SIGN-IN THAT CAN GO IN (usable): a password a sign-up only sent is no sign-in, and the agent's own named step stands
     tried = (tid, site) if account is None else (tid, site, acct(account))          # ...another account of the site has not been tried
     row, last = usable(store, site, origin, account), _TRIED.get(tried, 0)
-    f = fields_of(sid) if row else {}                    # ...the page read once for every question asked of it here
+    if not row and logins:
+        text += f'. The saved login is for another address. Check {origin} before using it.'
+    MATCHED[(sid, site)] = [] if row else logins
+    f = live if row else {}
     # ...A PAGE WITH NO SIGN-IN FORM ON IT - a code, a device check, a step of the agent's own naming - is his step at once, in the agent's words
     # (the walk, 2026-12-02: a code page handed over took the saved sign-in's road - "Taskuary is signing in with what it keeps" - and then read
     # "took the saved sign-in and asks for a code" with nothing typed). Only a page with a password box or a user box it names is filled
@@ -722,7 +762,8 @@ def _auto(store, tid, sid, site, rid, fill, ask=None, origin='', account=None):
     """Type the saved sign-in kept on `origin`, into that origin alone. `ask`: raises the owner's ask - called only when the fill did not go in.
     `account`: which of the site's accounts, by its user name - with none named, the one a sign-in there types (usable)."""
     from . import vault
-    row = (saved(store, site, account) if account is not None else usable(store, site, origin or None) or saved(store, site)) or {}
+    row = usable(store, site, origin or None, account) or saved(store, site, account) or {}
+    own = row.get('Site') or site            # ...the site it is kept under: he may have allowed it on another (set_origin)
     if account is None and row: account = _user(row) if row.get('User') else ''
     try:
         user, pw = vault.unseal(row.get('User') or '') or '', vault.unseal(row.get('Secret') or '')
@@ -736,15 +777,18 @@ def _auto(store, tid, sid, site, rid, fill, ask=None, origin='', account=None):
         if ask and not code and asks_code(sid, f=(f := fields_of(sid))) and not (f or {}).get('password'): return ask()
         typing(store, tid, site, sid)
         got = fill(sid, site, user, pw, **({'code': code} if code else {}), **({'extra': ex} if ex else {}), origin=origin) or {}
-        _used(store, site, tid, confirm=False, user=account)
+        _used(store, own, tid, confirm=False, user=account)
         # THE PASSWORD WENT IN AND THE SITE ASKS A CODE NOBODY KEEPS: that step is the owner's, on the page, and it is said in one line - the
         # agent is not told "signed in" over a code prompt (the recorded walk, 2026-11-11: it was, read the page, said so and ended; nothing
         # was asked of anyone)
-        if ask and not got.get('code') and asks_code(sid):
+        if not got.get('code') and asks_code(sid):
             _audit(store, tid, site, 'vault', True, 'a code was asked')
+            if not ask:
+                store.add_comment(tid, 'taskuary', 'agent', f'{site} needs a verification code. Enter it on the page.')
+                return
             return ask(f'{site} took the saved sign-in and asks for a code - type it on the page to continue')
         # ...and only a sign-in past every step confirms the account (walk 11): a code page after the password counted as signed in
-        _used(store, site, tid, user=account)
+        _used(store, own, tid, user=account)
         _audit(store, tid, site, 'vault', True, code=bool(got.get('code')) if code else None)
         _continue(store, tid, rid, site, 'taskuary', bool(got.get('code')))
     except NotAccepted as e:
@@ -767,16 +811,74 @@ def _auto(store, tid, sid, site, rid, fill, ask=None, origin='', account=None):
 def offered(store, sid: str, site: str) -> list:
     "The saved accounts a sign-in card on `site` offers him, by user name, for the page session `sid` is on - [] where the site keeps one or none."
     from . import browserview
-    got = names(store, site, origin_of(browserview.state(sid, fresh=True).get('url')) or None)
+    origin = origin_of(browserview.state(sid, fresh=True).get('url'))
+    if not origin or not on_site(origin, site): return []
+    got = names(store, site, origin)
     return got if len(got) > 1 else []
 
 
-def use(store, tid: int, account: str, fill=None) -> dict:
+MATCHED: dict = {}        # (sid, site) -> what matching() said of the page as needs read it, for the card raised a beat later (pagestep)
+def matching(store, site, f) -> list:
+    "The saved logins, of any site, he may allow on the live login page `f` (fields_of) of `site` - [] where one is kept for it, or none can be."
+    f = f or {}; dest = origin_of(f.get('href'))
+    if not dest.startswith('https://') or not on_site(dest, site) or urlsplit(dest).port or kept(store, site, dest): return []
+    if not login_step(f) or f.get('fresh') or code_step(f) or f.get('loose'): return []
+    from . import ledger
+    known = ledger.sites(store)
+    return [dict(site=r['Site'], account=_user(r), saved=r['SavedAt'], source=r['Origin'], destination=dest, code=bool(r['Totp']), extra=bool(r['Extra']),
+                 **({} if r['Site'] == site else {'other': True})) for r in everywhere(store)
+            if (r['Origin'] or '').startswith('https://') and not urlsplit(r['Origin']).port and ((r.get('SavedBy') or 'owner') not in MADE_BY or _taken(r, known))]
+
+
+def matches(store, tid, request_id) -> list:
+    "matching(), of the page the sign-in `request_id` waits on as it is now."
+    p = pending(store, tid)
+    return matching(store, p['site'], fields_of(p['sid'])) if p and p['request_id'] == request_id else []
+
+
+def set_origin(store, site, user, saved_at, dest, allow):
+    with store.lock:
+        row = saved(store, site, user)
+        if not row or row['SavedAt'] != saved_at or row['Acct'] != acct(user):
+            raise LookupError('The saved account changed. Refresh the page.')
+        origins = set(allowed_origins(row))
+        if allow:
+            if not dest.startswith('https://') or origin_of(dest) != dest or urlsplit(dest).port:
+                raise LookupError('This address is not eligible for the saved login.')
+            origins.add(dest)
+        else: origins.discard(dest)
+        store._exec('UPDATE signin_vault SET AllowedOrigins=? WHERE Site=? AND Acct=? AND SavedAt=?',
+                    (json.dumps(sorted(origins)), site, row['Acct'], saved_at))
+        store.audit('signin', 0, 'signin_origin_allowed' if allow else 'signin_origin_removed', 'owner',
+                    detail={'site': site, 'origin': dest})
+
+
+def allow_and_use(store, tid, request_id, account, saved_at, source, destination, fill=None):
+    # Re-read the live form and saved account, never trust the address posted by the client.
+    choices = matches(store, tid, request_id)
+    pick = next((m for m in choices if (m['account'], m['saved'], m['source'], m['destination']) == (account, saved_at, source, destination)), None)
+    if not pick:
+        raise LookupError('The sign-in page or account changed. Refresh the page.')
+    p = pending(store, tid)
+    if not p or p['request_id'] != request_id: raise LookupError('This sign-in is no longer waiting.')
+    from . import browserview
+    if origin_of(browserview.state(p['sid'], fresh=True).get('url')) != destination:
+        raise LookupError('The browser moved. Nothing was entered.')
+    with store.lock:
+        if usable(store, p['site'], destination, account):
+            raise LookupError('This login was already authorized.')
+        set_origin(store, pick['site'], account, saved_at, destination, True)
+    return use(store, tid, account, fill, expected=(request_id, destination))
+
+
+def use(store, tid: int, account: str, fill=None, expected=None) -> dict:
     "His press on one of them: that account is typed into the page the sign-in waits on. -> {site, account}, or LookupError where it cannot be."
     from . import browserview
     if not (p := pending(store, tid)): raise LookupError('this task is not waiting on a sign-in')
     site, origin = p['site'], origin_of(browserview.state(p['sid'], fresh=True).get('url'))
-    if not usable(store, site, origin or None, str(account or '')): raise LookupError(f'no sign-in for {site} is saved under that name')
+    if not origin or not on_site(origin, site) or (expected and (p['request_id'], origin) != expected):
+        raise LookupError('The browser moved. Nothing was entered.')
+    if not usable(store, site, origin, str(account or '')): raise LookupError(f'no sign-in for {site} is saved under that name')
     threading.Thread(target=_auto, args=(store, int(tid), p['sid'], site, p['request_id'], fill or type_in, None, origin, str(account)), daemon=True,
                      name=f'signin-{tid}').start()
     return {'site': site, 'account': str(account)}
@@ -1096,7 +1198,9 @@ def _kept_as(store, site, t) -> bool:
     "Is the vault's sign-in for `site` already what was typed?"
     from . import vault
     row = saved(store, site, t.get('user') or '')
-    try: return bool(row) and vault.unseal(row.get('Secret') or '') == t.get('pw') and vault.unseal(row.get('User') or '') == (t.get('user') or '')
+    # Identical credentials entered successfully on a redirected login host
+    # still need saving when the previous pin would prevent reuse there.
+    try: return pinned(row, t.get('origin')) and vault.unseal(row.get('Secret') or '') == t.get('pw') and vault.unseal(row.get('User') or '') == (t.get('user') or '')
     except Exception: return False
 
 
@@ -1385,6 +1489,8 @@ FIELDS = r'''(want) => {
   const nav = performance.getEntriesByType('navigation')[0];
   return { origin: location.origin, href: location.href, status: nav ? nav.responseStatus || 0 : 0, top: window === window.top, password: !!pw, user: !!user,
            otp: !!otp, frames, others, digits, loose, fresh,
+           usernameFirst: !pw && ins.length === 1 && !!user && user.autocomplete.split(/\s+/).includes('username')
+             && /(?:^|\/)(?:log-?in|sign-?in)(?:\/|$)/i.test(location.pathname),
            named: !!user && (named(user) || /username|email/.test(user.autocomplete || '')),
            focused: !!el && deepActive() === el };
 }'''

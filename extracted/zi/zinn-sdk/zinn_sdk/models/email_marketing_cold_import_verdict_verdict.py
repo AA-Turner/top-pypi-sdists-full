@@ -7,6 +7,7 @@ class EmailMarketingColdImportVerdictVerdict(StrEnum):
     INVALID = "invalid"
     NOTBUSINESSADDRESS = "notBusinessAddress"
     OVERALLOWANCE = "overAllowance"
+    OWNDOMAIN = "ownDomain"
     SUPPRESSED = "suppressed"
 
     def __str__(self) -> str:

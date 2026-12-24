@@ -3130,8 +3130,14 @@ def look_rounds(store, item: dict | None, call: dict | None, ask, rounds: int = 
     for n in range(rounds):
         if not (call and may(call['kind'])): break
         on_read and on_read(call)
-        found = _read(store, item, call); reads.append((call, found))
-        ans, call = ask(call, found, n == rounds - 1)
+        found = _read(store, item, call)
+        # A second read can find new data. If both the query and result
+        # recur, take the last-read path now, preserving action hand-offs.
+        repeated = any(c['kind'] == call['kind'] and c['params'] == call['params'] and f == found
+                       for c, f in reads)
+        if not repeated: reads.append((call, found))
+        ans, call = ask(call, found, repeated or n == rounds - 1)
+        if repeated: break
     return ans, call, reads
 
 
@@ -4264,10 +4270,7 @@ def _stop_behind(store, tid: int, actor: str):
             if waits and getattr(was, 'alive', False) and _closed(store, tid): terminal.close(sid)
         except Exception as e: logger.warning(f'concierge: the agent on {task_ref(tid)} was not stopped - {e}')
         finally:
-            if ready: stop_owed(store, tid, mine=True)
-            else:
-                # The clock will recheck the write-up before finishing the saved stop.
-                with _STOP_LOCK: _STOPPING.discard(tid)
+            stop_owed(store, tid, mine=True, defer_session=not ready)
     try: threading.Thread(target=rest, daemon=True, name=f'close-behind-{tid}').start()
     except RuntimeError as exc:
         # No worker owns the persisted stop. Leave it for the clock.
@@ -4277,7 +4280,7 @@ def _stop_behind(store, tid: int, actor: str):
 
 _closed = lambda store, tid: (store.get_task(tid) or {}).get('Status') in ('done', 'dropped')
 _STOPPING, _STOP_LOCK = set(), threading.Lock()       # the tasks a thread is ending the stop of right now: one at a time each
-def stop_owed(store, tid: int, mine: bool = False) -> bool:
+def stop_owed(store, tid: int, mine: bool = False, *, defer_session: bool = False) -> bool:
     """ONE OWED STOP, FINISHED WHERE IT CAN BE - the one road, from the close's own thread and the clock (stops_owed). A session a close
     took out of the sessions and could not end (terminal.UNCLOSED) is tried again, whatever the task reads by now: nothing else can find
     it. "Stopped the agent" is written once that session is gone, never before (review 2, 2026-12-10: a close that raised was logged,
@@ -4290,15 +4293,16 @@ def stop_owed(store, tid: int, mine: bool = False) -> bool:
     try:
         if not (o := store._one('SELECT Sid, Actor FROM owed_stop WHERE TaskId=?', (int(tid),))): return True
         sid, closed = o['Sid'], _closed(store, tid)
-        if sid in terminal.LEAVING: return False
         attached = not mine and closed and sid and sid in terminal.SESSIONS
-        if attached:
-            # A failed worker start may have left the original session awaiting its write-up.
-            from . import writeup
-            if writeup.running(tid): return False
-            # The task can reopen while we check the write-up. Keep its attached session.
-            attached = _closed(store, tid)
         try:
+            if defer_session: return False  # The clock rechecks the write-up. Stop independent runs below.
+            if attached:
+                # Only the session must wait for its transcript. Independent runs can stop.
+                from . import writeup
+                if writeup.running(tid): return False
+                # The task can reopen while we check the write-up. Keep its attached session.
+                attached = _closed(store, tid)
+            if sid in terminal.LEAVING: return False  # Still detaching. Independent runs can stop.
             if mine and sid in terminal.UNCLOSED: return False  # The clock retries the session.
             if attached or sid in terminal.UNCLOSED: terminal.close(sid)
         finally:
@@ -5998,17 +6002,20 @@ class _Timed:
         self.until = time.monotonic() + self.wait
     def __getattr__(self, k): return getattr(self.llm, k)
     def _out(self): return TurnOut(f'no answer within {plural(round(self.wait / 60), "minute") if self.wait >= 60 else plural(round(self.wait), "second")}')
-    def __call__(self, *a, **kw):
+    def _check(self):
+        if self.cancel is not None and self.cancel.is_set(): raise Stopped('stopped by the owner')
         if time.monotonic() >= self.until: raise self._out()
+    def __call__(self, *a, **kw):
+        self._check()
         box, done, ctx = {}, threading.Event(), contextvars.copy_context()
+        def ask():
+            with llm_mod.before_post(self._check): return self.llm(*a, **kw)
         def go():
-            try: box['out'] = ctx.run(self.llm, *a, **kw)
+            try: box['out'] = ctx.run(ask)
             except BaseException as e: box['err'] = e
             finally: done.set()
         threading.Thread(target=go, daemon=True, name='assistant-answer').start()
-        while not done.wait(min(0.2, max(0., self.until - time.monotonic()))):
-            if self.cancel is not None and self.cancel.is_set(): raise Stopped('stopped by the owner')
-            if time.monotonic() >= self.until: raise self._out()
+        while not done.wait(min(0.2, max(0., self.until - time.monotonic()))): self._check()
         if 'err' in box: raise box['err']
         return box['out']
 
@@ -6132,12 +6139,18 @@ def _say(store, text: str, key: str = None, llm=None, actor: str = 'owner', trac
         # nothing here has ever written down - a GitHub project to research - searched, searched again and
         # ended on a bare CALL with no words, which read as "No AI is connected" (the owner, 2026-09-24:
         # "i asked it to research for me which should open a agent card but it did nothing")
+        queries = []
         def again(call, found, last):
+            # Different searches can both return "no matches". Tell the model
+            # which queries it already tried instead of resending the same input.
+            query = call['kind'] + ' ' + json.dumps(call['params'], default=str, sort_keys=True)[:240]
+            tried = ('Already tried this turn: ' + '; '.join(queries) + '\n') if queries else ''
+            queries.append(query)
             then = (LAST_READ if last else
                     'Another look-up CALLed runs now.')
             # ...with the page still in front of it: "turn off the digest" reads settings.list, then sets the switch it found (pageview)
             raw = _view_lines(str(llm(system, f"{table}\n\nYou looked up {call['kind']} and it says:\n{_cut(found, read_chars(call['kind']))}\n\n"
-                                  f"{on_page}The owner asked: {text}\n{then}{SUMMARY_GUIDE if call['kind'] in SUMMARY_READS else ''}",
+                                  f"{tried}{on_page}The owner asked: {text}\n{then}{SUMMARY_GUIDE if call['kind'] in SUMMARY_READS else ''}",
                           max_tokens=answer_tokens(call['kind'])) or '').strip())
             return parse_call(raw)
         got, call, reads = look_rounds(store, item, call, again, on_read=lambda c: (_strays(item, c), trace and trace('tool', c['kind'], {'params': c['params']})))

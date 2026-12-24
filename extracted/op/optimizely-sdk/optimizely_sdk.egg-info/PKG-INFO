@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: optimizely-sdk
-Version: 5.8.0
+Version: 5.9.0
 Summary: Python SDK for Optimizely Feature Experimentation, Optimizely Full Stack (legacy), and Optimizely Rollouts.
 Home-page: https://github.com/optimizely/python-sdk
 Author: Optimizely
@@ -11,29 +11,33 @@ Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: jsonschema>=3.2.0
 Requires-Dist: pyrsistent>=0.16.0
 Requires-Dist: requests>=2.21
+Requires-Dist: urllib3>=1.26
 Requires-Dist: idna>=2.10
 Requires-Dist: rpds-py<0.20.0; python_version < "3.11"
 Provides-Extra: test
-Requires-Dist: funcsigs>=0.4; extra == "test"
-Requires-Dist: python-coveralls; extra == "test"
-Requires-Dist: requests>=2.21; extra == "test"
-Requires-Dist: pytest>=6.2.0; extra == "test"
 Requires-Dist: jsonschema>=3.2.0; extra == "test"
-Requires-Dist: rpds-py<0.20.0; python_version < "3.11" and extra == "test"
 Requires-Dist: idna>=2.10; extra == "test"
-Requires-Dist: coverage; extra == "test"
-Requires-Dist: pytest-cov; extra == "test"
 Requires-Dist: ruff>=0.15.0; extra == "test"
+Requires-Dist: python-coveralls; extra == "test"
+Requires-Dist: coverage; extra == "test"
+Requires-Dist: funcsigs>=0.4; extra == "test"
+Requires-Dist: urllib3>=1.26; extra == "test"
+Requires-Dist: rpds-py<0.20.0; python_version < "3.11" and extra == "test"
+Requires-Dist: pytest>=6.2.0; extra == "test"
+Requires-Dist: pytest-cov; extra == "test"
+Requires-Dist: requests>=2.21; extra == "test"
 Requires-Dist: pyrsistent>=0.16.0; extra == "test"
 Dynamic: author
 Dynamic: author-email
@@ -44,6 +48,7 @@ Dynamic: home-page
 Dynamic: license-file
 Dynamic: provides-extra
 Dynamic: requires-dist
+Dynamic: requires-python
 Dynamic: summary
 
 Optimizely Feature Experimentation is A/B testing and feature management for product development teams. Experiment in any application. Make every feature on your roadmap an opportunity to learn. Learn more at https://www.optimizely.com/products/experiment/feature-experimentation/ or see our documentation at https://docs.developers.optimizely.com/experimentation/v4.0.0-full-stack/docs/welcome. # Optimizely Python SDK
@@ -65,11 +70,15 @@ Refer to the [Python SDK's developer documentation](https://docs.developers.opti
 
 ### Requirements
 
-Version `5.0+`: Python 3.8+, PyPy 3.8+
+Version `5.9+`: Python 3.10+, PyPy 3.10+
+
+Version `5.0` to `5.8`: Python 3.8 to 3.12, PyPy 3.9 to 3.10
 
 Version `4.0+`: Python 3.7+, PyPy 3.7+
 
 Version `3.0+`: Python 2.7+, PyPy 3.4+
+
+Dropping support for an end-of-life Python version doesn't change the SDK's public API, so it ships in a minor release rather than a major one. Each release declares its minimum Python (`python_requires`), so pip on an older Python installs the last compatible release instead. For example, Python 3.8 and 3.9 stay on 5.8.x.
 
 ### Install the SDK
 
@@ -303,6 +312,39 @@ idna (BSD 3-Clause License https://github.com/kjd/idna/blob/master/LICENSE.md)
 
 - Swift - https://github.com/optimizely/swift-sdk
 # Optimizely Python SDK Changelog
+
+## 5.9.0
+December 23rd, 2026
+
+### Python Version Support
+
+**The minimum supported Python version is now 3.10, and Python 3.13, 3.14 and 3.15 are now supported.**
+5.8.x is the last release line that supports Python 3.8 and 3.9. This release declares
+`python_requires>=3.10`, so pip on Python 3.8 or 3.9 keeps installing 5.8.x. On Python 3.8, use 5.8.1 or
+later in the 5.8 line: 5.5.0 through 5.8.0 are not compatible with it. The public API is unchanged.
+
+- Raise minimum Python to 3.10, add 3.13–3.15 ([#530](https://github.com/optimizely/python-sdk/pull/530))
+
+### Bug Fixes
+
+- Event POSTs are now retried after transient 500, 502, 503 and 504 responses. The retry policy did not apply to POST, so a transient server error dropped the event batch. Affects 5.2.0 through 5.8.0. A POST that times out is still not retried, to avoid sending events twice. ([#535](https://github.com/optimizely/python-sdk/pull/535))
+- Fixed `decide()` duplicating decision reasons for each experiment rule. Affects 5.1.0 through 5.8.0; also released in 5.8.1. ([#534](https://github.com/optimizely/python-sdk/pull/534))
+
+### Changed
+
+- `urllib3>=1.26` is now a declared dependency. ([#535](https://github.com/optimizely/python-sdk/pull/535))
+
+---
+
+## 5.8.1
+December 23rd, 2026
+
+### Bug Fixes
+
+- Fixed `decide()` duplicating decision reasons for each experiment rule. Latency and memory grew exponentially with the number of experiment rules evaluated for a flag. Returned decisions were correct. Affects 5.1.0 through 5.8.0. ([#534](https://github.com/optimizely/python-sdk/pull/534))
+- Restored Python 3.8 compatibility. On Python 3.8, 5.5.0 rejected valid datafiles, and 5.6.0 through 5.8.0 failed on import because `typing_extensions` was not a declared dependency. ([#539](https://github.com/optimizely/python-sdk/pull/539))
+
+---
 
 ## 5.8.0
 October 30th, 2026

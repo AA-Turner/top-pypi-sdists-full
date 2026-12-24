@@ -5,6 +5,7 @@ use crate::parser::{
     ByteSpan, FormatParser, Line, ProseBuf, SpannedRegion, flush_prose_spanned, iter_lines,
     join_prose_gap,
 };
+use crate::pattern::literal;
 use crate::sentence::unicode::{
     catchfile_leftover_cs_name, fancyvrb_leftover_cs_name, fancyvrb_shortverb_leftover_cs_name,
     fvextra_buffer_leftover_cs_name, latex_verb_span_end_with, leftover_keyval_cs_name,
@@ -181,12 +182,12 @@ fn is_float_env(name: &str) -> bool {
 /// argument after the env. minted.sty `minted*` is the starred twin (same
 /// FV@Scan / minted body; GitHub #273).
 static MINTED_LANG_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\\begin\{minted\*?\}\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}").unwrap());
+    LazyLock::new(|| literal(r"\\begin\{minted\*?\}\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}"));
 
 /// `\begin{lstlisting}[language=LANG, ...]` / `\begin{lstlisting*}[...]`.
 /// listings.sty `\lstnewenvironment{lstlisting}` defines both names.
 static LSTLISTING_LANG_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\\begin\{lstlisting\*?\}\s*\[[^\]]*language\s*=\s*([A-Za-z0-9_+.\-]+)").unwrap()
+    literal(r"\\begin\{lstlisting\*?\}\s*\[[^\]]*language\s*=\s*([A-Za-z0-9_+.\-]+)")
 });
 
 /// Built-in source-code environments whose body is `Region::Code`.
@@ -504,9 +505,49 @@ fn find_unescaped_display_bracket(
                 i = end;
                 continue;
             }
-            if i + 1 < bytes.len() && bytes[i + 1] == closer && (i == 0 || bytes[i - 1] != b'\\') {
-                return Some(i);
+            // `\\` is a command of its own and `\]` after it still closes.
+            // An even run leaves the bracket as text (`\\]`).
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'\\' {
+                i += 1;
             }
+            let slashes = i - start;
+            if slashes % 2 == 1 && bytes.get(i) == Some(&closer) {
+                return Some(i - 1);
+            }
+            // `\%` is not a comment. An even run leaves the `%` for the
+            // comment check below.
+            if slashes % 2 == 1 && bytes.get(i) == Some(&b'%') {
+                i += 1;
+            }
+            continue;
+        }
+        // A comment hides the rest of the line, including a closer.
+        if bytes[i] == b'%' {
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// End of the `$$` that closes a display opened at `open`, when that
+/// closer stands on this line and not in a comment or a verbatim span.
+fn same_line_dollar_close(text: &str, open: usize, extra_cmds: &[String]) -> Option<usize> {
+    let stop = unescaped_percent_with(text, extra_cmds).unwrap_or(text.len());
+    let bytes = text.as_bytes();
+    let mut i = open + 2;
+    while i + 1 < stop {
+        if bytes[i] == b'\\' {
+            if let Some(end) = latex_verb_span_end_with(text, i, extra_cmds) {
+                i = end.min(stop);
+                continue;
+            }
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'$' && bytes[i + 1] == b'$' {
+            return Some(i + 2);
         }
         i += 1;
     }
@@ -536,26 +577,13 @@ fn display_math_closes(s: &str, delim: DisplayMathDelim, extra_cmds: &[String]) 
     }
 }
 
-/// A line that is only `$$` is an opener, not a one-line `$$...$$` block.
-/// Bracket same-line `\[...\]` is closed in `consume_code_span`, not here.
-fn display_math_is_single_line(s: &str, delim: DisplayMathDelim) -> bool {
-    match delim {
-        DisplayMathDelim::Bracket => false,
-        DisplayMathDelim::Dollars => {
-            let t = s.trim();
-            t != "$$" && t.ends_with("$$")
-        }
-    }
-}
-
 /// Sectioning commands: the full physical line is Structure, including an
 /// optional `[short title]` (tree-sitter `_section_part` brack_group then
 /// curly_group). KOMA `\addsec`/`\addchap`/`\addpart` share that shape.
 static SECTION_CMD_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^(\s*\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph|addsec|addchap|addpart)\*?(?:\[[^\]]*\])?\{)([^}]*)(\}.*)$",
+    literal(
+        r"^(\s*\\(?:part|chapter|section|subsection|subsubsection|paragraph|subparagraph|addsec|addchap|addpart)\*?(?:\[[^\]]*\])?\s*\{)([^}]*)(\}.*)$",
     )
-    .unwrap()
 });
 
 #[derive(Debug, Default, Clone)]
@@ -660,7 +688,7 @@ pub(crate) fn matching_env_end(
     }
 }
 
-fn unescaped_percent_with(line: &str, extra_cmds: &[String]) -> Option<usize> {
+pub(super) fn unescaped_percent_with(line: &str, extra_cmds: &[String]) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -696,6 +724,73 @@ fn is_env_name(name: &str) -> bool {
     !core.is_empty() && core.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// `\begin` or `\end`, the blanks TeX ignores, and the `{` after them.
+///
+/// The length includes the brace. `\beginning` is a different command.
+fn env_brace(rest: &str) -> Option<(bool, usize)> {
+    let (is_begin, after) = if let Some(after) = rest.strip_prefix("\\begin") {
+        (true, after)
+    } else if let Some(after) = rest.strip_prefix("\\end") {
+        (false, after)
+    } else {
+        return None;
+    };
+    if after.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let blanks = after.len() - after.trim_start_matches([' ', '\t']).len();
+    let braced = &after[blanks..];
+    braced
+        .starts_with('{')
+        .then_some((is_begin, rest.len() - after.len() + blanks + 1))
+}
+
+/// `Some(true)` when `line` opens an environment, `Some(false)` when it
+/// closes one. A space before the brace is the same command.
+pub(crate) fn line_opens_latex_env(line: &str) -> Option<bool> {
+    env_brace(line.trim_start()).map(|(is_begin, _)| is_begin)
+}
+
+/// A blank for TeX. Any other space character is text.
+pub(super) fn is_blank(c: char) -> bool {
+    matches!(c, ' ' | '\t')
+}
+
+/// What stands between two pieces of text once the `%` line end that was
+/// between them is gone. There was no blank in front of the `%`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PercentJoin {
+    /// `One wo%` and `rd.` are `One word.`
+    Tight,
+    /// `\LaTeX%` and `is` are `\LaTeX is`. The blank ends the command name
+    /// and TeX does not print it.
+    Blank,
+    /// The `%` has to stay.
+    Keep,
+}
+
+/// `text` ends at a `%` line end and `next` follows on the next line.
+fn percent_join(text: &str, next: &str) -> PercentJoin {
+    // `@`, `:` and `_` are part of a name after `\makeatletter` or
+    // `\ExplSyntaxOn` and end it elsewhere. `\foo@%` and `bar` are neither
+    // `\foo@bar` nor `\foo@ bar` in both cases.
+    let in_name = |c: char| c.is_alphabetic() || matches!(c, '@' | ':' | '_');
+    if !next.starts_with(in_name) {
+        return PercentJoin::Tight;
+    }
+    let before_name = text.trim_end_matches(in_name);
+    let name = &text[before_name.len()..];
+    let slashes = before_name.bytes().rev().take_while(|b| *b == b'\\');
+    if !name.starts_with(char::is_alphabetic) || slashes.count() % 2 == 0 {
+        return PercentJoin::Tight;
+    }
+    if name.chars().all(char::is_alphabetic) && next.starts_with(char::is_alphabetic) {
+        PercentJoin::Blank
+    } else {
+        PercentJoin::Keep
+    }
+}
+
 fn rest_line(line: Line<'_>, rel: usize) -> Line<'_> {
     Line {
         start: line.start + rel,
@@ -713,51 +808,79 @@ fn thru_eol_if_blank_rest(line: Line<'_>, rel: usize) -> usize {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static ENV_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn note_env_bytes(n: usize) {
+    #[cfg(test)]
+    ENV_BYTES.with(|cell| cell.set(cell.get().saturating_add(n as u64)));
+    #[cfg(not(test))]
+    {
+        let _ = n;
+    }
+}
+
+/// Bytes the environment scan looked at since the last take.
+#[cfg(test)]
+pub(crate) fn take_env_bytes() -> u64 {
+    ENV_BYTES.with(|cell| cell.replace(0))
+}
+
 fn find_env_at(line: &str, from: usize, extra_cmds: &[String]) -> Option<EnvHit> {
     let bytes = line.as_bytes();
     let mut i = from;
-    let stop = unescaped_percent_with(line, extra_cmds).unwrap_or(line.len());
-    while i < stop {
+    // The comment ends the line for TeX. The walk stops there, so a line of
+    // many environments is not scanned from the start for each of them.
+    while i < bytes.len() {
+        note_env_bytes(1);
         if bytes[i] == b'\\' {
             if let Some(end) = latex_verb_span_end_with(line, i, extra_cmds) {
                 i = end;
                 continue;
             }
             let rest = &line[i..];
-            let (is_begin, prefix_len) = if rest.starts_with("\\begin{") {
-                (true, "\\begin{".len())
-            } else if rest.starts_with("\\end{") {
-                (false, "\\end{".len())
-            } else if i + 1 < bytes.len() {
-                i += 2;
+            let Some((is_begin, prefix_len)) = env_brace(rest) else {
+                if i + 1 < bytes.len() {
+                    i += 2;
+                } else {
+                    break;
+                }
                 continue;
-            } else {
-                break;
             };
             let name_start = i + prefix_len;
-            if let Some(rel) = line[name_start..stop].find('}') {
-                let name = &line[name_start..name_start + rel];
-                if is_env_name(name) {
-                    let mut end = name_start + rel + 1;
-                    if is_begin {
-                        let mut j = end;
-                        while j < stop && matches!(line.as_bytes()[j], b' ' | b'\t') {
-                            j += 1;
-                        }
-                        if let Some(br) = skip_optional_brackets(line, j, stop) {
-                            end = br;
-                        }
+            let Some(rel) = line[name_start..].find(['}', '%']) else {
+                i += 1;
+                continue;
+            };
+            if line.as_bytes().get(name_start + rel) != Some(&b'}') {
+                break;
+            }
+            let name = &line[name_start..name_start + rel];
+            if is_env_name(name) {
+                let mut end = name_start + rel + 1;
+                if is_begin {
+                    let mut j = end;
+                    while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                        j += 1;
                     }
-                    return Some(EnvHit {
-                        start: i,
-                        end,
-                        is_begin,
-                        name: name.to_string(),
-                    });
+                    if let Some(br) = skip_optional_brackets(line, j, bytes.len()) {
+                        end = br;
+                    }
                 }
+                return Some(EnvHit {
+                    start: i,
+                    end,
+                    is_begin,
+                    name: name.to_string(),
+                });
             }
             i += 1;
             continue;
+        }
+        if bytes[i] == b'%' {
+            break;
         }
         i += 1;
     }
@@ -792,12 +915,17 @@ fn skip_optional_brackets(line: &str, open_at: usize, stop: usize) -> Option<usi
 fn find_caption_at(line: &str, from: usize, extra_cmds: &[String]) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut i = from;
-    let stop = unescaped_percent_with(line, extra_cmds).unwrap_or(line.len());
-    while i < stop {
+    while i < bytes.len() {
+        note_env_bytes(1);
         if bytes[i] == b'\\' {
             if let Some(end) = latex_verb_span_end_with(line, i, extra_cmds) {
                 i = end;
                 continue;
+            }
+            // The next environment is its own scan. Reading every byte
+            // after it, once per figure, repeats the line.
+            if env_brace(&line[i..]).is_some() {
+                return None;
             }
             if let Some(name) = tex_cs_at(line, i) {
                 if name == "\\caption" {
@@ -806,6 +934,9 @@ fn find_caption_at(line: &str, from: usize, extra_cmds: &[String]) -> Option<usi
                 i += name.len();
                 continue;
             }
+        }
+        if bytes[i] == b'%' {
+            break;
         }
         i += 1;
     }
@@ -972,11 +1103,7 @@ fn find_raw_env_at(line: &str, from: usize) -> Option<EnvHit> {
     while i < bytes.len() {
         if bytes[i] == b'\\' {
             let rest = &line[i..];
-            let (is_begin, prefix_len) = if rest.starts_with("\\begin{") {
-                (true, "\\begin{".len())
-            } else if rest.starts_with("\\end{") {
-                (false, "\\end{".len())
-            } else {
+            let Some((is_begin, prefix_len)) = env_brace(rest) else {
                 i += 1;
                 continue;
             };
@@ -1850,11 +1977,37 @@ struct ParseState<'a> {
     code_body_start: usize,
     in_display_math: Option<DisplayMathDelim>,
     in_iffalse: bool,
-    nospace_join: bool,
+    /// The bare `%` that ended the last line of the prose, up to and
+    /// including its line end. Text that follows takes its place. Anything
+    /// else leaves it where it is.
+    line_end_percent: Option<ByteSpan>,
 }
 
 impl<'a> ParseState<'a> {
     fn flush(&mut self) {
+        if let Some(percent) = self.line_end_percent.take() {
+            self.flush_before_percent(percent.start);
+            self.regions
+                .push(SpannedRegion::structure(self.input, percent));
+            return;
+        }
+        flush_prose_spanned(
+            &mut self.current_prose,
+            &mut self.prose_span,
+            &mut self.regions,
+        );
+    }
+
+    /// End the prose in front of the `%` at `percent`. TeX reads a blank
+    /// between the two (`word % note`), so the blank belongs to the prose.
+    fn flush_before_percent(&mut self, percent: usize) {
+        if let Some(span) = &mut self.prose_span
+            && let Some(blanks) = self.input.get(span.end..percent)
+            && blanks.chars().all(is_blank)
+        {
+            self.current_prose.push_str(blanks);
+            span.end = percent;
+        }
         flush_prose_spanned(
             &mut self.current_prose,
             &mut self.prose_span,
@@ -1891,22 +2044,44 @@ impl<'a> ParseState<'a> {
     }
 
     fn append_prose_slice(&mut self, abs_start: usize, piece: &str) {
-        let trimmed = piece.trim();
-        if trimmed.is_empty() {
+        if piece.trim().is_empty() {
             return;
         }
-        let lead = piece.len() - piece.trim_start().len();
-        let content_start = abs_start + lead;
-        let content_end = content_start + trimmed.len();
-        if !self.current_prose.is_empty() && !self.nospace_join {
-            join_prose_gap(&mut self.current_prose);
-        }
-        self.current_prose.push_str(trimmed);
+        // TeX skips blanks at both ends of a line. A no-break space is text.
+        let text = piece.trim_start_matches(is_blank);
+        let content_start = abs_start + piece.len() - text.len();
+        let text = text.trim_end_matches(is_blank);
+        let content_end = content_start + text.len();
+        self.join_to_prose(text);
+        self.current_prose.push_str(text);
         match &mut self.prose_span {
             None => self.prose_span = Some(ByteSpan::new(content_start, content_end)),
             Some(s) => s.end = content_end,
         }
-        self.nospace_join = false;
+    }
+
+    /// Write what stands between the prose so far and `next`, the text of
+    /// the next line. A line end is a blank for TeX. A `%` takes the line
+    /// end away, so there only a blank in front of the `%` separates.
+    fn join_to_prose(&mut self, next: &str) {
+        let Some(percent) = self.line_end_percent else {
+            join_prose_gap(&mut self.current_prose);
+            return;
+        };
+        let blank_before = self
+            .prose_span
+            .is_some_and(|prose| prose.end < percent.start);
+        let join = if blank_before {
+            PercentJoin::Blank
+        } else {
+            percent_join(&self.current_prose, next)
+        };
+        match join {
+            PercentJoin::Blank => join_prose_gap(&mut self.current_prose),
+            PercentJoin::Tight => {}
+            PercentJoin::Keep => self.flush(),
+        }
+        self.line_end_percent = None;
     }
 
     fn enter_code(&mut self, env_name: &str, line: Line<'_>, hit_start: usize) {
@@ -1915,11 +2090,13 @@ impl<'a> ParseState<'a> {
         self.code_lang = if env_name == "minted" || env_name == "minted*" {
             MINTED_LANG_RE
                 .captures(header_src)
-                .map(|c| c.get(1).unwrap().as_str().to_string())
+                .and_then(|c| c.get(1))
+                .map(|lang| lang.as_str().to_string())
         } else if env_name == "lstlisting" || env_name == "lstlisting*" {
             LSTLISTING_LANG_RE
                 .captures(header_src)
-                .map(|c| c.get(1).unwrap().as_str().to_string())
+                .and_then(|c| c.get(1))
+                .map(|lang| lang.as_str().to_string())
         } else {
             None
         };
@@ -1974,7 +2151,6 @@ impl<'a> ParseState<'a> {
 
         if line.text.trim().is_empty() {
             self.flush();
-            self.nospace_join = false;
             self.regions
                 .push(SpannedRegion::blank(self.input, line.span()));
             return;
@@ -1982,7 +2158,6 @@ impl<'a> ParseState<'a> {
 
         if LatexParser::is_comment(line.text) {
             self.flush();
-            self.nospace_join = false;
             self.regions
                 .push(SpannedRegion::structure(self.input, line.span()));
             return;
@@ -2007,24 +2182,17 @@ impl<'a> ParseState<'a> {
             }
         }
 
-        if let Some(idx) = pct {
-            self.nospace_join = true;
-            let comment = &line.text[idx..];
-            if comment.trim() != "%" {
-                self.flush();
-                self.regions.push(SpannedRegion::structure(
-                    self.input,
-                    ByteSpan::new(line.start + idx, line.end),
-                ));
-            } else {
-                self.extend_prose_to(line.end);
-            }
-        } else if self.in_code_env.is_none()
-            && self.in_non_prose_env.is_none()
-            && self.in_float_env.is_none()
-        {
+        let Some(idx) = pct else {
             self.extend_prose_to(line.end);
-            self.nospace_join = false;
+            return;
+        };
+        let comment = ByteSpan::new(line.start + idx, line.end);
+        if line.text[idx..].trim_end() != "%" {
+            self.flush_before_percent(comment.start);
+            self.regions
+                .push(SpannedRegion::structure(self.input, comment));
+        } else if !self.current_prose.is_empty() {
+            self.line_end_percent = Some(comment);
         }
     }
 
@@ -2048,11 +2216,10 @@ impl<'a> ParseState<'a> {
     }
 
     fn consume_non_prose_line(&mut self, line: Line<'_>) {
-        let name = self
-            .in_non_prose_env
-            .as_deref()
-            .expect("consume_non_prose_line only when inside")
-            .to_string();
+        let Some(name) = self.in_non_prose_env.clone() else {
+            self.consume_body_line(line);
+            return;
+        };
         let mut i = 0;
         while let Some(hit) = find_env_at(line.text, i, &self.parser.extra_verbatim_commands) {
             if hit.name != name {
@@ -2099,11 +2266,10 @@ impl<'a> ParseState<'a> {
             self.consume_caption_line(line);
             return;
         }
-        let name = self
-            .in_float_env
-            .as_deref()
-            .expect("consume_float_line only when inside")
-            .to_string();
+        let Some(name) = self.in_float_env.clone() else {
+            self.consume_body_line(line);
+            return;
+        };
         let extra = &self.parser.extra_verbatim_commands;
 
         if line.text.trim().is_empty() {
@@ -2121,15 +2287,10 @@ impl<'a> ParseState<'a> {
 
         let mut i = 0;
         while i < line.text.len() {
-            let env = find_env_at(line.text, i, extra);
             let cap = find_caption_at(line.text, i, extra);
-            let env_first = match (env.as_ref(), cap) {
-                (Some(hit), Some(c)) => hit.start <= c,
-                (Some(_), None) => true,
-                _ => false,
-            };
-            if env_first {
-                let hit = env.expect("env_first implies find_env_at");
+            let env = find_env_at(line.text, i, extra)
+                .filter(|hit| cap.is_none_or(|cap| hit.start <= cap));
+            if let Some(hit) = env {
                 if hit.start > i {
                     self.push_structure(ByteSpan::new(line.start + i, line.start + hit.start));
                 }
@@ -2261,7 +2422,7 @@ impl<'a> ParseState<'a> {
         self.in_caption = true;
         self.caption_depth = curly_depth_at(line.text, open_at, stop, extra);
         if let Some(pct) = unescaped_percent_with(line.text, extra) {
-            self.flush();
+            self.flush_before_percent(line.start + pct);
             self.regions.push(SpannedRegion::structure(
                 self.input,
                 ByteSpan::new(line.start + pct, line.end),
@@ -2368,7 +2529,7 @@ impl<'a> ParseState<'a> {
         }
         self.caption_depth = depth;
         if let Some(pct) = unescaped_percent_with(line.text, extra) {
-            self.flush();
+            self.flush_before_percent(line.start + pct);
             self.regions.push(SpannedRegion::structure(
                 self.input,
                 ByteSpan::new(line.start + pct, line.end),
@@ -2379,11 +2540,10 @@ impl<'a> ParseState<'a> {
     }
 
     fn consume_code_env_line(&mut self, line: Line<'_>) {
-        let name = self
-            .in_code_env
-            .as_deref()
-            .expect("consume_code_env_line only when inside")
-            .to_string();
+        let Some(name) = self.in_code_env.clone() else {
+            self.consume_body_line(line);
+            return;
+        };
         let mut i = 0;
         while let Some(hit) = find_raw_env_at(line.text, i) {
             if hit.name != name {
@@ -2420,25 +2580,20 @@ impl<'a> ParseState<'a> {
     fn consume_code_span(&mut self, code: &str, line: Line<'_>) -> bool {
         let mut i = 0;
         while i < code.len() {
-            let env = find_env_at(code, i, &self.parser.extra_verbatim_commands);
             let iffalse = find_iffalse_at(code, i, &self.parser.extra_verbatim_commands);
             // tree-sitter `block_comment`: take the earlier of `\iffalse` and
             // `\begin`/`\end`. Env-first leaked `\iffalse ... \fi \end{document}`
             // (and `\iffalse ... \fi \begin{equation}`) as Prose.
-            let env_first = match (env.as_ref(), iffalse) {
-                (Some(hit), Some(open)) => hit.start <= open,
-                (Some(_), None) => true,
-                _ => false,
-            };
-            if env_first {
-                let hit = env.expect("env_first implies find_env_at");
+            let env = find_env_at(code, i, &self.parser.extra_verbatim_commands)
+                .filter(|hit| iffalse.is_none_or(|open| hit.start <= open));
+            if let Some(hit) = env {
                 // `n\begin{n}` is one token. A newline in front of `\begin`
                 // makes a line start the source did not have. A space in
                 // front stays a space (`inducing \begin{equation}`).
                 let prefix = &code[i..hit.start];
                 let glued = hit.is_begin && !prefix.is_empty() && !prefix.ends_with([' ', '\t']);
                 let lead_ws = if hit.is_begin && prefix.ends_with([' ', '\t']) {
-                    prefix.len() - prefix.trim_end().len()
+                    prefix.len() - prefix.trim_end_matches(is_blank).len()
                 } else {
                     0
                 };
@@ -2468,6 +2623,27 @@ impl<'a> ParseState<'a> {
                     return true;
                 }
                 if hit.is_begin && is_float_env(&hit.name) {
+                    let extra = &self.parser.extra_verbatim_commands;
+                    // A figure that ends on this line is one span. Recursing
+                    // into the tail for every figure overflows a long line.
+                    // `code` stops at a comment, so an `\end` there does not close.
+                    if let Some(end_at) = find_matching_end(code, hit.end, &hit.name, 1, extra) {
+                        let caption = find_caption_at(code, hit.end, extra);
+                        if caption.is_none_or(|at| at >= end_at) {
+                            self.flush();
+                            let end = if code[end_at..].trim().is_empty() {
+                                thru_eol_if_blank_rest(line, end_at)
+                            } else {
+                                line.start + end_at
+                            };
+                            self.push_structure(ByteSpan::new(begin_at, end));
+                            if code[end_at..].trim().is_empty() {
+                                return true;
+                            }
+                            i = end_at;
+                            continue;
+                        }
+                    }
                     self.flush();
                     let begin_end = thru_eol_if_blank_rest(line, hit.end);
                     self.push_structure(ByteSpan::new(begin_at, begin_end));
@@ -2625,7 +2801,7 @@ impl<'a> ParseState<'a> {
             }
             if SECTION_CMD_RE.is_match(rest) {
                 self.push_structure(ByteSpan::new(line.start + i, line.end));
-                return false;
+                return true;
             }
             if let Some((rel, delim)) =
                 display_math_open_at(rest, &self.parser.extra_verbatim_commands)
@@ -2633,14 +2809,29 @@ impl<'a> ParseState<'a> {
                 self.append_item_or_prose(line.start + i, &rest[..rel]);
                 self.flush();
                 if delim == DisplayMathDelim::Dollars {
-                    if !display_math_is_single_line(&rest[rel..], delim) {
-                        self.in_display_math = Some(delim);
+                    let open = i + rel;
+                    let extra = &self.parser.extra_verbatim_commands;
+                    if let Some(close) = same_line_dollar_close(line.text, open, extra) {
+                        let end = if line.text[close..].trim().is_empty() {
+                            thru_eol_if_blank_rest(line, close)
+                        } else {
+                            line.start + close
+                        };
+                        self.regions.push(SpannedRegion::structure(
+                            self.input,
+                            ByteSpan::new(line.start + open, end),
+                        ));
+                        if !line.text[close..].trim().is_empty() {
+                            self.consume_body_line(rest_line(line, close));
+                        }
+                        return true;
                     }
+                    self.in_display_math = Some(delim);
                     self.regions.push(SpannedRegion::structure(
                         self.input,
-                        ByteSpan::new(line.start + i + rel, line.end),
+                        ByteSpan::new(line.start + open, line.end),
                     ));
-                    return false;
+                    return true;
                 }
                 // Glue space stays on the `\[` island so reflow does not
                 // break `inducing \[` / `See also \[ a = 1. \]`.
@@ -2677,7 +2868,7 @@ impl<'a> ParseState<'a> {
                     self.input,
                     ByteSpan::new(line.start + i + open_rel, line.end),
                 ));
-                return false;
+                return true;
             }
             self.append_item_or_prose(line.start + i, rest);
             return false;
@@ -2737,9 +2928,12 @@ impl FormatParser for LatexParser {
             code_body_start: 0,
             in_display_math: None,
             in_iffalse: false,
-            nospace_join: false,
+            line_end_percent: None,
         };
         let mut in_preamble = super::latex_starts_in_preamble(input);
+        // A verbatim environment in the preamble, so a `\begin{document}`
+        // inside it is file text and not the document.
+        let mut raw_preamble: Option<String> = None;
         let mut pragma_off = false;
 
         for line in iter_lines(input) {
@@ -2771,10 +2965,35 @@ impl FormatParser for LatexParser {
                 }
             }
 
-            // Preamble: everything before \begin{document} is structure
+            // Preamble: everything before the real `\begin{document}` is
+            // structure. A copy in a comment or a filecontents body is not it.
             if in_preamble {
-                if line.text.contains(r"\begin{document}") {
-                    in_preamble = false;
+                let extra = &state.parser.extra_verbatim_commands;
+                if let Some(name) = raw_preamble.clone() {
+                    if find_env_at(line.text, 0, extra)
+                        .is_some_and(|hit| !hit.is_begin && hit.name == name)
+                    {
+                        raw_preamble = None;
+                    }
+                } else {
+                    let mut at = 0;
+                    while let Some(hit) = find_env_at(line.text, at, extra) {
+                        if hit.is_begin && hit.name == "document" {
+                            in_preamble = false;
+                            break;
+                        }
+                        if hit.is_begin && state.parser.is_code_env(&hit.name) {
+                            match find_matching_raw_end(line.text, hit.end, &hit.name, 1) {
+                                Some(end) => at = end,
+                                None => {
+                                    raw_preamble = Some(hit.name);
+                                    break;
+                                }
+                            }
+                            continue;
+                        }
+                        at = hit.end;
+                    }
                 }
                 state.flush();
                 state

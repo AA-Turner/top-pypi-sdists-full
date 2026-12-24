@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import warnings
 from http.client import responses as http_reasons
 from typing import Callable, Optional, Union
 from unittest import mock
@@ -7,12 +8,11 @@ from urllib.parse import urlunparse
 
 import aiohttp
 from aiohttp.helpers import TimerNoop
-from aiohttp.streams import EmptyStreamReader
+from aiohttp.streams import EmptyStreamReader, StreamReader
 
-from pook.request import Request  # type: ignore
+from pook.request import Request
 from pook.interceptors.base import BaseInterceptor
 
-# Try to load yarl URL parser package used by aiohttp
 import multidict
 import yarl
 
@@ -47,9 +47,7 @@ class AIOHTTPInterceptor(BaseInterceptor):
         res = mock._response
 
         # Aggregate headers as list of tuples for interface compatibility
-        headers = []
-        for key in res._headers:
-            headers.append((key, res._headers[key]))
+        headers = list(res._headers.iterlines())
 
         # Create mock equivalent HTTP response
         _res = HTTPResponse(request.session, req.method, self._url(urlunparse(req.url)))
@@ -64,9 +62,13 @@ class AIOHTTPInterceptor(BaseInterceptor):
             [(bytes(k, "utf-8"), bytes(v, "utf-8")) for k, v in headers]
         )
         _res._headers = multidict.CIMultiDictProxy(multidict.CIMultiDict(headers))
+        _set_cookies(_res)
 
         if res._body:
-            _res.content = SimpleContent(res._body)
+            transfer_encoding = _res.headers.get("Transfer-Encoding", "")
+            _res.content = SimpleContent(
+                res._body, chunked=transfer_encoding.lower() == "chunked"
+            )
         else:
             # Define `_content` attribute with an empty string to
             # force do not read from stream (which won't exists)
@@ -75,14 +77,10 @@ class AIOHTTPInterceptor(BaseInterceptor):
         # Return response based on mock definition
         return _res
 
-    def _url(self, url) -> Optional[yarl.URL]:
-        return yarl.URL(url) if yarl else None
+    def _url(self, url) -> yarl.URL:
+        return yarl.URL(url)
 
     def activate(self) -> None:
-        # If not able to import aiohttp dependencies, skip
-        if not yarl or not multidict:
-            return None
-
         def _request(session, *args, **kwargs):
             request_middlewares = kwargs.get("middlewares", ())
             kwargs["middlewares"] = request_middlewares + (self,)
@@ -132,13 +130,49 @@ async def _read_body(body: Union[aiohttp.payload.Payload, bytes]) -> Optional[by
         return None
 
 
-class SimpleContent(EmptyStreamReader):
-    def __init__(self, content, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.content = content
+def _set_cookies(response: aiohttp.ClientResponse) -> None:
+    """
+    Sets the response cookies from its ``Set-Cookie`` headers.
 
-    async def read(self, n=-1):
-        return self.content
+    aiohttp does this in ``ClientResponse.start()``, which reads the response
+    from a connection, so it never runs for a mocked response. The session
+    updates its cookie jar from the same attribute.
+    """
+    cookies = tuple(response.headers.getall("Set-Cookie", ()))
+    if not cookies:
+        return
+
+    # aiohttp reads cookies from this attribute since 3.12.7
+    if not hasattr(response, "_raw_cookie_headers"):
+        warnings.warn(
+            f"pook's support for aiohttp response cookies requires "
+            f"aiohttp>=3.12.7, but {aiohttp.__version__} is installed: cookies "
+            f"from mocked responses will not be set. Upgrade aiohttp to use them.",
+            stacklevel=2,
+        )
+        return
+
+    response._raw_cookie_headers = cookies
+
+
+class SimpleContent(StreamReader):
+    """
+    A stream that already holds the whole mocked body, so that every way of
+    reading from it behaves as it does for a real response.
+    """
+
+    def __init__(self, content, *, chunked=False):
+        # The stream only uses the protocol to pause and resume the connection
+        protocol = mock.Mock(_reading_paused=False)
+        super().__init__(protocol, limit=2**16, loop=asyncio.get_running_loop())
+        for chunk in content if isinstance(content, list) else [content]:
+            # Mark where each chunk ends, for iter_chunks() and readchunk()
+            if chunked:
+                self.begin_http_chunk_receiving()
+            self.feed_data(chunk)
+            if chunked:
+                self.end_http_chunk_receiving()
+        self.feed_eof()
 
 
 def HTTPResponse(session: aiohttp.ClientSession, *args, **kw):

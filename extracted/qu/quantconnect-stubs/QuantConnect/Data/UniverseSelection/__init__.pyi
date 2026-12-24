@@ -48,7 +48,7 @@ class Schedule(System.Object):
         ...
 
     def on(self, date_rule: QuantConnect.Scheduling.IDateRule) -> None:
-        """Set a IDateRule for this schedule"""
+        """Set an IDateRule for this schedule"""
         ...
 
 
@@ -117,7 +117,7 @@ class UniverseSettings(System.Object):
 
     @property
     def data_normalization_mode(self) -> QuantConnect.DataNormalizationMode:
-        """Defines how universe data is normalized before being send into the algorithm"""
+        """Defines how universe data is normalized before being sent into the algorithm"""
         ...
 
     @data_normalization_mode.setter
@@ -137,7 +137,7 @@ class UniverseSettings(System.Object):
     def contract_depth_offset(self) -> int:
         """
         The continuous contract desired offset from the current front month.
-        For example, 0 (default) will use the front month, 1 will use the back month contra
+        For example, 0 (default) will use the front month, 1 will use the back month contract
         """
         ...
 
@@ -156,7 +156,7 @@ class UniverseSettings(System.Object):
 
     @property
     def asynchronous(self) -> typing.Optional[bool]:
-        """True if universe selection can run asynchronous"""
+        """True if universe selection can run asynchronously"""
         ...
 
     @asynchronous.setter
@@ -173,11 +173,11 @@ class UniverseSettings(System.Object):
         :param fill_forward: True to fill data forward, false otherwise
         :param extended_market_hours: True to allow extended market hours data, false otherwise
         :param minimum_time_in_universe: Defines the minimum amount of time a security must remain in the universe before being removed
-        :param data_normalization_mode: Defines how universe data is normalized before being send into the algorithm
+        :param data_normalization_mode: Defines how universe data is normalized before being sent into the algorithm
         :param data_mapping_mode: The contract mapping mode to use for the security
         :param contract_depth_offset: The continuous contract desired offset from the current front month.
         For example, 0 (default) will use the front month, 1 will use the back month contract
-        :param asynchronous: True if universe selection can run asynchronous
+        :param asynchronous: True if universe selection can run asynchronously
         :param selection_date_rule: If provided, will be used to determine universe selection schedule
         """
         ...
@@ -307,7 +307,7 @@ class BaseDataCollection(QuantConnect.Data.BaseData, typing.Iterable[QuantConnec
 
     @overload
     def __init__(self) -> None:
-        """Initializes a new default instance of the BaseDataCollection c;ass"""
+        """Initializes a new default instance of the BaseDataCollection class"""
         ...
 
     @overload
@@ -332,7 +332,7 @@ class BaseDataCollection(QuantConnect.Data.BaseData, typing.Iterable[QuantConnec
 
     def add_range(self, new_data_points: typing.List[QuantConnect.Data.BaseData]) -> None:
         """
-        Adds a new data points to this collection
+        Adds new data points to this collection
         
         :param new_data_points: The new data points to add
         """
@@ -534,7 +534,7 @@ class Universe(System.Object, System.IDisposable, metaclass=abc.ABCMeta):
         decisions on the security
         
         :param utc_time: The current utc time
-        :param security: The security to check if its ok to remove
+        :param security: The security to check if it's ok to remove
         :returns: True if we can remove the security, false otherwise.
         """
         ...
@@ -549,7 +549,7 @@ class Universe(System.Object, System.IDisposable, metaclass=abc.ABCMeta):
         to this method should not be manually added to the algorithm.
         
         :param second: The second universe in this 'chain'
-        :param configuration_per_symbol: True if each symbol as its own configuration, false otherwise
+        :param configuration_per_symbol: True if each symbol has its own configuration, false otherwise
         :returns: A new universe that can be added to the algorithm that represents invoking the first universe
         and then the second universe using the outputs of the first.
         """
@@ -622,9 +622,9 @@ class Universe(System.Object, System.IDisposable, metaclass=abc.ABCMeta):
         first universe's selection criteria
         
         NOTE: The second universe instance provided to this method should not be manually
-        added to the algorithm. The first should still be manually (assuming no other changes).
+        added to the algorithm. The first should still be manually added (assuming no other changes).
         
-        :param first: The universe providing the set of symbols used for filtered
+        :param first: The universe providing the set of symbols used for filtering
         :returns: A new universe that can be added to the algorithm that represents invoking the second
         using the selections from the first as a filter.
         """
@@ -942,7 +942,7 @@ class BaseFundamentalDataProvider(System.Object, QuantConnect.Data.UniverseSelec
     @property
     def data_provider(self) -> QuantConnect.Interfaces.IDataProvider:
         """
-        THe data provider instance to use
+        The data provider instance to use
         
         
         This Property is protected.
@@ -1218,7 +1218,7 @@ class ConstituentsUniverseData(QuantConnect.Data.BaseData):
 
 class ITimeTriggeredUniverse(metaclass=abc.ABCMeta):
     """
-    A universe implementing this interface will NOT use it's SubscriptionDataConfig to generate data
+    A universe implementing this interface will NOT use its SubscriptionDataConfig to generate data
     that is used to 'pulse' the universe selection function -- instead, the times output by
     GetTriggerTimes are used to 'pulse' the universe selection function WITHOUT data.
     """
@@ -1233,7 +1233,7 @@ class ITimeTriggeredUniverse(metaclass=abc.ABCMeta):
 
 
 class ScheduledUniverse(QuantConnect.Data.UniverseSelection.Universe, QuantConnect.Data.UniverseSelection.ITimeTriggeredUniverse):
-    """Defines a user that is fired based on a specified IDateRule and ITimeRule"""
+    """Defines a universe that is fired based on a specified IDateRule and ITimeRule"""
 
     @overload
     def __init__(self, time_zone: typing.Any, date_rule: QuantConnect.Scheduling.IDateRule, time_rule: QuantConnect.Scheduling.ITimeRule, selector: typing.Any, settings: QuantConnect.Data.UniverseSelection.UniverseSettings = None) -> None:
@@ -1736,7 +1736,7 @@ class UniverseExtensions(System.Object):
         
         :param first: The first universe in this 'chain'
         :param second: The second universe in this 'chain'
-        :param configuration_per_symbol: True if each symbol as its own configuration, false otherwise
+        :param configuration_per_symbol: True if each symbol has its own configuration, false otherwise
         :returns: A new universe that can be added to the algorithm that represents invoking the first universe
         and then the second universe using the outputs of the first.
         """
@@ -1761,10 +1761,10 @@ class UniverseExtensions(System.Object):
         first universe's selection criteria
         
         NOTE: The second universe instance provided to this method should not be manually
-        added to the algorithm. The first should still be manually (assuming no other changes).
+        added to the algorithm. The first should still be manually added (assuming no other changes).
         
-        :param second: The universe to be filtere
-        :param first: The universe providing the set of symbols used for filtered
+        :param second: The universe to be filtered
+        :param first: The universe providing the set of symbols used for filtering
         :returns: A new universe that can be added to the algorithm that represents invoking the second
         using the selections from the first as a filter.
         """
@@ -1856,7 +1856,7 @@ class UniverseDecorator(QuantConnect.Data.UniverseSelection.Universe, metaclass=
         decisions on the security
         
         :param utc_time: The current utc time
-        :param security: The security to check if its ok to remove
+        :param security: The security to check if it's ok to remove
         :returns: True if we can remove the security, false otherwise.
         """
         ...
@@ -1900,7 +1900,7 @@ class UniverseDecorator(QuantConnect.Data.UniverseSelection.Universe, metaclass=
 
 
 class SelectSymbolsUniverseDecorator(QuantConnect.Data.UniverseSelection.UniverseDecorator):
-    """Provides a univese decoration that replaces the implementation of select_symbols"""
+    """Provides a universe decoration that replaces the implementation of select_symbols"""
 
     def __init__(self, universe: QuantConnect.Data.UniverseSelection.Universe, select_symbols: typing.Callable[[datetime.datetime, QuantConnect.Data.UniverseSelection.BaseDataCollection], typing.List[QuantConnect.Symbol]]) -> None:
         """
@@ -2074,7 +2074,7 @@ class ContinuousContractUniverse(QuantConnect.Data.UniverseSelection.Universe, Q
     def get_trigger_times(self, start_time_utc: typing.Union[datetime.datetime, datetime.date], end_time_utc: typing.Union[datetime.datetime, datetime.date], market_hours_database: QuantConnect.Securities.MarketHoursDatabase) -> typing.Sequence[datetime.datetime]:
         """
         Each tradeable day of the future we trigger a new selection.
-        Allows use to select the current contract
+        Allows us to select the current contract
         """
         ...
 
@@ -2142,7 +2142,7 @@ class SecurityChanges(System.Object):
         """
         Combines the results of two SecurityChanges
         
-        :param right: The right side of the operand
+        :param right: The right side of the operator
         :returns: Adds the additions together and removes any removals found in the additions, that is, additions take precedence.
         """
         ...
@@ -2151,7 +2151,7 @@ class SecurityChanges(System.Object):
         """
         Combines the results of two SecurityChanges
         
-        :param right: The right side of the operand
+        :param right: The right side of the operator
         :returns: Adds the additions together and removes any removals found in the additions, that is, additions take precedence.
         """
         ...
@@ -2168,7 +2168,7 @@ class SecurityChanges(System.Object):
     @staticmethod
     def create(additions: typing.Sequence[QuantConnect.Securities.Security], removals: typing.Sequence[QuantConnect.Securities.Security], internal_additions: typing.Sequence[QuantConnect.Securities.Security], internal_removals: typing.Sequence[QuantConnect.Securities.Security]) -> QuantConnect.Data.UniverseSelection.SecurityChanges:
         """
-        Initializes a new instance of the SecurityChanges class all none internal
+        Initializes a new instance of the SecurityChanges class all non internal
         
         :param additions: Added symbols list
         :param removals: Removed symbols list
@@ -2416,7 +2416,7 @@ class OptionChainUniverse(QuantConnect.Data.UniverseSelection.Universe):
 
     @property
     def universe_settings(self) -> QuantConnect.Data.UniverseSelection.UniverseSettings:
-        """Gets the settings used for subscriptons added for this universe"""
+        """Gets the settings used for subscriptions added for this universe"""
         ...
 
     @universe_settings.setter
@@ -2470,7 +2470,7 @@ class FuturesChainUniverse(QuantConnect.Data.UniverseSelection.Universe):
 
     @property
     def universe_settings(self) -> QuantConnect.Data.UniverseSelection.UniverseSettings:
-        """Gets the settings used for subscriptons added for this universe"""
+        """Gets the settings used for subscriptions added for this universe"""
         ...
 
     @universe_settings.setter
@@ -2502,7 +2502,7 @@ class UserDefinedUniverse(QuantConnect.Data.UniverseSelection.Universe, System.C
     Represents the universe defined by the user's algorithm. This is
     the default universe where manually added securities live by
     market/security type. They can also be manually generated and
-    can be configured to fire on certain interval and will always
+    can be configured to fire on a certain interval and will always
     return the internal list of symbols.
     """
 
@@ -2737,7 +2737,7 @@ class CoarseFundamentalUniverse(QuantConnect.Data.UniverseSelection.Universe):
 
 class ConstituentsUniverse(typing.Generic[QuantConnect_Data_UniverseSelection_ConstituentsUniverse_T], QuantConnect.Data.UniverseSelection.FuncUniverse[QuantConnect_Data_UniverseSelection_ConstituentsUniverse_T]):
     """
-    ConstituentsUniverse allows to perform universe selection based on an
+    ConstituentsUniverse allows performing universe selection based on an
     already preselected set of Symbol.
     """
 

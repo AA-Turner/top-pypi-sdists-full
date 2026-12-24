@@ -114,7 +114,7 @@ class SecurityCurrencyConversion(System.Object, QuantConnect.Securities.Currency
 
     def update(self) -> None:
         """
-        Signals an updates to the internal conversion rate based on the latest data.
+        Signals an update to the internal conversion rate based on the latest data.
         It will set the conversion rate as potentially outdated so it gets re-calculated.
         """
         ...
@@ -169,7 +169,7 @@ class ConstantCurrencyConversion(System.Object, QuantConnect.Securities.Currency
     @staticmethod
     def identity(source_currency: str, destination_currency: str = None) -> QuantConnect.Securities.CurrencyConversion.ConstantCurrencyConversion:
         """
-        Creates a new identity conversion, where the conversion rate is set to 1 and the source and destination currencies might the same
+        Creates a new identity conversion, where the conversion rate is set to 1 and the source and destination currencies might be the same
         
         :param source_currency: The currency this conversion converts from
         :param destination_currency: The currency this conversion converts to. If null, the destination and source currencies are the same

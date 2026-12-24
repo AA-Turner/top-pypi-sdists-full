@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smolagents"
-version = "1.26.1"
+version = "1.26.2"
 description = "🤗 smolagents: a barebones library for agents. Agents write python code to call tools or orchestrate other agents."
 authors = [
   { name="Aymeric Roucher", email="aymeric@hf.co" },
@@ -54,7 +54,7 @@ litellm = [
 ]
 mcp = [
   "mcpadapt>=0.1.13",  # Support structured output
-  "mcp",
+  "mcp<2",  # mcpadapt is not yet compatible with MCP 2.x (GH-2576)
 ]
 mlx-lm = [
   "mlx-lm",
@@ -78,7 +78,7 @@ toolkit = [
 ]
 transformers = [
   "accelerate",
-  "transformers>=4.0.0",
+  "transformers>=4.0.0,!=5.13.0",  # !=5.13.0 (see GH-2487)
   "smolagents[torch]",
 ]
 vision = [

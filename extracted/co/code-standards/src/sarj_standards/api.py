@@ -425,7 +425,7 @@ class Standards:
                     self.root, native, active_selected, selection_policy, python_paths=selected_groups.python
                 )
             if rule_selection is None and normalized_mode is AnalysisMode.POLICY:
-                native = _with_repository_analysis(self.root, native, staged=staged)
+                native = _with_repository_analysis(self.root, native, staged=staged, parallel=external and jobs > 1)
             prepared = _prepared_reports(self.root, adopted, prepared_devops, prepared_targets, trust=normalized_trust)
             return (*native.tools, *prepared)
 
@@ -454,7 +454,7 @@ class Standards:
             changed_scope = _analysis_changed_scope(
                 self.root, combined, baseline_budget, staged=staged, trusted=normalized_trust is TrustMode.TRUSTED
             )
-            _native_typescript_coverage(selected_groups, adopted, rule_selection, coverage)
+            _native_typescript_coverage(selected_groups, adopted, rule_selection, coverage, staged=staged)
             if normalized_mode in _POLICY_OR_OBSERVE_MODES:
                 combined = _with_warning_severity(combined, _warning_rule_keys(normalized_mode, rule_selection))
             return _validated_initial_import(
@@ -499,6 +499,7 @@ class Standards:
                 python_type_check=python_type_check,
                 typescript=typescript,
                 upstream_rules=upstream_rules,
+                parallel=staged and jobs > 1,
             )
 
         combined = _grouped_analysis(
@@ -513,6 +514,9 @@ class Standards:
                 enabled=rule_selection is None and not upstream_rules.ids,
             ),
             policy=selection_policy,
+            repository=_staged_repository_group(
+                self.root, staged=staged, jobs=jobs, mode=normalized_mode, rule_selection=rule_selection
+            ),
         )
         changed_scope = _analysis_changed_scope(
             self.root,
@@ -933,9 +937,7 @@ def _with_shell_format_severity(
     return report_from_tools(report.root, tools, coverage=report.coverage)
 
 
-def _revision_report(
-    analysis: Callable[..., AnalysisReport], root: Path, blobs: Mapping[str, bytes]
-) -> AnalysisReport:
+def _revision_report(analysis: Callable[..., AnalysisReport], root: Path, blobs: Mapping[str, bytes]) -> AnalysisReport:
     return analysis(sorted(blobs), revision={(root / path).resolve(): raw for path, raw in blobs.items()})
 
 
@@ -962,9 +964,7 @@ class _Speculation:
     receive: Callable[[], object]
 
     @classmethod
-    def start(
-        cls, root: Path, analysis: Callable[..., AnalysisReport], blobs: Mapping[str, bytes]
-    ) -> Self:
+    def start(cls, root: Path, analysis: Callable[..., AnalysisReport], blobs: Mapping[str, bytes]) -> Self:
         context = multiprocessing.get_context("spawn")
         receiver, sender = context.Pipe(duplex=False)
         process = context.Process(target=_send_revision_report, args=(sender, analysis, root, blobs), daemon=True)
@@ -1168,15 +1168,15 @@ def _grouped_analysis(
     jobs: int,
     sql_pass: EmbeddedSQLPass,
     policy: Policy,
+    repository: Callable[[], tuple[ToolReport, ...]] | None = None,
 ) -> AnalysisReport:
     def external_then_sql() -> tuple[ToolReport, ...]:
         reports = external()
         sql_pass.run()
         return reports
 
-    return sql_pass.merge(
-        report_from_tools(root, analyze_groups(root, native, external_then_sql, jobs=jobs)), policy=policy
-    )
+    tools = analyze_groups(root, native, external_then_sql, jobs=jobs, repository=repository)
+    return sql_pass.merge(report_from_tools(root, tools), policy=policy)
 
 
 def _embedded_sql_pass(root: Path, *, files: Sequence[str], adopted: Manifest | None, enabled: bool) -> EmbeddedSQLPass:
@@ -1205,6 +1205,7 @@ def _selected_external_analysis(
     python_type_check: bool,
     typescript: bool,
     upstream_rules: UpstreamRules,
+    parallel: bool,
 ) -> tuple[ToolReport, ...]:
     rule_ids = (
         frozenset(str(value) for value in rule_selection.ids_for(RuleEngine.OXLINT))
@@ -1236,6 +1237,7 @@ def _selected_external_analysis(
                 pass_on_unpruned_suppressions=pass_on_unpruned_suppressions,
                 python_type_check=python_type_check,
                 typescript=typescript,
+                parallel=parallel,
             )
             if adopted is not None
             else analyze_external(
@@ -1254,6 +1256,7 @@ def _selected_external_analysis(
                 pass_on_unpruned_suppressions=pass_on_unpruned_suppressions,
                 python_type_check=python_type_check,
                 typescript=typescript,
+                parallel=parallel,
             )
         )
         if run_external
@@ -1288,13 +1291,32 @@ def _with_library_policy(
     return report_from_tools(root, (*native.tools, policy), coverage=native.coverage)
 
 
-def _with_repository_analysis(root: Path, native: AnalysisReport, *, staged: bool) -> AnalysisReport:
+def _staged_repository_group(
+    root: Path, *, staged: bool, jobs: int, mode: AnalysisMode, rule_selection: RuleSelection | None
+) -> Callable[[], tuple[ToolReport, ...]] | None:
+    if staged and jobs > 1 and mode is AnalysisMode.POLICY and rule_selection is None:
+        from .libs.linting import repository_process  # ruff: ignore[import-outside-top-level] -- only parallel staged checks can use repository checks that started early.
+
+        return partial(_repository_reports, repository_process.staged_analysis(root))
+    return None
+
+
+def _with_repository_analysis(
+    root: Path, native: AnalysisReport, *, staged: bool, parallel: bool = False
+) -> AnalysisReport:
+    if staged and parallel:
+        return native
     from .libs.linting.repo_standards import (  # ruff: ignore[import-outside-top-level] -- load libs.linting.repo_standards only when this selected operation executes.
         analyze as analyze_repository,
     )
 
+    repository = _repository_reports(partial(analyze_repository, root, staged=staged))
+    return report_from_tools(root, (*native.tools, *repository), coverage=native.coverage) if repository else native
+
+
+def _repository_reports(analyze: Callable[[], ToolReport | None]) -> tuple[ToolReport, ...]:
     try:
-        repository = analyze_repository(root, staged=staged)
+        repository = analyze()
     except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] -- dependency contract failures must fail closed.
         issue = ExecutionIssue(
             "repo-standards",
@@ -1302,9 +1324,7 @@ def _with_repository_analysis(root: Path, native: AnalysisReport, *, staged: boo
             f"{type(exc).__name__}: {exc}",
         )
         repository = ToolReport("repo-standards", Completion.FAILED, issues=(issue,))
-    if repository is not None:
-        native = report_from_tools(root, (*native.tools, repository), coverage=native.coverage)
-    return native
+    return () if repository is None else (repository,)
 
 
 def _react_doctor_full_scan(adopted: Manifest | None, paths: Sequence[str] | None, *, staged: bool) -> bool:
@@ -1356,7 +1376,10 @@ def _native_typescript_coverage(
     adopted: Manifest | None,
     rule_selection: RuleSelection | None,
     coverage: list[CoverageNotice],
+    *,
+    staged: bool,
 ) -> None:
+    unavailable = CoverageDisposition.NOT_REQUESTED if staged else CoverageDisposition.FAILED
     if selected_groups.typescript and (rule_selection is None or RuleEngine.OXLINT in rule_selection.engines):
         typescript_enabled = adopted is None or "typescript" in adopted.configs
         coverage.append(
@@ -1368,7 +1391,7 @@ def _native_typescript_coverage(
                     else "disabled by repository capabilities"
                 ),
                 len(selected_groups.typescript),
-                CoverageDisposition.FAILED if typescript_enabled else CoverageDisposition.NOT_REQUESTED,
+                unavailable if typescript_enabled else CoverageDisposition.NOT_REQUESTED,
             )
         )
 
@@ -1379,7 +1402,7 @@ def _native_typescript_coverage(
                 "stylelint",
                 "CSS analysis requires external trusted analysis" if enabled else "disabled by repository capabilities",
                 len(selected_groups.css),
-                CoverageDisposition.FAILED if enabled else CoverageDisposition.NOT_REQUESTED,
+                unavailable if enabled else CoverageDisposition.NOT_REQUESTED,
             )
         )
 

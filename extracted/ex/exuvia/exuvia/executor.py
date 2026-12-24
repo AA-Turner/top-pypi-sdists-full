@@ -197,6 +197,8 @@ class ExecResult:
     # What the node keeps for its next run (exuvia.state()), when the run
     # changed it; saved only if the run succeeds. None: unchanged.
     state: dict[str, Any] | None = None
+    # Versioned source files attached with exuvia.attach_file() (#737).
+    source_files: list[dict[str, Any]] | None = None
 
     @classmethod
     def from_runner(cls, d: dict[str, Any]) -> "ExecResult":
@@ -211,6 +213,7 @@ class ExecResult:
             posts=d.get("posts") if isinstance(d.get("posts"), list) else None,
             emails=d.get("emails") if isinstance(d.get("emails"), list) else None,
             state=d.get("state") if isinstance(d.get("state"), dict) else None,
+            source_files=d.get("source_files") if isinstance(d.get("source_files"), list) else None,
         )
 
 
@@ -351,7 +354,7 @@ class LocalExecutor:
         except packages.PackagesError as e:
             on_log(f"{e}\n")
             return ExecResult(ok=False, error=f"the packages in {packages.PYPROJECT} could not be installed: {_summary(str(e))}")
-        with tempfile.TemporaryDirectory(prefix="exuvia-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="exuvia-", ignore_cleanup_errors=True) as tmp:
             result_path = Path(tmp) / "result.json"
             progress_path = Path(tmp) / "progress.json"
             spec = {
@@ -393,8 +396,10 @@ class LocalExecutor:
             watcher = ProgressWatcher(progress_path, req.on_progress) if req.on_progress is not None else None
             if watcher is not None:
                 watcher.start()
-            proc.stdin.write(f"{spec_path}\n".encode())
-            proc.stdin.close()
+            with contextlib.suppress(OSError):
+                proc.stdin.write(f"{spec_path}\n".encode())
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
             timed_out = threading.Event()
 
             def time_up() -> None:

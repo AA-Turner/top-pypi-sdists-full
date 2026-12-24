@@ -7,7 +7,7 @@ stays a minimal waiting parent: the command hands it the program over the launch
 `subprocess.Popen` it would have been. Wire, one program at a time:
 
     command -> shim   {"argv", "cwd", "env", "fds": ["stdout", "stderr"]}\\n  + those fds (SCM_RIGHTS)
-    shim -> command   {"pid": N}\\n  (or {"error": "..."}\\n), later {"exit": returncode}\\n
+    shim -> command   {"pid": N}\\n  (or {"error": "..."}\\n), later {"exit": returncode, "cgroup": "..."}\\n
     command -> shim   {"signal": N}\\n
 """
 
@@ -19,11 +19,14 @@ import os
 import select
 import shutil
 import socket
+import struct
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ....foundation.os_backend.ended_child import has_child_ended, load_cgroup
 from ....foundation.service_api.env import SERVICE_OWNED_ENV
 
 #: The fd of this command's launcher channel to its shim (set by the service, never the caller).
@@ -116,34 +119,46 @@ def get_program_env(env: dict | None) -> dict:
 
 
 def start_program(argv: list[str], *, cwd: str | None = None, env: dict | None = None, stdout=None,
-                  stderr=None) -> subprocess.Popen | ShimProcess:
+                  stderr=None) -> LocalProcess | ShimProcess:
     """`subprocess.Popen(argv, ...)`, by the shim when this command has one (its stdin is the shim's)."""
     channel = _get_channel()
     env = get_program_env(env)
     if channel is None:
         with _mark_refused_start():
-            return subprocess.Popen(argv, cwd=cwd, env=env, stdout=stdout, stderr=stderr)  # noqa: S603 -- the run's own program
+            return LocalProcess(argv, cwd=cwd, env=env, stdout=stdout, stderr=stderr)  # noqa: S603 -- the run's own program
     return ShimProcess(channel, argv, cwd=cwd, env=env, stdout=stdout, stderr=stderr)
 
 
-def run_program(argv: list[str], *, cwd: str | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+def run_program(argv: list[str], *, cwd: str | None = None, env: dict | None = None,
+                on_start: Callable[[int], None] | None = None,
+                on_end: Callable[[str | None], None] | None = None) -> subprocess.CompletedProcess:
     """`subprocess.run(argv, cwd=..., env=..., check=False)`, through `start_program`: on Ctrl-C the
-    program gets a moment to end on its own (it took the same Ctrl-C), then is killed."""
+    program gets a moment to end on its own (it took the same Ctrl-C), then is killed. ``on_start`` learns its pid,
+    ``on_end`` the cgroup it died in (`ended_cgroup`)."""
     channel = _get_channel()
     env = get_program_env(env)
     if channel is None:
         with _mark_refused_start():  # the start only: an error while waiting or killing proves nothing
-            process = subprocess.Popen(argv, cwd=cwd, env=env)  # noqa: S603 -- the run's own program
+            process = LocalProcess(argv, cwd=cwd, env=env)  # noqa: S603 -- the run's own program
+        if on_start is not None:
+            on_start(process.pid)
         with process:  # what `subprocess.run` does: Ctrl-C waits a moment in `communicate`, then kills
             try:
                 process.communicate()
             except BaseException:
                 process.kill()
                 raise
+        if on_end is not None:
+            on_end(process.ended_cgroup)
         return subprocess.CompletedProcess(argv, process.returncode)
     process = ShimProcess(channel, argv, cwd=cwd, env=env)
+    if on_start is not None:
+        on_start(process.pid)
     try:
-        return subprocess.CompletedProcess(argv, process.wait())
+        returncode = process.wait()
+        if on_end is not None:
+            on_end(process.ended_cgroup)
+        return subprocess.CompletedProcess(argv, returncode)
     except KeyboardInterrupt:
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=0.25)
@@ -166,8 +181,45 @@ def _get_channel() -> socket.socket | None:
     return channel
 
 
+def get_starter_pid() -> int | None:
+    """The process whose child the next program is, and in whose cgroup it starts: the shim, else this one. None when
+    the system does not say who the shim is."""
+    channel = _get_channel()
+    if channel is None:
+        return os.getpid()
+    with channel:
+        option = getattr(socket, "SO_PEERCRED", None)  # who made the pair: `cli_shim._send_fds`
+        if option is None:
+            return None
+        try:
+            pid, _uid, _gid = struct.unpack("3i", channel.getsockopt(socket.SOL_SOCKET, option, struct.calcsize("3i")))
+        except OSError:
+            return None
+    return pid or None  # 0: a process outside this pid namespace
+
+
+class LocalProcess(subprocess.Popen):
+    """A program this process started. ``ended_cgroup``: the cgroup it died in, read before it is reaped."""
+
+    ended_cgroup: str | None = None
+
+    def wait(self, timeout: float | None = None) -> int:
+        if timeout is None and self.returncode is None:
+            try:
+                if has_child_ended(self.pid, should_wait=True):
+                    self.ended_cgroup = load_cgroup(self.pid)
+            except KeyboardInterrupt:  # as `Popen.wait`: it took the same Ctrl-C, and gets a moment to end
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    super().wait(timeout=0.25)
+                raise
+        return super().wait(timeout)
+
+
 class ShimProcess:
     """A program the shim started (its own child): what `subprocess.Popen` offers of one."""
+
+    #: The cgroup it died in, as the shim read it; None from a shim that is gone or older.
+    ended_cgroup: str | None = None
 
     def __init__(self, channel: socket.socket, argv: list[str], *, cwd: str | None, env: dict | None,
                  stdout=None, stderr=None) -> None:
@@ -222,6 +274,8 @@ class ShimProcess:
                 self.returncode = -9  # the shim is gone, and its program with it: as a kill
             elif isinstance(message.get("exit"), int):
                 self.returncode = message["exit"]
+                cgroup = message.get("cgroup")
+                self.ended_cgroup = cgroup if isinstance(cgroup, str) else None
         return self.returncode
 
     def send_signal(self, number: int) -> None:

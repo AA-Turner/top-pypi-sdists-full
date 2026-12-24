@@ -92,6 +92,16 @@ def is_case_only_alias(source: Path, destination: Path) -> bool:
     )
 
 
+#: Config file names ``find_config`` honors, in lookup order.
+CONFIG_FILENAMES = (
+    ".skillsaw.yaml",
+    ".skillsaw.yml",
+    ".claudelint.yaml",
+    ".claudelint.yml",
+)
+BASELINE_FILENAME = ".skillsaw-baseline.json"
+
+
 def safe_resolve(path: Path) -> Optional[Path]:
     """``path.resolve()``, or ``None`` when the path cannot be resolved.
 
@@ -100,7 +110,7 @@ def safe_resolve(path: Path) -> Optional[Path]:
     out of a manifest. ``Path.resolve()`` raises ``ValueError`` on an
     embedded NUL, ``OSError`` on an unreadable parent, and — on a symlink
     loop — ``RuntimeError`` before Python 3.13 but ``OSError`` from 3.13
-    on. This project supports 3.9 through 3.14, so all three have to be
+    on. This project supports 3.11 through 3.14, so all three have to be
     caught; any of them would abort the whole lint instead of producing
     the violation the manifest deserves. Returning ``None`` drops the
     candidate from discovery and leaves the reporting to the rules.
@@ -139,7 +149,7 @@ def _safe_stat(path: Path, predicate: str) -> bool:
     ``safe_resolve`` is not enough on its own: ``Path.resolve()`` does not
     stat, so it happily returns a path that the very next ``is_dir()``
     raises on. ``pathlib`` swallows only ``ENOENT``/``ENOTDIR``/``EBADF``/
-    ``ELOOP`` on Python 3.9 through 3.12, so a manifest declaring a
+    ``ELOOP`` on Python 3.11 and 3.12, so a manifest declaring a
     4000-character path raises ``ENAMETOOLONG`` there — from inside
     ``RepositoryContext.__init__``, where the ``rule-execution-error``
     guard cannot reach it. The whole lint aborts with a traceback and

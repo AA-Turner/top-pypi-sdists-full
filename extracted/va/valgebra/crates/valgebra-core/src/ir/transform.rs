@@ -2,8 +2,7 @@
 //!
 //! Everything here takes a node and gives back a node with one thing changed:
 //! an index moved to another validator's pool, a definition renumbered, a
-//! reference unfolded once, a record opened, a definitions table pruned of what
-//! nothing reaches. None of it decides anything about a value -- the shapes and
+//! reference unfolded once, a definitions table pruned of what nothing reaches. None of it decides anything about a value -- the shapes and
 //! the questions asked of them are the parent module's -- and none of it edits
 //! in place: a rewrite that changes nothing gives back `None` (or the node it
 //! was handed), which is what lets an unchanged subtree keep its `Arc` instead
@@ -19,11 +18,20 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 
 use super::{
-    Attribute, Clauses, Constraint, Constraints, DefIx, DefShift, Field, Fields, MapClause,
-    Members, Openness, OperandIx, Remap, Schema, SeqShape, already_said, canonical_clauses,
-    clauses_over, share_attributes, share_clauses, share_fields, share_members, share_node,
-    with_field_buffer, with_member_buffer,
+    Attribute, Clauses, Constraint, Constraints, DefIx, DefShift, Fields, MapClause, Members,
+    OperandIx, Remap, Schema, SeqShape, canonical_clauses, share_attributes, share_clauses,
+    share_fields, share_members, share_node, with_field_buffer, with_member_buffer,
 };
+
+/// An atom of a schema, which says of a value by itself whether it is in: a node no other
+/// schema makes up, or one constraint of a refinement ([`Schema::materialized`]).
+#[derive(Debug, Clone, Copy)]
+pub enum Atom<'a> {
+    /// A constant, a class, an attribute record or a reference.
+    Node(&'a Schema),
+    /// One constraint of a refinement.
+    Constraint(&'a Constraint),
+}
 
 #[cfg(test)]
 thread_local! {
@@ -256,18 +264,19 @@ impl SeqShape {
 
 /// Which side of an inclusion a schema is read on.
 ///
-/// An unfolding cuts the reference no finite representation holds, and which
-/// lattice bound it cuts to depends on the side [AC93, §3.4]. Named rather than
+/// An unfolding cuts the reference no finite representation holds, and a reading of an
+/// atom nothing is known of cuts the atom ([`Schema::materialized`]). Which
+/// lattice bound a part is cut to depends on the side [AC93, §3.4]. Named rather than
 /// spelled as a `bool`, because the two members are what the soundness of a
 /// difference turns on and a call site reading `true` says nothing about which
 /// side that is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Polarity {
-    /// A cut reference becomes the top, so the lowered set is at least the one
+pub enum Polarity {
+    /// A cut part becomes the top, so the set read is at least the one
     /// the schema denotes: the subject's side of a difference read for its
     /// emptiness, and the supertype's of one read for a value.
     Widen,
-    /// A cut reference becomes the bottom, so the lowered set is at most the
+    /// A cut part becomes the bottom, so the set read is at most the
     /// one the schema denotes: the supertype's side of a difference read for
     /// its emptiness, and the subject's of one read for a value.
     Narrow,
@@ -281,6 +290,14 @@ impl Polarity {
         match self {
             Polarity::Widen => Polarity::Narrow,
             Polarity::Narrow => Polarity::Widen,
+        }
+    }
+
+    /// The lattice bound a part cut on this side is read as.
+    const fn cut(self) -> Schema {
+        match self {
+            Polarity::Widen => Schema::ANYTHING,
+            Polarity::Narrow => Schema::Nothing,
         }
     }
 }
@@ -370,10 +387,6 @@ impl Schema {
         polarity: Polarity,
         bodies: &RefCell<Bodies>,
     ) -> Schema {
-        let cut = || match polarity {
-            Polarity::Widen => Schema::ANYTHING,
-            Polarity::Narrow => Schema::Nothing,
-        };
         match self {
             Schema::Ref(index) => match definitions.get(index.get()) {
                 Some(body) if unfolds > 0 => {
@@ -389,11 +402,11 @@ impl Schema {
                 }
                 // Out of unfoldings, or a reference to a definition this caller
                 // does not hold: the bound stands in for what is not read.
-                _ => cut(),
+                _ => polarity.cut(),
             },
             // A marker for a definition still being built. Nothing can be read
             // from it, so the bound stands in for it too.
-            Schema::SelfRef(_) => cut(),
+            Schema::SelfRef(_) => polarity.cut(),
             Schema::Complement(inner) => Schema::Complement(share_node(inner.unfolded_sharing(
                 definitions,
                 unfolds,
@@ -513,6 +526,107 @@ impl Schema {
             member => member.complements_pushed_to_atoms(),
         })
         .map(|read| Schema::meet(read.iter().cloned()))
+    }
+
+    /// The set this schema denotes at the most, or at the least, where `known` declines some
+    /// of its atoms, whatever set each of those is: the maximal and the minimal
+    /// materialization of a type whose unknown parts are its `?` [CD24, §2.2]. `None` where
+    /// every atom is known, so the schema is its own bound.
+    ///
+    /// Every position is covariant but the inside of a complement, a key a clause governs
+    /// among them, since the clauses of a mapping cover its keys between them. So an unknown
+    /// atom is read as the top where the schema is widened and as the bottom where it is
+    /// narrowed, turned over by each complement above it. A refinement is a meet with its
+    /// constraints, so widened it drops the ones unknown, and narrowed it is empty where
+    /// one is, as a sequence is with a position no value fills and a record with a required
+    /// key no value stands under [Cas23, (11)]. Two places naming one atom are read apart,
+    /// which leaves the bound a bound.
+    pub fn materialized(
+        &self,
+        side: Polarity,
+        known: &impl Fn(Atom<'_>) -> bool,
+    ) -> Option<Schema> {
+        self.cut_at_the_unknown(side, true, known)
+    }
+
+    /// The set this schema denotes under the assignment giving each atom `known` declines
+    /// every value, or none where `takes_all` is `false` [CX11, (7)]. `None` where every
+    /// atom is known.
+    ///
+    /// An atom is one set wherever it stands, whatever complements are above it, where
+    /// [`materialized`](Self::materialized) reads two places of one atom apart.
+    pub fn assigned(&self, takes_all: bool, known: &impl Fn(Atom<'_>) -> bool) -> Option<Schema> {
+        let side = if takes_all {
+            Polarity::Widen
+        } else {
+            Polarity::Narrow
+        };
+        self.cut_at_the_unknown(side, false, known)
+    }
+
+    /// The schema with each atom `known` declines cut to the bound `side` names, turned
+    /// over by each complement above it where the cut `turns`.
+    fn cut_at_the_unknown(
+        &self,
+        side: Polarity,
+        turns: bool,
+        known: &impl Fn(Atom<'_>) -> bool,
+    ) -> Option<Schema> {
+        let read = |child: &Schema| child.cut_at_the_unknown(side, turns, known);
+        match self {
+            Schema::Literal(_)
+            | Schema::Instance(_)
+            | Schema::AttrRecord { .. }
+            | Schema::Ref(_)
+            | Schema::SelfRef(_)
+                if !known(Atom::Node(self)) =>
+            {
+                Some(side.cut())
+            }
+            Schema::Complement(inner) => {
+                let within = if turns { side.flipped() } else { side };
+                let read = inner.cut_at_the_unknown(within, turns, known);
+                read.map(Schema::complement)
+            }
+            Schema::Union(members) => {
+                mapped_members(members, &read).map(|read| Schema::union(read.iter().cloned()))
+            }
+            Schema::Intersection(members) => {
+                mapped_members(members, &read).map(|read| Schema::meet(read.iter().cloned()))
+            }
+            Schema::Refine { base, constraints } => {
+                let is_known = |constraint: &&Constraint| known(Atom::Constraint(constraint));
+                if constraints.iter().all(|constraint| is_known(&constraint)) {
+                    return read(base).map(|base| Schema::refine(base, constraints.to_vec()));
+                }
+                Some(match side {
+                    Polarity::Narrow => Schema::Nothing,
+                    Polarity::Widen => Schema::refine(
+                        read(base).unwrap_or_else(|| (**base).clone()),
+                        constraints.iter().filter(is_known).cloned().collect(),
+                    ),
+                })
+            }
+            _ => self.mapped_children(&read).map(|read| {
+                if read.lacks_a_part() {
+                    Schema::Nothing
+                } else {
+                    read
+                }
+            }),
+        }
+    }
+
+    /// Whether a part every value of this container holds is written as the bottom: a
+    /// position of a sequence, or the value under a record's required key.
+    fn lacks_a_part(&self) -> bool {
+        match self {
+            Schema::Seq { shape, .. } => shape.prefix.contains(&Schema::Nothing),
+            Schema::KeyedMap { fields, .. } => fields
+                .iter()
+                .any(|field| field.required && field.schema == Schema::Nothing),
+            _ => false,
+        }
     }
 
     /// The same descent, rebuilding only what `f` actually changed.
@@ -693,120 +807,6 @@ impl Schema {
             // variant that does not exist yet -- provided that variant's children
             // are mapped in `mapped_children`, which is the one place to add them.
             other => other.mapped_children(&|s| s.self_resolved(token, ref_id)),
-        }
-    }
-
-    /// Return a copy with every [`Schema::KeyedMap`] in the tree set to `open`:
-    /// under a field, a clause's key or value, a union, a meet or a complement.
-    ///
-    /// This backs the `open`/`close` methods. **Openness is the default of the
-    /// region no clause claims**, the open and closed records of [Cas23, §3.2]
-    /// read over key types [Cas23, §4.4], where a clause is a key-type region
-    /// carrying its own default, so the operators rewrite that one region and
-    /// leave every claimed one alone. A record claims none, which is why
-    /// opening it frees every key and closing it refuses every key -- the
-    /// record is the special case, not the general one. A mapping claims one,
-    /// so `dict[str, int]` opened still says what a `str` key maps to and frees
-    /// only the key-types beside it.
-    ///
-    /// It is a rewrite of the term, not an operation on the set: two terms for
-    /// one set may open, or close, to two. A meet of two open records and the
-    /// record of their fields are one set, and closing the meet closes each
-    /// record on its own, to two records no dict belongs to both of.
-    ///
-    /// **The labels are read on the semantic `dom` first.** Naming a key and
-    /// giving it exactly what the record already gives every key it does not
-    /// name says nothing, so `{"a?": nothing}` and `{}` are one record -- and
-    /// unless the redundant name is dropped they open to different ones, which
-    /// would part one record by how it was written.
-    #[must_use]
-    pub fn with_records_open(&self, open: Openness) -> Schema {
-        self.records_opened(open).unwrap_or_else(|| self.clone())
-    }
-
-    /// The same transform, answering `None` for a subtree it leaves alone.
-    ///
-    /// A schema with no record under it is returned to the caller as the handle
-    /// it already had: opening a list of integers rebuilt every node of it to
-    /// arrive back where it started, and a record whose catch-all already says
-    /// what the openness asks for is in the same position.
-    fn records_opened(&self, open: Openness) -> Option<Schema> {
-        match self {
-            // The one node this transform is about: every keyed map rewrites
-            // the default of the region its clauses leave over. Having no field
-            // does not make one a mapping, and having one does not exempt it --
-            // what a clause claims is a region, and the operator is about the
-            // rest.
-            Schema::KeyedMap { fields, defaults } => {
-                // The clauses are part of the tree as well: a mapping's value may
-                // be a record, `dict[str, {"b": int}]`, and that record is opened
-                // with the rest. Read first, because the region the clauses leave
-                // over is a property of the clauses as they stand afterwards.
-                let inner = mapped_clauses(defaults, &|schema| schema.records_opened(open));
-                let current = inner.as_ref().unwrap_or(defaults);
-                let wanted = clauses_over(current, open);
-                let opened = mapped_fields(fields, &|schema| schema.records_opened(open));
-                let updated = opened.as_ref().unwrap_or(fields);
-                // A name is judged as it stands afterwards too, against those
-                // clauses, and this one test decides both whether the node is
-                // rebuilt and which names the rebuilt node keeps. So whether a
-                // name survives turns on what that name says alone, never on
-                // another name beside it. It is judged against the clauses the
-                // rewrite leaves as well: a name they say is said twice in the
-                // result, and judged on a second pass it would be dropped there,
-                // so the operators would not be idempotent by `==`.
-                let said =
-                    |field: &Field| already_said(field, current) || already_said(field, &wanted);
-                let dropping = updated.iter().any(said);
-                if !dropping && opened.is_none() && *defaults == wanted {
-                    return None;
-                }
-                let updated = opened.unwrap_or_else(|| fields.clone());
-                if !dropping {
-                    // The names and their order are the ones this node already
-                    // had, so the list is canonical without being sorted again.
-                    return Some(Schema::KeyedMap {
-                        fields: updated,
-                        defaults: wanted,
-                    });
-                }
-                // A field a name says twice -- once as its own and once through
-                // the catch-all the openness adds -- is dropped, and the list
-                // has to be assembled again around the hole.
-                Some(with_field_buffer(|kept| {
-                    kept.extend(updated.iter().filter(|field| !said(field)).cloned());
-                    Schema::keyed_map_from(kept, Arc::clone(&wanted))
-                }))
-            }
-            // Every other node carries the transform to its children and keeps
-            // its own payloads. Spelling the descent out here again is what let
-            // it end in a wildcard, where a new child-carrying variant would be
-            // cloned unopened rather than failing to compile.
-            // Refolded, because this transform can *make* a shape the
-            // constructors promise never survives them: opening the records in
-            // `{a: int} | ~{a: int}` maps both sides to one schema beside its own
-            // complement, and a rule downstream is entitled to assume no such
-            // shape exists. [`map_children`] itself stays raw -- reindexing uses
-            // it to relabel pool slots, and a relabeling that changed the shape
-            // would not be one.
-            _ => self
-                .mapped_children(&|s| s.records_opened(open))
-                .map(Schema::refolded),
-        }
-    }
-
-    /// This node rebuilt through its own smart constructor.
-    ///
-    /// The children are already whatever they should be; only the node itself
-    /// may have become a shape construction folds. Written as one step so a
-    /// transform can descend with [`map_children`](Self::map_children) and
-    /// still leave the tree in the shape the constructors guarantee.
-    fn refolded(self) -> Schema {
-        match self {
-            Schema::Union(members) => Schema::union(members.iter().cloned()),
-            Schema::Intersection(members) => Schema::meet(members.iter().cloned()),
-            Schema::Complement(inner) => Arc::unwrap_or_clone(inner).complement(),
-            other => other,
         }
     }
 }

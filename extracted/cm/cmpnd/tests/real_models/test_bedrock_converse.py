@@ -32,6 +32,7 @@ import httpx
 import pytest
 
 import cmpnd
+from tests._platform_http import PlatformHTTP
 from tests.e2e import helpers
 from tests.real_models import _provider, _reliability
 
@@ -72,9 +73,7 @@ def deploy(model: str) -> str:
 
 @pytest.fixture(scope="module")
 def platform():
-    with httpx.Client(
-        base_url=_provider.ENDPOINT, headers={"X-API-Key": _provider.API_KEY or ""}, timeout=30.0
-    ) as client:
+    with PlatformHTTP(_provider.ENDPOINT, _provider.API_KEY or "") as client:
         yield client
 
 

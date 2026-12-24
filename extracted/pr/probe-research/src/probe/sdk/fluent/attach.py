@@ -36,7 +36,7 @@ _DESCRIBING_KWARGS = ("name", "question", "hypothesis")
 #: Every kwarg that names or describes a run (the integrations drop them under a launcher).
 _IDENTITY_KWARGS = _CHOOSING_KWARGS + _DESCRIBING_KWARGS
 #: Kwargs an attach applies to the joined run (rank 0), so never named as ignored.
-_APPLIED_KWARGS = ("config", "run_type", "total_steps", "key_metrics", "hw")
+_APPLIED_KWARGS = ("config", "run_type", "total_steps", "key_metrics", "hw", "snapshot")
 #: The run's flags (0586): set only by whoever CREATES the run, never on an attach. The attach path also reopens a
 #: dead run, so applying them here would undo a person's later `probe run set`. They get their own warning.
 _CREATOR_FLAG_KWARGS = ("hidden", "email_alerts")
@@ -215,7 +215,8 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
     # it. Silence there is its own failure: tags/description would simply not
     # arrive. Name them. `config` (plan (c)), `run_type` and `total_steps`
     # are the exceptions: they reach the joined run below, from global rank 0 only;
-    # `hw` starts (or keeps off) this machine's hardware collector, as a create's does.
+    # `hw` starts (or keeps off) this machine's hardware collector, as a create's does; `snapshot` this job's own
+    # record of its packages and machine.
     config = kw.get("config")
     run_type = to_run_type(kw["run_type"]) if kw.get("run_type") is not None else None
     total_steps = to_total_steps(kw["total_steps"]) if kw.get("total_steps") is not None else None
@@ -286,6 +287,9 @@ def _join_from_env(client: Client, kw: dict) -> "tuple[Run, Callable[[], None]] 
         is_token_alone=from_token,
     )
     _start_hardware(client, run, kw.get("hw"))
+    from ..run.files.job_record import start_job_record
+
+    start_job_record(run, kw.get("snapshot"), is_first_rank=_nonzero_global_rank() is None)
     # One line, because the alternative is a researcher wondering why their
     # curves are on a run they did not create. A reopen names how the run had ended (report 7).
     via = "its per-run PROBE_TOKEN" if from_token else "PROBE_RUN_ID"

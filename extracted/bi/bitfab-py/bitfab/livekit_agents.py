@@ -73,6 +73,7 @@ from bitfab.livekit_simulate import (
     recorded_call_scenario,
     sandbox_settings_for_job,
 )
+from bitfab.livekit_usage import realtime_usage_context
 from bitfab.livekit_verdicts import given_expectations
 from bitfab.mock_matching import MATCHER, answers_from_recording, model_arguments
 from bitfab.mock_override import SpanNodeMeta
@@ -350,6 +351,12 @@ def _usage_context(model: Any, usage: Any) -> dict[str, Any] | None:
     return {key: value for key, value in context.items() if value is not None}
 
 
+def _add_contexts(contexts: list[dict[str, Any]]) -> None:
+    span = get_current_span()
+    for context in contexts:
+        span.add_context(context)
+
+
 async def _as_stream(value: Any) -> AsyncIterator[Any]:
     if inspect.isawaitable(value):
         value = await value
@@ -489,6 +496,7 @@ class _Turn:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     interrupted: bool = False
     trace: Any = None
+    span: Any = None
     root: dict[str, Any] | None = None
     history_recorded: bool = False
     latency: dict[str, float] = field(default_factory=dict)
@@ -530,6 +538,7 @@ class _Call:
     turn_tasks: list[asyncio.Task[Any]] = field(default_factory=list)
     ended_by: str = "agent"
     direction: str | None = None
+    span: Any = None
 
     def output(self) -> dict[str, Any]:
         output: dict[str, Any] = {
@@ -566,11 +575,13 @@ class _SessionRecorder:
         self.live_tools = False
         self.replays_call = False
         self.replay_userdata: dict[str, Any] | None = None
+        self._replay_span: Any = None
         self.redactor = LiveKitRedactor(integration._redact)
         session.on("conversation_item_added", self._on_item_added)
         session.on("function_tools_executed", self._on_tools_executed)
         session.on("error", self._on_error)
         session.on("close", self._on_close)
+        super(AgentSession, session).on("metrics_collected", self._on_metrics)
         self._wrap_session_methods()
 
     @property
@@ -596,6 +607,8 @@ class _SessionRecorder:
             agent = kwargs.get("agent", args[0] if args else None)
             if isinstance(agent, Agent):
                 self.instrument_agent(agent)
+                if _replay_context.get() is not None:
+                    self._replay_span = get_current_span()
                 assignment = self._call_replay_assignment()
                 if assignment is not None:
                     await self._open_replayed_call(assignment)
@@ -937,6 +950,7 @@ class _SessionRecorder:
 
     def _record_root(self, agent: Agent, turn: _Turn) -> None:
         turn.trace = get_current_trace()
+        turn.span = get_current_span()
         turn.root = _trace_root_span_context()
         if _replay_context.get() is None:
             turn.trace.set_session_id(self._conversation())
@@ -1013,6 +1027,7 @@ class _SessionRecorder:
         async def replayed_call(
             *_recorded_args: Any, **_recorded_kwargs: Any
         ) -> dict[str, Any]:
+            call.span = get_current_span()
             scope_ready.set_result(contextvars.copy_context())
             await call.done
             await asyncio.gather(*call.turn_tasks, return_exceptions=True)
@@ -1085,6 +1100,7 @@ class _SessionRecorder:
         async def call_root(
             _scenario: dict[str, Any] | None, _job: dict[str, Any] | None
         ) -> None:
+            call.span = get_current_span()
             trace = get_current_trace()
             trace.set_session_id(self._conversation())
             trace.set_name(f"LiveKit conversation {self._conversation()}")
@@ -1152,6 +1168,19 @@ class _SessionRecorder:
             self._call.tool_calls.extend(tool_calls)
         if self._turn is not None:
             self._turn.tool_calls.extend(tool_calls)
+
+    def _on_metrics(self, event: Any) -> None:
+        context = realtime_usage_context(getattr(event, "metrics", None))
+        if context is None:
+            return
+        spans = [
+            self._turn.span if self._turn is not None else None,
+            self._call.span if self._call is not None else None,
+            self._replay_span,
+        ]
+        span = next((span for span in spans if span is not None), None)
+        if span is not None:
+            span.add_context(context)
 
     def _on_error(self, event: Any) -> None:
         error = getattr(event, "error", None)
@@ -1920,7 +1949,9 @@ class BitfabLiveKitIntegration:
 
     def _import_recording(self, imported: _ImportedCallTrace) -> dict[str, Any]:
         call = imported.call
+        usage = [call.usage, *(turn.usage for turn in call.turns)]
         return {
+            **({"usage": usage} if any(usage) else {}),
             "callKey": self._call_key,
             "turnKey": self._trace_function_key,
             "name": imported.name,
@@ -1974,6 +2005,7 @@ class BitfabLiveKitIntegration:
                 trace.set_session_id(imported.conversation)
                 trace.set_name(imported.name)
                 trace.set_metadata(imported.metadata)
+                _add_contexts(call.usage)
                 for tool in call.opening_tool_calls:
                     await self._record_imported_tool(tool, clock, call_key)
                 for index, turn in enumerate(call.turns):
@@ -2016,6 +2048,7 @@ class BitfabLiveKitIntegration:
             span = _get_span_stack()[-1]
             if link is not None:
                 span["nestedTrace"] = link
+            _add_contexts(turn.usage)
             for tool in turn.tool_calls:
                 await self._record_imported_tool(tool, clock, call_key)
             clock.move_to(turn.ended_at)
@@ -2066,6 +2099,7 @@ class BitfabLiveKitIntegration:
                         history_fixture_name(key), history
                     )
                 )
+                _add_contexts(turn.usage)
                 for tool in turn.tool_calls:
                     await self._record_imported_tool(tool, clock, key)
                 clock.move_to(turn.ended_at)
@@ -2363,7 +2397,13 @@ class BitfabLiveKitIntegration:
             and self._mock_tools_on_replay != RECORDED_OR_PLACEHOLDER
         ):
             raise RuntimeError(
-                no_recorded_result("LiveKit", tool_name, call_index + 1, arguments)
+                no_recorded_result(
+                    "LiveKit",
+                    tool_name,
+                    call_index + 1,
+                    arguments,
+                    MATCHER.recorded_arguments(replay_context, recordings),
+                )
             )
 
 

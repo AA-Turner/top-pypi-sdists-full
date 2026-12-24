@@ -69,6 +69,7 @@ from dstack._internal.server.models import (
     JobModel,
     ProbeModel,
     ProjectModel,
+    ReadinessGateModel,
     RepoModel,
     RunModel,
     UserModel,
@@ -109,6 +110,11 @@ from dstack._internal.server.services.locking import get_locker
 from dstack._internal.server.services.logging import fmt
 from dstack._internal.server.services.metrics import get_job_metrics
 from dstack._internal.server.services.pipelines import PipelineHinterProtocol
+from dstack._internal.server.services.probes import are_probes_ready
+from dstack._internal.server.services.readiness_gates import (
+    are_readiness_gates_open,
+    get_readiness_gate_types,
+)
 from dstack._internal.server.services.repos import (
     get_code_model,
     get_repo_creds,
@@ -116,9 +122,10 @@ from dstack._internal.server.services.repos import (
 )
 from dstack._internal.server.services.runner import client
 from dstack._internal.server.services.runner.ssh import runner_ssh_tunnel
-from dstack._internal.server.services.runs import is_job_ready, run_model_to_run
+from dstack._internal.server.services.runs import run_model_to_run
 from dstack._internal.server.services.runs.spec import run_spec_has_replica_ip_refs
 from dstack._internal.server.services.secrets import get_project_secrets_mapping
+from dstack._internal.server.services.ssh_connections.errors import PeerConnectionError
 from dstack._internal.server.services.storage import get_default_storage
 from dstack._internal.server.utils import tracing
 from dstack._internal.utils.common import get_current_datetime, get_or_error, run_async
@@ -398,6 +405,7 @@ class _JobUpdateMap(ItemUpdateMap, total=False):
 class _ProcessResult:
     job_update_map: _JobUpdateMap = field(default_factory=_JobUpdateMap)
     new_probe_models: list[ProbeModel] = field(default_factory=list)
+    new_readiness_gate_models: list[ReadinessGateModel] = field(default_factory=list)
 
 
 async def _load_process_context(item: JobRunningPipelineItem) -> Optional[_ProcessContext]:
@@ -487,6 +495,12 @@ async def _process_running_job(context: _ProcessContext) -> _ProcessResult:
                 job=context.job,
                 result=result,
             )
+            _initialize_running_job_readiness_gates(
+                job_model=context.job_model,
+                run=context.run,
+                job=context.job,
+                result=result,
+            )
         await _maybe_register_replica(context=context, result=result)
         await _check_gpu_utilization(context=context, result=result)
         _check_service_registration(context=context, result=result)
@@ -509,6 +523,7 @@ async def _refetch_locked_job_model(
         .options(joinedload(JobModel.instance).joinedload(InstanceModel.project))
         .options(joinedload(JobModel.project))
         .options(joinedload(JobModel.probes).load_only(ProbeModel.success_streak))
+        .options(selectinload(JobModel.readiness_gates).load_only(ReadinessGateModel.opened))
         .options(
             joinedload(JobModel.run).load_only(RunModel.id, RunModel.run_spec, RunModel.status)
         )
@@ -662,6 +677,7 @@ async def _process_provisioning_status(
                 server_ssh_private_keys,
                 job_provisioning_data,
                 None,
+                context.job_model,
                 run=context.run,
                 job_model=context.job_model,
                 jrd=get_job_runtime_data(context.job_model),
@@ -672,7 +688,7 @@ async def _process_provisioning_status(
                 ssh_user=ssh_user,
                 ssh_key=user_ssh_key,
             )
-        except client.PeerConnectionError as e:
+        except PeerConnectionError as e:
             # Expected while the instance is still booting
             logger.debug("%s: shim is unreachable: %s", fmt(context.job_model), e)
             success = False
@@ -697,6 +713,7 @@ async def _process_provisioning_status(
                 server_ssh_private_keys,
                 job_provisioning_data,
                 None,
+                context.job_model,
             ):
                 runner_submission = await _prepare_runner_submission(context, result)
                 if runner_submission is None:
@@ -719,6 +736,7 @@ async def _process_provisioning_status(
                     server_ssh_private_keys,
                     job_provisioning_data,
                     None,
+                    context.job_model,
                     run=context.run,
                     job_model=context.job_model,
                     job=context.job,
@@ -736,7 +754,7 @@ async def _process_provisioning_status(
                 )
                 if submit_result.success:
                     return
-        except client.PeerConnectionError as e:
+        except PeerConnectionError as e:
             # Expected while the instance is still booting
             logger.debug("%s: runner is unreachable: %s", fmt(context.job_model), e)
         except client.RunnerResponseError as e:
@@ -776,6 +794,7 @@ async def _process_pulling_status(
             server_ssh_private_keys,
             job_provisioning_data,
             None,
+            context.job_model,
             job_model=context.job_model,
             jrd=_get_result_job_runtime_data(context.job_model, result),
         )
@@ -814,6 +833,7 @@ async def _process_pulling_status(
             server_ssh_private_keys,
             job_provisioning_data,
             job_runtime_data,
+            context.job_model,
         ):
             _reset_disconnected_at(context.job_model, result)
             return
@@ -838,6 +858,7 @@ async def _process_pulling_status(
             server_ssh_private_keys,
             job_provisioning_data,
             job_runtime_data,
+            context.job_model,
             run=context.run,
             job_model=context.job_model,
             job=context.job,
@@ -856,7 +877,7 @@ async def _process_pulling_status(
         if submit_result.success:
             _reset_disconnected_at(context.job_model, result)
             return
-    except client.PeerConnectionError as e:
+    except PeerConnectionError as e:
         logger.debug("%s: instance is unreachable: %s", fmt(context.job_model), e)
     except (client.ShimResponseError, client.RunnerResponseError) as e:
         # Same outcome as a connection error, but the cause is logged instead of being
@@ -889,10 +910,11 @@ async def _process_running_status(
             server_ssh_private_keys,
             job_provisioning_data,
             context.job_submission.job_runtime_data,
+            context.job_model,
             run_model=context.run_model,
             job_model=context.job_model,
         )
-    except client.PeerConnectionError as e:
+    except PeerConnectionError as e:
         logger.debug("%s: instance is unreachable: %s", fmt(context.job_model), e)
         _handle_instance_unreachable(context, result, job_provisioning_data)
         return
@@ -967,6 +989,8 @@ async def _apply_process_result(
 
         if result.new_probe_models:
             session.add_all(result.new_probe_models)
+        if result.new_readiness_gate_models:
+            session.add_all(result.new_readiness_gate_models)
 
         # Set RunModel.skip_min_processing_interval for fast run transition to RUNNING status.
         # Cross-pipeline write is ok: worst case skip_min_processing_interval is overridden.
@@ -1106,6 +1130,18 @@ def _initialize_running_job_probes(
         )
 
 
+def _initialize_running_job_readiness_gates(
+    job_model: JobModel,
+    run: Run,
+    job: Job,
+    result: _ProcessResult,
+) -> None:
+    for gate_type in get_readiness_gate_types(run.run_spec, job.job_spec):
+        result.new_readiness_gate_models.append(
+            ReadinessGateModel(job_id=job_model.id, type=gate_type, opened=False)
+        )
+
+
 async def _maybe_register_replica(
     context: _ProcessContext,
     result: _ProcessResult,
@@ -1114,10 +1150,13 @@ async def _maybe_register_replica(
         context.run.run_spec.configuration.type != "service"
         or context.job_model.job_num != 0
         or result.new_probe_models
+        or result.new_readiness_gate_models
     ):
         return
 
-    is_ready = is_job_ready(context.job_model.probes, context.job.job_spec.probes)
+    is_ready = are_probes_ready(
+        context.job_model.probes, context.job.job_spec.probes
+    ) and are_readiness_gates_open(context.job_model.readiness_gates)
     if is_ready and not context.job_model.ready:
         result.job_update_map["ready"] = True
 

@@ -2,6 +2,32 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "backoff",
+    "backoff.types",
+    "copy",
+    "datetime",
+    "decimal",
+    "http",
+    "logging",
+    "requests",
+    "requests.exceptions",
+    "singer_sdk",
+    "singer_sdk.authenticators",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers._compat",
+    "singer_sdk.helpers._packaging",
+    "singer_sdk.helpers.jsonpath",
+    "singer_sdk.helpers.types",
+    "singer_sdk.pagination",
+    "singer_sdk.singerlib",
+    "singer_sdk.tap_base",
+    "urllib.parse",
+    "urllib3.exceptions",
+    "urllib3.util.retry",
+    "warnings",
+}
+
 import abc
 import copy
 import decimal
@@ -17,6 +43,8 @@ from warnings import warn
 import backoff
 import requests
 import requests.exceptions
+from urllib3.exceptions import InvalidHeader
+from urllib3.util.retry import Retry
 
 from singer_sdk import metrics
 from singer_sdk.authenticators import SimpleAuthenticator
@@ -31,6 +59,11 @@ from singer_sdk.pagination import (
     SinglePagePaginator,
 )
 from singer_sdk.streams.core import Stream
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 if sys.version_info >= (3, 13):
     from typing import TypeVar  # noqa: ICN003
@@ -155,7 +188,7 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
     _requests_session: requests.Session | None
 
     #: Response code reference for rate limit retries
-    extra_retry_statuses: t.Sequence[int] = [HTTPStatus.TOO_MANY_REQUESTS]
+    extra_retry_statuses: t.Sequence[int] = []
 
     #: Optional flag to disable HTTP redirects. Defaults to False.
     allow_redirects: bool = True
@@ -244,13 +277,10 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
 
     @property
     def http_headers(self) -> dict:
-        """Return headers dict to be used for HTTP requests.
+        """Dictionary of HTTP headers to use as a base for every request.
 
         If an authenticator is also specified, the authenticator's headers will be
         combined with `http_headers` when making HTTP requests.
-
-        Returns:
-            Dictionary of HTTP headers to use as a base for every request.
         """
         return {
             **self._http_headers,
@@ -268,7 +298,7 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
                 SingerSDKDeprecationWarning,
                 stacklevel=2,
             )
-            return self.rest_method  # type: ignore[no-any-return]  # ty:ignore[invalid-return-type]
+            return self.rest_method  # type: ignore[no-any-return]  # ty:ignore[invalid-explicit-return]
 
         return "GET"
 
@@ -283,21 +313,14 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
 
     @property
     def requests_session(self) -> requests.Session:
-        """Get requests session.
-
-        Returns:
-            The :class:`requests.Session` object for HTTP requests.
-        """
+        """The :class:`requests.Session` object for HTTP requests."""
         if not self._requests_session:
             self._requests_session = requests.Session()
         return self._requests_session
 
     @cached_property
     def user_agent(self) -> str:
-        """Get the user agent string for the stream.
-
-        Returns:
-            The user agent string.
+        """User-Agent string for the stream.
 
         .. versionadded:: 0.40.0
         """
@@ -333,15 +356,16 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
         """
         if (
             response.status_code in self.extra_retry_statuses
-            or response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR
+            or response.status_code == HTTPStatus.TOO_MANY_REQUESTS  # 429
+            or response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR  # 500+
         ):
             msg = self.response_error_message(response)
             raise RetriableAPIError(msg, response)
 
         if (
-            HTTPStatus.BAD_REQUEST
+            HTTPStatus.BAD_REQUEST  # 400
             <= response.status_code
-            < HTTPStatus.INTERNAL_SERVER_ERROR
+            < HTTPStatus.INTERNAL_SERVER_ERROR  # 500
         ):
             msg = self.response_error_message(response)
             raise FatalAPIError(msg)
@@ -360,9 +384,9 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
         full_path = urlparse(response.url).path or self.path
         error_type = (
             "Client"
-            if HTTPStatus.BAD_REQUEST
+            if HTTPStatus.BAD_REQUEST  # 400
             <= response.status_code
-            < HTTPStatus.INTERNAL_SERVER_ERROR
+            < HTTPStatus.INTERNAL_SERVER_ERROR  # 500
             else "Server"
         )
 
@@ -414,12 +438,14 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
     def _request(
         self,
         prepared_request: requests.PreparedRequest,
-        context: Context | None,
+        context: Context | None = None,  # noqa: ARG002
     ) -> requests.Response:
-        """TODO.
+        """Make an HTTP request.
+
+        TODO(maintainers): Remove unused function parameters.
 
         Args:
-            prepared_request: TODO
+            prepared_request: The HTTP request object.
             context: Stream partition or context dictionary.
 
         Returns:
@@ -431,14 +457,7 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
             timeout=self.timeout,
             allow_redirects=self.allow_redirects,
         )
-        self._write_request_duration_log(
-            endpoint=self.path,
-            response=response,
-            context=context,
-            extra_tags={"url": authenticated_request.path_url}
-            if self._LOG_REQUEST_METRIC_URLS
-            else None,
-        )
+        self._write_request_duration_log(endpoint=self.path, response=response)
         self.validate_response(response)
         return response
 
@@ -493,7 +512,7 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
             A :class:`requests.PreparedRequest` object.
         """
         request = requests.Request(*args, **kwargs)
-        request.headers.setdefault("User-Agent", self.user_agent)  # type: ignore[attr-defined] # ty: ignore[unresolved-attribute]
+        request.headers.setdefault("User-Agent", self.user_agent)  # type: ignore[attr-defined] # ty: ignore[missing-attribute]
         self.requests_session.auth = self.authenticator
         return self.requests_session.prepare_request(request)
 
@@ -680,10 +699,12 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
         self,
         endpoint: str,
         response: requests.Response,
-        context: Context | None,
-        extra_tags: dict | None,
+        context: Context | None = None,  # noqa: ARG002
+        extra_tags: dict | None = None,  # noqa: ARG002
     ) -> None:
-        """TODO.
+        """Log the HTTP duration metric.
+
+        TODO(maintainers): Remove unused function parameters.
 
         Args:
             endpoint: The endpoint of the request.
@@ -693,10 +714,6 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
         """
         if not self._LOG_REQUEST_METRICS:
             return
-
-        extra_tags = extra_tags or {}
-        if context:
-            extra_tags[metrics.Tag.CONTEXT] = context
 
         point = metrics.Point(
             "timer",
@@ -708,10 +725,9 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
                 metrics.Tag.HTTP_STATUS_CODE: response.status_code,
                 metrics.Tag.STATUS: (
                     metrics.Status.SUCCEEDED
-                    if response.status_code < HTTPStatus.BAD_REQUEST
+                    if response.status_code < HTTPStatus.BAD_REQUEST  # 400
                     else metrics.Status.FAILED
                 ),
-                **extra_tags,
             },
         )
         self._log_metric(point)
@@ -734,9 +750,7 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
             the "cost domains". See `calculate_sync_cost` for details.
         """
         call_costs = self.calculate_sync_cost(request, response, context)
-        self._sync_costs = {
-            k: self._sync_costs.get(k, 0) + call_costs.get(k, 0) for k in call_costs
-        }
+        self._sync_costs.update(call_costs)
         return self._sync_costs
 
     # Overridable:
@@ -793,17 +807,15 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
 
     @property
     def timeout(self) -> int:
-        """Return the request timeout limit in seconds.
+        """Request timeout limit in seconds.
 
         The default timeout is 300 seconds, or as defined by DEFAULT_REQUEST_TIMEOUT.
-
-        Returns:
-            The request timeout limit as number of seconds.
         """
         return DEFAULT_REQUEST_TIMEOUT
 
     # Records iterator
 
+    @override
     def get_records(self, context: Context | None) -> t.Iterable[dict[str, t.Any]]:
         """Return a generator of record-type dictionary objects.
 
@@ -842,29 +854,89 @@ class _HTTPStream(Stream, abc.ABC, t.Generic[_TToken]):  # noqa: PLR0904
 
     @property
     def authenticator(self) -> Auth:
-        """Return or set the authenticator for managing HTTP auth headers.
+        """Authenticator for all outgoing requests.
 
         If an authenticator is not specified, REST-based taps will simply pass
         `http_headers` as defined in the stream class.
-
-        Returns:
-            Authenticator instance that will be used to authenticate all outgoing
-            requests.
         """
         return SimpleAuthenticator()
 
-    def backoff_wait_generator(self) -> t.Generator[float, None, None]:  # noqa: PLR6301
+    def backoff_wait_generator(self) -> t.Generator[float, None, None]:
         """The wait generator used by the backoff decorator on request failure.
+
+        When a :class:`~singer_sdk.exceptions.RetriableAPIError` carries a response,
+        the wait comes from
+        :meth:`~singer_sdk.RESTStream.backoff_wait_from_response`, which by default
+        reads the ``Retry-After`` header. Otherwise, and for errors without a
+        response such as connection resets and timeouts, the wait comes from
+        exponential backoff (:func:`backoff.expo`).
 
         See for options:
         https://github.com/litl/backoff/blob/master/backoff/_wait_gen.py
 
         And see for examples: `Code Samples <../code_samples.html#custom-backoff>`_
 
-        Returns:
-            The wait generator
+        Yields:
+            The number of seconds to wait before the next retry.
         """
-        return backoff.expo(factor=2)
+        exponential = backoff.expo(factor=2)
+        next(exponential)  # Prime the exponential fallback generator.
+
+        # ``backoff`` primes this generator with an empty send, then sends the
+        # exception it caught before each retry.
+        exception: BaseException | None = yield  # type: ignore[misc]  # ty:ignore[invalid-yield]
+        while True:
+            if (
+                isinstance(exception, RetriableAPIError)
+                and exception.response is not None
+                and (wait := self.backoff_wait_from_response(exception.response))
+                is not None
+            ):
+                exception = yield wait
+            else:
+                exception = yield next(exponential)
+
+    def backoff_wait_from_response(
+        self,
+        response: requests.Response,
+    ) -> float | None:
+        """Return the seconds to wait before a retry, or ``None`` for the default.
+
+        By default this reads the ``Retry-After`` header (:rfc:`9110#section-10.2.3`),
+        either a number of seconds or an HTTP date, with
+        :meth:`urllib3.util.Retry.parse_retry_after`. A date in the past is a wait
+        of 0 seconds.
+
+        Returns ``None`` when the response has no ``Retry-After`` header, or when its
+        value cannot be read, in which case
+        :meth:`~singer_sdk.RESTStream.backoff_wait_generator` falls back to
+        exponential backoff. A value that cannot be read, such as ``2.0``, also logs
+        a warning. To read such a value, override this method.
+
+        Other rate-limit headers, such as ``X-RateLimit-Reset``, have no common
+        format, so they are not read by default. Override this method to read them
+        for an API whose format you know.
+
+        Args:
+            response: The HTTP response that triggered the retry.
+
+        Returns:
+            The number of seconds to wait, or ``None`` to fall back to exponential
+            backoff.
+
+        .. versionadded:: 0.55.0
+        """
+        retry_after = response.headers.get("Retry-After")
+        if not retry_after:
+            return None
+        try:
+            return Retry().parse_retry_after(retry_after)
+        except InvalidHeader:
+            self.logger.warning(
+                "Ignoring an invalid Retry-After header: %s",
+                retry_after,
+            )
+        return None
 
     def backoff_max_tries(self) -> int:  # noqa: PLR6301
         """The number of attempts before giving up when retrying requests.
@@ -999,6 +1071,7 @@ class RESTStream(_HTTPStream, abc.ABC, t.Generic[_TToken]):
         """JSONPath expression to extract records from the API response."""
         return "$[*]"
 
+    @override
     def parse_response(self, response: requests.Response) -> t.Iterable[dict]:
         """Parse the response and return an iterator of result records.
 
@@ -1013,6 +1086,7 @@ class RESTStream(_HTTPStream, abc.ABC, t.Generic[_TToken]):
             input=response.json(parse_float=decimal.Decimal),
         )
 
+    @override
     def get_new_paginator(self) -> BaseAPIPaginator | None:
         """Get a fresh paginator for this API endpoint.
 

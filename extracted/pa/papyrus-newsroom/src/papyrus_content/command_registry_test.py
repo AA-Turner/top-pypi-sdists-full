@@ -851,6 +851,11 @@ DOMAIN_VERBS = {
     "describe": "sets a Concept's description: the words its page uses, with who wrote them recorded; neither create nor update of the Concept's identity",
     "accept-description": "accepts the description a Concept already has so its page uses it; a decision, neither create nor update",
     "publish-page": "writes and publishes a Concept's wiki page from its current words: a publish of a derived page, not an update of the Concept",
+    "stop": "turns an example off so the next draft does not read it: the example and its history stay, so it is not a delete, and it is not an update of the example's words",
+    "propose": "adds a learned rule in the proposed state, with the Deliveries that show it: it has no effect until an admin accepts it, so it is neither a create of a live rule nor an update",
+    "learn": "runs the learner over the edits people made and the posts they approved: a read of two kinds of records that writes only proposed rules, neither create nor update",
+    "accept": "an admin's decision that makes a proposed learned rule live for the drafter: a state change with a recorded reason, neither create nor update of the rule's words",
+    "retire": "takes an accepted learned rule out of the drafter's reading at any time: the rule and its history stay, so it is not a delete",
     "enable": "turns a monitor on: a switch on a record's state, neither create nor update of its settings (the same word as disable)",
     "disable": "turns a monitor off: a switch on a record's state, neither create nor update of its settings",
     "status": "a monitor's settings, routing and when each part runs next: a read that joins records, neither a list nor a show of one",
@@ -900,6 +905,11 @@ DOMAIN_VERBS = {
     "test-send": "mail one test copy of a newsletter issue to the address of the signed-in account (PPY-e490d0): it changes no record and reaches no reader, so it is neither a create nor an update nor a release",
     "wake": "start a waiting run now",
     "withdraw": "pull back a posted Announcement",
+    "author": "chooses who posts on LinkedIn, a company page or a member: a choice that forgets the earlier connection, neither create nor update of a record",
+    "mode": "chooses whether LinkedIn announces: a switch on the connection, neither create nor update of a record",
+    "connect": "starts signing in to LinkedIn and prints the address to open: it changes no record a person edits",
+    "complete": "finishes signing in to LinkedIn with the code LinkedIn gave: the second step of signing in, neither create nor update",
+    "disconnect": "forgets the LinkedIn tokens and pauses LinkedIn announcements: the opposite of connect",
 }
 
 VERBS_OUTSIDE_THE_RULE = {"today"}   # a top-level verb with no sub-word

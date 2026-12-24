@@ -29,7 +29,7 @@
 //!   list would reject input rumdl takes. The spellings move into the
 //!   description, where an editor still shows them.
 //! * Polymorphic options and nullable options without a concrete TOML schema
-//!   keep their descriptions without a type constraint. A nullable field can
+//!   keep their descriptions and defaults without a type constraint. A nullable field can
 //!   declare a concrete schema for its value when present.
 //! * MD073 is the one rule without a config struct: it builds its section by
 //!   hand, so its options stay typed from the rule's validation schema and stay
@@ -54,13 +54,16 @@
 //!   one spelling — `[MD013] enabled = false`, or `disable = ["MD013"]` in
 //!   `[global]`. The open-set argument above is about *names* the schema cannot
 //!   rule in or out; this is the *shape* of a name it does model.
-//! * `global.enable`/`disable`/`fixable`/`unfixable` and `per-file-ignores` keep
-//!   `{"type": "string"}` for rule names. A case-insensitive `pattern` naming
-//!   the 90 IDs and their 95 name aliases is buildable — `relax_severity`
-//!   shows how — so the reason is parity rather than expressiveness: rumdl only
-//!   warns about a rule name it does not know (`validation.rs`), and an editor
-//!   error would then be stricter than the loader. Same argument as the
-//!   misspelled key above.
+//! * Heading levels are bounded to 1-6 for every rule, and a tool's `command` to
+//!   at least one element. MD063, MD080 and MD082 load a level outside that range
+//!   and an empty command only fails when the tool runs, but no heading or
+//!   program can match either value.
+//! * The lists of rule names (`enable`, `disable`, `per-file-ignores`, …) offer
+//!   every ID and name alias for completion and accept any other string next to
+//!   them (see `rule_selector_definition`). rumdl only warns about a rule name it
+//!   does not know (`validation.rs`) and reads names in any case and with either
+//!   separator, so a closed list would be stricter than the loader. Same argument
+//!   as the misspelled key above.
 //! * The markdownlint-style wrapper the parser also accepts, `[rules.MD013]`,
 //!   gets the same properties as the root (see `rules_wrapper_schema`).
 //!   Without it the wrapper would still validate — it lands on the root
@@ -99,12 +102,18 @@ pub fn config_schema_json() -> Value {
     );
 
     let global_properties = root
-        .get("$defs")
-        .and_then(|defs| defs.get("GlobalConfig"))
-        .and_then(|global| global.get("properties"))
-        .and_then(Value::as_object)
-        .expect("schemars emits $defs/GlobalConfig.properties")
-        .clone();
+        .get_mut("$defs")
+        .and_then(|defs| defs.get_mut("GlobalConfig"))
+        .and_then(|global| global.get_mut("properties"))
+        .and_then(Value::as_object_mut)
+        .expect("schemars emits $defs/GlobalConfig.properties");
+    for key in RULE_LIST_KEYS {
+        global_properties
+            .get_mut(key)
+            .expect("`RULE_LIST_KEYS` and `GlobalConfig` agree on the rule lists")["items"] =
+            json!({ "$ref": "#/$defs/RuleSelector" });
+    }
+    let global_properties = global_properties.clone();
 
     let defs = root
         .get_mut("$defs")
@@ -113,6 +122,13 @@ pub fn config_schema_json() -> Value {
     add_rule_config_keys(defs);
     relax_severity(defs);
     defs.extend(rule_section_definitions());
+    defs.insert("RuleSelector".to_string(), rule_selector_definition());
+
+    root.get_mut("properties")
+        .and_then(|properties| properties.get_mut("per-file-ignores"))
+        .and_then(|ignores| ignores.get_mut("additionalProperties"))
+        .expect("schemars emits the rule lists of `per-file-ignores`")["items"] =
+        json!({ "$ref": "#/$defs/RuleSelector" });
 
     if let Some(properties) = root.get_mut("properties").and_then(Value::as_object_mut) {
         let sections = rule_section_properties();
@@ -137,6 +153,28 @@ pub fn config_schema_json() -> Value {
     }
 
     schema
+}
+
+/// The `GlobalConfig` properties that list rules.
+const RULE_LIST_KEYS: [&str; 6] = [
+    "enable",
+    "disable",
+    "extend-enable",
+    "extend-disable",
+    "fixable",
+    "unfixable",
+];
+
+/// An entry of a rule list: a rule's ID or name, or `ALL`. The names are
+/// suggestions: an editor completes them, and the plain string beside them keeps
+/// every other spelling valid.
+fn rule_selector_definition() -> Value {
+    let mut names = vec!["ALL".to_string()];
+    names.extend(rule_section_properties().into_iter().map(|(name, _)| name));
+    json!({
+        "description": "A rule ID such as `MD013`, its name such as `line-length`, or `ALL` for every rule.",
+        "anyOf": [{ "type": "string", "enum": names }, { "type": "string" }]
+    })
 }
 
 /// Root-level shorthand: rumdl reads the global keys from the document root as
@@ -215,10 +253,16 @@ fn rule_section_definition(
             .is_some_and(Value::is_string);
         let typed_nullable = is_nullable_sentinel(value) && has_concrete_type;
         if is_sentinel(value) && !typed_nullable {
-            return match derived.and_then(|derived| derived.get("description")) {
-                Some(description) => json!({ "description": description.clone() }),
-                None => json!({}),
-            };
+            // Without a type, the description and the default are still true of
+            // every form the option takes. A null default is an unset option.
+            return derived
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter(|(key, value)| matches!(key.as_str(), "description" | "default") && !value.is_null())
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect::<Map<_, _>>()
+                .into();
         }
 
         match derived {

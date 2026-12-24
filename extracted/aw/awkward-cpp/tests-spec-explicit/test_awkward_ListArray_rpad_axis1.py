@@ -3,6 +3,42 @@ import numpy
 import kernels
 
 def test_awkward_ListArray_rpad_axis1_1():
+	toindex = [123, 123]
+	tostarts = [123]
+	tostops = [123]
+	fromstarts = [5]
+	fromstops = [2]
+	length = 1
+	target = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_rpad_axis1')
+	funcPy(toindex = toindex,tostarts = tostarts,tostops = tostops,fromstarts = fromstarts,fromstops = fromstops,length = length,target = target)
+	pytest_toindex = [-1, -1]
+	pytest_tostarts = [0]
+	pytest_tostops = [2]
+	assert toindex == pytest_toindex
+	assert tostarts == pytest_tostarts
+	assert tostops == pytest_tostops
+
+
+def test_awkward_ListArray_rpad_axis1_2():
+	toindex = [123, 123]
+	tostarts = [123]
+	tostops = [123]
+	fromstarts = [2147483647]
+	fromstops = [-2147483648]
+	length = 1
+	target = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_rpad_axis1')
+	funcPy(toindex = toindex,tostarts = tostarts,tostops = tostops,fromstarts = fromstarts,fromstops = fromstops,length = length,target = target)
+	pytest_toindex = [-1, -1]
+	pytest_tostarts = [0]
+	pytest_tostops = [2]
+	assert toindex == pytest_toindex
+	assert tostarts == pytest_tostarts
+	assert tostops == pytest_tostops
+
+
+def test_awkward_ListArray_rpad_axis1_3():
 	toindex = []
 	tostarts = []
 	tostops = []
@@ -20,7 +56,7 @@ def test_awkward_ListArray_rpad_axis1_1():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_2():
+def test_awkward_ListArray_rpad_axis1_4():
 	toindex = []
 	tostarts = []
 	tostops = []
@@ -38,7 +74,7 @@ def test_awkward_ListArray_rpad_axis1_2():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_3():
+def test_awkward_ListArray_rpad_axis1_5():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123, 123]
 	tostops = [123, 123, 123, 123, 123]
@@ -56,7 +92,7 @@ def test_awkward_ListArray_rpad_axis1_3():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_4():
+def test_awkward_ListArray_rpad_axis1_6():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123, 123]
 	tostops = [123, 123, 123, 123, 123]
@@ -74,7 +110,7 @@ def test_awkward_ListArray_rpad_axis1_4():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_5():
+def test_awkward_ListArray_rpad_axis1_7():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123, 123]
 	tostops = [123, 123, 123, 123, 123]
@@ -92,7 +128,7 @@ def test_awkward_ListArray_rpad_axis1_5():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_6():
+def test_awkward_ListArray_rpad_axis1_8():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123]
 	tostops = [123, 123, 123]
@@ -110,7 +146,7 @@ def test_awkward_ListArray_rpad_axis1_6():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_7():
+def test_awkward_ListArray_rpad_axis1_9():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123, 123]
 	tostops = [123, 123, 123, 123, 123]
@@ -128,7 +164,7 @@ def test_awkward_ListArray_rpad_axis1_7():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_8():
+def test_awkward_ListArray_rpad_axis1_10():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123, 123]
 	tostops = [123, 123, 123, 123, 123]
@@ -146,7 +182,7 @@ def test_awkward_ListArray_rpad_axis1_8():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_9():
+def test_awkward_ListArray_rpad_axis1_11():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123]
 	tostops = [123, 123, 123, 123]
@@ -164,7 +200,7 @@ def test_awkward_ListArray_rpad_axis1_9():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_10():
+def test_awkward_ListArray_rpad_axis1_12():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123, 123]
 	tostops = [123, 123, 123, 123, 123]
@@ -182,7 +218,7 @@ def test_awkward_ListArray_rpad_axis1_10():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_11():
+def test_awkward_ListArray_rpad_axis1_13():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123]
 	tostops = [123, 123, 123, 123]
@@ -200,7 +236,7 @@ def test_awkward_ListArray_rpad_axis1_11():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_12():
+def test_awkward_ListArray_rpad_axis1_14():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123, 123]
 	tostops = [123, 123, 123, 123, 123]
@@ -218,7 +254,7 @@ def test_awkward_ListArray_rpad_axis1_12():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_13():
+def test_awkward_ListArray_rpad_axis1_15():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123, 123]
 	tostops = [123, 123, 123, 123, 123]
@@ -236,7 +272,7 @@ def test_awkward_ListArray_rpad_axis1_13():
 	assert tostops == pytest_tostops
 
 
-def test_awkward_ListArray_rpad_axis1_14():
+def test_awkward_ListArray_rpad_axis1_16():
 	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
 	tostarts = [123, 123, 123, 123]
 	tostops = [123, 123, 123, 123]
@@ -249,6 +285,24 @@ def test_awkward_ListArray_rpad_axis1_14():
 	pytest_toindex = [6, 7, 8, 9, 5, 3, 4, 0, 1, 2]
 	pytest_tostarts = [0, 4, 5, 7]
 	pytest_tostops = [4, 5, 7, 10]
+	assert toindex == pytest_toindex
+	assert tostarts == pytest_tostarts
+	assert tostops == pytest_tostops
+
+
+def test_awkward_ListArray_rpad_axis1_17():
+	toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123]
+	tostarts = [123, 123, 123]
+	tostops = [123, 123, 123]
+	fromstarts = [2, 0, 4]
+	fromstops = [5, 0, 6]
+	target = 3
+	length = 3
+	funcPy = getattr(kernels, 'awkward_ListArray_rpad_axis1')
+	funcPy(toindex = toindex,tostarts = tostarts,tostops = tostops,fromstarts = fromstarts,fromstops = fromstops,target = target,length = length)
+	pytest_toindex = [2, 3, 4, -1, -1, -1, 4, 5, -1]
+	pytest_tostarts = [0, 3, 6]
+	pytest_tostops = [3, 6, 9]
 	assert toindex == pytest_toindex
 	assert tostarts == pytest_tostarts
 	assert tostops == pytest_tostops

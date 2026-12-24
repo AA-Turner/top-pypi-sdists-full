@@ -218,6 +218,13 @@ impl StreamingServer {
             client.send(mode_msg).await?;
         }
 
+        // The title is not part of `Connected` or of the screen restore. The
+        // subscription precedes this read, so a later change is queued.
+        let title = session.terminal.read().title().to_string();
+        if !title.is_empty() {
+            client.send(ServerMessage::title(title)).await?;
+        }
+
         // SEC-001: the durable per-connection record naming the peer.
         log::info!(
             "[STREAMING] WebSocket connection accepted: peer={} session={} readonly={}",
@@ -265,11 +272,7 @@ impl StreamingServer {
         }
 
         // Setup keepalive timer
-        let timing = keepalive_timing(self.config.keepalive_interval);
-        let keepalive_interval = timing.map(|(interval, _)| interval);
-        let mut keepalive_timer = keepalive_interval.map(|d| tokio::time::interval(d));
-        let keepalive_deadline = timing.map(|(_, deadline)| deadline);
-        let mut last_inbound = std::time::Instant::now();
+        let mut keepalive = Keepalive::new(self.config.keepalive_interval);
         // IMP-001: a read-only connection that sends a write-class frame is
         // told so once per connection, instead of every frame vanishing
         // silently.
@@ -308,7 +311,6 @@ impl StreamingServer {
                 }
 
                 msg = client.recv() => {
-                    last_inbound = std::time::Instant::now();
                     // Nothing a client sends is acted on after shutdown.
                     if let Some(reason) = self.shutdown_reason() {
                         let _ = client.send(ServerMessage::shutdown(reason)).await;
@@ -477,27 +479,22 @@ impl StreamingServer {
                     }
                 }
 
-                _ = async {
-                    if let Some(ref mut timer) = keepalive_timer {
-                        timer.tick().await
-                    } else {
-                        std::future::pending::<tokio::time::Instant>().await
+                _ = keepalive.tick() => {
+                    if client.take_heard() {
+                        keepalive.heard();
                     }
-                } => {
                     // IMP-003: keepalive doubles as a liveness probe — a
-                    // client that has sent nothing since the last deadline
-                    // is gone, so the slot is released now instead of at
-                    // TCP's leisure.
-                    if let Some(deadline) = keepalive_deadline {
-                        if last_inbound.elapsed() > deadline {
-                            log::info!(
-                                "[STREAMING] keepalive deadline ({}s) passed with no inbound frame from {}; closing",
-                                deadline.as_secs(),
-                                client_id
-                            );
-                            close_code = Some((1000, "keepalive timeout"));
-                            break;
-                        }
+                    // client that has left a deadline's worth of pings
+                    // unanswered is gone, so the slot is released now
+                    // instead of at TCP's leisure.
+                    if !keepalive.ping_due() {
+                        log::info!(
+                            "[STREAMING] keepalive pings unanswered for {}s by {}; closing",
+                            keepalive.deadline().map_or(0, |d| d.as_secs()),
+                            client_id
+                        );
+                        close_code = Some((1000, "keepalive timeout"));
+                        break;
                     }
                     if let Err(e) = client.ping().await {
                         crate::debug_error!("STREAMING", "Failed to ping {} {}: {}", transport_label, client_id, e);
@@ -631,6 +628,7 @@ impl StreamingServer {
         let transport = AxumTransport {
             id: uuid::Uuid::new_v4(),
             socket,
+            heard: false,
         };
         self.run_ws_session(transport, session, read_only, "Axum WebSocket", peer)
             .await
@@ -645,9 +643,65 @@ const MAX_KEEPALIVE_SECS: u64 = 24 * 60 * 60;
 /// disconnected after `max(2× interval, 10 s)` of silence, so a dead viewer
 /// cannot hold a client slot until TCP itself gives up (IMP-003; RFC 6455
 /// §5.5.1 lets an endpoint fail the connection on a missing Pong).
-pub(super) fn keepalive_timing(secs: u64) -> Option<(Duration, Duration)> {
+fn keepalive_timing(secs: u64) -> Option<(Duration, Duration)> {
     let interval = Duration::from_secs(secs.min(MAX_KEEPALIVE_SECS));
     (secs > 0).then(|| (interval, (interval * 2).max(Duration::from_secs(10))))
+}
+
+/// Ping schedule and liveness of one viewer.
+///
+/// Silence is counted in unanswered pings, not elapsed time: a stall of the
+/// server itself sends no pings, so it is not held against the viewer.
+pub(super) struct Keepalive {
+    /// Timer, ping interval and silence deadline; `None` when disabled.
+    schedule: Option<(tokio::time::Interval, Duration, Duration)>,
+    unanswered: u32,
+}
+
+impl Keepalive {
+    pub(super) fn new(secs: u64) -> Self {
+        let schedule = keepalive_timing(secs).map(|(interval, deadline)| {
+            let mut timer = tokio::time::interval(interval);
+            // Replayed ticks would count a stall as a run of missed pings.
+            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            (timer, interval, deadline)
+        });
+        Self {
+            schedule,
+            unanswered: 0,
+        }
+    }
+
+    /// How long a viewer may stay silent; `None` when disabled.
+    pub(super) fn deadline(&self) -> Option<Duration> {
+        self.schedule.as_ref().map(|(_, _, deadline)| *deadline)
+    }
+
+    /// Record an inbound frame.
+    pub(super) fn heard(&mut self) {
+        self.unanswered = 0;
+    }
+
+    /// Wait for the next ping's turn; forever when disabled.
+    pub(super) async fn tick(&mut self) {
+        match self.schedule.as_mut() {
+            Some((timer, ..)) => {
+                timer.tick().await;
+            }
+            None => std::future::pending().await,
+        }
+    }
+
+    /// After a [`Self::tick`]: `true` to send the ping, `false` when the
+    /// viewer has been silent for the deadline and is gone.
+    pub(super) fn ping_due(&mut self) -> bool {
+        let gone = self
+            .schedule
+            .as_ref()
+            .is_some_and(|(_, every, deadline)| every.saturating_mul(self.unanswered) >= *deadline);
+        self.unanswered += 1;
+        !gone
+    }
 }
 
 /// Whether `msg` is a cell border frame: sent only to viewers that
@@ -789,6 +843,42 @@ mod close_and_refusal_tests {
 mod tests {
     use super::*;
 
+    /// A viewer that joins after the title was set is told it at connect.
+    #[tokio::test]
+    async fn a_late_viewer_is_told_the_current_title() {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let terminal = Arc::new(RwLock::new(Terminal::new(80, 24)));
+        terminal.write().process(b"\x1b]0;hello\x07");
+        let server = Arc::new(StreamingServer::new(terminal, "127.0.0.1:0".to_string()));
+        let params = ConnectionParams::from_uri_query(Some("session=default"));
+        let (viewer_io, connection_io) = tokio::io::duplex(65536);
+        let mut viewer =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(viewer_io, Role::Client, None)
+                .await;
+        let connection =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(connection_io, Role::Server, None)
+                .await;
+        let serving = Arc::clone(&server);
+        let task = tokio::spawn(async move { serving.handle_test_ws(connection, &params).await });
+
+        let title = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(Ok(Message::Binary(bytes))) = viewer.next().await {
+                if let Ok(ServerMessage::Title { title }) =
+                    crate::streaming::proto::decode_server_message(&bytes)
+                {
+                    return Some(title);
+                }
+            }
+            None
+        })
+        .await;
+        task.abort();
+        assert_eq!(title.ok().flatten().as_deref(), Some("hello"));
+    }
+
     /// ST-008 (adversarial round 2): a session-end broadcast (mux pane
     /// closed) must deliver the shutdown message to each client and then
     /// close the client's WebSocket. Previously the session loop kept
@@ -897,5 +987,38 @@ mod tests {
 
         assert_eq!(server.client_count(), 0, "global count released");
         assert_eq!(session.client_count(), 0, "session count released");
+    }
+}
+
+#[cfg(test)]
+mod keepalive_tests {
+    use super::*;
+
+    /// Seconds until a viewer that stops answering now is given up on.
+    async fn until_gone(keepalive: &mut Keepalive) -> u64 {
+        let from = tokio::time::Instant::now();
+        loop {
+            keepalive.tick().await;
+            if !keepalive.ping_due() {
+                return from.elapsed().as_secs();
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silence_ends_at_the_deadline() {
+        for (every, gone) in [(1, 10), (3, 12), (30, 60)] {
+            assert_eq!(until_gone(&mut Keepalive::new(every)).await, gone);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stall_counts_as_one_ping() {
+        let mut keepalive = Keepalive::new(1);
+        keepalive.tick().await;
+        assert!(keepalive.ping_due());
+        keepalive.heard();
+        tokio::time::advance(Duration::from_secs(600)).await;
+        assert_eq!(until_gone(&mut keepalive).await, 10, "a full deadline");
     }
 }

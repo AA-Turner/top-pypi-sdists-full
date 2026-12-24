@@ -2,9 +2,22 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "collections",
+    "contextlib",
+    "io",
+    "json",
+    "pathlib",
+    "singer_sdk.helpers._compat",
+    "singer_sdk.helpers.types",
+    "singer_sdk.testing.config",
+}
+
 import abc
+import contextlib
 import io
 import json
+import sys
 import typing as t
 from collections import defaultdict
 from contextlib import redirect_stderr, redirect_stdout
@@ -12,6 +25,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from singer_sdk import Tap, Target
 from singer_sdk.plugin_base import PluginBase
 from singer_sdk.testing.config import SuiteConfig
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 if t.TYPE_CHECKING:
     from pathlib import Path
@@ -150,7 +168,8 @@ class TapTestRunner(SingerTestRunner[Tap]):
             dry_run_record_limit=self.suite_config.max_records_limit,
         )
 
-    def sync_all(self, **kwargs: t.Any) -> None:  # noqa: ARG002
+    @override
+    def sync_all(self, **kwargs: t.Any) -> None:
         """Run a full tap sync, assigning output to the runner object.
 
         Args:
@@ -258,11 +277,12 @@ class TargetTestRunner(SingerTestRunner[Target]):
     def target_input(self, value: t.IO[str]) -> None:
         self._input = value
 
+    @override
     def sync_all(
         self,
         *,
         finalize: bool = True,
-        **kwargs: t.Any,  # noqa: ARG002
+        **kwargs: t.Any,
     ) -> None:
         """Run a full tap sync, assigning output to the runner object.
 
@@ -272,11 +292,20 @@ class TargetTestRunner(SingerTestRunner[Target]):
             kwargs: Unused keyword arguments.
         """
         target = self.new_target()
-        stdout, stderr = self._execute_sync(
-            target=target,
-            target_input=self.target_input,
-            finalize=finalize,
-        )
+        with contextlib.ExitStack() as stack:
+            # Open file input per call so it is always closed, and so retries or
+            # overlapping syncs each read the file from the start.
+            if self._input is None and not self.input_io and self.input_filepath:
+                target_input: t.IO[str] | None = stack.enter_context(
+                    self.input_filepath.open(encoding="utf8"),
+                )
+            else:
+                target_input = self.target_input
+            stdout, stderr = self._execute_sync(
+                target=target,
+                target_input=target_input,
+                finalize=finalize,
+            )
         self.stdout, self.stderr = (stdout.read(), stderr.read())
         self.state_messages.extend(self._clean_sync_output(self.stdout))
 

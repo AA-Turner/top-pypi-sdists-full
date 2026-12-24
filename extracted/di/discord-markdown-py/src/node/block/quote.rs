@@ -2,10 +2,10 @@ use crate::{
 	Input,
 	context::Context,
 	error::{Fail, PResult},
-	lossless::TokenKind,
-	node::Elements,
+	lossless::{QuoteKind, TokenKind},
+	node::{Container, Events},
 	scope::Scope,
-	span::Span,
+	span::{InputExt, Span},
 };
 
 use super::block;
@@ -13,33 +13,39 @@ use super::block;
 pub const LINE_PREFIX: char = '>';
 pub const REST_PREFIX: &str = ">>>";
 
-/// Parse a quote beginning with [`REST_PREFIX`], which quotes everything after it.
+/// Parse a quote beginning with [`REST_PREFIX`], which quotes everything after it, writing it to
+/// `events`.
 ///
 /// # Errors
 /// If the data does not begin with such a quote.
 pub fn quote_rest<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
-) -> PResult<Elements<'data, S>> {
+	events: &mut Events<'data, S>,
+) -> PResult<()> {
+	let start = input.start;
 	// As with `> `, exactly one space belongs to the prefix so that indentation on the first line
 	// survives into the content.
 	let prefix = input.token::<S, _>(TokenKind::QuotePrefix, |input| {
 		input.tag(REST_PREFIX)?;
 		input.satisfy(|ch| matches!(ch, ' ' | '\t'))
 	})?;
-	let mut quoted = block::<S>(input, &context.clone().with_scope(Scope::QuoteRest))?;
-	quoted.span.attach(prefix);
-	Ok(quoted)
+	let quote = events.open(Container::Quote(QuoteKind::Rest));
+	let mut quoted = block::<S>(input, &context.clone().with_scope(Scope::QuoteRest), events)?;
+	quoted.attach(prefix);
+	events.close(quote, input.span(start), quoted);
+	Ok(())
 }
 
-/// Parse a quote whose every line begins with [`LINE_PREFIX`].
+/// Parse a quote whose every line begins with [`LINE_PREFIX`], writing it to `events`.
 ///
 /// # Errors
 /// If the data does not begin with such a quote.
 pub fn quote_line<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
-) -> PResult<Elements<'data, S>> {
+	events: &mut Events<'data, S>,
+) -> PResult<()> {
 	// The prefix is only looked for, not consumed: the block loop consumes it at the start of
 	// every line, including the first. The last line's prefix is mopped up afterwards, for a bare
 	// `>` on the final line, which the block loop backtracks over because no block content
@@ -47,15 +53,18 @@ pub fn quote_line<'data, S: Span>(
 	if !input.matches(|input| Scope::Quote.line_prefix(input))? {
 		return Err(Fail::NoMatch);
 	}
-	let mut quoted = block::<S>(input, &context.clone().with_scope(Scope::Quote))?;
+	let start = input.start;
+	let quote = events.open(Container::Quote(QuoteKind::Line));
+	let mut quoted = block::<S>(input, &context.clone().with_scope(Scope::Quote), events)?;
 	let prefix = input.token::<S, _>(TokenKind::QuotePrefix, |input| {
 		Ok(input.attempt(|input| Scope::Quote.line_prefix(input))?)
 	})?;
-	quoted.span.attach(prefix);
-	Ok(quoted)
+	quoted.attach(prefix);
+	events.close(quote, input.span(start), quoted);
+	Ok(())
 }
 
-/// Parse a quote block.
+/// Parse a quote block, writing it to `events`.
 ///
 /// A quote block is either a series of lines beginning with `>` or a region beginning with `>>>`.
 ///
@@ -64,10 +73,11 @@ pub fn quote_line<'data, S: Span>(
 pub fn quote<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
-) -> PResult<Elements<'data, S>> {
-	match input.attempt(|input| quote_line(input, context))? {
-		Some(quote) => Ok(quote),
-		None => quote_rest(input, context),
+	events: &mut Events<'data, S>,
+) -> PResult<()> {
+	match events.attempt(input, |input, events| quote_line(input, context, events))? {
+		Some(()) => Ok(()),
+		None => quote_rest(input, context, events),
 	}
 }
 
@@ -75,50 +85,55 @@ pub fn quote<'data, S: Span>(
 mod test {
 	use crate::{
 		bold, heading, italic, list, list_item, list_items, paragraph, spanned_vec,
-		test_utils::{resolved_blocks, run},
+		test_utils::{resolved_blocks, resolved_quote, run_events},
 		text, underline,
-		{
-			context::Context,
-			node::{Block, Element},
-		},
+		{context::Context, node::Block},
 	};
 
 	use super::quote;
 
 	/// Parse `s` as a quote, asserting the whole input was consumed, and resolve it.
 	fn parse_quote(s: &str) -> crate::node::Blocks<'_, ()> {
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "", "unexpected input remaining for {s:?}");
-		resolved_blocks(res)
+		resolved_quote(res)
 	}
 
 	#[test]
 	fn basic_quote() {
 		let s = "> foo";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
-		assert_eq!(resolved_blocks(res), spanned_vec!(paragraph!("foo")));
+		assert_eq!(resolved_quote(res), spanned_vec!(paragraph!("foo")));
 	}
 
 	#[test]
 	fn quote_with_new_line() {
 		let s = "> foo\nbar";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "bar");
-		assert_eq!(resolved_blocks(res), spanned_vec!(paragraph!("foo")));
+		assert_eq!(resolved_quote(res), spanned_vec!(paragraph!("foo")));
 	}
 
 	#[test]
 	fn multi_line_quote() {
 		let s = "> foo\n> bar";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_blocks(res),
+			resolved_quote(res),
 			spanned_vec!(paragraph!("foo"), paragraph!("bar"))
 		);
 	}
@@ -126,11 +141,13 @@ mod test {
 	#[test]
 	fn multi_line_quote_with_empty() {
 		let s = "> foo\n>\n> bar";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_blocks(res),
+			resolved_quote(res),
 			spanned_vec!(paragraph!("foo"), Block::Empty, paragraph!("bar"))
 		);
 	}
@@ -138,20 +155,24 @@ mod test {
 	#[test]
 	fn quote_at_end() {
 		let s = "> foo\n>";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
-		assert_eq!(resolved_blocks(res), spanned_vec!(paragraph!("foo")));
+		assert_eq!(resolved_quote(res), spanned_vec!(paragraph!("foo")));
 	}
 
 	#[test]
 	fn quote_with_styling() {
 		let s = "> **foo _bob_**\n> cat __a kitty cat__";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_blocks(res),
+			resolved_quote(res),
 			spanned_vec!(
 				paragraph!(bold!(text!("foo "), italic!("bob"))),
 				paragraph!(text!("cat "), underline!("a kitty cat"))
@@ -164,7 +185,9 @@ mod test {
 	#[test]
 	fn prefix_requires_space_or_line_end() {
 		let s = ">foo";
-		let res = run(s, |input| quote::<()>(input, &Context::default()));
+		let res = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		});
 		assert!(res.is_err(), "`>foo` should not parse as a quote: {res:?}");
 	}
 
@@ -173,10 +196,12 @@ mod test {
 	#[test]
 	fn unquoted_line_ends_quote() {
 		let s = "> foo\nbar\n> baz";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "bar\n> baz");
-		assert_eq!(resolved_blocks(res), spanned_vec!(paragraph!("foo")));
+		assert_eq!(resolved_quote(res), spanned_vec!(paragraph!("foo")));
 	}
 
 	/// Spans inside a quote index the original source. While quote bodies were joined into a new
@@ -186,10 +211,12 @@ mod test {
 		use crate::span::TrackedSpan;
 
 		let s = "> ab\n> cd";
-		let (_, res) = run(s, |input| quote::<TrackedSpan>(input, &Context::default()))
-			.expect("unable to parse");
+		let (_, res) = run_events(s, |input, events| {
+			quote::<TrackedSpan>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 
-		let spans = res
+		let spans = resolved_quote(res)
 			.value
 			.iter()
 			.map(|node| (node.span.start, node.span.end))
@@ -205,11 +232,13 @@ mod test {
 	#[test]
 	fn rest_prefix_quotes_the_rest_of_the_content() {
 		let s = ">>> foo\nbar\nbaz";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_blocks(res),
+			resolved_quote(res),
 			spanned_vec!(paragraph!("foo"), paragraph!("bar"), paragraph!("baz"))
 		);
 	}
@@ -219,10 +248,12 @@ mod test {
 	#[test]
 	fn rest_prefix_consumes_its_space() {
 		let s = ">>> foo";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
-		assert_eq!(resolved_blocks(res), spanned_vec!(paragraph!("foo")));
+		assert_eq!(resolved_quote(res), spanned_vec!(paragraph!("foo")));
 	}
 
 	/// `>>>` only opens a quote when a space follows it. A fourth `>` is not a space, and neither
@@ -231,21 +262,25 @@ mod test {
 	#[test]
 	fn rest_prefix_requires_a_space() {
 		for s in [">>>foo", ">>>> foo", ">>>\nfoo", ">>>"] {
-			let res = run(s, |input| quote::<()>(input, &Context::default()));
+			let res = run_events(s, |input, events| {
+				quote::<()>(input, &Context::default(), events)
+			});
 			assert!(res.is_err(), "{s:?} should not parse as a quote: {res:?}");
 		}
 	}
 
-	/// Blank lines stay inside the quote rather than ending it, and produce the same `Element::Empty`
+	/// Blank lines stay inside the quote rather than ending it, and produce the same `Event::Empty`
 	/// a `>` quote does.
 	#[test]
 	fn rest_quote_keeps_empty_lines() {
 		let s = ">>> foo\n\nbar";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_blocks(res),
+			resolved_quote(res),
 			spanned_vec!(paragraph!("foo"), Block::Empty, paragraph!("bar"))
 		);
 	}
@@ -255,11 +290,13 @@ mod test {
 	#[test]
 	fn rest_quote_parses_block_rules() {
 		let s = ">>> # foo\nbar";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_blocks(res),
+			resolved_quote(res),
 			spanned_vec!(heading!(1, "foo"), paragraph!("bar"))
 		);
 	}
@@ -268,11 +305,13 @@ mod test {
 	#[test]
 	fn heading_consumes_quoted_blank_lines() {
 		let s = "> # foo\n>\n>   \n> bar";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_blocks(res),
+			resolved_quote(res),
 			spanned_vec!(heading!(1, "foo"), paragraph!("bar"))
 		);
 	}
@@ -280,11 +319,13 @@ mod test {
 	#[test]
 	fn rest_quote_parses_inline_rules() {
 		let s = ">>> **foo _bob_**\ncat __a kitty cat__";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_blocks(res),
+			resolved_quote(res),
 			spanned_vec!(
 				paragraph!(bold!(text!("foo "), italic!("bob"))),
 				paragraph!(text!("cat "), underline!("a kitty cat"))
@@ -297,11 +338,13 @@ mod test {
 	#[test]
 	fn rest_quote_does_not_nest() {
 		let s = ">>> foo\n> bar\n>>> baz";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_blocks(res),
+			resolved_quote(res),
 			spanned_vec!(
 				paragraph!("foo"),
 				paragraph!("> bar"),
@@ -314,10 +357,12 @@ mod test {
 	#[test]
 	fn rest_prefix_inside_a_line_quote_is_text() {
 		let s = "> >>> foo";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
-		assert_eq!(resolved_blocks(res), spanned_vec!(paragraph!(">>> foo")));
+		assert_eq!(resolved_quote(res), spanned_vec!(paragraph!(">>> foo")));
 	}
 
 	/// A block element that spans several quoted lines is one element, not one per line. The list
@@ -369,7 +414,7 @@ mod test {
 
 	/// A blank quoted line splits the list in two, matching what `- foo\n\n- bar` does outside a
 	/// quote. The prefix is consumed while looking for another item and given back when none is
-	/// found, so the block loop still sees the line and turns it into `Element::Empty`.
+	/// found, so the block loop still sees the line and turns it into `Event::Empty`.
 	#[test]
 	fn blank_quote_line_ends_quoted_list() {
 		assert_eq!(
@@ -387,11 +432,13 @@ mod test {
 	#[test]
 	fn unquoted_line_ends_quoted_list() {
 		let s = "> - foo\n- bar";
-		let (rem, res) =
-			run(s, |input| quote::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "- bar");
 		assert_eq!(
-			resolved_blocks(res),
+			resolved_quote(res),
 			spanned_vec!(list!(-[list_item!("foo")]))
 		);
 	}
@@ -409,11 +456,14 @@ mod test {
 		use crate::span::TrackedSpan;
 
 		let s = "> - ab\n> - cd";
-		let (rem, res) = run(s, |input| quote::<TrackedSpan>(input, &Context::default()))
-			.expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			quote::<TrackedSpan>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 
-		let Element::List(list) = &res.value[0].value else {
+		let res = resolved_quote(res);
+		let Block::List(list) = &res.value[0].value else {
 			panic!("expected a list, got {res:?}");
 		};
 		let spans = list
@@ -434,10 +484,12 @@ mod test {
 		use crate::span::TrackedSpan;
 
 		let s = ">>> ab\ncd";
-		let (_, res) = run(s, |input| quote::<TrackedSpan>(input, &Context::default()))
-			.expect("unable to parse");
+		let (_, res) = run_events(s, |input, events| {
+			quote::<TrackedSpan>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 
-		let spans = res
+		let spans = resolved_quote(res)
 			.value
 			.iter()
 			.map(|node| (node.span.start, node.span.end))
@@ -454,8 +506,10 @@ mod test {
 		use crate::node::block::block;
 
 		let s = "x >>> y\n>>> z";
-		let (rem, res) =
-			run(s, |input| block::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			block::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_blocks(res),
@@ -473,8 +527,10 @@ mod test {
 		use crate::node::block::block;
 
 		let s = "> foo\n>>> bar";
-		let (rem, res) =
-			run(s, |input| block::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			block::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_blocks(res),

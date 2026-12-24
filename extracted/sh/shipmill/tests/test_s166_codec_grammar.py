@@ -41,13 +41,16 @@ def re_users() -> set[str]:
 def test_s166_9_only_the_grammar_the_codec_and_the_claim_read_text_in_domain() -> None:
     """S-166-9 (M-2, M-3): `re` is imported in `domain` only by `domain.grammar` (refs, ids,
     logins, SHAs, stamps, dates, owner/name), `domain.codec` (the keys' value shapes and the
-    visible lines' templates), `domain.claim` (the claim message, C-8) and, since build 4,
-    `domain.version` (version strings, spec 166 section 3)"""
+    visible lines' templates), `domain.claim` (the claim message, C-8), since build 4
+    `domain.version` (version strings, spec 166 section 3) and, since spec 169 (D-224),
+    `domain.closing` (closing keywords) and `domain.plan_section` (a body's `## Plan`)"""
     assert re_users() == {
         "shipmill.domain.grammar",
         "shipmill.domain.codec",
         "shipmill.domain.claim",
         "shipmill.domain.version",
+        "shipmill.domain.closing",
+        "shipmill.domain.plan_section",
     }
 
 
@@ -76,13 +79,13 @@ def test_s166_9_model_names_each_pattern_from_the_grammar(name: str) -> None:
 
 def test_s166_9_repo_name_is_the_grammars() -> None:
     """S-166-9 (R-7): `RepoName` is `domain.grammar`'s; `deprecations_report` imports it back and
-    `state_counts` and `cli` import it from there, and it reads owner/name as before"""
+    `commands.states` and `cli` import it from there, and it reads owner/name as before"""
     assert deprecations_report.RepoName is grammar.RepoName
     assert grammar.RepoName("Acme/App").key == "acme/app"
     for bad in ("acme", "acme/..", "-acme/app", "acme/app\n", "acme/app/x"):
         with pytest.raises(ReleaseError, match="a repo is owner/name"):
             grammar.RepoName(bad)
-    for module in ("cli.py", "state_counts.py"):
+    for module in ("cli.py", "commands/states.py"):
         found = {imp.target for imp in imports(SRC, SRC / module) if "RepoName" in imp.names}
         assert found == {"shipmill.domain.grammar"}, module
     assert "deprecations_report.RepoName" not in (SRC / "cli.py").read_text(encoding="utf-8")
@@ -166,3 +169,35 @@ def test_s166_11_the_codecs_parse_signal_is_not_named_refused() -> None:
     text = "Waits on #12.\n<!-- shipmill:waits-on  item=#12 -->\n\nWritten by shipmill.\n<!-- shipmill:agent -->"
     found = codec.parse(text, SHIPMILL, AT, HOME)
     assert found[0] == codec.Malformed(2, "more than one space between parts")
+
+
+LONGEST = "9" * 18  # a number of the grammar has 18 digits at most
+
+
+@pytest.mark.parametrize(
+    ("type", "text"),
+    [
+        (codec.KeyType.INT, "{}"),
+        (codec.KeyType.REF, "#{}"),
+        (codec.KeyType.REF, "acme/app#{}"),
+        (codec.KeyType.COMMENT, "{}"),
+        (codec.KeyType.GOAL, "G-{}"),
+        (codec.KeyType.NONGOAL, "N-{}"),
+        (codec.KeyType.WORK, "W-{}"),
+    ],
+)
+def test_a_key_refuses_a_number_past_the_grammars_length(type: codec.KeyType, text: str) -> None:
+    """A number reads up to 18 digits, and a longer one is off the grammar, as any other value is"""
+    key = codec.MarkKey("k", type)
+    key.read(text.format(LONGEST), HOME)
+    for digits in ("9" * 19, "9" * 5000):
+        with pytest.raises(ReleaseError):
+            key.read(text.format(digits), HOME)
+
+
+def test_a_marker_with_a_number_past_the_grammars_length_is_malformed() -> None:
+    """The marker reads Malformed, so the text's other markers and the item's reader go on"""
+    text = f"Waits on it.\n<!-- shipmill:waits-on item=#{'9' * 5000} -->\n<!-- shipmill:agent -->"
+    found = codec.parse(text, SHIPMILL, AT, HOME, app="shipmill[bot]")
+    assert isinstance(found[0], codec.Malformed)
+    assert isinstance(codec.opening(text, HOME)[0], codec.Malformed)

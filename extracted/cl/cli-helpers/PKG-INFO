@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: cli_helpers
-Version: 3.0.0
+Version: 3.0.1
 Summary: Helpers for building command-line apps
 Author-email: dbcli <thomas@roten.us>
 License-Expression: BSD-3-Clause

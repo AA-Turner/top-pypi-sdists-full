@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import importlib.metadata
+import logging
 import math
 import platform
 import socket
@@ -14,8 +14,16 @@ from typing import Any, Literal
 import httpx2
 from pydantic import BaseModel, Field, ValidationError
 
+from trajectory._client_hints import (
+  SDK_VERSION,
+  apply_client_hints,
+  build_client_hints,
+  get_user_agent,
+)
 from trajectory.lib.auth.credentials import AuthError, CredentialStore
 from trajectory.lib.browser import open_default_browser
+
+MAX_DEVICE_LOGIN_TIMEOUT_SECONDS = 600
 
 
 class DeviceSession(BaseModel):
@@ -47,6 +55,10 @@ class DeviceAuth:
     "with SSL_CERT_FILE or a certificate directory with SSL_CERT_DIR. "
     "Do not disable certificate verification."
   )
+  _LOST_POLL_WARNING = (
+    "A login response was lost, so the CLI cannot tell whether a key was issued. "
+    "Review and revoke any newly issued CLI key in the web app, then run tj login again."
+  )
 
   def __init__(
     self,
@@ -58,6 +70,8 @@ class DeviceAuth:
     self.base_url = CredentialStore.validate_login_url(base_url)
     self._http = http_client or httpx2.Client(timeout=15, follow_redirects=False)
     self._owns_http = http_client is None
+    self._user_agent = get_user_agent(self._http)
+    self._client_hints = build_client_hints(cli=True)
     self._clock = clock
     self._sleep = sleep
 
@@ -68,15 +82,21 @@ class DeviceAuth:
   def login(
     self,
     no_browser: bool = False,
-    timeout: float = 600,
+    timeout: float = MAX_DEVICE_LOGIN_TIMEOUT_SECONDS,
     report: Callable[[str], None] | None = None,
   ) -> ApprovedToken:
     if not math.isfinite(timeout) or timeout <= 0:
       raise AuthError("invalid_timeout", "Login timeout must be a positive number of seconds.")
-    deadline = self._clock() + min(timeout, 600)
+    deadline = self._clock() + min(timeout, MAX_DEVICE_LOGIN_TIMEOUT_SECONDS)
+    if timeout > MAX_DEVICE_LOGIN_TIMEOUT_SECONDS and report is not None:
+      minutes = MAX_DEVICE_LOGIN_TIMEOUT_SECONDS // 60
+      report(
+        f"--timeout was capped at {MAX_DEVICE_LOGIN_TIMEOUT_SECONDS} seconds ({minutes} minutes) "
+        f"because device login codes expire after {minutes} minutes."
+      )
     payload = {
       "client_name": "trajectory",
-      "client_version": importlib.metadata.version("trajectory-sdk"),
+      "client_version": SDK_VERSION,
       "hostname": socket.gethostname()[:255],
       "platform": f"{platform.system().lower()}-{platform.machine()}"[:64],
     }
@@ -111,61 +131,78 @@ class DeviceAuth:
       if not opened and report is not None:
         report("Could not open a browser; open the URL above on a device where you can sign in.")
     interval = session.poll_interval_seconds
-    while True:
-      remaining = deadline - self._clock()
-      if remaining <= interval:
-        raise AuthError("login_expired", "Login expired. Run tj login again to get a new code.")
-      self._sleep(interval)
-      remaining = deadline - self._clock()
-      if remaining <= 0:
-        raise AuthError("login_expired", "Login expired. Run tj login again to get a new code.")
-      try:
-        response = self._request(
-          "POST",
-          "/api/v1/device/auth/token",
-          {"device_code": session.device_code},
-          timeout=min(15, remaining),
-        )
-      except AuthError as error:
-        tls_guidance = (
-          f" {self._TLS_GUIDANCE}" if self._is_certificate_verification_error(error) else ""
-        )
+    # A pending response rules out redemption because a redeemed code reports expired.
+    lost_poll: AuthError | None = None
+    try:
+      while (remaining := deadline - self._clock()) > interval:
+        self._sleep(interval)
+        if (remaining := deadline - self._clock()) <= 0:
+          break
+        token, interval, lost_poll = self._poll_once(session, interval, remaining, lost_poll)
+        if token is not None:
+          return token
+    except KeyboardInterrupt:
+      if lost_poll is not None:
+        (report or logging.getLogger(__name__).warning)(self._LOST_POLL_WARNING)
+      raise
+    if lost_poll is not None:
+      raise AuthError("login_redemption_uncertain", self._LOST_POLL_WARNING) from lost_poll
+    raise AuthError("login_expired", "Login expired. Run tj login again to get a new code.")
+
+  def _poll_once(
+    self,
+    session: DeviceSession,
+    interval: float,
+    remaining: float,
+    lost_poll: AuthError | None,
+  ) -> tuple[ApprovedToken | None, float, AuthError | None]:
+    try:
+      response = self._request(
+        "POST",
+        "/api/v1/device/auth/token",
+        {"device_code": session.device_code},
+        timeout=min(15, remaining),
+      )
+    except AuthError as error:
+      if self._is_certificate_verification_error(error):
         raise AuthError(
           "login_redemption_uncertain",
           "The login response was lost. A key may have been issued; review and revoke the CLI key in the web app, then run tj login again."
-          + tls_guidance,
+          f" {self._TLS_GUIDANCE}",
         ) from error
-      if response.status_code == 429:
-        interval = max(interval, self._retry_after(response))
-        continue
-      if response.status_code >= 500:
-        raise AuthError(
-          "login_redemption_uncertain",
-          "The API could not confirm login redemption. Review and revoke any newly issued CLI key in the web app, then run tj login again.",
-        )
+      return None, interval, error
+    if response.status_code == 429:
+      return None, max(interval, self._retry_after(response)), lost_poll
+    try:
       self._check_response(response)
-      try:
-        token = response.json()
-        status = token["status"]
-        if status == "approved":
-          return ApprovedToken.model_validate(token)
-        if status == "pending":
-          interval = max(session.poll_interval_seconds, float(token["poll_interval_seconds"]))
-          if not math.isfinite(interval):
-            raise ValueError("invalid polling interval")
-          continue
-      except (ValueError, KeyError, TypeError, ValidationError) as error:
-        raise AuthError(
-          "login_redemption_uncertain",
-          "The login response was invalid. Review and revoke any newly issued CLI key in the web app, then run tj login again.",
-        ) from error
-      if status == "denied":
-        raise AuthError("login_denied", "Login was denied in the browser.")
-      if status == "expired":
-        raise AuthError(
-          "login_expired", "Login expired or was already redeemed. Run tj login again."
-        )
-      raise AuthError("invalid_response", "The API returned an unknown login status.")
+    except AuthError as error:
+      if response.status_code >= 500:
+        return None, interval, error
+      if lost_poll is not None:
+        raise AuthError("login_redemption_uncertain", self._LOST_POLL_WARNING) from error
+      raise
+    try:
+      token = response.json()
+      status = token["status"]
+      if status == "approved":
+        return ApprovedToken.model_validate(token), interval, None
+      if status == "pending":
+        poll_interval = float(token["poll_interval_seconds"])
+        if not math.isfinite(poll_interval):
+          raise ValueError("invalid polling interval")
+        return None, max(session.poll_interval_seconds, poll_interval), None
+    except (ValueError, KeyError, TypeError) as error:
+      raise AuthError(
+        "login_redemption_uncertain",
+        "The login response was invalid. Review and revoke any newly issued CLI key in the web app, then run tj login again.",
+      ) from error
+    if status == "denied":
+      raise AuthError("login_denied", "Login was denied in the browser.")
+    if lost_poll is not None:
+      raise AuthError("login_redemption_uncertain", self._LOST_POLL_WARNING) from lost_poll
+    if status == "expired":
+      raise AuthError("login_expired", "Login expired or was already redeemed. Run tj login again.")
+    raise AuthError("invalid_response", "The API returned an unknown login status.")
 
   def whoami(self, api_key: str) -> dict[str, Any]:
     response = self._request("GET", "/api/v1/organizations/current", api_key=api_key)
@@ -206,6 +243,8 @@ class DeviceAuth:
     for header in ("Authorization", "X-API-Key", "Cookie", "X-Model-Endpoint-Access-Token"):
       request.headers.pop(header, None)
     request.headers["Trajectory-API-Version"] = "2026-10-14"
+    request.headers["User-Agent"] = self._user_agent
+    apply_client_hints(request.headers, self._client_hints)
     if api_key:
       request.headers["X-API-Key"] = api_key
     try:

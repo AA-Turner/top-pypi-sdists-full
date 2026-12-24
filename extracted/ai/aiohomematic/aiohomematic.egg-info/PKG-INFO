@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: aiohomematic
-Version: 2026.12.11
+Version: 2026.12.12
 Summary: Async Python library for Homematic(IP) devices via OpenCCU, CCU3, CUxD and CCU-Jack.
 Home-page: https://github.com/sukramj/aiohomematic
-Author-email: SukramJ <sukramj@icloud.com>, Daniel Perna <danielperna84@gmail.com>
+Author-email: SukramJ <me@sukramj.dev>, Daniel Perna <danielperna84@gmail.com>
 License: MIT License
 Project-URL: Homepage, https://github.com/sukramj/aiohomematic
 Project-URL: Source Code, https://github.com/sukramj/aiohomematic
@@ -34,7 +34,7 @@ Requires-Python: >=3.14
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: aiohttp>=3.12.0
-Requires-Dist: openccu-data>=2026.12.2
+Requires-Dist: openccu-data>=2026.12.8
 Requires-Dist: pydantic>=2.10.0
 Requires-Dist: python-slugify>=8.0.0
 Provides-Extra: fast

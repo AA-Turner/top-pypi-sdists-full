@@ -11,6 +11,7 @@ rust-version = { workspace = true }
 version = { workspace = true }
 
 [lints]
+workspace = true
 
 [features]
 default = []
@@ -21,6 +22,9 @@ std = [
 [dependencies]
 iceoryx2-bb-elementary-traits = { workspace = true }
 iceoryx2-pal-concurrency-sync = { workspace = true }
+
+[target.'cfg(loom)'.dependencies]
+loom = { workspace = true }
 
 [dev-dependencies]
 iceoryx2-bb-concurrency-tests-common = { workspace = true, features = ["std"] }

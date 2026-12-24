@@ -4,6 +4,7 @@ from __future__ import annotations
 
 __lazy_modules__ = (
     "nab_index.errors",
+    "nab_index.metadata",
     "nab_index.simple._filenames",
     "packaging.utils",
 )
@@ -13,9 +14,11 @@ from typing import TYPE_CHECKING
 from packaging.utils import canonicalize_name
 
 from ..errors import UnsupportedWheelError
+from ..metadata import requires_python_header
 from ..simple._filenames import parse_wheel_filename
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 __all__ = ["read_wheel_metadata", "read_wheel_requires_python", "wheel_metadata_member"]
@@ -59,30 +62,44 @@ def read_wheel_metadata(wheel_path: Path) -> str | None:
     if raw is None:
         return None
 
+    return _decode_metadata(raw)
+
+
+def _decode_metadata(raw: bytes) -> str | None:
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
         return None
 
 
-def read_wheel_requires_python(wheel_path: Path, expected: str) -> str | None:
+def read_wheel_requires_python(
+    wheel_path: Path,
+    expected: str,
+    *,
+    on_metadata: Callable[[str], None] | None = None,
+) -> str | None:
     """Read the Requires-Python header when scanning a flat wheelhouse.
 
     Skip the header for any unusable wheel so the other releases can still be
-    listed.
+    listed. Only pass decodable UTF-8 metadata to the caller.
     """
     try:
         raw = _read_metadata(wheel_path, expected)
     except (OSError, UnsupportedWheelError):
         return None
+
     if raw is None:
         return None
 
-    # Avoid loading email until there is metadata to parse.
-    from email.parser import BytesParser  # noqa: PLC0415
+    # The header follows BytesParser even if the full text is not valid UTF-8.
+    requirement = requires_python_header(raw.decode("ascii", "surrogateescape"))
 
-    value = BytesParser().parsebytes(raw, headersonly=True).get("Requires-Python")
-    return value if isinstance(value, str) else None
+    if on_metadata is not None:
+        text = _decode_metadata(raw)
+        if text is not None:
+            on_metadata(text)
+
+    return requirement
 
 
 def wheel_metadata_member(names: list[str], expected: str) -> str | None:

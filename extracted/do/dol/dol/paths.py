@@ -1704,7 +1704,8 @@ class KeyTemplate:
 
     Note:
         If your store contains keys that don't fit the format, key_codec will
-        raise a ``ValueError``. To remedy this, you can use the ``st.filt_iter`` to
+        raise a ``ValueError``, or ignore what follows the format (``a.json.bak`` for
+        ``{name}.json``). To remedy this, you can use the ``st.filt_iter`` to
         filter out keys that don't fit the format, before you wrap the store with
         ``st.key_codec``.
 
@@ -1827,14 +1828,19 @@ class KeyTemplate:
 
         Note:
             If your store contains keys that don't fit the format, key_codec will
-            raise a ``ValueError``. To remedy this, you can use the ``st.filt_iter`` to
+            raise a ``ValueError``, or ignore what follows the format (``a.json.bak`` for
+            ``{name}.json``). To remedy this, you can use the ``st.filt_iter`` to
             filter out keys that don't fit the format, before you wrap the store with
             ``st.key_codec``.
         """
         self._assert_field_type(decoded, "decoded")
         self._assert_field_type(encoded, "encoded")
-        coder = getattr(self, f"{decoded}_to_{encoded}")
-        decoder = getattr(self, f"{encoded}_to_{decoded}")
+        coder = getattr(self, f"{decoded}_to_{encoded}", None)
+        decoder = getattr(self, f"{encoded}_to_{decoded}", None)
+        if coder is None or decoder is None:
+            raise ValueError(
+                f"There is no conversion both ways between {decoded!r} and {encoded!r}"
+            )
         return KeyCodec(coder, decoder)
 
     def filt_iter(self, field_type: FieldTypeNames = "str"):
@@ -1856,8 +1862,14 @@ class KeyTemplate:
             # The user wants to filter a store with the default
             return self.filt_iter()(field_type)
         self._assert_field_type(field_type, "field_type")
-        filt_func = getattr(self, f"match_{field_type}")
-        return filt_iter(filt=filt_func)
+        if field_type == "single":
+            if self._n_fields != 1:
+                raise ValueError(
+                    "A single value is the key of a template with one field only; "
+                    f"this one has {self._n_fields}: {self._original_template!r}"
+                )
+            return filt_iter(filt=lambda k: self.match_str(self.single_to_str(k)))
+        return filt_iter(filt=getattr(self, f"match_{field_type}"))
 
     # @_return_none_if_none_input
     def str_to_dict(self, s: str) -> dict:
@@ -1869,10 +1881,17 @@ class KeyTemplate:
         ... )
         >>> st.str_to_dict('root/life/v_30.json')
         {'i01_': 'life', 'ver': 30}
+
+        Text after the template is ignored; use ``match_str`` (or ``filt_iter``, for a
+        store) to accept only strings that match as a whole.
+
+        >>> st.str_to_dict('root/life/v_30.json.bak')
+        {'i01_': 'life', 'ver': 30}
         """
         if s is None:
             return None
-        match = self._regex.match(s)
+        # The whole string first, so that what match_str accepts is parsed as such
+        match = self._regex.fullmatch(s) or self._regex.match(s)
         if match:
             return {k: self._from_str_funcs[k](v) for k, v in match.groupdict().items()}
         else:
@@ -2087,7 +2106,7 @@ class KeyTemplate:
 
     def match_str(self, s: str) -> bool:
         r"""
-        Returns True iff the string matches the template.
+        Returns True iff the whole string matches the template.
 
         >>> st = KeyTemplate(
         ...     r'root/{}/v_{ver:03.0f:\d+}.json', from_str_funcs={'ver': int},
@@ -2096,8 +2115,10 @@ class KeyTemplate:
         True
         >>> st.match_str('this/does/not_match')
         False
+        >>> st.match_str('root/life/v_042.json.bak')
+        False
         """
-        return self._regex.match(s) is not None
+        return self._regex.fullmatch(s) is not None
 
     def match_dict(self, params: dict) -> bool:
         return self.match_str(self.dict_to_str(params))
@@ -2109,7 +2130,7 @@ class KeyTemplate:
         return self.match_str(self.tuple_to_str(param_vals))
 
     def match_namedtuple(self, params: namedtuple) -> bool:
-        return self.match_str(self.namedtuple_to_str(params))
+        return self.match_dict(self.namedtuple_to_dict(params))
 
     def match_simple_str(self, params: str) -> bool:
         return self.match_str(self.simple_str_to_str(params))

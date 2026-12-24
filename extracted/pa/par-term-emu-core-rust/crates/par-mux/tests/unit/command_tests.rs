@@ -122,6 +122,7 @@ fn parses_new_session_with_a_name() {
         cmd,
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("work".into()),
             env: vec![],
             workspace: None,
@@ -141,6 +142,7 @@ fn parses_new_session_env_assignments_in_order_with_quoting() {
         cmd,
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("work".into()),
             env: vec![
                 ("A".into(), "1".into()),
@@ -225,6 +227,7 @@ fn parses_new_session_without_a_name() {
         cmd,
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: None,
             env: vec![],
             workspace: None,
@@ -250,6 +253,7 @@ fn new_session_keeps_a_quoted_name_whole() {
             parse_command(line).expect("parses"),
             MuxCommand::NewSession {
                 restore_start_command: false,
+                detached: false,
                 name: Some("Par Mux Test".into()),
                 env: vec![],
                 workspace: None,
@@ -273,6 +277,7 @@ fn new_session_resolves_the_embedded_quote_idiom() {
         cmd,
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("Paul's box".into()),
             env: vec![],
             workspace: None,
@@ -294,6 +299,7 @@ fn new_session_flat_names_are_unchanged() {
         parse_command("new-session -s work").expect("parses"),
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("work".into()),
             env: vec![],
             workspace: None,
@@ -308,6 +314,7 @@ fn new_session_flat_names_are_unchanged() {
         parse_command("new-session   -s   work  ").expect("parses"),
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("work".into()),
             env: vec![],
             workspace: None,
@@ -327,6 +334,7 @@ fn new_session_flat_names_are_unchanged() {
         parse_command(r"new-session -s a\b").expect("parses"),
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some(r"a\b".into()),
             env: vec![],
             workspace: None,
@@ -347,6 +355,7 @@ fn quoted_names_may_look_like_flags() {
         parse_command("new-session -s '-n'").expect("parses"),
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("-n".into()),
             env: vec![],
             workspace: None,
@@ -1061,6 +1070,7 @@ fn parses_split_window_with_flags_and_defaults() {
             direction: SplitDirection::Horizontal,
             percent: 50,
             before: false,
+            detached: false,
             start_dir: None,
             command: None,
         }
@@ -1072,6 +1082,7 @@ fn parses_split_window_with_flags_and_defaults() {
             direction: SplitDirection::Horizontal,
             percent: 50,
             before: false,
+            detached: false,
             start_dir: None,
             command: None,
         }
@@ -1084,6 +1095,7 @@ fn parses_split_window_with_flags_and_defaults() {
             direction: SplitDirection::Vertical,
             percent: 25,
             before: false,
+            detached: false,
             start_dir: None,
             command: None,
         }
@@ -1096,6 +1108,7 @@ fn parses_split_window_with_flags_and_defaults() {
             direction: SplitDirection::Vertical,
             percent: 30,
             before: true,
+            detached: false,
             start_dir: None,
             command: None,
         }
@@ -1121,6 +1134,7 @@ fn split_and_new_window_targets_classify_every_sigil() {
             direction: SplitDirection::Horizontal,
             percent: 50,
             before: false,
+            detached: false,
             start_dir: None,
             command: None,
         }
@@ -1132,6 +1146,7 @@ fn split_and_new_window_targets_classify_every_sigil() {
             direction: SplitDirection::Horizontal,
             percent: 50,
             before: false,
+            detached: false,
             start_dir: None,
             command: None,
         }
@@ -1143,6 +1158,7 @@ fn split_and_new_window_targets_classify_every_sigil() {
             direction: SplitDirection::Horizontal,
             percent: 50,
             before: false,
+            detached: false,
             start_dir: None,
             command: None,
         }
@@ -1182,6 +1198,7 @@ fn split_window_and_new_window_parse_a_start_directory() {
             direction: SplitDirection::Horizontal,
             percent: 50,
             before: false,
+            detached: false,
             start_dir: Some("/tmp".into()),
             command: None,
         }
@@ -1965,6 +1982,7 @@ fn mutates_marks_exactly_the_structural_commands() {
     let structural = [
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: None,
             env: vec![],
             workspace: None,
@@ -2009,6 +2027,7 @@ fn mutates_marks_exactly_the_structural_commands() {
             direction: SplitDirection::Horizontal,
             percent: 50,
             before: false,
+            detached: false,
             start_dir: None,
             command: None,
         },
@@ -2069,7 +2088,7 @@ fn mutates_marks_exactly_the_structural_commands() {
             workspace: None,
             format: None,
         },
-        MuxCommand::ListWorkspaces,
+        MuxCommand::ListWorkspaces { format: None },
         MuxCommand::CapturePane {
             pane: Target::Id(PaneId(0)),
             start_line: None,
@@ -2143,26 +2162,29 @@ fn parses_workspace_commands() {
         parse_command("new-workspace -n dev").unwrap(),
         MuxCommand::NewWorkspace {
             name: Some("dev".to_string()),
-            session_name: None
+            session_name: None,
+            detached: false,
         }
     );
     assert_eq!(
         parse_command("new-workspace").unwrap(),
         MuxCommand::NewWorkspace {
             name: None,
-            session_name: None
+            session_name: None,
+            detached: false,
         }
     );
     assert_eq!(
         parse_command("new-workspace -n dev --session-name solo").unwrap(),
         MuxCommand::NewWorkspace {
             name: Some("dev".to_string()),
-            session_name: Some("solo".to_string())
+            session_name: Some("solo".to_string()),
+            detached: false,
         }
     );
     assert_eq!(
         parse_command("list-workspaces").unwrap(),
-        MuxCommand::ListWorkspaces
+        MuxCommand::ListWorkspaces { format: None }
     );
     assert_eq!(
         parse_command("select-workspace -t +2").unwrap(),
@@ -2299,6 +2321,7 @@ fn parses_new_session_with_a_workspace_target() {
         parse_command("new-session -t dev -s build").unwrap(),
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("build".to_string()),
             env: vec![],
             workspace: Some(Target::Name("dev".to_string())),
@@ -2313,6 +2336,7 @@ fn parses_new_session_with_a_workspace_target() {
         parse_command("new-session").unwrap(),
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: None,
             env: vec![],
             workspace: None,
@@ -2357,6 +2381,7 @@ fn parses_new_session_window_name_start_dir_and_size() {
         cmd,
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("work".into()),
             env: vec![],
             workspace: Some(Target::Name("default".into())),
@@ -2682,6 +2707,7 @@ fn worktree_commands_parse_quoted_paths_and_flags() {
         parse_command("worktree-create -c '/src/my repo' -b feat/x --base main -p /wt/x -s 'my x'")
             .unwrap(),
         MuxCommand::WorktreeCreate {
+            detached: false,
             repo_dir: "/src/my repo".to_string(),
             branch: "feat/x".to_string(),
             base: Some("main".to_string()),
@@ -3041,6 +3067,7 @@ fn split_window_stops_reading_flags_at_the_start_command() {
                 direction: SplitDirection::Horizontal,
                 percent: 50,
                 before: false,
+                detached: false,
                 start_dir: None,
                 command: Some("sh -c 'echo hi'".into()),
             },
@@ -3055,6 +3082,7 @@ fn split_window_stops_reading_flags_at_the_start_command() {
             direction: SplitDirection::Vertical,
             percent: 30,
             before: true,
+            detached: false,
             start_dir: Some("/a b".into()),
             command: Some("sh -c x".into()),
         }
@@ -3067,6 +3095,7 @@ fn split_window_stops_reading_flags_at_the_start_command() {
             direction: SplitDirection::Horizontal,
             percent: 50,
             before: false,
+            detached: false,
             start_dir: None,
             command: Some("ls -h -b -p 30 -t %9".into()),
         }
@@ -3082,6 +3111,7 @@ fn new_session_and_new_window_stop_reading_flags_at_the_start_command() {
         parse_command("new-session -s a -- ssh -t host -e X=1 -c /x -n w -x 10").unwrap(),
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("a".into()),
             env: vec![],
             workspace: None,
@@ -3096,6 +3126,7 @@ fn new_session_and_new_window_stop_reading_flags_at_the_start_command() {
         parse_command("new-session -s a sh -c 'echo hi'").unwrap(),
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("a".into()),
             env: vec![],
             workspace: None,
@@ -3197,6 +3228,7 @@ fn worktree_create_n_refusal_ignores_n_inside_values() {
     assert_eq!(
         parse_command("worktree-create -c /src -b x -s 'a -n b'").unwrap(),
         MuxCommand::WorktreeCreate {
+            detached: false,
             repo_dir: "/src".to_string(),
             branch: "x".to_string(),
             base: None,
@@ -3207,6 +3239,7 @@ fn worktree_create_n_refusal_ignores_n_inside_values() {
     assert_eq!(
         parse_command("worktree-create -c /src -b x -s -n").unwrap(),
         MuxCommand::WorktreeCreate {
+            detached: false,
             repo_dir: "/src".to_string(),
             branch: "x".to_string(),
             base: None,
@@ -3229,6 +3262,7 @@ fn worktree_create_b_refusal_points_at_base() {
     assert_eq!(
         parse_command("worktree-create -c /src -b x -s 'a -B b' --base dev").unwrap(),
         MuxCommand::WorktreeCreate {
+            detached: false,
             repo_dir: "/src".to_string(),
             branch: "x".to_string(),
             base: Some("dev".to_string()),
@@ -3239,6 +3273,7 @@ fn worktree_create_b_refusal_points_at_base() {
     assert_eq!(
         parse_command("worktree-create -c /src -b x --base -B").unwrap(),
         MuxCommand::WorktreeCreate {
+            detached: false,
             repo_dir: "/src".to_string(),
             branch: "x".to_string(),
             base: Some("-B".to_string()),
@@ -3298,6 +3333,7 @@ fn split_window_refuses_size_env_and_format_flags() {
             direction: SplitDirection::Horizontal,
             percent: 50,
             before: false,
+            detached: false,
             start_dir: None,
             command: Some("ls -l 30".into()),
         }
@@ -3321,6 +3357,7 @@ fn flag_scan_skips_flags_inside_quoted_values() {
     assert_eq!(
         parse_command("worktree-create -s 'a -c b' -c /r -b x").unwrap(),
         MuxCommand::WorktreeCreate {
+            detached: false,
             repo_dir: "/r".into(),
             branch: "x".into(),
             base: None,
@@ -3378,6 +3415,7 @@ fn target_helpers_skip_flags_inside_quoted_values() {
         parse_command("new-session -s 'w -t +9' -t +1 -n 'x -c /bad' -c /good").unwrap(),
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("w -t +9".into()),
             env: vec![],
             workspace: Some(Target::Id(WorkspaceId(1))),
@@ -3398,6 +3436,7 @@ fn numeric_flags_skip_flags_inside_quoted_values() {
         parse_command("new-session -s 'w -x 5' -x 80").unwrap(),
         MuxCommand::NewSession {
             restore_start_command: false,
+            detached: false,
             name: Some("w -x 5".into()),
             env: vec![],
             workspace: None,
@@ -4402,7 +4441,11 @@ fn send_keys_refuses_key_name_shaped_tokens_that_name_no_key() {
     };
     bad("C-xyz");
     bad("C-");
-    bad("M-C-x");
+    bad("M-");
+    bad("C-C-x");
+    bad("S-x");
+    bad("M-xy");
+    bad("C-1");
     bad("F99");
     // `NoSuchKey` and `Entr` carry no key-name grammar: ordinary words
     // stay literal (the card's refusal set is the C-/M-/S-/F<number>
@@ -4412,4 +4455,216 @@ fn send_keys_refuses_key_name_shaped_tokens_that_name_no_key() {
     assert!(parse_command("send-keys -t %0 C-c").is_ok());
     assert!(parse_command("send-keys -t %0 Entr hello").is_ok());
     assert!(parse_command("send-keys -t %0 -l 'C-xyz F99'").is_ok());
+}
+
+/// `-d` on every create: the parser carries it instead of dropping it, and
+/// the plain form stays attached.
+#[test]
+fn creates_carry_the_detached_flag() {
+    let detached = |line: &str| match parse_command(line).unwrap_or_else(|e| panic!("{line}: {e}"))
+    {
+        MuxCommand::NewSession { detached, .. }
+        | MuxCommand::NewWorkspace { detached, .. }
+        | MuxCommand::SplitWindow { detached, .. }
+        | MuxCommand::WorktreeCreate { detached, .. } => detached,
+        other => panic!("{line}: not a create: {other:?}"),
+    };
+    for (plain, flagged) in [
+        ("new-session -s a", "new-session -d -s a"),
+        ("new-session -s a -- top -d", "new-session -s a -d -- top"),
+        ("new-session -s '-d'", "new-session -P -d"),
+        ("new-workspace -n a", "new-workspace -d -n a"),
+        ("split-window -t %0", "split-window -d -t %0"),
+        (
+            "split-window -t %0 -- x -d",
+            "split-window -t %0 -h -d -- x",
+        ),
+        (
+            "worktree-create -c /src -b x",
+            "worktree-create -d -c /src -b x",
+        ),
+    ] {
+        assert!(!detached(plain), "{plain}");
+        assert!(detached(flagged), "{flagged}");
+    }
+}
+
+/// A flag a create does not act on is refused by name: a silently dropped
+/// `-d` is what moved a user's display (card 01a2a0bd4d2b).
+#[test]
+fn creates_refuse_unknown_bare_flags() {
+    for (line, flag) in [
+        ("new-session -A -s a", "-A"),
+        ("new-session -s a -D -- top", "-D"),
+        ("new-session -ds a", "-ds"),
+        ("new-workspace -x -n a", "-x"),
+        ("new-window -k -t $0", "-k"),
+        ("new-window -t $0 -S top", "-S"),
+        ("split-window -t %0 -f", "-f"),
+        ("worktree-create -c /src -b x -q", "-q"),
+        ("worktree-open -c /src -d", "-d"),
+    ] {
+        let err = parse_command(line).unwrap_err();
+        assert!(
+            err.contains(&format!("the {flag} flag is not supported here")),
+            "{line}: {err}"
+        );
+    }
+    // Inside the start command it is the command's own.
+    for line in ["new-session -- top -A", "new-window -t $0 top -k"] {
+        assert!(parse_command(line).is_ok(), "{line}");
+    }
+}
+
+/// Every verb refuses a word and a flag it does not read. Driven from the
+/// command table, so a new verb is covered (or listed below) on arrival.
+#[test]
+fn every_verb_refuses_surplus_words_and_unknown_flags() {
+    /// Verbs whose rest of line is their own payload.
+    const TAKES_TEXT: &[&str] = &[
+        "new-session",
+        "new-window",
+        "split-window",
+        "respawn-pane",
+        "rename-window",
+        "send-keys",
+        "set-buffer",
+        "show-notification",
+        "agent-start",
+        "agent-prompt",
+    ];
+    let valid = |name: &str| match name {
+        "select-workspace" | "kill-workspace" | "worktree-remove" => "-t +0",
+        "set-workspace-respawn" => "-t +0 on",
+        "set-exit-action" => "-t +0 hold",
+        "set-workspace-restore-policy" => "-t +0 none",
+        "rename-workspace" => "-t +0 n",
+        "rename-session" => "-t $0 n",
+        "kill-session" | "has-session" | "window-add-replay" => "-t $0",
+        "select-window" | "kill-window" | "client-snapshot" => "-t @0",
+        "move-window" => "-s @0 -t 0",
+        "swap-window" => "-s @0 -t @1",
+        "select-layout" => "-t @0 tiled",
+        "kill-pane" | "select-pane" | "pane-title" | "pane-info" | "clear-history"
+        | "capture-pane" | "paste-buffer" | "agent-explain" | "observe-pane" | "control-pane"
+        | "report-state" => "-t %0",
+        "resize-pane" => "-t %0 -L 3",
+        "swap-pane" | "join-pane" => "-s %0 -t %1",
+        "break-pane" => "-s %0",
+        "wait-output" => "-t %0 -m x",
+        "adopt-pane" => "-t %0 claude",
+        "set-client-cell-borders" => "-c",
+        "set-client-colors" => "-f 000000",
+        "set-environment" => "-t $0 A 1",
+        "set-option" => "exit-empty on",
+        "worktree-create" => "-c /src -b x",
+        "worktree-open" => "-c /src",
+        "save-layout" | "load-layout" | "kill-layout" => "n",
+        _ => "",
+    };
+    for (name, _, _) in COMMANDS {
+        if TAKES_TEXT.contains(name) || name.starts_with("upload-") {
+            continue;
+        }
+        let line = format!("{name} {}", valid(name));
+        assert!(
+            parse_command(&line).is_ok(),
+            "{line}: {:?}",
+            parse_command(&line)
+        );
+        for extra in ["surplus", "--no-such-flag"] {
+            let line = format!("{line} {extra}");
+            assert!(parse_command(&line).is_err(), "{line} was accepted");
+        }
+    }
+}
+
+/// The flags real clients send that ask for what already happens still
+/// parse (par-term and pardeck send `capture-pane -p`).
+#[test]
+fn tolerated_no_op_flags_still_parse() {
+    for line in [
+        "capture-pane -t %0 -p",
+        "capture-pane -p -S -10000 -t %0",
+        "capture-pane -t %0 -S - -E -",
+        "list-panes -a -F '#{pane_id}'",
+        "break-pane -P -s %0",
+        "refresh-client --no-pane-output",
+        "refresh-client -S",
+        "refresh-client -t %0 -C 80x24 -p 9x18 -I border=1,gap=0,gutter=0 -T",
+        "resize-pane -Z -t %0",
+        "resize-pane -t %0 -L",
+        "resize-pane -L 3 -t %0",
+        "resize-pane -t %0 -x 80 -y 24",
+    ] {
+        assert!(
+            parse_command(line).is_ok(),
+            "{line}: {:?}",
+            parse_command(line)
+        );
+    }
+    for line in [
+        "list-panes -f '#{pane_dead}'",
+        "resize-pane -t %0 -L 3 4",
+        "resize-pane -t %0 -x 80 9",
+    ] {
+        assert!(parse_command(line).is_err(), "{line}");
+    }
+    // A mode flag ahead of the target would have been dropped.
+    let err = parse_command("send-keys -l -t %0 C-c").unwrap_err();
+    assert!(err.contains("requires -t <pane> first"), "{err}");
+    let err = parse_command("rename-window x -t @0 y").unwrap_err();
+    assert!(err.contains("requires -t <window> first"), "{err}");
+}
+
+/// `rename-window` follows the quoting the other rename verbs have: one
+/// quoted word is unquoted, and unquoted text keeps its quotes as data.
+#[test]
+fn rename_window_unquotes_one_quoted_word() {
+    for (line, name) in [
+        ("rename-window -t @0 'dev server'", "dev server"),
+        ("rename-window -t @0 \"dev  server\"", "dev  server"),
+        ("rename-window -t @0 -- 'a b'", "a b"),
+        ("rename-window -t @0 it's docs", "it's docs"),
+        ("rename-window -t @0 'a' and 'b'", "'a' and 'b'"),
+        ("rename-window -t @0 --flag", "--flag"),
+    ] {
+        assert_eq!(
+            parse_command(line).unwrap(),
+            MuxCommand::RenameWindow {
+                window: Target::Id(WindowId(0)),
+                name: name.into(),
+            },
+            "{line}"
+        );
+    }
+    assert!(parse_command("rename-window -t @0 ''").is_err());
+}
+
+/// tmux's modifier spellings reach the pane as the bytes a keyboard sends.
+#[test]
+fn send_keys_encodes_alt_and_modified_named_keys() {
+    for (key, bytes) in [
+        ("M-x", &b"\x1bx"[..]),
+        ("M-X", b"\x1bX"),
+        ("M-1", b"\x1b1"),
+        ("M-Space", b"\x1b "),
+        ("C-M-x", b"\x1b\x18"),
+        ("M-C-x", b"\x1b\x18"),
+        ("C-Up", b"\x1b[1;5A"),
+        ("S-Up", b"\x1b[1;2A"),
+        ("C-S-Left", b"\x1b[1;6D"),
+        ("M-Enter", b"\x1b\r"),
+        ("M-BSpace", b"\x1b\x7f"),
+        ("S-Tab", b"\x1b[Z"),
+        ("S-F5", b"\x1b[15;2~"),
+        ("C-_", b"\x1f"),
+        ("C-[", b"\x1b"),
+        ("C-?", b"\x7f"),
+        ("C-@", b"\x00"),
+        ("C-c", b"\x03"),
+        ("C-Space", b"\x00"),
+    ] {
+        assert_eq!(encoded(&format!("send-keys -t %0 {key}")), bytes, "{key}");
+    }
 }

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyatlan
-Version: 11.11.2
+Version: 11.12.0
 Summary: Atlan Python Client
 Author-email: Atlan Technologies Pvt Ltd <engineering@atlan.com>
 Maintainer-email: Atlan Technologies Pvt Ltd <engineering@atlan.com>
@@ -38,7 +38,8 @@ Requires-Dist: httpx~=0.29.0; python_version >= "3.10"
 Requires-Dist: httpx-retries~=0.4.6; python_version < "3.10"
 Requires-Dist: httpx-retries~=0.6.0; python_version >= "3.10"
 Requires-Dist: authlib~=1.6.12; python_version < "3.10"
-Requires-Dist: authlib~=1.9.1; python_version >= "3.10"
+Requires-Dist: authlib~=1.9.12; python_version == "3.10.*"
+Requires-Dist: authlib<1.11,>=1.9.12; python_version >= "3.11"
 Requires-Dist: msgspec~=0.20.0; python_version < "3.10"
 Requires-Dist: msgspec~=0.23.0; python_version >= "3.10"
 Dynamic: license-file

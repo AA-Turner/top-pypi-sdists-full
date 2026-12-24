@@ -3,10 +3,13 @@ transport Observations / decodes ActionChunks — transport drift lands here."""
 
 from __future__ import annotations
 
+import os
+import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -191,6 +194,49 @@ def captured_frames() -> Iterator[dict[str, np.ndarray]]:
         yield frames
 
 
+_CAMERA_ENCODER_POOL: ThreadPoolExecutor | None = None
+_CAMERA_ENCODER_POOL_PID: int | None = None
+_CAMERA_ENCODER_POOL_LOCK = threading.Lock()
+
+
+def _get_camera_encoder_pool() -> ThreadPoolExecutor:
+    global _CAMERA_ENCODER_POOL, _CAMERA_ENCODER_POOL_PID
+    pid = os.getpid()
+    pool = _CAMERA_ENCODER_POOL
+    if pool is not None and _CAMERA_ENCODER_POOL_PID == pid:
+        return pool
+    with _CAMERA_ENCODER_POOL_LOCK:
+        if _CAMERA_ENCODER_POOL is None or _CAMERA_ENCODER_POOL_PID != pid:
+            _CAMERA_ENCODER_POOL = ThreadPoolExecutor(
+                max_workers=4, thread_name_prefix="dreamscale-cam-encode"
+            )
+            _CAMERA_ENCODER_POOL_PID = pid
+        return _CAMERA_ENCODER_POOL
+
+
+def _camera_frames(
+    pairs: Sequence[tuple[str, np.ndarray]],
+) -> tuple[list[CameraFrame], dict[str, bytes]]:
+    """Encode multiple camera views, parallelizing resize/JPEG across cameras when encoding."""
+    encoding = _ENCODING.get()
+    if len(pairs) <= 1 or (
+        encoding is not None and (encoding.capture is not None or encoding.raw is not None)
+    ):
+        encoded = [_camera_frame(camera_id, frame) for camera_id, frame in pairs]
+    else:
+        pool = _get_camera_encoder_pool()
+        futures = [
+            pool.submit(copy_context().run, _camera_frame, camera_id, frame)
+            for camera_id, frame in pairs
+        ]
+        encoded = [future.result() for future in futures]
+    cameras = [cam for cam, _ in encoded]
+    payloads = {
+        camera_id: payload for (camera_id, _), (_, payload) in zip(pairs, encoded, strict=True)
+    }
+    return cameras, payloads
+
+
 def _camera_frame(camera_id: str, frame: np.ndarray) -> tuple[CameraFrame, bytes]:
     """Encode one camera: the metadata-only wire CameraFrame + the JPEG bytes
     (carried separately in Observation.camera_payloads, keyed by camera_id)."""
@@ -260,13 +306,10 @@ def build_so101_observation(
         raise ValueError("views=1 omits the wrist; do not pass wrist_frame")
     if wrist_frame is None and views == 2:
         wrist_frame = frame if frame is not None else side_frame
-    side_camera, side_payload = _camera_frame(CAMERA_KEY_SO101_SIDE, side_frame)
-    cameras = [side_camera]
-    payloads = {CAMERA_KEY_SO101_SIDE: side_payload}
+    pairs: list[tuple[str, np.ndarray]] = [(CAMERA_KEY_SO101_SIDE, side_frame)]
     if views == 2:
-        wrist_camera, wrist_payload = _camera_frame(CAMERA_KEY_SO101_WRIST, wrist_frame)
-        cameras.append(wrist_camera)
-        payloads[CAMERA_KEY_SO101_WRIST] = wrist_payload
+        pairs.append((CAMERA_KEY_SO101_WRIST, wrist_frame))
+    cameras, payloads = _camera_frames(pairs)
     obs_frame = ObservationFrame(
         session_id=session_id,
         observation_id=observation_id,
@@ -531,22 +574,11 @@ def build_franka_observation(
 ) -> Observation:
     """Build a DROID-style Franka observation in checkpoint camera order."""
     now = time.time_ns() if now_ns is None else now_ns
-    exterior_camera, exterior_payload = _camera_frame(
-        CAMERA_KEY_DROID_EXTERIOR_1,
-        exterior_frame,
-    )
-    cameras = [exterior_camera]
-    payloads = {CAMERA_KEY_DROID_EXTERIOR_1: exterior_payload}
+    pairs: list[tuple[str, np.ndarray]] = [(CAMERA_KEY_DROID_EXTERIOR_1, exterior_frame)]
     if second_exterior_frame is not None:
-        second_camera, second_payload = _camera_frame(
-            CAMERA_KEY_DROID_EXTERIOR_2,
-            second_exterior_frame,
-        )
-        cameras.append(second_camera)
-        payloads[CAMERA_KEY_DROID_EXTERIOR_2] = second_payload
-    wrist_camera, wrist_payload = _camera_frame(CAMERA_KEY_DROID_WRIST, wrist_frame)
-    cameras.append(wrist_camera)
-    payloads[CAMERA_KEY_DROID_WRIST] = wrist_payload
+        pairs.append((CAMERA_KEY_DROID_EXTERIOR_2, second_exterior_frame))
+    pairs.append((CAMERA_KEY_DROID_WRIST, wrist_frame))
+    cameras, payloads = _camera_frames(pairs)
     return Observation(
         frame=ObservationFrame(
             session_id=session_id,
@@ -590,9 +622,17 @@ def build_yam_observation(
     Inside ``raw_frames()`` the cameras stay raw (``raw_camera_frames``, no payloads) for
     the transport's camera codec.
     """
-    top_camera, top_payload = _camera_frame(CAMERA_KEY_BIMANUAL_YAM_TOP, top_frame)
-    left_camera, left_payload = _camera_frame(CAMERA_KEY_BIMANUAL_YAM_LEFT, left_frame)
-    right_camera, right_payload = _camera_frame(CAMERA_KEY_BIMANUAL_YAM_RIGHT, right_frame)
+    cameras, payloads = _camera_frames(
+        [
+            (CAMERA_KEY_BIMANUAL_YAM_TOP, top_frame),
+            (CAMERA_KEY_BIMANUAL_YAM_LEFT, left_frame),
+            (CAMERA_KEY_BIMANUAL_YAM_RIGHT, right_frame),
+        ]
+    )
+    top_camera, left_camera, right_camera = cameras
+    top_payload = payloads[CAMERA_KEY_BIMANUAL_YAM_TOP]
+    left_payload = payloads[CAMERA_KEY_BIMANUAL_YAM_LEFT]
+    right_payload = payloads[CAMERA_KEY_BIMANUAL_YAM_RIGHT]
     raw = _raw_frames()
     send_time_ns = time.time_ns() if now_ns is None else int(now_ns)
     capture_time_ns = send_time_ns

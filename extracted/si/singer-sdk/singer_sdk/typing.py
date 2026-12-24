@@ -52,18 +52,31 @@ Note:
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "json",
+    "jsonschema.protocols",
+    "singer_sdk.helpers._typing",
+    "sqlalchemy.types",
+}
+
 import json
+import sys
 import typing as t
 
 from jsonschema import validators
 
-from singer_sdk.helpers._compat import SingerSDKPendingDeprecationWarning, deprecated
+from singer_sdk.helpers._compat import SingerSDKDeprecationWarning, deprecated
 from singer_sdk.helpers._typing import (
     JSONSCHEMA_ANNOTATION_SECRET,
     JSONSCHEMA_ANNOTATION_WRITEONLY,
     append_type,
     get_datelike_property_type,
 )
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 if t.TYPE_CHECKING:
     import sqlalchemy.types
@@ -112,6 +125,7 @@ DEFAULT_JSONSCHEMA_VALIDATOR = validators.Draft202012Validator
 
 T = t.TypeVar("T", bound=_JsonValue)
 P = t.TypeVar("P")
+V = t.TypeVar("V")
 
 
 def extend_validator_with_defaults(validator_class: type[DEFAULT_JSONSCHEMA_VALIDATOR]):  # noqa: ANN201
@@ -127,32 +141,38 @@ def extend_validator_with_defaults(validator_class: type[DEFAULT_JSONSCHEMA_VALI
     Returns:
         The extended JSON Schema Validator class.
     """
-    validate_properties = validator_class.VALIDATORS["properties"]
 
-    def set_defaults(
-        validator: Validator,
-        properties: t.Mapping[str, dict],
-        instance: t.MutableMapping[str, t.Any],
-        schema: dict,
-    ) -> t.Generator[ValidationError, None, None]:
-        for prop, subschema in properties.items():
-            if "default" in subschema:
-                instance.setdefault(prop, subschema["default"])
+    def fill_defaults(validator: Validator, instance: t.Any, schema: dict) -> None:  # noqa: ANN401
+        if validator.is_type(instance, "object"):
+            for prop, subschema in schema.get("properties", {}).items():
+                if isinstance(subschema, dict) and "default" in subschema:
+                    instance.setdefault(prop, subschema["default"])
 
-        yield from validate_properties(
-            validator,
-            properties,
-            instance,
-            schema,
-        )
+    def with_defaults(validate: t.Callable) -> t.Callable:
+        def validate_with_defaults(
+            validator: Validator,
+            value: t.Any,  # noqa: ANN401
+            instance: t.Any,  # noqa: ANN401
+            schema: dict,
+        ) -> t.Iterator[ValidationError]:
+            fill_defaults(validator, instance, schema)
+            yield from validate(validator, value, instance, schema)
 
+        return validate_with_defaults
+
+    # Keywords are checked in schema order, so fill in defaults before whichever
+    # keyword of a (sub)schema runs first, e.g. `required` or `if` before
+    # `properties`. Filling them in is idempotent.
     return validators.extend(
         validator_class,
-        {"properties": set_defaults},
+        {
+            keyword: with_defaults(validate)
+            for keyword, validate in validator_class.VALIDATORS.items()
+        },
     )
 
 
-class DefaultInstanceProperty:
+class DefaultInstanceProperty(t.Generic[P, V]):
     """Property of default instance.
 
     Descriptor similar to ``property`` that decorates an instance method to retrieve
@@ -160,7 +180,7 @@ class DefaultInstanceProperty:
     the class.
     """
 
-    def __init__(self, fget: t.Callable) -> None:
+    def __init__(self, fget: t.Callable[[P], V]) -> None:
         """Initialize the decorator.
 
         Args:
@@ -168,7 +188,7 @@ class DefaultInstanceProperty:
         """
         self.fget = fget
 
-    def __get__(self, instance: P, owner: type[P]) -> t.Any:  # noqa: ANN401
+    def __get__(self, instance: P | None, owner: type[P]) -> V:
         """Get the property value.
 
         Args:
@@ -215,7 +235,7 @@ class JSONTypeHelper(t.Generic[T]):
 
     @property
     def extras(self) -> dict:
-        """Return dict describing the JSON Schema extras.
+        """Dictionary describing the JSON Schema extras.
 
         Returns:
             A dictionary containing the JSON Schema extras.
@@ -235,7 +255,7 @@ class JSONTypeHelper(t.Generic[T]):
         Returns:
             A JSON Schema dictionary describing the object.
         """
-        return self.type_dict  # type: ignore[no-any-return]
+        return self.type_dict
 
     def to_json(self, **kwargs: t.Any) -> str:
         """Convert to JSON.
@@ -304,6 +324,7 @@ class StringType(JSONTypeHelper[str]):
         return {"format": self.string_format} if self.string_format else {}
 
     @DefaultInstanceProperty
+    @override
     def type_dict(self) -> dict:
         """Get type dictionary.
 
@@ -474,6 +495,7 @@ class BooleanType(JSONTypeHelper[bool]):
     """
 
     @DefaultInstanceProperty
+    @override
     def type_dict(self) -> dict:
         """Get type dictionary.
 
@@ -524,6 +546,7 @@ class _NumericType(JSONTypeHelper[T]):
         self.multiple_of = multiple_of
 
     @DefaultInstanceProperty
+    @override
     def type_dict(self) -> dict:
         """Get type dictionary.
 
@@ -618,12 +641,9 @@ class ArrayType(JSONTypeHelper[list], t.Generic[W]):
         super().__init__(**kwargs)
 
     @property
+    @override
     def type_dict(self) -> dict:
-        """Get type dictionary.
-
-        Returns:
-            A dictionary describing the type.
-        """
+        """Type dictionary."""
         return {
             "type": ["array", "null"] if self.nullable else "array",
             "items": self.wrapped_type.type_dict,
@@ -642,6 +662,7 @@ class AnyType(JSONTypeHelper):
         super().__init__(*args, **kwargs)
 
     @DefaultInstanceProperty
+    @override
     def type_dict(self) -> dict:
         """Get type dictionary.
 
@@ -713,11 +734,9 @@ class Property(JSONTypeHelper[T], t.Generic[T]):
         self.kwargs = kwargs
 
     @property
+    @override
     def type_dict(self) -> dict:
-        """Get type dictionary.
-
-        Returns:
-            A dictionary describing the type.
+        """Type dictionary.
 
         Raises:
             ValueError: If the type dict is not valid.
@@ -725,15 +744,16 @@ class Property(JSONTypeHelper[T], t.Generic[T]):
         wrapped = self.wrapped
 
         if isinstance(wrapped, type) and not isinstance(wrapped.type_dict, t.Mapping):
-            msg = (
+            msg = (  # type: ignore[unreachable]
                 f"Type dict for {wrapped} is not defined. Try instantiating it with a "
                 f"nested type such as {wrapped.__name__}(StringType)."
             )
             # TODO: this should be a TypeError, but it's a breaking change.
             raise ValueError(msg)  # noqa: TRY004
 
-        return t.cast("dict", wrapped.type_dict)
+        return wrapped.type_dict
 
+    @override
     def to_dict(self) -> dict:
         """Return a dict mapping the property name to its definition.
 
@@ -807,6 +827,10 @@ class ObjectType(JSONTypeHelper):
             >>> print(t.to_json(indent=2))
             {
               "type": "object",
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false,
               "properties": {
                 "name": {
                   "type": [
@@ -825,11 +849,7 @@ class ObjectType(JSONTypeHelper):
                     "null"
                   ]
                 }
-              },
-              "required": [
-                "name"
-              ],
-              "additionalProperties": false
+              }
             }
             >>> t = ObjectType(
             ...     Property("name", StringType, required=True),
@@ -840,6 +860,14 @@ class ObjectType(JSONTypeHelper):
             >>> print(t.to_json(indent=2))
             {
               "type": "object",
+              "required": [
+                "name"
+              ],
+              "additionalProperties": {
+                "type": [
+                  "string"
+                ]
+              },
               "properties": {
                 "name": {
                   "type": [
@@ -858,14 +886,6 @@ class ObjectType(JSONTypeHelper):
                     "null"
                   ]
                 }
-              },
-              "required": [
-                "name"
-              ],
-              "additionalProperties": {
-                "type": [
-                  "string"
-                ]
               }
             }
         """
@@ -875,12 +895,9 @@ class ObjectType(JSONTypeHelper):
         super().__init__(**kwargs)
 
     @property
+    @override
     def type_dict(self) -> dict:
-        """Get type dictionary.
-
-        Returns:
-            A dictionary describing the type.
-        """
+        """Type dictionary."""
         merged_props = {}
         required = []
         dependent_required: dict[str, list[str]] = {}
@@ -892,8 +909,7 @@ class ObjectType(JSONTypeHelper):
                 dependent_required[w.name] = w.requires_properties
 
         result: dict[str, t.Any] = {
-            "type": ["object", "null"] if self.nullable else "object",
-            "properties": merged_props,
+            "type": ["object", "null"] if self.nullable else "object"
         }
 
         if required:
@@ -912,6 +928,8 @@ class ObjectType(JSONTypeHelper):
             result["patternProperties"] = {
                 k: v.type_dict for k, v in self.pattern_properties.items()
             }
+
+        result["properties"] = merged_props
 
         return result
 
@@ -952,12 +970,9 @@ class AnyOf(JSONTypeHelper):
         self.wrapped = types
 
     @property
+    @override
     def type_dict(self) -> dict:
-        """Get type dictionary.
-
-        Returns:
-            A dictionary describing the type.
-        """
+        """Type dictionary."""
         return {"anyOf": [t.type_dict for t in self.wrapped]}
 
 
@@ -994,12 +1009,9 @@ class OneOf(JSONTypeHelper):
         self.wrapped = types
 
     @property
+    @override
     def type_dict(self) -> dict:
-        """Get type dictionary.
-
-        Returns:
-            A dictionary describing the type.
-        """
+        """Type dictionary."""
         return {"oneOf": [t.type_dict for t in self.wrapped]}
 
 
@@ -1018,6 +1030,7 @@ class AllOf(JSONTypeHelper):
           "allOf": [
             {
               "type": "object",
+              "additionalProperties": true,
               "properties": {
                 "first_type": {
                   "type": [
@@ -1025,11 +1038,11 @@ class AllOf(JSONTypeHelper):
                     "null"
                   ]
                 }
-              },
-              "additionalProperties": true
+              }
             },
             {
               "type": "object",
+              "additionalProperties": true,
               "properties": {
                 "second_type": {
                   "type": [
@@ -1037,8 +1050,7 @@ class AllOf(JSONTypeHelper):
                     "null"
                   ]
                 }
-              },
-              "additionalProperties": true
+              }
             }
           ]
         }
@@ -1053,12 +1065,9 @@ class AllOf(JSONTypeHelper):
         self.wrapped = types
 
     @property
+    @override
     def type_dict(self) -> dict:
-        """Get type dictionary.
-
-        Returns:
-            A dictionary describing the type.
-        """
+        """Type dictionary."""
         return {"allOf": [t.type_dict for t in self.wrapped]}
 
 
@@ -1084,12 +1093,9 @@ class Constant(JSONTypeHelper):
         self.value = value
 
     @property
+    @override
     def type_dict(self) -> dict:
-        """Get type dictionary.
-
-        Returns:
-            A dictionary describing the type.
-        """
+        """Type dictionary."""
         return {"const": self.value}
 
 
@@ -1118,29 +1124,29 @@ class DiscriminatedUnion(OneOf):
               "oneOf": [
                 {
                   "type": "object",
+                  "required": [
+                    "species"
+                  ],
+                  "additionalProperties": true,
                   "properties": {
                     "species": {
                       "const": "cat",
                       "description": "Discriminator for object of type 'cat'."
                     }
-                  },
-                  "required": [
-                    "species"
-                  ],
-                  "additionalProperties": true
+                  }
                 },
                 {
                   "type": "object",
+                  "required": [
+                    "species"
+                  ],
+                  "additionalProperties": true,
                   "properties": {
                     "species": {
                       "const": "dog",
                       "description": "Discriminator for object of type 'dog'."
                     }
-                  },
-                  "required": [
-                    "species"
-                  ],
-                  "additionalProperties": true
+                  }
                 }
               ]
             }
@@ -1178,12 +1184,9 @@ class NullType(JSONTypeHelper[None]):
     """
 
     @property
+    @override
     def type_dict(self) -> dict:
-        """Get type dictionary.
-
-        Returns:
-            A dictionary describing the type.
-        """
+        """Type dictionary."""
         return {"type": "null"}
 
 
@@ -1199,12 +1202,9 @@ class CustomType(JSONTypeHelper):
         self._jsonschema_type_dict = jsonschema_type_dict
 
     @property
+    @override
     def type_dict(self) -> dict:
-        """Get type dictionary.
-
-        Returns:
-            A dictionary describing the type.
-        """
+        """Type dictionary."""
         return self._jsonschema_type_dict
 
 
@@ -1227,7 +1227,17 @@ class PropertiesList(ObjectType):
         ... )
         >>> print(schema.to_json(indent=2))
         {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
           "type": "object",
+          "dependentRequired": {
+            "username": [
+              "password"
+            ],
+            "client_id": [
+              "client_secret",
+              "refresh_token"
+            ]
+          },
           "properties": {
             "username": {
               "type": [
@@ -1265,17 +1275,7 @@ class PropertiesList(ObjectType):
               "secret": true,
               "writeOnly": true
             }
-          },
-          "dependentRequired": {
-            "username": [
-              "password"
-            ],
-            "client_id": [
-              "client_secret",
-              "refresh_token"
-            ]
-          },
-          "$schema": "https://json-schema.org/draft/2020-12/schema"
+          }
         }
     """
 
@@ -1311,15 +1311,13 @@ class PropertiesList(ObjectType):
         self.wrapped[property.name] = property
 
     @property
+    @override
     def type_dict(self) -> dict:
-        """Get type dictionary.
-
-        Returns:
-            A dictionary describing the type.
-        """
-        d = super().type_dict
-        d["$schema"] = "https://json-schema.org/draft/2020-12/schema"
-        return d
+        """Type dictionary."""
+        return {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            **super().type_dict,
+        }
 
     def __iter__(self) -> t.Iterator[Property]:
         """Iterate all properties of the property list.
@@ -1331,8 +1329,9 @@ class PropertiesList(ObjectType):
 
 
 @deprecated(
-    "Use `SQLToJSONSchema` instead.",
-    category=SingerSDKPendingDeprecationWarning,
+    "singer_sdk.typing.to_jsonschema_type is deprecated and will be removed in v0.56."
+    " Use `SQLToJSONSchema` instead.",
+    category=SingerSDKDeprecationWarning,
 )
 def to_jsonschema_type(
     from_type: str | sqlalchemy.types.TypeEngine | type[sqlalchemy.types.TypeEngine],
@@ -1414,8 +1413,9 @@ def _jsonschema_type_check(jsonschema_type: dict, type_check: tuple[str]) -> boo
 
 
 @deprecated(
-    "Use `JSONSchemaToSQL` instead.",
-    category=SingerSDKPendingDeprecationWarning,
+    "singer_sdk.typing.to_sql_type is deprecated and will be removed in v0.56."
+    " Use `JSONSchemaToSQL` instead.",
+    category=SingerSDKDeprecationWarning,
 )
 def to_sql_type(  # noqa: PLR0911, C901
     jsonschema_type: dict,

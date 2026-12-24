@@ -2,6 +2,8 @@ import ast
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
+from sarj_python_lint.rule_base import DiagnosticSeverity, Severity
+from sarj_python_lint.rules._ast_index import walk as walk_ast
 from sarj_python_lint.rules._ast_names import is_none
 
 
@@ -39,11 +41,12 @@ class _Finding:
 class TagDependentRecord:
     cls: ast.ClassDef
     message: str
+    severity: DiagnosticSeverity
 
 
 def tag_dependent_records(tree: ast.Module) -> Iterator[TagDependentRecord]:
     in_functions = _function_nodes(tree)
-    for node in ast.walk(tree):
+    for node in walk_ast(tree):
         if not isinstance(node, ast.ClassDef) or (fields := _record_fields(node)) is None:
             continue
         calls = _constructions(tree, node)
@@ -52,11 +55,10 @@ def tag_dependent_records(tree: ast.Module) -> Iterator[TagDependentRecord]:
         bound = _bind(calls, [field.name for field in fields], positional=_binds_positionally(node))
         if bound is None:
             continue
-        finding = _finding(fields, bound)
-        if finding is None and not any(call.args for call in calls):
-            finding = _bool_finding(fields, bound)
-        if finding is not None:
-            yield TagDependentRecord(node, _message(node, finding))
+        if (finding := _finding(fields, bound)) is not None:
+            yield TagDependentRecord(node, _message(node, finding), Severity.ERROR)
+        elif not any(call.args for call in calls) and (finding := _bool_finding(fields, bound)) is not None:
+            yield TagDependentRecord(node, _message(node, finding), Severity.WARNING)
 
 
 def _message(cls: ast.ClassDef, finding: _Finding) -> str:
@@ -70,9 +72,9 @@ def _message(cls: ast.ClassDef, finding: _Finding) -> str:
 
 def _function_nodes(tree: ast.Module) -> frozenset[int]:
     nodes: set[int] = set()
-    for node in ast.walk(tree):
+    for node in walk_ast(tree):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
-            nodes.update(id(child) for child in ast.walk(node))
+            nodes.update(id(child) for child in walk_ast(node))
     return frozenset(nodes)
 
 
@@ -155,9 +157,9 @@ def _is_placeholder(value: ast.expr) -> bool:
 
 
 def _constructions(tree: ast.Module, cls: ast.ClassDef) -> list[ast.Call]:
-    own = {id(node) for statement in cls.body for node in ast.walk(statement)}
+    own = {id(node) for statement in cls.body for node in walk_ast(statement)}
     calls: list[ast.Call] = []
-    for node in ast.walk(tree):
+    for node in walk_ast(tree):
         match node:
             case ast.Call(func=ast.Name(id=name)) if name == cls.name or (name == "cls" and id(node) in own):
                 calls.append(node)

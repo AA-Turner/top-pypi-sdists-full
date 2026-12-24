@@ -52,6 +52,10 @@ impl FileSearch {
                 .unwrap_or_else(|| PathBuf::from(".")),
             _ => PathBuf::from("."),
         };
+        // Only a project config anchors its globs to its own directory. A user
+        // or default config has no project directory, so its globs keep
+        // matching against the directory being walked.
+        let pattern_root = (config_level == ConfigLevel::Project).then_some(root.as_path());
         let files_options = config.files.clone().unwrap_or_default();
 
         match FileInputType::from(files) {
@@ -59,7 +63,7 @@ impl FileSearch {
             FileInputType::Project => {
                 log::debug!("searching for TOML files using configured patterns...");
 
-                FileSearch::Files(search_pattern_matched_paths(&root, files_options).await)
+                FileSearch::Files(search_pattern_matched_paths(&root, files_options, None).await)
             }
             FileInputType::Files => {
                 log::debug!("searching for TOML files using user input patterns...");
@@ -78,6 +82,7 @@ impl FileSearch {
                                     exclude: files_options.exclude.clone(),
                                     respect_ignore_files: files_options.respect_ignore_files,
                                 },
+                                None,
                             )
                             .await,
                         );
@@ -94,7 +99,12 @@ impl FileSearch {
                             }
                         } else if path.is_dir() {
                             matched_paths.extend(
-                                search_pattern_matched_paths(path, files_options.clone()).await,
+                                search_pattern_matched_paths(
+                                    path,
+                                    files_options.clone(),
+                                    pattern_root,
+                                )
+                                .await,
                             );
                         } else {
                             matched_paths
@@ -123,14 +133,25 @@ impl FileSearch {
     }
 }
 
+/// Walk `root` for TOML files, matching include and exclude patterns.
+///
+/// `pattern_root` anchors those patterns to the directory that declared them
+/// (the config file's base directory) when that is not the directory being
+/// walked. Pass `None` when the two are the same.
 pub async fn search_pattern_matched_paths<P: AsRef<std::path::Path>>(
     root: P,
     files_options: FilesOptions,
+    pattern_root: Option<&std::path::Path>,
 ) -> Vec<FileSearchEntry> {
     log::debug!("include patterns: {:?}", files_options.include);
     log::debug!("exclude patterns: {:?}", files_options.exclude);
 
-    match WalkDir::new_with_options(root, files_options).walk().await {
+    let mut walk_dir = WalkDir::new_with_options(root, files_options);
+    if let Some(pattern_root) = pattern_root {
+        walk_dir = walk_dir.with_pattern_root(pattern_root);
+    }
+
+    match walk_dir.walk().await {
         Ok(results) => results.into_iter().map(FileSearchEntry::Found).collect(),
         Err(err) => {
             vec![FileSearchEntry::Error(err)]
@@ -175,4 +196,59 @@ mod tests {
         };
         assert!(matches!(entries.as_slice(), [FileSearchEntry::Found(path)] if path == &file));
     }
+
+    macro_rules! test_directory_input_exclude {
+        ($name:ident, $config_level:expr, $exclude:literal, $expected:expr) => {
+            #[tokio::test]
+            async fn $name() {
+                let tempdir = tempdir().unwrap();
+                let root = tempdir.path();
+                let config_path = root.join("tombi.toml");
+                fs::write(&config_path, "").unwrap();
+                for name in ["sub/kept.toml", "sub/skip.toml"] {
+                    let path = root.join(name);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(&path, "key = 1\n").unwrap();
+                }
+                let mut config = Config::default();
+                config.files = Some(FilesOptions {
+                    exclude: Some(vec![$exclude.into()]),
+                    ..Default::default()
+                });
+                let files = [root.join("sub").to_string_lossy().into_owned()];
+
+                let search =
+                    FileSearch::new(&files, &config, Some(&config_path), $config_level).await;
+
+                let FileSearch::Files(entries) = search else {
+                    panic!("directory search must return files");
+                };
+                let mut found = entries
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        FileSearchEntry::Found(path) => path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                found.sort();
+                let expected: &[&str] = $expected;
+                assert_eq!(found, expected);
+            }
+        };
+    }
+
+    test_directory_input_exclude!(
+        project_config_excludes_relative_to_config_dir,
+        ConfigLevel::Project,
+        "sub/skip.toml",
+        &["kept.toml"]
+    );
+    test_directory_input_exclude!(
+        user_config_excludes_relative_to_walked_dir,
+        ConfigLevel::User,
+        "skip.toml",
+        &["kept.toml"]
+    );
 }

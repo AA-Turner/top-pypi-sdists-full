@@ -27,6 +27,11 @@ class PaginatedSessionsOut(UniversalBaseModel):
     Maximum number of sessions returned in this response (1-500)
     """
 
+    needs_you_only: typing.Optional[bool] = pydantic.Field(default=None)
+    """
+    True when the request's needs_you_only filter was applied: every item is a session the caller started that needs them. A server that predates the filter sends no such field and lists every session, so a client that asked for the filter keeps a page only when this is true.
+    """
+
     next_offset: typing.Optional[int] = pydantic.Field(default=None)
     """
     Offset value to use for the next page request, null if no more pages

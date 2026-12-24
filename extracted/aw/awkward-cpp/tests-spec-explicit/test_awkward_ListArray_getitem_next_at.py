@@ -648,3 +648,47 @@ def test_awkward_ListArray_getitem_next_at_54():
 	assert tocarry == pytest_tocarry
 
 
+def test_awkward_ListArray_getitem_next_at_55():
+	tocarry = [123, 123, 123]
+	fromstarts = [0, 2, 5]
+	fromstops = [2, 2, 7]
+	lenstarts = 3
+	at = 0
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_at')
+	with pytest.raises(Exception):
+		funcPy(tocarry = tocarry,fromstarts = fromstarts,fromstops = fromstops,lenstarts = lenstarts,at = at)
+
+
+def test_awkward_ListArray_getitem_next_at_56():
+	tocarry = [123]
+	fromstarts = [2]
+	fromstops = [1]
+	lenstarts = 1
+	at = 0
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_at')
+	with pytest.raises(Exception):
+		funcPy(tocarry = tocarry,fromstarts = fromstarts,fromstops = fromstops,lenstarts = lenstarts,at = at)
+
+
+def test_awkward_ListArray_getitem_next_at_57():
+	tocarry = [123]
+	fromstarts = [0]
+	fromstops = [2]
+	lenstarts = 1
+	at = -9223372036854775808
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_at')
+	with pytest.raises(Exception):
+		funcPy(tocarry = tocarry,fromstarts = fromstarts,fromstops = fromstops,lenstarts = lenstarts,at = at)
+
+
+def test_awkward_ListArray_getitem_next_at_58():
+	tocarry = [123]
+	fromstarts = [0]
+	fromstops = [2]
+	lenstarts = 1
+	at = 9223372036854775807
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_at')
+	with pytest.raises(Exception):
+		funcPy(tocarry = tocarry,fromstarts = fromstarts,fromstops = fromstops,lenstarts = lenstarts,at = at)
+
+

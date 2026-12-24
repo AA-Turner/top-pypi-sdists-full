@@ -6,6 +6,7 @@ import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
 from .workspace_usage_computer_out import WorkspaceUsageComputerOut
 from .workspace_usage_day_out import WorkspaceUsageDayOut
+from .workspace_usage_gateway_attribution_out import WorkspaceUsageGatewayAttributionOut
 from .workspace_usage_tokens_out import WorkspaceUsageTokensOut
 from .workspace_usage_user_out import WorkspaceUsageUserOut
 
@@ -22,7 +23,7 @@ class WorkspaceUsageResponseOut(UniversalBaseModel):
 
     computer_cost_usd: float = pydantic.Field()
     """
-    Portion of total_cost_usd produced by Computers
+    Portion of total_cost_usd produced by Computers. Already includes the workspace's LLM cost multiplier, applied once to the provider's rate; never apply it again. Sessions priced before the in-house token ledger carry their legacy figure, without it. See docs/SESSION_TOKEN_USAGE_AND_TOKEN_COST_GUIDE.md#which-cost-field-do-i-sum.
     """
 
     computer_sessions: int = pydantic.Field()
@@ -47,7 +48,7 @@ class WorkspaceUsageResponseOut(UniversalBaseModel):
 
     dry_run_cost_usd: float = pydantic.Field()
     """
-    Cost of dry-run (test) sessions
+    Cost in USD of dry-run (test) sessions. Already includes the workspace's LLM cost multiplier, applied once to the provider's rate; never apply it again. Sessions priced before the in-house token ledger carry their legacy figure, without it. See docs/SESSION_TOKEN_USAGE_AND_TOKEN_COST_GUIDE.md#which-cost-field-do-i-sum.
     """
 
     dry_run_sessions: int = pydantic.Field()
@@ -58,6 +59,11 @@ class WorkspaceUsageResponseOut(UniversalBaseModel):
     dry_run_tokens: WorkspaceUsageTokensOut = pydantic.Field()
     """
     Token counters from dry-run (test) sessions, excluded from tokens
+    """
+
+    gateway_attribution: typing.Optional[WorkspaceUsageGatewayAttributionOut] = pydantic.Field(default=None)
+    """
+    Present only when the request set `gateway_attribution=true`: how much of the attributed Computer LLM gateway usage `per_user` shows under the members whose sessions it was attributed to
     """
 
     per_computer: typing.List[WorkspaceUsageComputerOut] = pydantic.Field()
@@ -77,7 +83,7 @@ class WorkspaceUsageResponseOut(UniversalBaseModel):
 
     total_cost_usd: float = pydantic.Field()
     """
-    Total LLM cost in USD
+    Total LLM cost in USD. Already includes the workspace's LLM cost multiplier, applied once to the provider's rate; never apply it again. Sessions priced before the in-house token ledger carry their legacy figure, without it. See docs/SESSION_TOKEN_USAGE_AND_TOKEN_COST_GUIDE.md#which-cost-field-do-i-sum.
     """
 
     total_sessions: int = pydantic.Field()

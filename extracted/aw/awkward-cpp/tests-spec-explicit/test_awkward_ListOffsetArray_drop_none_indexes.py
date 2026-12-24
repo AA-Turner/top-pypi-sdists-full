@@ -110,3 +110,74 @@ def test_awkward_ListOffsetArray_drop_none_indexes_9():
 	assert tooffsets == pytest_tooffsets
 
 
+def test_awkward_ListOffsetArray_drop_none_indexes_10():
+	tooffsets = [123, 123]
+	fromoffsets = [0, 4]
+	noneindexes = [-1, 0]
+	length_offsets = 2
+	length_indexes = 2
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_drop_none_indexes')
+	with pytest.raises(Exception):
+		funcPy(tooffsets = tooffsets,fromoffsets = fromoffsets,noneindexes = noneindexes,length_offsets = length_offsets,length_indexes = length_indexes)
+
+
+def test_awkward_ListOffsetArray_drop_none_indexes_11():
+	tooffsets = [123, 123, 123]
+	fromoffsets = [1, 3, 5]
+	noneindexes = [-1, 0, -1, 2, -1]
+	length_offsets = 3
+	length_indexes = 5
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_drop_none_indexes')
+	funcPy(tooffsets = tooffsets,fromoffsets = fromoffsets,noneindexes = noneindexes,length_offsets = length_offsets,length_indexes = length_indexes)
+	pytest_tooffsets = [0, 1, 2]
+	assert tooffsets == pytest_tooffsets
+
+
+def test_awkward_ListOffsetArray_drop_none_indexes_12():
+	tooffsets = [123, 123, 123, 123]
+	fromoffsets = [0, 2, 2, 5]
+	noneindexes = [-1, 0, -1, 2, -1]
+	length_offsets = 4
+	length_indexes = 5
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_drop_none_indexes')
+	funcPy(tooffsets = tooffsets,fromoffsets = fromoffsets,noneindexes = noneindexes,length_offsets = length_offsets,length_indexes = length_indexes)
+	pytest_tooffsets = [0, 1, 1, 2]
+	assert tooffsets == pytest_tooffsets
+
+
+def test_awkward_ListOffsetArray_drop_none_indexes_13():
+	tooffsets = [123, 123, 123]
+	fromoffsets = [2, 1, 3]
+	noneindexes = [-1, 0, -1]
+	length_offsets = 3
+	length_indexes = 3
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_drop_none_indexes')
+	funcPy(tooffsets = tooffsets,fromoffsets = fromoffsets,noneindexes = noneindexes,length_offsets = length_offsets,length_indexes = length_indexes)
+	pytest_tooffsets = [1, 0, 1]
+	assert tooffsets == pytest_tooffsets
+
+
+def test_awkward_ListOffsetArray_drop_none_indexes_14():
+	tooffsets = [123]
+	fromoffsets = [0]
+	noneindexes = []
+	length_offsets = 1
+	length_indexes = 0
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_drop_none_indexes')
+	funcPy(tooffsets = tooffsets,fromoffsets = fromoffsets,noneindexes = noneindexes,length_offsets = length_offsets,length_indexes = length_indexes)
+	pytest_tooffsets = [0]
+	assert tooffsets == pytest_tooffsets
+
+
+def test_awkward_ListOffsetArray_drop_none_indexes_15():
+	tooffsets = [123]
+	fromoffsets = [3]
+	noneindexes = [0, -1, 1]
+	length_offsets = 1
+	length_indexes = 3
+	funcPy = getattr(kernels, 'awkward_ListOffsetArray_drop_none_indexes')
+	funcPy(tooffsets = tooffsets,fromoffsets = fromoffsets,noneindexes = noneindexes,length_offsets = length_offsets,length_indexes = length_indexes)
+	pytest_tooffsets = [2]
+	assert tooffsets == pytest_tooffsets
+
+

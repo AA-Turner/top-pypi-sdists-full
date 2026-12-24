@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fastlite
-Version: 0.2.6
+Version: 0.2.7
 Summary: A bit of extra usability for sqlite
 Author-email: Jeremy Howard <info@fast.ai>
 License-Expression: Apache-2.0
@@ -16,7 +16,7 @@ Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: fastcore>=1.12.27
-Requires-Dist: apswutils>=0.1.3
+Requires-Dist: apswutils>=0.1.4
 Provides-Extra: dev
 Requires-Dist: graphviz; extra == "dev"
 Dynamic: license-file
@@ -596,7 +596,7 @@ diagram(db.t['Artist','Album','Track','Genre','MediaType'], size=8, ratio=0.4)
 
 ### Importing CSV/TSV/etc
 
-[source](https://github.com/AnswerDotAI/fastlite/blob/main/fastlite/core.py#L221)
+[source](https://github.com/AnswerDotAI/fastlite/blob/main/fastlite/core.py#L217)
 
 ### Database.import\_file
 
@@ -606,7 +606,7 @@ def import_file(
 ):
 ```
 
-*Import path or handle `file` to new table `table_name`*
+*Import a path, binary stream, or data (`str` or `bytes`) into `table_name`.*
 
 You can pass a file name, string, bytes, or open file handle to `import_file` to import a CSV:
 

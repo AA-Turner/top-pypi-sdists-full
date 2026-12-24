@@ -97,8 +97,8 @@ class Constraint(QuantConnect.Optimizer.Objectives.Objective):
 
 class Extremum(System.Object):
     """
-    Define the way to compare current real-values and the new one (candidates).
-    It's encapsulated in different abstraction to allow configure the direction of optimization, i.e. max or min.
+    Define the way to compare current real-values and the new ones (candidates).
+    It's encapsulated in a different abstraction to allow configuring the direction of optimization, i.e. max or min.
     """
 
     def __init__(self, comparer: typing.Callable[[float, float], bool]) -> None:
@@ -115,7 +115,7 @@ class Extremum(System.Object):
         
         :param current: Left operand
         :param candidate: Right operand
-        :returns: Returns the result of comparer with this arguments.
+        :returns: Returns the result of comparer with these arguments.
         """
         ...
 
@@ -155,7 +155,7 @@ class Target(QuantConnect.Optimizer.Objectives.Objective):
 
     @property
     def reached(self) -> _EventContainer[typing.Callable[[System.Object, System.EventArgs], typing.Any], typing.Any]:
-        """Fires when target complies specified value"""
+        """Fires when target complies with specified value"""
         ...
 
     @reached.setter
@@ -173,7 +173,7 @@ class Target(QuantConnect.Optimizer.Objectives.Objective):
         ...
 
     def check_compliance(self) -> None:
-        """Try comply target value"""
+        """Try to comply with target value"""
         ...
 
     @staticmethod
@@ -210,7 +210,7 @@ class ExtremumJsonConverter(QuantConnect.Util.TypeChangeJsonConverter[QuantConne
     @overload
     def convert(self, value: QuantConnect.Optimizer.Objectives.Extremum) -> str:
         """
-        Converts a Extremum object into a string
+        Converts an Extremum object into a string
         
         
         This Class is protected.

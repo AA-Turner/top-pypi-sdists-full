@@ -28,8 +28,8 @@ from trajectory import (
 from trajectory.lib.auth.credentials import AuthError, CredentialStore
 from trajectory.lib.benchmark_operations import BenchmarkOperation
 from trajectory.lib.benchmarks import _BenchmarkPackage, start_push
-from trajectory.types.diagnostics.start_benchmark_diagnostics_params import (
-  StartBenchmarkDiagnosticsParams,
+from trajectory.types.diagnostics.diagnostics_start_task_params import (
+  DiagnosticsStartTaskParams,
 )
 from trajectory.types.evals.evals_create_params import EvalsCreateParams
 from trajectory.types.rl.rl_train_params import RlTrainParams
@@ -217,9 +217,12 @@ class WorkflowService:
     if kind in {"evals", "training"}:
       if not bench_id:
         raise ValueError("Run lists require --bench-id (select a spec first)")
-      return (self.client.rl if kind == "training" else self.client.evals).runs.list(
-        bench_id, limit=limit, cursor=cursor or omit
+      list_runs = (
+        self.client.specs.list_training_runs
+        if kind == "training"
+        else self.client.specs.list_evaluation_runs
       )
+      return list_runs(bench_id, limit=limit, cursor=cursor or omit)
     raise ValueError(f"Unknown resource: {kind}")
 
   def get_resource(self, kind: str, resource_id: str) -> object:
@@ -232,7 +235,7 @@ class WorkflowService:
     if kind == "operations":
       return self.get_operation(resource_id)
     if kind == "diagnostics":
-      return self.client.diagnostics.get_status(resource_id)
+      return self.client.specs.diagnostics.get_status(resource_id)
     raise ValueError(f"Unknown resource: {kind}")
 
   def progress(self, kind: str, resource_id: str) -> object:
@@ -293,7 +296,7 @@ class WorkflowService:
 
   @staticmethod
   def validate_diagnostic(config: dict[str, Any]) -> dict[str, Any]:
-    fields = get_type_hints(StartBenchmarkDiagnosticsParams)
+    fields = get_type_hints(DiagnosticsStartTaskParams)
     unknown = config.keys() - (fields.keys() - {"bench_id"})
     if unknown:
       raise ValueError(f"Unsupported diagnostic fields: {', '.join(sorted(unknown))}")

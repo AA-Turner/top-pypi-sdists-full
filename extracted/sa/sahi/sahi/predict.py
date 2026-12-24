@@ -2,7 +2,8 @@
 
 import os
 import time
-from collections.abc import Callable, Collection, Generator
+from collections.abc import Callable, Collection, Generator, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from functools import cmp_to_key
 from typing import Any
 
@@ -209,6 +210,7 @@ def get_sliced_prediction(
     batch_size: int = 1,
     force_postprocess_type: bool = False,
     confidence_threshold: float | None = None,
+    standard_pred_image_size: int | None = None,
 ) -> PredictionResult:
     """Function for slice image + get predicion for each slice + combine predictions in full image.
 
@@ -281,6 +283,9 @@ def get_sliced_prediction(
         confidence_threshold: float, optional
             Override the model's confidence threshold for this call only.
             The model's original threshold is restored after the call.
+        standard_pred_image_size: int, optional
+            Input size of the standard prediction on the full image, the same as ``image_size`` of the
+            model, which is the default. The slices keep the model's ``image_size``.
 
     Example:
         >>> from sahi import AutoDetectionModel
@@ -313,6 +318,7 @@ def get_sliced_prediction(
         )
 
     original_confidence_threshold = detection_model.confidence_threshold
+    original_image_size = detection_model.image_size
     if confidence_threshold is not None:
         detection_model.confidence_threshold = confidence_threshold
 
@@ -404,6 +410,8 @@ def get_sliced_prediction(
                 progress_callback(slices_processed, num_slices)
 
         if num_slices > 1 and perform_standard_pred:
+            if standard_pred_image_size is not None:
+                detection_model.image_size = standard_pred_image_size
             prediction_result = get_prediction(
                 # the slicing pass already decoded this, and every slice is a view
                 # into it, so reusing it costs nothing and saves a second decode
@@ -432,6 +440,7 @@ def get_sliced_prediction(
             print("Postprocessing performed in", durations_in_seconds["postprocess"], "seconds.")
     finally:
         detection_model.confidence_threshold = original_confidence_threshold
+        detection_model.image_size = original_image_size
 
     return PredictionResult(
         image=image, object_prediction_list=object_prediction_list, durations_in_seconds=durations_in_seconds
@@ -494,10 +503,31 @@ def agg_prediction(result: PredictionResult, thresh: float) -> list:
         return bbox_sort(a, b, thresh)
 
     cnts = sorted(coord_list, key=cmp_to_key(_cmp))
-    for pred in range(len(res) - 1):
+    for pred in range(len(res)):
         res[pred]["image_id"] = cnts.index(tuple(res[pred]["bbox"]))
 
     return res
+
+
+def _prefetch_images(image_paths: Iterable[str | Image.Image]) -> Generator[np.ndarray]:
+    """Yield each image as an array, reading the next one in a background thread."""
+
+    def read(image_path: str | Image.Image) -> np.ndarray:
+        return read_image_as_pil(image_path, return_arr=True)
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        pending = None
+        for image_path in image_paths:
+            future = pool.submit(read, image_path)
+            if pending is not None:
+                yield pending.result()
+            pending = future
+        if pending is not None:
+            yield pending.result()
+    finally:
+        # do not wait for a read that is no longer needed when the loop stops early
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def predict(
@@ -715,6 +745,10 @@ def predict(
     durations_in_seconds["export_files"] = 0
 
     input_type_str = "video frames" if source_is_video else "images"
+    # read the next image from disk while the current one is predicted
+    prefetched_images = None
+    if isinstance(image_iterator, list) and len(image_iterator) > 1:
+        prefetched_images = _prefetch_images(image_iterator)
     for ind, image_path in enumerate(
         tqdm(image_iterator, f"Performing inference on {input_type_str}", total=num_frames)
     ):
@@ -737,7 +771,10 @@ def predict(
         filename_without_extension = Path(relative_filepath).stem
 
         # load image as an array once, slicing and the exports below all use it
-        image_as_arr = read_image_as_pil(image_path, return_arr=True)
+        if prefetched_images is not None:
+            image_as_arr = next(prefetched_images)
+        else:
+            image_as_arr = read_image_as_pil(image_path, return_arr=True)
 
         # perform prediction
         if not no_sliced_prediction:

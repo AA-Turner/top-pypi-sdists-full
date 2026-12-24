@@ -25,7 +25,12 @@ class StudioTokenResponseOut(UniversalBaseModel):
 
     audience: StudioTokenResponseOutAudience = pydantic.Field()
     """
-    The service the token is for, as the token's audience identifier: the editing service of spreadsheets, of Word documents or of decks, or 'pptx-studio-source', the deck editing service reading this asset for a deck (a recording, or a source asked for with 'audience'). Compare it with the service you call before sending the token.
+    The service the token is for, as the token's audience identifier: the editing service of spreadsheets, of Word documents or of decks, or 'pptx-studio-source', the deck editing service reading this asset for a deck (a recording, or a source asked for with 'audience'). 'graphic-studio' is the drawing service of graphics, minted only for an agent's run where graphics are offered, and 'motion-graphic-studio' that of motion graphics, minted the same way. Compare it with the service you call before sending the token.
+    """
+
+    base_url: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    The base address of the service ``audience`` names, on this deployment: where to send the token, and the ``base_url`` that service's SDK takes (its ``ATHENA_XLSX_BASE_URL``, ``ATHENA_DOCX_BASE_URL`` or ``ATHENA_PPTX_BASE_URL``). Null when the deployment publishes no address for that service, and always for a 'pptx-studio-source' token: that one is sent inside a request to the presentation editing service, made with the presentation's own token, whose answer carries the address.
     """
 
     deck_id: typing.Optional[str] = pydantic.Field(default=None)

@@ -17,13 +17,15 @@ import torch
 import triton
 import triton.language as tl
 
-from attn_gym._backends.triton.utils import ptr_offset
+from attn_gym._backends.device import on_tensor_device
+from attn_gym._backends.triton.utils import launch_addressed, ptr_offset
 from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE, LOG2_E
 from attn_gym.linear._delta_rule.triton.chunk_scheduler import (
     chunk_capacity,
     load_ragged_chunk_count,
     load_ragged_chunk_work,
 )
+from attn_gym.utils import cdiv
 
 
 @triton.jit(do_not_specialize=["T"])
@@ -97,6 +99,7 @@ def _plain_gate_scan_ragged_kernel(
     BT: tl.constexpr,
     BD: tl.constexpr,
     REVERSE: tl.constexpr,
+    USE_INT64_OFFSETS: tl.constexpr,
 ):
     """Scan one sequence-local packed chunk.
 
@@ -105,6 +108,8 @@ def _plain_gate_scan_ragged_kernel(
     be defined. The launcher guarantees at least one such program.
     """
     chunk = tl.program_id(0)
+    if USE_INT64_OFFSETS:
+        chunk = chunk.to(tl.int64)
     head = tl.program_id(1).to(tl.int64)
     dim_block = tl.program_id(2).to(tl.int64)
     channel = dim_block * BD + tl.arange(0, BD)[None, :]
@@ -151,7 +156,7 @@ def _plain_gate_scan_cuda(
     reverse: bool,
 ) -> torch.Tensor:
     """Launch the internal dense or packed gate scan."""
-    with torch.cuda.device(values.device):
+    with on_tensor_device(values):
         _, tokens, heads, head_dim = values.shape
         is_ragged = cu_seqlens is not None
         output = torch.empty_like(values, memory_format=torch.contiguous_format)
@@ -165,7 +170,8 @@ def _plain_gate_scan_cuda(
             # program exists even when the active chunks fill the capacity.
             if reverse:
                 chunks += 1
-            _plain_gate_scan_ragged_kernel[(chunks, heads, triton.cdiv(head_dim, block_dim))](
+            launch_addressed(
+                _plain_gate_scan_ragged_kernel[(chunks, heads, cdiv(head_dim, block_dim))],
                 values,
                 output,
                 cu_seqlens,
@@ -186,9 +192,9 @@ def _plain_gate_scan_cuda(
             assert chunk_offsets is None and values.shape[0] == 1
             _plain_gate_scan_dense_kernel[
                 (
-                    triton.cdiv(tokens, DEFAULT_CHUNK_SIZE),
+                    cdiv(tokens, DEFAULT_CHUNK_SIZE),
                     heads,
-                    triton.cdiv(head_dim, block_dim),
+                    cdiv(head_dim, block_dim),
                 )
             ](
                 values,

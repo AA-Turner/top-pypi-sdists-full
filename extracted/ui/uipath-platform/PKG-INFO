@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: uipath-platform
-Version: 0.3.48
+Version: 0.3.50
 Summary: HTTP client library for programmatic access to UiPath Platform
 Project-URL: Homepage, https://uipath.com
 Project-URL: Repository, https://github.com/UiPath/uipath-python
@@ -13,9 +13,10 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Topic :: Software Development :: Build Tools
 Requires-Python: >=3.11
 Requires-Dist: anyio>=4.14.2
+Requires-Dist: certifi>=2026.10.19
 Requires-Dist: httpx>=0.28.1
 Requires-Dist: pydantic-function-models>=0.1.11
-Requires-Dist: pyyaml>=6.0
+Requires-Dist: pyyaml>=6.0.5
 Requires-Dist: sqlparse<0.7.0,>=0.6.1
 Requires-Dist: tenacity>=9.0.0
 Requires-Dist: truststore>=0.10.1

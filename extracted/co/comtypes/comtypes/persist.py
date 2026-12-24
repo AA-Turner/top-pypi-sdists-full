@@ -10,12 +10,13 @@ The 'DictPropertyBag' class is a class implementing the IPropertyBag
 interface, useful in client code.
 """
 
-from ctypes import POINTER, Structure, c_int, c_ulong, c_ushort, c_wchar_p
+from ctypes import POINTER, Structure, byref, c_int, c_ulong, c_ushort, c_wchar_p
 from ctypes.wintypes import BOOL, DWORD, WORD
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 from comtypes import COMMETHOD, GUID, HRESULT, IPersist, IUnknown
 from comtypes.automation import VARIANT, tagEXCEPINFO
+from comtypes.malloc import _CoTaskMemFree
 
 if TYPE_CHECKING:
     from comtypes import hints  # type: ignore
@@ -68,7 +69,7 @@ class IPropertyBag(IUnknown):
     if TYPE_CHECKING:
 
         def Read(
-            self, pszPropName: str, pVar: VARIANT, pErrorLog: Optional[IErrorLog]
+            self, pszPropName: str, pVar: VARIANT, pErrorLog: IErrorLog | None
         ) -> Any: ...
         def Write(self, pszPropName: str, pVar: Any) -> hints.Hresult: ...
 
@@ -249,13 +250,25 @@ class IPersistFile(IPersist):
         ),
     ]
 
+    def GetCurFile(self) -> str:
+        # The returned string is allocated with `CoTaskMemAlloc` and must be
+        # freed by the caller.  The generated out-parameter conversion would
+        # return the `str` without freeing the allocation.
+        # https://learn.microsoft.com/en-us/windows/win32/api/objidl/nf-objidl-ipersistfile-getcurfile#remarks
+        p = c_wchar_p()
+        self.__com_GetCurFile(byref(p))  # type: ignore
+        try:
+            result = p.value  # type: ignore
+        finally:
+            _CoTaskMemFree(p)
+        return result  # type: ignore
+
     if TYPE_CHECKING:
 
         def IsDirty(self) -> hints.Hresult: ...
         def Load(self, pszFileName: str, dwMode: int) -> hints.Hresult: ...
         def Save(self, pszFileName: str, fRemember: bool) -> hints.Hresult: ...
         def SaveCompleted(self, pszFileName: str) -> hints.Hresult: ...
-        def GetCurFile(self) -> str: ...
 
 
 from comtypes import COMObject

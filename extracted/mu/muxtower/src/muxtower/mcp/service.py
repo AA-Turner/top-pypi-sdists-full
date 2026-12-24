@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from muxtower import __version__
 from muxtower.concierge.service import ConciergeService
-from muxtower.errors import Conflict, Invalid
+from muxtower.errors import BoxNotKnown, Conflict, Invalid, box_not_known
 from muxtower.mcp.caller import CALLER, Caller
 from muxtower.mcp.describe import NOT_THE_CONCIERGE, line
 from muxtower.mcp.reach import events_everywhere, listing_everywhere, reaching, starting_anywhere
@@ -23,12 +23,12 @@ from muxtower.sessions.archiving import Archiver
 from muxtower.sessions.directory import SessionDirectory
 from muxtower.sessions.failures import failure_said
 from muxtower.sessions.launcher import Launcher
-from muxtower.sessions.models import ConversationItemKind, ItemStatus, Listing, Session
+from muxtower.sessions.models import MORE_CHOICES, ConversationItemKind, ItemStatus, Listing, Session
 from muxtower.sessions.watches import SessionWatches
 from muxtower.shared.tool import ShareTool
 from muxtower.teams.service import NOTE_CHARS, TeamService
 from muxtower.teams.tasks import TaskService
-from muxtower.terminal.models import SendInput
+from muxtower.terminal.models import Sender, SendInput
 
 REPLY_CHARS = 20000  # a reply is relayed whole, within reason
 ITEM_CHARS = 1000
@@ -198,6 +198,8 @@ class McpTools:
             out.append(f"TURN FAILED: {failure_said(s)}: {(s.pending.detail if s.pending else None) or '-'}")
         elif s.needs_attention and s.pending:
             options = ", ".join(f"{o.key}={o.label}" for o in s.pending.options) or "-"
+            if s.pending.more_choices:
+                options += f" {MORE_CHOICES}"
             out.append(f"PENDING {s.pending.tool_name or s.state.value}: {s.pending.detail or ''} | options: {options}")
             if s.pending.request_id:  # approve/deny with expected= answer only this one
                 out.append(f"REQUEST {s.pending.request_id}")
@@ -256,7 +258,13 @@ class McpTools:
         if not caller.is_owner:  # an agent's "!cmd" would run as a shell command there (`sessions/shell_prefix.py`)
             self.directory.refuse_unowned_text(s, text)
         mark = self.directory.typed_mark()
-        self.directory.send_input(s.id, SendInput(text=text, enter=True), push=not caller.is_owner)
+        sender = Sender.OWNER if caller.is_owner else Sender.TEAM
+        try:
+            self.directory.send_input(s.id, SendInput(text=text, enter=True), sender=sender)
+        except Conflict as exc:
+            if not box_not_known(exc):
+                raise
+            raise BoxNotKnown("nothing was typed. Use send_task: it waits until the box shows, empty") from None
         if self.directory.sent_after(s.id, mark) is False:
             raise Conflict(
                 f"Typed into {s.name}'s input box, but its Enter was not taken: the message waits there unsent "

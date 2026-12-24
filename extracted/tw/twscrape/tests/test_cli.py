@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from tests.test_parser import fake_rep
+from tests.test_parser import TWEETS_BY_IDS, fake_rep
 from twscrape import ApiError, ParseError, UserParseError, XClIdParseError, cli
 
 
@@ -29,6 +29,27 @@ def test_reactivate_command(tmp_path, monkeypatch):
         account = asyncio.run(pool.get(x))
         assert account.active is True
         assert account.error_msg is None
+
+
+def test_deactivate_command(tmp_path, monkeypatch):
+    db_path = tmp_path / "accounts.db"
+    pool = cli.AccountsPool(db_path)
+
+    async def add_active_accounts():
+        for x in ("user1", "user2"):
+            await pool.add_account(x, "pass1", "email1", "ep1", cookies="auth_token=a; ct0=b")
+
+    asyncio.run(add_active_accounts())
+    monkeypatch.setenv("TWS_TELEMETRY", "0")
+    argv = ["twscrape", "--db", str(db_path), "deactivate", "user1", "user2"]
+    monkeypatch.setattr(cli.sys, "argv", argv)
+
+    cli.run()
+
+    for x in ("user1", "user2"):
+        account = asyncio.run(pool.get(x))
+        assert account.active is False
+        assert account.error_msg == "Deactivated manually"
 
 
 @pytest.mark.parametrize(
@@ -243,6 +264,42 @@ async def test_user_by_login_prints_parsed_user(tmp_path, monkeypatch, capsys):
     doc = json.loads(capsys.readouterr().out.strip())
     assert doc["id"] == 2244994945
     assert doc["username"] == "XDevelopers"
+
+
+def test_users_by_ids_prints_one_line_per_id(tmp_path, monkeypatch, capsys):
+    async def mock_users_by_ids_raw(self, uids, kv=None):
+        assert uids == [44196397, 49074665, 429952163, 68001309]
+        return fake_rep("_users_by_ids_states")
+
+    monkeypatch.setenv("TWS_TELEMETRY", "0")
+    monkeypatch.setattr(cli.API, "users_by_ids_raw", mock_users_by_ids_raw)
+    db_path = str(tmp_path / "accounts.db")
+    ids = ["44196397", "49074665", "429952163", "68001309"]
+    monkeypatch.setattr(cli.sys, "argv", ["twscrape", "--db", db_path, "users_by_ids", *ids])
+
+    cli.run()
+
+    lines = capsys.readouterr().out.strip().split("\n")
+    assert json.loads(lines[0])["id"] == 44196397
+    assert lines[1:] == [cli.to_str(None)] * 3
+
+
+def test_tweets_by_ids_prints_one_line_per_id(tmp_path, monkeypatch, capsys):
+    async def mock_tweets_by_ids_raw(self, twids, kv=None):
+        assert twids == TWEETS_BY_IDS
+        return fake_rep("_tweets_by_ids_states")
+
+    monkeypatch.setenv("TWS_TELEMETRY", "0")
+    monkeypatch.setattr(cli.API, "tweets_by_ids_raw", mock_tweets_by_ids_raw)
+    db_path = str(tmp_path / "accounts.db")
+    ids = [str(x) for x in TWEETS_BY_IDS]
+    monkeypatch.setattr(cli.sys, "argv", ["twscrape", "--db", db_path, "tweets_by_ids", *ids])
+
+    cli.run()
+
+    lines = capsys.readouterr().out.strip().split("\n")
+    assert [json.loads(lines[i])["id"] for i in (0, 3)] == [TWEETS_BY_IDS[0], TWEETS_BY_IDS[3]]
+    assert lines[1:3] == [cli.to_str(None)] * 2
 
 
 async def test_tweet_details_raw_prints_raw_json(tmp_path, monkeypatch, capsys):

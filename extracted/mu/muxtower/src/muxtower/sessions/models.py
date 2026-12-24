@@ -70,6 +70,10 @@ class TurnError(BaseModel):
         return kind if not isinstance(kind, str) or kind in set(ErrorKind) else ErrorKind.UNKNOWN
 
 
+# Said after the options where words tell of them (agents, the concierge, listen), with `PendingAction.more_choices`.
+MORE_CHOICES = "(more on its screen)"
+
+
 class PendingAction(BaseModel):
     """What the agent is waiting for. tool_name/detail come from hooks, else the screen; options from the screen."""
 
@@ -106,6 +110,12 @@ class PendingAction(BaseModel):
     )
     takes_text: bool | None = Field(default=None, description="the dialog has a focused text field")
     login: bool | None = Field(default=None, description="the dialog belongs to an authentication flow")
+    more_choices: bool | None = Field(
+        default=None,
+        description="true: the agent's list goes on beyond `options`, or could not be read whole (then `options` is "
+        "empty): the rest is on its screen. None is recommended then, and approve without an option is refused (409). "
+        "null: not known to, or from a node older than this field",
+    )
     request_id: str | None = Field(
         default=None,
         description="the id of this request, where it has one (a linked server's own, or one made of a "
@@ -121,6 +131,7 @@ class PendingAction(BaseModel):
         if self.options and self.state not in APPROVABLE_STATES:
             self.options = []
             self.recommended = None
+            self.more_choices = None
         return self
 
 
@@ -303,6 +314,16 @@ class HeldInputView(BaseModel):
         "its Send (type-now) sends as any message; `dialog`: held for a dialog",
     )
     late: bool = Field(default=False, description="a first message whose agent is not ready after 2 minutes")
+    box_unseen: bool = Field(
+        default=False,
+        description="it waits because its agent's input box cannot be seen (another view, a draft taller than the "
+        "screen): it goes in by itself once the box shows, empty",
+    )
+    text: str | None = Field(
+        default=None,
+        description="its first line, cut short; null: no words in it (pictures), held through a login (it may be a "
+        "code), or from a node older than this field",
+    )
 
 
 class UnansweredPrompt(BaseModel):
@@ -364,6 +385,12 @@ class Session(BaseModel):
         description="its agent moved the conversation to a background process of its own (Claude Code's ← on "
         "an empty prompt): it runs on there, its Remote Control session and transcript with it; its terminal "
         "shows Claude Code's agents view, where Enter opens it again",
+    )
+    terminal_closed: bool = Field(
+        default=False,
+        description="its terminal (tmux pane) is gone while its agent's process still runs: it is listed until that "
+        "ends, its state as its hooks report it. It takes no message, key or answer, and cannot be started again; "
+        "archiving it stops the running agent (SIGTERM, then SIGKILL)",
     )
     suggestion: str | None = Field(
         default=None,
@@ -585,6 +612,16 @@ class CreateSession(BaseModel):
         default=None,
         description='one of its runtime\'s `permission_modes`, or "agent" (its own settings); null: the configured '
         "default (`launch.<runtime>_mode`)",
+    )
+    model: str | None = Field(
+        default=None,
+        max_length=200,
+        description='model id or alias for this session; "" or "agent" uses the agent\'s own default',
+    )
+    effort: str | None = Field(
+        default=None,
+        max_length=64,
+        description='reasoning effort level for this session; "" or "agent" uses the agent\'s own default',
     )
 
     @model_validator(mode="after")

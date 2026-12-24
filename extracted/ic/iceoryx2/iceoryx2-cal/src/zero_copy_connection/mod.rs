@@ -20,13 +20,15 @@ pub mod used_chunk_list;
 use core::fmt::Debug;
 use core::time::Duration;
 
-pub use crate::shared_memory::PointerOffset;
 use iceoryx2_bb_elementary_traits::testing::abandonable::Abandonable;
 pub use iceoryx2_bb_system_types::file_name::*;
 pub use iceoryx2_bb_system_types::path::Path;
 use iceoryx2_log::fail;
 
-use crate::static_storage::file::{NamedConcept, NamedConceptBuilder, NamedConceptMgmt};
+use crate::{
+    shm_allocator::PointerOffset,
+    static_storage::file::{NamedConcept, NamedConceptBuilder, NamedConceptMgmt},
+};
 use iceoryx2_bb_concurrency::atomic::{AtomicU64, Ordering};
 use iceoryx2_bb_derive_macros::ZeroCopySend;
 use iceoryx2_bb_elementary_traits::zero_copy_send::ZeroCopySend;
@@ -96,6 +98,7 @@ impl core::error::Error for ZeroCopySendError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ZeroCopyReceiveError {
     ReceiveWouldExceedMaxBorrowValue,
+    ConnectionCorrupted,
 }
 
 impl core::fmt::Display for ZeroCopyReceiveError {
@@ -137,7 +140,7 @@ impl core::error::Error for ZeroCopyReleaseError {}
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub enum BackpressureToReceiverAction {
     /// Use an action which is derived from the `BackpressureStrategy`
-    FollowBackpressureyStrategy,
+    FollowBackpressureStrategy,
     /// Retry to send and invoke the handler again, if sending does not succeed
     Retry,
     /// Discard the [`PointerOffset`] for the [`ZeroCopyReceiver`] which cause the incident
@@ -177,7 +180,19 @@ impl core::fmt::Display for ChannelStateNewError {
 impl core::error::Error for ChannelStateNewError {}
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ZeroCopySend)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    ZeroCopySend,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct ChannelState(u64);
 
 impl ChannelState {
@@ -348,8 +363,11 @@ pub trait ZeroCopySender: Debug + ZeroCopyPortDetails + NamedConcept + Send + Ab
         backpressure_action_for_strategy: BackpressureToReceiverAction,
     ) -> Result<Option<PointerOffset>, ZeroCopySendError>;
 
-    fn reclaim(&self, channel_id: ChannelId)
-    -> Result<Option<PointerOffset>, ZeroCopyReclaimError>;
+    fn reclaim<F: FnMut(PointerOffset)>(
+        &self,
+        channel_id: ChannelId,
+        callback: F,
+    ) -> Result<(), ZeroCopyReclaimError>;
 
     /// # Safety
     ///

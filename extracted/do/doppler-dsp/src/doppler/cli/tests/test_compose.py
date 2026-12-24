@@ -13,6 +13,7 @@ Covers:
   - Live `compose up`: real subprocesses, real nats:// data flow
 """
 
+import secrets
 import time
 from pathlib import Path
 
@@ -25,6 +26,7 @@ import doppler.cli.blocks.tone  # noqa: F401
 from doppler.cli import compose as compose_mod
 from doppler.cli import ports as ports_mod
 from doppler.cli.state import stop_chain
+from doppler.tests._nats import owns_work_queue
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -228,7 +230,7 @@ class TestComposeUpMissingExecutable:
 @_requires_nats
 class TestComposeUpLive:
     def test_three_block_chain_spawns_and_moves_data(
-        self, tmp_path, monkeypatch
+        self, tmp_path, monkeypatch, request
     ):
         """tone -> fir -> specan: the exact chain from docs/cli/index.md.
 
@@ -243,8 +245,26 @@ class TestComposeUpLive:
         monkeypatch.setattr(compose_mod, "_CHAINS_DIR", tmp_path)
         monkeypatch.setattr(ports_mod, "_CHAINS_DIR", tmp_path)
 
+        # A queue name unique to this run: compose names a block's work
+        # queue for its port, and from an empty chains directory the ports
+        # are the same every run (5600, 5601), so a leftover would hide a new
+        # leak of that name, and two runs at once would share the queues
+        # (#3908 review). The token keeps `_port_from_addr` working.
+        token = secrets.token_hex(4)
+        host = compose_mod._ADDR_HOST
+        monkeypatch.setattr(
+            compose_mod,
+            "_addr",
+            lambda port: f"{host}/dp-chain-{token}-{port}",
+        )
         path = compose_mod.init(["tone", "fir", "specan"], name="live-test")
         chain = compose_mod.up(path)
+        # Each block's output is a durable work queue named for its port.
+        # This test started the chain, so ending them is ours (#3908); the
+        # finalizers run after the `finally` below has stopped the blocks.
+        for b in chain.blocks:
+            if b.bind_port is not None:
+                owns_work_queue(request, compose_mod._addr(b.bind_port))
         try:
             fir_block = next(b for b in chain.blocks if b.name == "fir")
             tone_block = next(b for b in chain.blocks if b.name == "tone")
@@ -261,7 +281,7 @@ class TestComposeUpLive:
 
             from doppler.stream import Pull
 
-            fir_out = f"nats://127.0.0.1:4222/dp-chain-{fir_block.bind_port}"
+            fir_out = compose_mod._addr(fir_block.bind_port)
             # dp_pull_create() needs the JetStream work-queue stream to
             # already exist, which fir's own Push() provisions
             # synchronously at construction (confirmed in

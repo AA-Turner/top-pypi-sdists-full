@@ -84,13 +84,13 @@ class FuturesExpiryUtilityFunctions(System.Object):
     @staticmethod
     @overload
     def get_future_expiration_from_contract_month(future: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], contract_month: typing.Union[datetime.datetime, datetime.date]) -> datetime.datetime:
-        """Helper method to resolve a future expiration from it's contract month"""
+        """Helper method to resolve a future expiration from its contract month"""
         ...
 
     @staticmethod
     @overload
     def get_future_expiration_from_contract_month(symbol: str, market: str, contract_month: typing.Union[datetime.datetime, datetime.date]) -> datetime.datetime:
-        """Helper method to resolve a future expiration from it's contract month"""
+        """Helper method to resolve a future expiration from its contract month"""
         ...
 
     @staticmethod
@@ -125,18 +125,18 @@ class FuturesExpiryUtilityFunctions(System.Object):
         
         :param time: Date from the given month
         :param day_of_week: the last weekday to be found
-        :returns: Last day of the we.
+        :returns: Last day of the week.
         """
         ...
 
     @staticmethod
     def not_holiday(time: typing.Union[datetime.datetime, datetime.date], holiday_list: typing.List[datetime.datetime]) -> bool:
         """
-        Method to check whether a given time is holiday or not
+        Method to check whether a given time is a holiday or not
         
         :param time: The DateTime for consideration
         :param holiday_list: Enumerable of holidays to exclude. These should be sourced from the MarketHoursDatabase
-        :returns: True if the time is not a holidays, otherwise returns false.
+        :returns: True if the time is not a holiday, otherwise returns false.
         """
         ...
 
@@ -321,7 +321,7 @@ class Future(QuantConnect.Securities.Security, QuantConnect.Securities.IContinuo
         
         :param symbol: The subscription security symbol
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
+        :param quote_currency: The cash object that represents the quote currency
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount
             instances into units of the account currency
@@ -336,7 +336,7 @@ class Future(QuantConnect.Securities.Security, QuantConnect.Securities.IContinuo
         Constructor for the Future security
         
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
+        :param quote_currency: The cash object that represents the quote currency
         :param config: The subscription configuration for this security
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount
@@ -432,9 +432,9 @@ class FuturesExpiryFunctions(System.Object):
 
     FUTURES_EXPIRY_DICTIONARY: System.Collections.Generic.Dictionary[QuantConnect.Symbol, typing.Callable[[datetime.datetime], datetime.datetime]] = ...
     """
-    Dictionary of the Functions that calculates the expiry for a given year and month.
-    It does not matter what the day and time of day are passed into the Functions.
-    The Functions is responsible for calculating the day and time of day given a year and month
+    Dictionary of the Functions that calculate the expiry for a given year and month.
+    It does not matter what day and time of day are passed into the Functions.
+    The Function is responsible for calculating the day and time of day given a year and month
     """
 
     @staticmethod
@@ -546,14 +546,14 @@ class FutureMarginModel(QuantConnect.Securities.SecurityMarginModel):
         Gets the margin currently allotted to the specified holding
         
         :param parameters: An object containing the security
-        :returns: The maintenance margin required for the.
+        :returns: The maintenance margin required for the holding.
         """
         ...
 
     def get_maximum_order_quantity_for_delta_buying_power(self, parameters: QuantConnect.Securities.GetMaximumOrderQuantityForDeltaBuyingPowerParameters) -> QuantConnect.Securities.GetMaximumOrderQuantityResult:
         """
         Get the maximum market order quantity to obtain a delta in the buying power used by a security.
-        The deltas sign defines the position side to apply it to, positive long, negative short.
+        The delta's sign defines the position side to apply it to, positive long, negative short.
         
         :param parameters: An object containing the portfolio, the security and the delta buying power
         :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
@@ -658,7 +658,7 @@ class FutureCache(QuantConnect.Securities.SecurityCache):
 
     def process_data_point(self, data: QuantConnect.Data.BaseData, cache_by_type: bool) -> None:
         """
-        Will consume the given data point updating the cache state and it's properties
+        Will consume the given data point updating the cache state and its properties
         
         
         This Class is protected.

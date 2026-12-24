@@ -294,6 +294,7 @@ def _execute_search_command(
         format_scanner_incompleteness,
     )
 
+    json = bool(json or format_type == "json")
     can_passthrough_rg = (
         not citations
         and not guarded_broad_root
@@ -335,8 +336,20 @@ def _execute_search_command(
             exit_code=2,
         )
 
+    if file and "-" in file and "-" in paths_to_search:
+        _exit_search_error(
+            "unsupported_flag",
+            "attempted to read patterns from stdin while also searching stdin",
+            json_mode=json,
+            exit_code=2,
+        )
+
     file_sourced_patterns: list[str] = []
-    if multi_pattern_source and not regexp_patterns:
+    if (
+        multi_pattern_source
+        and not regexp_patterns
+        and not (can_passthrough_rg and stats and file and "-" in file)
+    ):
         # Defer reading `-f` until after rg passthrough; defer combining `-e`/`-f` until after
         # Pipeline selects the backend so RipgrepBackend keeps fixed_strings/regexp/file_patterns.
         file_sourced_patterns = _read_patterns_from_file_list(file or [], json_mode=json)
@@ -350,7 +363,7 @@ def _execute_search_command(
                     and _eligible_for_pcre2_inline_flag_fallback(config)
                     and _pcre2_fallback_backend_available()
                 ):
-                    config = dataclasses.replace(config, pcre2=True)
+                    config = dataclasses.replace(config, pcre2=True, no_pcre2=False)
                     typer.echo(
                         "note: retried with PCRE2 (-P) for inline-flag pattern",
                         err=True,
@@ -375,6 +388,14 @@ def _execute_search_command(
             _exit_search_error("invalid_ltl_query", str(exc), json_mode=json)
 
     from tensor_grep.core.pipeline import ConfigurationError
+
+    if "-" in paths_to_search and (effective_force_cpu or not rg_is_available):
+        _exit_search_error(
+            "unsupported_flag",
+            "searching stdin ('-') requires ripgrep (rg); remove --cpu or ensure rg is available.",
+            json_mode=json,
+            exit_code=2,
+        )
 
     scanner = DirectoryScanner(config)
     try:
@@ -403,6 +424,13 @@ def _execute_search_command(
         _exit_search_error("configuration_error", str(exc), json_mode=json)
         raise
     backend = pipeline.get_backend()
+    if "-" in paths_to_search and backend.__class__.__name__ != "RipgrepBackend":
+        _exit_search_error(
+            "unsupported_flag",
+            f"searching stdin ('-') requires RipgrepBackend (selected {backend.__class__.__name__}).",
+            json_mode=json,
+            exit_code=2,
+        )
     selected_backend_name = getattr(pipeline, "selected_backend_name", backend.__class__.__name__)
     selected_backend_reason = getattr(pipeline, "selected_backend_reason", "unknown")
     selected_gpu_device_ids = list(getattr(pipeline, "selected_gpu_device_ids", []) or [])
@@ -428,7 +456,13 @@ def _execute_search_command(
         sys.exit(exit_code)
 
     empty_pattern_file_short_circuit = False
-    if backend.__class__.__name__ != "RipgrepBackend" and multi_pattern_source:
+    stdin_pattern_file = bool(file and "-" in file)
+    stdin_patterns_for_rg: list[str] | None = None
+    if multi_pattern_source and (
+        backend.__class__.__name__ != "RipgrepBackend" or stdin_pattern_file
+    ):
+        if not file_sourced_patterns and not regexp_patterns and file:
+            file_sourced_patterns = _read_patterns_from_file_list(file, json_mode=json)
         raw_patterns = list(regexp_patterns) if len(regexp_patterns) > 1 else file_sourced_patterns
         if not raw_patterns:
             # An empty `-f` pattern file has zero patterns (unlike a blank line `""`) and
@@ -444,8 +478,10 @@ def _execute_search_command(
                     fixed_strings=False,
                     invert_match=True,
                     no_invert_match=False,
+                    file_patterns=None,
+                    regexp=None,
                 )
-        else:
+        elif backend.__class__.__name__ != "RipgrepBackend":
             if config.fixed_strings:
                 # Resolve literal case semantics via case_semantics before escaping into an
                 # alternation introduces `\` (which would trigger smart_case_needs_rg later).
@@ -457,7 +493,22 @@ def _execute_search_command(
                     smart_case=False,
                 )
             pattern = _combine_multi_patterns(raw_patterns, fixed_strings=config.fixed_strings)
-            config = dataclasses.replace(config, query_pattern=pattern, fixed_strings=False)
+            config = dataclasses.replace(
+                config,
+                query_pattern=pattern,
+                fixed_strings=False,
+                regexp=None,
+                file_patterns=None,
+            )
+        else:
+            # Preserve exact stdin patterns already consumed by _read_patterns_from_file_list
+            # via a temp file instead of `-e` args (avoids WinError 206 on large stdin lists).
+            stdin_patterns_for_rg = list(raw_patterns)
+            config = dataclasses.replace(
+                config,
+                file_patterns=None,
+                regexp=None,
+            )
 
     # F6: at this point neither native delegation, the rg-passthrough fast path, nor the
     # stats-passthrough branch just above is handling this query for real -- the ONLY
@@ -504,7 +555,7 @@ def _execute_search_command(
             )
             file_list_incomplete = file_list_results.result_incomplete
         if candidate_files_ordered and not quiet:
-            _write_path_list(candidate_files_ordered, use_nul=null)
+            _write_path_list(_ordered_path_output(candidate_files_ordered, config), use_nul=null)
         disclosure = format_scanner_incompleteness(scanner)
         if disclosure is not None:
             sys.stderr.write(f"tg: {disclosure[1]}\n")
@@ -529,6 +580,7 @@ def _execute_search_command(
     all_results.routing_gpu_chunk_plan_mb = selected_gpu_chunk_plan_mb
     all_results.fallback_reason = getattr(pipeline, "fallback_reason", None)
     search_start = time.perf_counter()
+    search_timed_out = False
     matched_file_paths: set[str] = set()
     matched_file_identities: set[str] = set()
     matched_file_paths_ordered: list[str] = []
@@ -566,6 +618,7 @@ def _execute_search_command(
             )
 
     def _merge_scanner_incompleteness() -> None:
+        nonlocal search_timed_out
         disclosure = format_scanner_incompleteness(scanner)
         if disclosure is None:
             return
@@ -579,6 +632,8 @@ def _execute_search_command(
             reason_class == "unreadable_path"
             and all_results.incomplete_reason_class != "unreadable_path"
         ):
+            if all_results.incomplete_reason_class == "timeout":
+                search_timed_out = True
             prior_reason = all_results.incomplete_reason
             all_results.incomplete_reason_class = "unreadable_path"
             all_results.incomplete_reason = (
@@ -600,6 +655,10 @@ def _execute_search_command(
             rg_search_config = dataclasses.replace(
                 rg_search_config,
                 files_without_match=False,
+                with_filename=True,
+                no_filename=False,
+                color="never",
+                path_separator=None,
             )
         search_targets = (
             paths_to_search
@@ -608,32 +667,66 @@ def _execute_search_command(
             if files_without_match
             else paths_to_search
         )
+        deduped_targets: list[str] = []
+        seen_target_identities: set[str] = set()
+        for target in search_targets:
+            identity = _candidate_file_identity(target)
+            if identity not in seen_target_identities:
+                seen_target_identities.add(identity)
+                deduped_targets.append(target)
+        search_targets = deduped_targets
         span_ctx = (
             tracer.start_as_current_span("search.file") if tracer is not None else nullcontext()
         )
-        with span_ctx as span, nvtx_range("search.file", color="cyan"):
-            if span is not None:
-                span.set_attribute("backend", backend.__class__.__name__)
-                span.set_attribute("path_count", len(search_targets))
-            try:
-                result = rg_backend.search(search_targets, pattern, config=rg_search_config)
-            except Exception as exc:
-                if _is_invalid_regex_error(exc):
-                    _exit_invalid_regex(exc, json_mode=json)
-                if isinstance(exc, BackendExecutionError):  # e.g. rg output not representable
-                    _exit_search_error("backend_error", str(exc), json_mode=json)
-                raise
-            if span is not None:
-                span.set_attribute("matches", result.total_matches)
-            all_results.matches.extend(result.matches)
-            for matched_path in result.matched_file_paths:
-                _record_matched_file(matched_path)
-            _merge_count_metadata(result)
-            all_results.total_matches += result.total_matches
-            all_results.total_files += result.total_files
-            for match in result.matches:
-                _record_matched_file(match.file)
-            _merge_runtime_routing(result)
+        stdin_patterns_tmp_path: str | None = None
+        try:
+            if stdin_patterns_for_rg is not None:
+                import tempfile
+
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    newline="\n",
+                    suffix=".patterns",
+                    delete=False,
+                ) as tmp_pat_file:
+                    tmp_pat_file.write("\n".join(stdin_patterns_for_rg))
+                    tmp_pat_file.write("\n")
+                    stdin_patterns_tmp_path = tmp_pat_file.name
+                rg_search_config = dataclasses.replace(
+                    rg_search_config,
+                    file_patterns=[stdin_patterns_tmp_path],
+                    regexp=None,
+                )
+            with span_ctx as span, nvtx_range("search.file", color="cyan"):
+                if span is not None:
+                    span.set_attribute("backend", backend.__class__.__name__)
+                    span.set_attribute("path_count", len(search_targets))
+                try:
+                    result = rg_backend.search(search_targets, pattern, config=rg_search_config)
+                except Exception as exc:
+                    if _is_invalid_regex_error(exc):
+                        _exit_invalid_regex(exc, json_mode=json)
+                    if isinstance(exc, BackendExecutionError):  # e.g. rg output not representable
+                        _exit_search_error("backend_error", str(exc), json_mode=json)
+                    raise
+                if span is not None:
+                    span.set_attribute("matches", result.total_matches)
+        finally:
+            if stdin_patterns_tmp_path is not None:
+                try:
+                    os.unlink(stdin_patterns_tmp_path)
+                except OSError:
+                    pass
+        all_results.matches.extend(result.matches)
+        for matched_path in result.matched_file_paths:
+            _record_matched_file(matched_path)
+        _merge_count_metadata(result)
+        all_results.total_matches += result.total_matches
+        all_results.total_files += result.total_files
+        for match in result.matches:
+            _record_matched_file(match.file)
+        _merge_runtime_routing(result)
         if files_without_match and not files_with_matches:
             _merge_scanner_incompleteness()
     else:
@@ -936,6 +1029,11 @@ def _execute_search_command(
         sys.exit(2 if exit_incomplete else 1)
 
     if files_without_match:
+        if all_results.result_incomplete and (
+            all_results.incomplete_reason_class == "timeout" or search_timed_out
+        ):
+            _emit_stats()
+            sys.exit(2)
         unmatched_candidates = {
             path
             for path in candidate_files_set
@@ -965,7 +1063,8 @@ def _execute_search_command(
         sys.exit(2 if exit_incomplete else 1)
 
     if citations and quiet:
-        sys.exit(2 if exit_incomplete else (1 if all_results.is_empty else 0))
+        has_match = not all_results.is_empty or all_results.rg_exit_zero
+        sys.exit(2 if exit_incomplete else (0 if has_match else 1))
     _citations.exit_if_search_citations(
         all_results,
         paths_to_search,
@@ -1014,6 +1113,8 @@ def _execute_search_command(
             from tensor_grep.cli.bootstrap import _write_defaulted_scope_note
 
             _write_defaulted_scope_note()
+        if quiet:
+            sys.exit(2 if exit_incomplete else int(not all_results.rg_exit_zero))
         if ndjson:
             from tensor_grep.cli.formatters.json_fmt import NdjsonFormatter
 

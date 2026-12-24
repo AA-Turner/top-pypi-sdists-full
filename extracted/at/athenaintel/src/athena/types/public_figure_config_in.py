@@ -16,7 +16,7 @@ class PublicFigureConfigIn(UniversalBaseModel):
 
     alt_text: typing.Optional[str] = pydantic.Field(default=None)
     """
-    Alt text (image figures)
+    Words for the figure's picture, for a reader who cannot see it. Kept for every kind of figure.
     """
 
     chart: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = pydantic.Field(default=None)

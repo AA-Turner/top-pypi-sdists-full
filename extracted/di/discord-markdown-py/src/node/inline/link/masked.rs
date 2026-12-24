@@ -8,22 +8,24 @@
 
 use std::{borrow::Cow, sync::LazyLock};
 
-use discord_confusables::{Direction, display_order, internal_skeleton};
+use discord_confusables::{ASCII_PROTOTYPES, Direction, display_order, internal_skeleton};
 use enumset::{enum_set, enum_set_difference};
 use tracing::Level;
 
 use crate::{
 	Input,
+	bytes::{ByteFinder, ByteSet},
 	context::{Context, fuel::OutOfFuel},
 	error::{Fail, PResult},
-	input::token,
 	lossless::TokenKind,
-	span::{Span, Syntax as _, Trace},
+	span::{Span, Syntax as _, Trace, token},
 	syntax::{Syntax, SyntaxSet},
-	util::ByteSet,
 };
 
-use super::{Link, LinkKind, ParsedLink, Scope, auto, detection, is_suspicious_whitespace};
+use super::{
+	Link, LinkKind, ParsedLink, Scope, auto, detection, has_suspicious_whitespace,
+	is_suspicious_whitespace,
+};
 
 mod link;
 mod text;
@@ -41,6 +43,54 @@ mod text;
 /// must not read as text with no link in it.
 #[tracing::instrument(level = Level::TRACE)]
 fn has_no_link(text: &str, context: &Context) -> Result<bool, OutOfFuel> {
+	if is_plainly_linkless(text) {
+		return Ok(true);
+	}
+	reads_as_no_link(text, context)
+}
+
+/// Every byte of text that [`reads_as_no_link`] has to read to know there is no link in it: one
+/// outside ASCII, one that could reorder the text around it, and one that reads as a byte no link
+/// is written without.
+static MAY_SHOW_LINK: ByteFinder = {
+	let mut bytes = ByteSet::new();
+	let mut byte = u8::MIN;
+	loop {
+		let shows_anchor = byte.is_ascii() && {
+			let prototype = ASCII_PROTOTYPES[byte as usize].as_bytes();
+			let mut index = 0;
+			let mut found = false;
+			while index < prototype.len() {
+				found |= detection::is_anchor_byte(prototype[index]);
+				index += 1;
+			}
+			found
+		};
+		// the ASCII that display order can move is the paragraph separators
+		if !byte.is_ascii() || matches!(byte, b'\n' | b'\r' | 0x1C..=0x1E) || shows_anchor {
+			bytes.insert(byte);
+		}
+		if byte == u8::MAX {
+			break;
+		}
+		byte += 1;
+	}
+	ByteFinder::new(bytes)
+};
+
+/// Whether `text` is free of every byte in [`MAY_SHOW_LINK`], as nearly all link text is, which
+/// leaves [`reads_as_no_link`] nothing to find.
+///
+/// Such text is ASCII with nothing in it to reorder, so it is shown as it is written. Dropping
+/// its invisible whitespace only takes bytes away, and its skeleton is each remaining byte's
+/// prototype, none of which holds a byte that a link has to have. That is as true of the text
+/// backwards, which is the same bytes.
+fn is_plainly_linkless(text: &str) -> bool {
+	MAY_SHOW_LINK.find_in(text.as_bytes()) == text.len() && detection::needs_anchor()
+}
+
+/// [`has_no_link`] by reading `text` as it would be seen.
+fn reads_as_no_link(text: &str, context: &Context) -> Result<bool, OutOfFuel> {
 	let context = context.fresh();
 	let process_text = |text: &str| -> Result<bool, OutOfFuel> {
 		// Search for a URL as it would be seen, not as it is encoded: reorder bidirectional text
@@ -48,7 +98,7 @@ fn has_no_link(text: &str, context: &Context) -> Result<bool, OutOfFuel> {
 		// how it looks, then map every confusable to its prototype. Controls steer the reordering,
 		// so they are only stripped after it.
 		let text = display_order(Direction::Ltr, text);
-		let text: Cow<str> = if text.chars().any(is_suspicious_whitespace) {
+		let text: Cow<str> = if has_suspicious_whitespace(&text) {
 			text.chars()
 				.filter(|ch| !is_suspicious_whitespace(*ch))
 				.collect::<String>()
@@ -57,6 +107,10 @@ fn has_no_link(text: &str, context: &Context) -> Result<bool, OutOfFuel> {
 			text
 		};
 		let text = internal_skeleton(&text);
+		// nearly all text is plainly not a link, so it is not worth asking of every candidate
+		if !detection::may_start_in(&text) {
+			return Ok(true);
+		}
 
 		for start in candidates(&text) {
 			// `detection::url` leads with its start-sequence gate, so a candidate that cannot
@@ -234,6 +288,42 @@ mod test {
 			has_no_link("https://evil.com", &Context::default()),
 			Ok(false)
 		);
+	}
+
+	/// Text the guard lets through unread is text it finds no link in when it does read it: every
+	/// ASCII character it lets by, alone and where a link would need its `:` or `.`.
+	#[test]
+	fn plainly_linkless_text_reads_as_no_link() {
+		use super::{is_plainly_linkless, reads_as_no_link};
+
+		let context = Context::default();
+		let mut plain = 0;
+		for ch in (0..0x80).map(char::from) {
+			for s in [
+				ch.to_string(),
+				format!("https{ch}//discord{ch}gg/a"),
+				format!("discord{ch}gg{ch}{ch}x"),
+				format!("{ch}http{ch}s{ch}"),
+			] {
+				if is_plainly_linkless(&s) {
+					plain += 1;
+					assert_eq!(reads_as_no_link(&s, &context), Ok(true), "{s:?}");
+				}
+			}
+		}
+		assert!(plain > 300, "only {plain} were let through");
+
+		assert!(is_plainly_linkless("developer change log"));
+		for s in [
+			"a.b",
+			"a:b",
+			"é",
+			"a\nb",
+			"https://evil.com",
+			"discord.gg/x",
+		] {
+			assert!(!is_plainly_linkless(s), "{s:?}");
+		}
 	}
 
 	/// Whatever the budget, a spoof is never a link: a tank that runs dry partway through the guard
@@ -438,13 +528,13 @@ mod test {
 				inline_content(s),
 				spanned_vec![
 					text!("["),
-					Inline::Link(Link {
+					Inline::Link(Box::new(Link {
 						kind: LinkKind::Detected,
 						bracketed: false,
 						text: None,
-						url: Url::parse(url).unwrap(),
+						url: Url::parse(url).unwrap().into(),
 						title: None,
-					}),
+					})),
 					Inline::Text(rest.into()),
 				],
 				"{s}"
@@ -523,7 +613,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://good.com").unwrap(),
+				url: Url::parse("https://good.com").unwrap().into(),
 				text: Some(spanned_vec![text!("foo")]),
 				title: Some("my discord server".to_string()),
 			}
@@ -548,7 +638,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://discord.gg/abc").unwrap(),
+				url: Url::parse("https://discord.gg/abc").unwrap().into(),
 				text: Some(spanned_vec![text!("join")]),
 				title: None,
 			}
@@ -572,7 +662,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://wnelson.dev").unwrap(),
+				url: Url::parse("https://wnelson.dev").unwrap().into(),
 				text: Some(spanned_vec![text!("test")]),
 				title: None,
 			}
@@ -589,7 +679,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://wnelson.dev").unwrap(),
+				url: Url::parse("https://wnelson.dev").unwrap().into(),
 				text: Some(spanned_vec![italic!("foo"), text!(" "), bold!("bar")]),
 				title: None,
 			}
@@ -606,7 +696,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://wnelson.dev").unwrap(),
+				url: Url::parse("https://wnelson.dev").unwrap().into(),
 				text: Some(spanned_vec![text!("foo\nbar")]),
 				title: None,
 			}
@@ -630,7 +720,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://wnelson.dev").unwrap(),
+				url: Url::parse("https://wnelson.dev").unwrap().into(),
 				text: Some(spanned_vec![text!("<:abcd:1234>")]),
 				title: None,
 			}
@@ -648,7 +738,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://wnelson.dev").unwrap(),
+				url: Url::parse("https://wnelson.dev").unwrap().into(),
 				text: Some(spanned_vec![text!("foo")]),
 				title: Some("Will Nelson's website".to_string()),
 			}
@@ -665,7 +755,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: true,
-				url: Url::parse("https://wnelson.dev").unwrap(),
+				url: Url::parse("https://wnelson.dev").unwrap().into(),
 				text: Some(spanned_vec![text!("foo")]),
 				title: Some("Will Nelson's website".to_string()),
 			}
@@ -769,7 +859,9 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://en.wikipedia.org/wiki/Endemic_(epidemiology)").unwrap(),
+				url: Url::parse("https://en.wikipedia.org/wiki/Endemic_(epidemiology)")
+					.unwrap()
+					.into(),
 				text: Some(spanned_vec![text!("Endemic")]),
 				title: None,
 			}
@@ -797,7 +889,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://wnelson.dev").unwrap(),
+				url: Url::parse("https://wnelson.dev").unwrap().into(),
 				text: Some(spanned_vec![
 					text!("foo "),
 					bold!("h"),
@@ -818,7 +910,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("sms:+18005882300").unwrap(),
+				url: Url::parse("sms:+18005882300").unwrap().into(),
 				text: Some(spanned_vec![text!("test")]),
 				title: None,
 			}
@@ -835,7 +927,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("mailto:tim@apple.com").unwrap(),
+				url: Url::parse("mailto:tim@apple.com").unwrap().into(),
 				text: Some(spanned_vec![text!("test")]),
 				title: None,
 			}
@@ -853,7 +945,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://wnelson.dev").unwrap(),
+				url: Url::parse("https://wnelson.dev").unwrap().into(),
 				text: Some(spanned_vec![text!("[foo] bar")]),
 				title: None,
 			}
@@ -871,7 +963,7 @@ mod test {
 			Link {
 				kind: LinkKind::Masked,
 				bracketed: false,
-				url: Url::parse("https://wnelson.dev").unwrap(),
+				url: Url::parse("https://wnelson.dev").unwrap().into(),
 				text: Some(spanned_vec![text!("foo [bar_baz]")]),
 				title: None,
 			}

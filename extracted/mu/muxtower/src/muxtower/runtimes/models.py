@@ -76,6 +76,16 @@ class ModeInfo(BaseModel):
     dangerous: bool = False
 
 
+class ModelInfo(BaseModel):
+    id: str
+    label: str
+
+
+class EffortInfo(BaseModel):
+    id: str
+    label: str
+
+
 class RuntimeInfo(BaseModel):
     name: str
     label: str = Field(default="", description='its name as people read it ("Claude Code"); the source of truth for it')
@@ -92,3 +102,26 @@ class RuntimeInfo(BaseModel):
     first_images_headless: bool = Field(default=False, description="headless, its first message can carry pictures")
     permission_modes: list[ModeInfo] = Field(default_factory=list, description="least to most permissive")
     default_mode: str = Field(default="agent", description='new sessions\' mode unless asked: "agent" adds none')
+    supports_model: bool = Field(default=False, description="whether this runtime accepts a model choice at launch")
+    model_options: list[str] = Field(
+        default_factory=list, description="arguments that set the model already (a bare name: a key of `-c`)"
+    )
+    effort_options: list[str] = Field(default_factory=list, description="arguments that set the effort already")
+    args_set: list[str] = Field(
+        default_factory=list,
+        description='of "model" and "effort", those `launch.args` sets here for sessions in a terminal: none to pick',
+    )
+    models: list[ModelInfo] = Field(
+        default_factory=list, description="models to offer by name; any other id can be typed"
+    )
+    default_model: str | None = Field(
+        default=None,
+        description="model the owner picked last on this machine, to show picked; null: the agent's own default",
+    )
+    effort_levels: list[EffortInfo] = Field(
+        default_factory=list, description="reasoning effort levels this runtime accepts at launch"
+    )
+    default_effort: str | None = Field(
+        default=None,
+        description="effort the owner picked last on this machine, to show picked; null: the agent's own default",
+    )

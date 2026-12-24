@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 import pytest
 import torch
+from torch.utils._python_dispatch import TorchDispatchMode
 
 pytest.importorskip("cutlass")
 
@@ -61,9 +62,7 @@ class Op(NamedTuple):
     warpdrive: bool = False  # Packed-only stages whose handles have no chunk metadata.
 
     def make_inputs(self, tokens: int, seed: int, dtype: torch.dtype = torch.bfloat16) -> Inputs:
-        return self.factory(
-            tokens, key_heads=self.key_heads, value_heads=self.value_heads, seed=seed, dtype=dtype
-        )
+        return self.factory(tokens, key_heads=self.key_heads, value_heads=self.value_heads, seed=seed, dtype=dtype)
 
     def public_gradients(
         self,
@@ -79,9 +78,7 @@ class Op(NamedTuple):
         leaves = tuple(tensor.detach().clone().requires_grad_() for tensor in inputs)
         if initial_state is not None:
             leaves += (initial_state.detach().clone().requires_grad_(),)
-        output, final_state = self.chunk(
-            *leaves, cu_seqlens=cu_seqlens, output_final_state=True, scale=scale
-        )
+        output, final_state = self.chunk(*leaves, cu_seqlens=cu_seqlens, output_final_state=True, scale=scale)
         terms = [(output, d_output), (final_state, d_final_state)]
         outputs, cotangents = zip(*(term for term in terms if term[1] is not None), strict=True)
         return torch.autograd.grad(outputs, leaves, cotangents)
@@ -111,9 +108,7 @@ def assert_sharded_matches(
     assert sharded <= max(1.5 * baseline + 1e-6, floor), (name, sharded, baseline, floor)
 
 
-def kda_delta_residuals(
-    k: torch.Tensor, v: torch.Tensor, gate: torch.Tensor, beta: torch.Tensor
-) -> torch.Tensor:
+def kda_delta_residuals(k: torch.Tensor, v: torch.Tensor, gate: torch.Tensor, beta: torch.Tensor) -> torch.Tensor:
     """FP64 per-token delta-rule residual ``v_t - S_t k_t`` (decayed entering state) as [T, H, V]."""
     k64, v64, decay, beta64 = (
         k.double(),
@@ -131,9 +126,7 @@ def kda_delta_residuals(
     return residuals
 
 
-def kda_dbeta_pack_budget(
-    inputs, d_value: torch.Tensor, token_ids: torch.Tensor, *, dtype
-) -> torch.Tensor:
+def kda_dbeta_pack_budget(inputs, d_value: torch.Tensor, token_ids: torch.Tensor, *, dtype) -> torch.Tensor:
     """Per-token dBeta error the bf16/fp16 kernels' operand packing can produce, as [1, len, H].
 
     ``dbeta_t = sum_v dY_tv * (v - S k)_tv`` where the kernels form ``dY`` from b16-packed MMA
@@ -152,15 +145,11 @@ def kda_dbeta_pack_budget(
 
 def kda_inputs(tokens: int, *, key_heads: int, value_heads: int, seed: int, dtype) -> Inputs:
     assert key_heads == value_heads, "KDA has no grouped key heads"
-    return make_kda_test_inputs(
-        tokens, heads=value_heads, seed=seed, dtype=dtype, normalize_qk=True
-    )
+    return make_kda_test_inputs(tokens, heads=value_heads, seed=seed, dtype=dtype, normalize_qk=True)
 
 
 def gdn_inputs(tokens: int, *, key_heads: int, value_heads: int, seed: int, dtype) -> Inputs:
-    return make_gdn_test_inputs(
-        tokens, key_heads=key_heads, value_heads=value_heads, seed=seed, dtype=dtype
-    )[:5]
+    return make_gdn_test_inputs(tokens, key_heads=key_heads, value_heads=value_heads, seed=seed, dtype=dtype)[:5]
 
 
 # The default backend runs warpdrive on SM100-family GPUs, so the fused variants name their
@@ -186,9 +175,7 @@ GDN = Op(
 )
 WARPDRIVE = {"backend": "warpdrive"}
 requires_warpdrive = pytest.mark.skipif(
-    importlib.util.find_spec("cutlass.cute") is None
-    or not torch.cuda.is_available()
-    or not cuda_runs_sm100_kernels(),
+    importlib.util.find_spec("cutlass.cute") is None or not torch.cuda.is_available() or not cuda_runs_sm100_kernels(),
     reason="warpdrive requires CuTeDSL on an SM100-family GPU",
 )
 # The warpdrive stages dispatch as their public ops do, so the public gradients are the oracle.
@@ -205,9 +192,7 @@ GDN_WARPDRIVE = GDN._replace(
 WARPDRIVE_OPS = [
     pytest.param(KDA_WARPDRIVE, id="kda-warpdrive", marks=requires_warpdrive),
     pytest.param(GDN_WARPDRIVE, id="gdn-warpdrive", marks=requires_warpdrive),
-    pytest.param(
-        GDN_WARPDRIVE._replace(key_heads=1), id="gdn-warpdrive-gqa", marks=requires_warpdrive
-    ),
+    pytest.param(GDN_WARPDRIVE._replace(key_heads=1), id="gdn-warpdrive-gqa", marks=requires_warpdrive),
 ]
 op_param = pytest.mark.parametrize(
     "op",
@@ -352,9 +337,7 @@ def test_fixed_capacity_intermediates_may_be_uninitialized(op):
     inputs = op.make_inputs(tokens, seed=11)
     cu_seqlens = torch.tensor([0, 65, active], dtype=torch.int32, device="cuda")
     generator = torch.Generator(device="cuda").manual_seed(12)
-    d_output = torch.randn(
-        1, tokens, op.value_heads, HEAD_DIM, device="cuda", generator=generator
-    ).to(inputs[2].dtype)
+    d_output = torch.randn(1, tokens, op.value_heads, HEAD_DIM, device="cuda", generator=generator).to(inputs[2].dtype)
     d_final_state = torch.randn(2, op.value_heads, HEAD_DIM, HEAD_DIM, device="cuda")
     ranges = bounds_of((0, 65), (65, active))
 
@@ -367,9 +350,7 @@ def test_fixed_capacity_intermediates_may_be_uninitialized(op):
         dq, dk, dv, dgate, dbeta, _ = grads.run(d_final_state)
         return (summaries, final_state, grad_summaries), (output, dq, dk, dv, dgate, dbeta)
 
-    expected_states, expected_rows = run(
-        tuple(t[:, :active].clone() for t in inputs), d_output[:, :active].clone()
-    )
+    expected_states, expected_rows = run(tuple(t[:, :active].clone() for t in inputs), d_output[:, :active].clone())
     states, rows = run(inputs, d_output)
     active_rows = tuple(t[:, :active] for t in rows)
     for got, want in zip(states + active_rows, expected_states + expected_rows, strict=True):
@@ -427,17 +408,13 @@ def test_prepare_backward_run_matches_chunk_op_gradients(op, state, loss, packin
         cu_seqlens = None
         sequences = 1
     generator = torch.Generator(device="cuda").manual_seed(8)
-    wide = torch.randn(
-        sequences, op.value_heads, HEAD_DIM, 2 * HEAD_DIM, device="cuda", generator=generator
-    )
+    wide = torch.randn(sequences, op.value_heads, HEAD_DIM, 2 * HEAD_DIM, device="cuda", generator=generator)
     initial_state = {
         "contiguous": wide[..., :HEAD_DIM].contiguous(),
         "strided-key": wide[..., ::2],
         "none": None,
     }[state]
-    d_final_state = torch.randn(
-        sequences, op.value_heads, HEAD_DIM, HEAD_DIM, device="cuda", generator=generator
-    )
+    d_final_state = torch.randn(sequences, op.value_heads, HEAD_DIM, HEAD_DIM, device="cuda", generator=generator)
 
     d_output = torch.randn(inputs[2].shape, device="cuda", generator=generator).to(inputs[2].dtype)
     gradients = partial(op.public_gradients, inputs, initial_state, cu_seqlens, scale=scale)
@@ -453,9 +430,7 @@ def test_prepare_backward_run_matches_chunk_op_gradients(op, state, loss, packin
     prepared = op.prepare(*inputs, cu_seqlens=cu_seqlens, scale=scale)
     prepared.run(initial_state, output_final_state=True)
     grads = op.prepare_backward(prepared.saved, d_output, initial_state, scale=prepared.scale)
-    grads.state_grad_summaries(
-        bounds_of((0, 64))
-    )  # Exchange order: summary first, run reuses Aqk.
+    grads.state_grad_summaries(bounds_of((0, 64)))  # Exchange order: summary first, run reuses Aqk.
     actual = grads.run(d_final_state)
 
     assert len(actual) == 6
@@ -464,9 +439,7 @@ def test_prepare_backward_run_matches_chunk_op_gradients(op, state, loss, packin
         assert actual[5] is None
         actual, names = actual[:5], names[:5]
     for name, got, want in zip(names, actual, expected, strict=True):
-        torch.testing.assert_close(
-            got, want, atol=0, rtol=0, msg=lambda m, name=name: f"{name}: {m}"
-        )
+        torch.testing.assert_close(got, want, atol=0, rtol=0, msg=lambda m, name=name: f"{name}: {m}")
 
 
 @requires_kda_target
@@ -476,20 +449,12 @@ def test_prepare_backward_run_matches_chunk_op_gradients(op, state, loss, packin
 def test_backward_from_a_tape_without_factors_matches_saved_factors(packing, dtype, with_state):
     """Recomputed intra factors must give bit-identical reverse summaries, gradients, and states."""
     inputs = KDA.make_inputs(128, seed=31, dtype=dtype)
-    cu_seqlens = (
-        torch.tensor([0, 65, 65, 128], dtype=torch.int32, device="cuda")
-        if packing == "packed"
-        else None
-    )
+    cu_seqlens = torch.tensor([0, 65, 65, 128], dtype=torch.int32, device="cuda") if packing == "packed" else None
     sequences = cu_seqlens.shape[0] - 1 if cu_seqlens is not None else 1
     generator = torch.Generator(device="cuda").manual_seed(32)
-    state = torch.randn(
-        sequences, KDA.value_heads, HEAD_DIM, HEAD_DIM, device="cuda", generator=generator
-    )
+    state = torch.randn(sequences, KDA.value_heads, HEAD_DIM, HEAD_DIM, device="cuda", generator=generator)
     d_output = torch.randn(inputs[2].shape, device="cuda", dtype=dtype, generator=generator)
-    bounds = (
-        bounds_of((0, 65), (65, 65), (65, 128)) if packing == "packed" else bounds_of((0, 128))
-    )
+    bounds = bounds_of((0, 65), (65, 65), (65, 128)) if packing == "packed" else bounds_of((0, 128))
 
     prepared = chunk_kda_prepare(
         *inputs, cu_seqlens=cu_seqlens, scale=0.25, kernel_options={**FUSED, "autotune": False}
@@ -519,19 +484,13 @@ def test_state_grad_summary_matches_zero_and_identity_probes(op):
     cu_seqlens = torch.tensor([0, 72, 200], dtype=torch.int32, device="cuda")
     zero = torch.zeros(2, op.value_heads, HEAD_DIM, HEAD_DIM, device="cuda")
     identity = torch.eye(HEAD_DIM, device="cuda").expand_as(zero).contiguous()
-    d_output = torch.randn(
-        v.shape, device="cuda", generator=torch.Generator(device="cuda").manual_seed(10)
-    )
+    d_output = torch.randn(v.shape, device="cuda", generator=torch.Generator(device="cuda").manual_seed(10))
 
     def probe(run, *inputs):
         def d_entry_state(d_exit_state):
             entry = zero.clone().requires_grad_()
-            output, final_state = run(
-                *inputs, entry, cu_seqlens=cu_seqlens, output_final_state=True
-            )
-            (grad,) = torch.autograd.grad(
-                (output, final_state), entry, (d_output.to(output.dtype), d_exit_state)
-            )
+            output, final_state = run(*inputs, entry, cu_seqlens=cu_seqlens, output_final_state=True)
+            (grad,) = torch.autograd.grad((output, final_state), entry, (d_output.to(output.dtype), d_exit_state))
             return grad
 
         bias = d_entry_state(zero)
@@ -622,9 +581,7 @@ def test_warpdrive_stages_ignore_the_default_dtype(op):
 
     def stages():
         prepared = op.prepare(*inputs, cu_seqlens=cu_seqlens)
-        grads = op.prepare_backward(
-            prepared.saved, torch.ones_like(inputs[2]), state, scale=prepared.scale
-        )
+        grads = op.prepare_backward(prepared.saved, torch.ones_like(inputs[2]), state, scale=prepared.scale)
         return (
             prepared.state_summaries(bounds),
             grads.state_grad_summaries(bounds),
@@ -686,9 +643,7 @@ def test_prepare_backward_rejects_split_schedules(op):
     message = "split schedules" if op.warpdrive else "requires kernel_options"
     for option in ("split_backward", "split_forward"):
         with pytest.raises(ValueError, match=message):
-            op.prepare_backward(
-                prepared.saved, None, None, scale=prepared.scale, kernel_options={option: True}
-            )
+            op.prepare_backward(prepared.saved, None, None, scale=prepared.scale, kernel_options={option: True})
 
 
 @requires_kda_target
@@ -699,14 +654,14 @@ def test_prepare_backward_takes_the_backend_from_the_tape(op):
     prepared = op.prepare(q, k, v, gate, beta)
     backward = partial(op.prepare_backward, prepared.saved, None, None, scale=prepared.scale)
     assert type(backward(kernel_options={"backend": "auto"})) is type(backward())
+    with pytest.raises(ValueError, match="does not match the saved"):
+        backward(kernel_options={"batch_invariant": True})
     if op.warpdrive:
         invariant = {"backend": "warpdrive", "batch_invariant": True}
         pinned = op.prepare(q, k, v, gate, beta, kernel_options=invariant)
         assert op.prepare_backward(
             pinned.saved, None, None, scale=pinned.scale, kernel_options={"batch_invariant": True}
         ).batch_invariant
-        with pytest.raises(ValueError, match="does not match the saved"):
-            backward(kernel_options={"batch_invariant": True})
         mismatch = {"backend": "fused"}
     else:
         mismatch = {"backend": "warpdrive", "batch_invariant": True}
@@ -715,39 +670,65 @@ def test_prepare_backward_takes_the_backend_from_the_tape(op):
 
 
 @requires_kda_target
-@pytest.mark.parametrize("op", [KDA, GDN], ids=["kda", "gdn"])
-def test_fused_stages_reject_batch_invariant(op):
-    """Fused stages reject the warpdrive-only summary option rather than ignoring it."""
-    q, k, v, gate, beta = op.make_inputs(128, seed=8)
-    with pytest.raises(ValueError, match="batch_invariant requires"):
-        op.prepare(q, k, v, gate, beta, kernel_options={"batch_invariant": True})
-    prepared = op.prepare(q, k, v, gate, beta)
-    with pytest.raises(ValueError, match="batch_invariant requires"):
-        op.prepare_backward(
-            prepared.saved, None, None, scale=prepared.scale,
-            kernel_options={"batch_invariant": True},
-        )  # fmt: skip
+@pytest.mark.parametrize("op", [KDA, GDN, GDN._replace(key_heads=1)], ids=["kda", "gdn", "gdn-grouped"])
+def test_fused_batch_invariant(op, no_benchmarking):
+    """An aligned singleton and the same document behind a ragged neighbor use one arithmetic order."""
+    options = {**FUSED, "batch_invariant": True}
+    length, prefix = 1536, 2579  # Cross the summary split threshold and move off the chunk grid.
+    inputs = op.make_inputs(prefix + length, seed=8)
+    inputs[3].mul_(0.001)  # Keep contributions from distant chunks in both summary maps.
+    states = torch.randn(2, op.value_heads, HEAD_DIM, HEAD_DIM, device="cuda") / 8
+    d_output = torch.randn_like(inputs[2])
+    d_final = torch.randn_like(states)
+
+    def run(packed):
+        start = 0 if packed else prefix
+        tokens = [x[:, start:].detach().requires_grad_() for x in inputs]
+        initial = states if packed else states[-1:]
+        initial = initial.detach().requires_grad_()
+        cu = torch.tensor([0, prefix, prefix + length], device="cuda", dtype=torch.int32) if packed else None
+        dy, dh = d_output[:, start:], d_final[-len(initial) :]
+        output, final = op.chunk(*tokens, initial, cu_seqlens=cu, output_final_state=True, kernel_options=options)
+        *grads, d_initial = torch.autograd.grad((output, final), (*tokens, initial), (dy, dh))
+        bounds = torch.tensor([[prefix - start, prefix - start + length]], device="cuda", dtype=torch.int32)
+        prepared = op.prepare(*tokens, cu_seqlens=cu, kernel_options=options)
+        summary = prepared.state_summaries(bounds)
+        local, exit_state = prepared.run(initial, output_final_state=True)
+        # The backward must inherit the plan even when no options accompany the saved tensors.
+        saved = type(prepared.saved)._make(prepared.saved)
+        backward = op.prepare_backward(saved, dy, initial, scale=prepared.scale)
+        reverse = backward.state_grad_summaries(bounds)
+        *local_grads, entry_grad = backward.run(dh)
+        rows = [x[:, -length:] for x in (output, *grads, local, *local_grads)]
+        return (*rows, final[-1], d_initial[-1], exit_state[-1], entry_grad[-1], summary, reverse)
+
+    for alone, packed in zip(run(False), run(True), strict=True):
+        assert torch.equal(alone.contiguous().view(torch.uint8), packed.contiguous().view(torch.uint8))
 
 
 @requires_warpdrive
-def test_warpdrive_gdn_prepare_builds_no_fused_chunk_schedule(monkeypatch):
-    """The warpdrive handle plans its own pieces, so preparing it launches no fused chunk-offset
-    scheduler; the fused handle still builds one."""
-    from attn_gym.linear._delta_rule import chunk_schedule
+@pytest.mark.parametrize("op", [KDA, GDN], ids=["kda", "gdn"])
+def test_only_fused_stages_build_chunk_offsets_and_scan_gates(op):
+    """Warpdrive plans its own pieces and reads raw gates."""
+    fused_ops = {
+        torch.ops.attn_gym.kda_prepare_chunk_offsets.default,
+        torch.ops.attn_gym._kda_plain_gate_scan.default,
+    }
+    launches = set()
 
-    launches = []
-    scheduler = chunk_schedule.prepare_chunk_offsets_op
-    monkeypatch.setattr(
-        chunk_schedule,
-        "prepare_chunk_offsets_op",
-        lambda *args: launches.append(args) or scheduler(*args),
-    )
-    q, k, v, gate, beta = GDN.make_inputs(320, seed=3)
+    class RecordFusedOps(TorchDispatchMode):
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            if func in fused_ops:
+                launches.add(func)
+            return func(*args, **(kwargs or {}))
+
+    inputs = op.make_inputs(320, seed=3)
     cu_seqlens = torch.tensor([0, 100, 320], dtype=torch.int32, device="cuda")
-    GDN_WARPDRIVE.prepare(q, k, v, gate, beta, cu_seqlens=cu_seqlens)
-    assert launches == []
-    GDN.prepare(q, k, v, gate, beta, cu_seqlens=cu_seqlens)
-    assert len(launches) == 1
+    with RecordFusedOps():
+        op.prepare(*inputs, cu_seqlens=cu_seqlens, kernel_options=WARPDRIVE)
+        assert not launches
+        op.prepare(*inputs, cu_seqlens=cu_seqlens)
+        assert launches == fused_ops
 
 
 @requires_kda_target
@@ -762,9 +743,9 @@ def test_warpdrive_summaries_select_whole_subsequences(op):
     offsets = [0, *torch.tensor(lengths).cumsum(0).tolist()]
     cu_seqlens = torch.tensor(offsets, dtype=torch.int32, device="cuda")
     rows = list(itertools.pairwise(offsets))
-    d_output = torch.randn(
-        inputs[2].shape, device="cuda", generator=torch.Generator(device="cuda").manual_seed(14)
-    ).to(inputs[2].dtype)
+    d_output = torch.randn(inputs[2].shape, device="cuda", generator=torch.Generator(device="cuda").manual_seed(14)).to(
+        inputs[2].dtype
+    )
     prepared = op.prepare(*inputs, cu_seqlens=cu_seqlens)
     grads = op.prepare_backward(prepared.saved, d_output, None, scale=prepared.scale)
     identity = torch.eye(HEAD_DIM, device="cuda").expand(op.value_heads, -1, -1)
@@ -795,10 +776,7 @@ def simulate_context_parallel(
     """
     device = inputs[0].device
     ranks = range(len(fragments))
-    plans = [
-        ContextParallelPlan.from_fragments(cu_seqlens_global, fragments, cp_rank)
-        for cp_rank in ranks
-    ]
+    plans = [ContextParallelPlan.from_fragments(cu_seqlens_global, fragments, cp_rank) for cp_rank in ranks]
     token_ids = [plan.global_token_ids(device) for plan in plans]
     routings = [plan.routing(device) for plan in plans]
     prepared = [
@@ -808,9 +786,7 @@ def simulate_context_parallel(
         )
         for r in ranks
     ]
-    if (
-        not op.warpdrive
-    ):  # warpdrive runs packed-only; the fused stages are dense iff chunk-aligned.
+    if not op.warpdrive:  # warpdrive runs packed-only; the fused stages are dense iff chunk-aligned.
         for handle, routing in zip(prepared, routings, strict=True):
             dense = routing.cu_seqlens.shape[0] == 2 and routing.tokens % CHUNK_SIZE == 0
             assert (handle.metadata is None) is dense
@@ -823,9 +799,7 @@ def simulate_context_parallel(
     d_exit_states = [
         torch.stack(
             [
-                d_final_state[subsequence.sequence]
-                if index in plan.terminal
-                else torch.zeros_like(d_final_state[0])
+                d_final_state[subsequence.sequence] if index in plan.terminal else torch.zeros_like(d_final_state[0])
                 for index, subsequence in enumerate(plan.subsequences)
             ]
         )
@@ -840,13 +814,8 @@ def simulate_context_parallel(
         )
         for r in ranks
     ]
-    gathered = torch.stack(
-        [grad_summary_slots(grads[r], d_exit_states[r], routings[r]) for r in ranks]
-    )
-    input_grads = [
-        grads[r].run(compose_exit_cotangents(gathered, d_exit_states[r], routings[r]))[:5]
-        for r in ranks
-    ]
+    gathered = torch.stack([grad_summary_slots(grads[r], d_exit_states[r], routings[r]) for r in ranks])
+    input_grads = [grads[r].run(compose_exit_cotangents(gathered, d_exit_states[r], routings[r]))[:5] for r in ranks]
     return [RankResult(plans[r], token_ids[r], *forward[r], input_grads[r]) for r in ranks]
 
 
@@ -913,9 +882,7 @@ def test_long_split_document_context_parallel_carries_state():
     )[:5]
     inputs = (q, k, v, gate, beta * 0.02)
     # The entry state matters: rank 1's span run alone ends far from its unsharded output.
-    whole, _ = op.chunk(
-        *inputs, cu_seqlens=torch.tensor([0, tokens], dtype=torch.int32, device=device)
-    )
+    whole, _ = op.chunk(*inputs, cu_seqlens=torch.tensor([0, tokens], dtype=torch.int32, device=device))
     alone, _ = op.chunk(
         *(tensor[:, cut:] for tensor in inputs),
         cu_seqlens=torch.tensor([0, tokens - cut], dtype=torch.int32, device=device),
@@ -937,20 +904,14 @@ def check_simulated_context_parallel(op, cu_seqlens, layout, inputs, dtype=torch
     generator = torch.Generator(device="cuda").manual_seed(5)
     d_output = torch.randn(output.shape, device="cuda", generator=generator).to(output.dtype)
     d_final_state = torch.randn(final_state.shape, device="cuda", generator=generator)
-    expected_grads = op.public_gradients(
-        (q, k, v, gate, beta), None, offsets, d_output, d_final_state
-    )
+    expected_grads = op.public_gradients((q, k, v, gate, beta), None, offsets, d_output, d_final_state)
 
     # Sharding must not cost accuracy: measure both paths against the FP32 eager oracle.
     f32 = tuple(tensor.detach().float().requires_grad_() for tensor in (q, k, v, gate, beta))
     ref_output, ref_final = op.reference(*f32, cu_seqlens=offsets, output_final_state=True)
-    ref_grads = torch.autograd.grad(
-        (ref_output, ref_final), f32, grad_outputs=(d_output.float(), d_final_state)
-    )
+    ref_grads = torch.autograd.grad((ref_output, ref_final), f32, grad_outputs=(d_output.float(), d_final_state))
 
-    results = simulate_context_parallel(
-        op, cu_seqlens, layout, (q, k, v, gate, beta), d_output, d_final_state
-    )
+    results = simulate_context_parallel(op, cu_seqlens, layout, (q, k, v, gate, beta), d_output, d_final_state)
     for result in results:
         ids = result.token_ids
         check = partial(assert_sharded_matches, dtype=dtype)
@@ -961,10 +922,6 @@ def check_simulated_context_parallel(op, cu_seqlens, layout, inputs, dtype=torch
         names = ("dq", "dk", "dv", "dgate", "dbeta")
         budgets = {}
         if op.factory is kda_inputs:
-            budgets["dbeta"] = kda_dbeta_pack_budget(
-                (q, k, v, gate, beta), ref_grads[2], ids, dtype=dtype
-            )
-        for name, actual, expected, reference in zip(
-            names, result.grads, expected_grads, ref_grads, strict=True
-        ):
+            budgets["dbeta"] = kda_dbeta_pack_budget((q, k, v, gate, beta), ref_grads[2], ids, dtype=dtype)
+        for name, actual, expected, reference in zip(names, result.grads, expected_grads, ref_grads, strict=True):
             check(name, actual, reference[:, ids], expected[:, ids], budget=budgets.get(name))

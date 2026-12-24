@@ -59,7 +59,7 @@ class SemanticModelQueryResponseOut(UniversalBaseModel):
 
     truncated: typing.Optional[bool] = pydantic.Field(default=None)
     """
-    True when the query produced more rows than 'limit' and the result was cut; raise 'limit' or add filters to see the rest
+    True when the query produced more rows than 'limit' and the result was cut; raise 'limit' (up to 5000) or add filters to see the rest
     """
 
     if IS_PYDANTIC_V2:

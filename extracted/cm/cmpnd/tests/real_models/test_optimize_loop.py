@@ -45,6 +45,7 @@ import pytest
 
 import cmpnd
 import cmpnd.exporter
+from tests._platform_http import PlatformHTTP
 from tests.e2e import committee_task
 from tests.e2e.helpers import named_program, platform_client
 from tests.real_models import _provider
@@ -62,13 +63,7 @@ pytestmark = [pytest.mark.forall_workers, _provider.requires_platform()]
 
 class _ServerClient:
     def __init__(self):
-        import httpx
-
-        self._client = httpx.Client(
-            base_url=PLATFORM_ENDPOINT,
-            headers={"X-API-Key": PLATFORM_API_KEY or "", "Content-Type": "application/json"},
-            timeout=30.0,
-        )
+        self._client = PlatformHTTP(PLATFORM_ENDPOINT, PLATFORM_API_KEY or "")
 
     def close(self):
         self._client.close()

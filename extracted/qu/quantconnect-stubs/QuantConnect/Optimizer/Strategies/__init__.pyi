@@ -77,7 +77,7 @@ class StepBaseOptimizationStrategy(System.Object, QuantConnect.Optimizer.Strateg
     @property
     def initialized(self) -> bool:
         """
-        Indicates was strategy initialized or no
+        Indicates whether strategy was initialized or not
         
         
         This Property is protected.
@@ -132,7 +132,7 @@ class StepBaseOptimizationStrategy(System.Object, QuantConnect.Optimizer.Strateg
 
     @property
     def solution(self) -> QuantConnect.Optimizer.OptimizationResult:
-        """Keep the best found solution - lean computed job result and corresponding  parameter set"""
+        """Keep the best found solution - lean compute job result and corresponding  parameter set"""
         ...
 
     @solution.setter
@@ -196,7 +196,7 @@ class StepBaseOptimizationStrategy(System.Object, QuantConnect.Optimizer.Strateg
 
     def push_new_results(self, result: QuantConnect.Optimizer.OptimizationResult) -> None:
         """
-        Checks whether new lean compute job better than previous and run new iteration if necessary.
+        Checks whether new lean compute job is better than previous and runs new iteration if necessary.
         
         :param result: Lean compute job result and corresponding parameter set
         """
@@ -220,7 +220,7 @@ class GridSearchOptimizationStrategy(QuantConnect.Optimizer.Strategies.StepBaseO
 
     def push_new_results(self, result: QuantConnect.Optimizer.OptimizationResult) -> None:
         """
-        Checks whether new lean compute job better than previous and run new iteration if necessary.
+        Checks whether new lean compute job is better than previous and runs new iteration if necessary.
         
         :param result: Lean compute job result and corresponding parameter set
         """
@@ -254,7 +254,7 @@ class EulerSearchOptimizationStrategy(QuantConnect.Optimizer.Strategies.StepBase
 
     def push_new_results(self, result: QuantConnect.Optimizer.OptimizationResult) -> None:
         """
-        Checks whether new lean compute job better than previous and run new iteration if necessary.
+        Checks whether new lean compute job is better than previous and runs new iteration if necessary.
         
         :param result: Lean compute job result and corresponding parameter set
         """

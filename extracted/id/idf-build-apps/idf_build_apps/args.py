@@ -189,17 +189,7 @@ class GlobalArguments(BaseArguments):
             action='count',
         ),
     ] = Field(
-        description='Show DEBUG logs with -v. The default level is INFO; -v and -q offset each other',
-        default=0,
-    )
-    quiet: Annotated[
-        int,
-        CliOption(
-            shorthand='-q',
-            action='count',
-        ),
-    ] = Field(
-        description='Show only WARNING and above with -q, or ERROR and above with -qq',
+        description='Verbosity level. By default set to WARNING. Specify -v for INFO, -vv for DEBUG',
         default=0,
     )
     log_file: t.Optional[str] = Field(
@@ -219,12 +209,10 @@ class GlobalArguments(BaseArguments):
     def model_post_init(self, __context: Any) -> None:
         super().model_post_init(__context)
 
-        setup_logging(self.verbose, self.log_file, not self.no_color, quiet=self.quiet)
+        setup_logging(self.verbose, self.log_file, not self.no_color)
 
 
 class DependencyDrivenBuildArguments(GlobalArguments):
-    _logged_dependency_deactivation: bool = False
-
     manifest_files: Annotated[
         t.Optional[t.List[t.Union[Path, str]]],
         TO_LIST_VALIDATOR,
@@ -389,7 +377,7 @@ class DependencyDrivenBuildArguments(GlobalArguments):
                     posix_path = Path(path).as_posix()
                     for regex in exclude_regexes:
                         if regex.search(posix_path):
-                            LOGGER.debug('Excluding manifest file %s due to excluded regex match', path)
+                            LOGGER.debug(f'Excluding manifest file {path} due to excluded regex match')
                             break
                     else:
                         filtered_paths.add(path)
@@ -427,13 +415,11 @@ class DependencyDrivenBuildArguments(GlobalArguments):
             and self.modified_components is not None
             and set(self.modified_components).intersection(self.deactivate_dependency_driven_build_by_components)
         ):
-            if not self._logged_dependency_deactivation:
-                LOGGER.info(
-                    'Build all apps since modified components %s matches ignored components %s',
-                    ', '.join(self.modified_components),
-                    ', '.join(self.deactivate_dependency_driven_build_by_components),
-                )
-                self._logged_dependency_deactivation = True
+            LOGGER.info(
+                'Build all apps since modified components %s matches ignored components %s',
+                ', '.join(self.modified_components),
+                ', '.join(self.deactivate_dependency_driven_build_by_components),
+            )
             return False
 
         # not check since deactivate_dependency_driven_build_by_filepatterns is passed and matched
@@ -444,13 +430,11 @@ class DependencyDrivenBuildArguments(GlobalArguments):
                 self.modified_files, self.deactivate_dependency_driven_build_by_filepatterns, self.manifest_rootpath
             )
         ):
-            if not self._logged_dependency_deactivation:
-                LOGGER.info(
-                    'Build all apps since modified files %s matches ignored file patterns %s',
-                    ', '.join(self.modified_files),
-                    ', '.join(self.deactivate_dependency_driven_build_by_filepatterns),
-                )
-                self._logged_dependency_deactivation = True
+            LOGGER.info(
+                'Build all apps since modified files %s matches ignored file patterns %s',
+                ', '.join(self.modified_files),
+                ', '.join(self.deactivate_dependency_driven_build_by_filepatterns),
+            )
             return False
 
         return True
@@ -684,10 +668,6 @@ class FindBuildArguments(DependencyDrivenBuildArguments):
         if not self.paths:
             raise InvalidCommand('At least one path must be specified')
 
-        if self.include_all_apps:
-            self.include_skipped_apps = True
-            self.include_disabled_apps = True
-
         if not self.target:
             LOGGER.debug('--target is missing. Set --target as "all".')
             self.target = 'all'
@@ -698,32 +678,31 @@ class FindBuildArguments(DependencyDrivenBuildArguments):
         default_build_targets: t.List[str] = []
         # Step 1: Determine base targets
         if self.default_build_targets:
-            LOGGER.debug('--default-build-targets is set, using `%s`', self.default_build_targets)
+            LOGGER.info('--default-build-targets is set, using `%s`', self.default_build_targets)
             default_build_targets = deepcopy(self.default_build_targets)
         elif SUPPORTED_TARGETS:
-            LOGGER.debug('Using default SUPPORTED_TARGETS: %s', SUPPORTED_TARGETS)
+            LOGGER.info('Using default SUPPORTED_TARGETS: %s', SUPPORTED_TARGETS)
             default_build_targets = deepcopy(SUPPORTED_TARGETS)
 
         if self.enable_preview_targets:
-            LOGGER.debug('--enable-preview-targets is set, adding preview targets `%s`', PREVIEW_TARGETS)
+            LOGGER.info('--enable-preview-targets is set, adding preview targets `%s`', PREVIEW_TARGETS)
             default_build_targets.extend(PREVIEW_TARGETS)
 
         if self.additional_build_targets:
-            LOGGER.debug('--additional-build-targets is set, adding `%s`', self.additional_build_targets)
+            LOGGER.info('--additional-build-targets is set, adding `%s`', self.additional_build_targets)
             default_build_targets.extend(self.additional_build_targets)
 
         res = []
         for _t in set(default_build_targets):
             if _t not in ALL_TARGETS:
                 LOGGER.warning(
-                    'Ignoring... Unrecognizable target %s specified. Current ESP-IDF available targets: %s',
-                    _t,
-                    ALL_TARGETS,
+                    f'Ignoring... Unrecognizable target {_t} specified. '
+                    f'Current ESP-IDF available targets: {ALL_TARGETS}'
                 )
                 continue
 
             if self.disable_targets and _t in self.disable_targets:
-                LOGGER.debug('Ignoring... Target %s is in the disabled targets list.', _t)
+                LOGGER.info(f'Ignoring... Target {_t} is in the disabled targets list.')
                 continue
 
             res.append(_t)
@@ -807,6 +786,10 @@ class FindArguments(FindBuildArguments):
 
     def model_post_init(self, __context: Any) -> None:
         super().model_post_init(__context)
+
+        if self.include_all_apps:
+            self.include_skipped_apps = True
+            self.include_disabled_apps = True
 
         if self.output and self.output.endswith('.json') and self.output_format in ['raw', None]:
             LOGGER.debug('Detecting output file ends with ".json", writing as json file.')
@@ -911,10 +894,7 @@ class BuildArguments(FindBuildArguments):
     )
     fail_on_log_regex: t.Optional[str] = Field(
         description='Build fails when a line in the build output matches this regex pattern. '
-        'If not set, the default pattern '
-        r'``(?:error|warning):|^CMake (?:Deprecation |Internal )?(?:Warning|Error)(?: \([\w -]+\))?'
-        r'(?: at .+:(?:\d+|DEFERRED)(?: \(\w+\))?| in .+)?:$`` '
-        'with case-insensitive matching is used',
+        'If not set, the default pattern "(?:error|warning):" with case-insensitive matching is used',
         default=None,
     )
 
@@ -1163,4 +1143,4 @@ def apply_config_file(config_file: t.Optional[str] = None, reset: bool = False) 
             for cls in _subclasses(BaseArguments):
                 cls.CONFIG_FILE_PATH = p
         else:
-            LOGGER.warning('Config file %s does not exist. Ignoring...', config_file)
+            LOGGER.warning(f'Config file {config_file} does not exist. Ignoring...')

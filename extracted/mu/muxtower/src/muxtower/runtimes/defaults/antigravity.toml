@@ -15,6 +15,9 @@ processes = "agy"
 hooks = "agy-events"
 plan = "antigravity"
 option_values = ["--mode", "--model", "--effort"]
+model_args = ["--model", "{model}"]
+model_options = ["--model"]
+# No effort to pick: which levels its `--effort` takes was not checked.
 auto_approve_states = []
 busy_stale_seconds = 20
 

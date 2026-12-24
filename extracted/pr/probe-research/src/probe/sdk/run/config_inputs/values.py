@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ...catalog.catalog import credential_in_uri
+from ...catalog.uri_credentials import find_uri_credential
 from ...catalog.refs import SourceRef
 from ...catalog.vocab import SOURCE_KEY_PREFIXES, SOURCE_URI_SCHEMES
 from .reasons import UnresolvedReason
@@ -27,13 +27,14 @@ class UseTarget:
     reason: UnresolvedReason | None = None
 
 
-def to_use_target(value: str) -> UseTarget:
+def to_use_target(value: str, *, is_kept: bool = False) -> UseTarget:
     """The `/uses` target for one config value. A credential in the value as written refuses it here,
-    so a token never leaves the machine, even inside an `other:` key."""
+    so a token never leaves the machine, even inside an `other:` key; not when the run keeps its text (``is_kept``),
+    where `record_use` takes it out for a server that cannot keep it."""
     raw = value.strip()
     if not raw:
         return UseTarget(reason=UnresolvedReason.BAD_VALUE)
-    if credential_in_uri(raw) is not None:
+    if not is_kept and find_uri_credential(raw) is not None:
         return UseTarget(reason=UnresolvedReason.CREDENTIAL)
     scheme, separator, _ = raw.partition("://")
     if separator:

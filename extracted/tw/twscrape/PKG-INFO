@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: twscrape
-Version: 0.21.1
+Version: 0.22.0
 Summary: Twitter GraphQL and Search API implementation with SNScrape data models
 Project-URL: repository, https://github.com/vladkens/twscrape
 Author-email: vladkens <v.pronsky@gmail.com>
@@ -41,7 +41,7 @@ Description-Content-Type: text/markdown
 twscrape is an async Python library and CLI for X/Twitter Search and GraphQL endpoints. It runs on your own account pool, keeps sessions in SQLite, rotates accounts when an endpoint is rate-limited, and returns either parsed SNScrape-style models or raw API responses.
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/vladkens/twscrape/840a475944e19d3bfccff1d4a5ec0e3a723b0c61/.github/example.png" alt="example of cli usage" height="400px">
+  <img src="https://raw.githubusercontent.com/vladkens/twscrape/ab111eff3599ec164698fb205b9c44ad7901a985/.github/example.png" alt="example of cli usage" height="400px">
 </div>
 
 ## Install
@@ -56,25 +56,11 @@ twscrape uses [curl-cffi](https://github.com/lexiforest/curl_cffi) by default, w
 
 - Search and GraphQL X/Twitter API methods
 - Async/await API for running multiple scrapers concurrently
-- Login flow with optional email verification code retrieval
+- Login flow with optional email verification code retrieval, when X allows password login
 - Cookie-based account setup
 - Saved account sessions and per-account proxies
 - Raw Twitter API responses and parsed SNScrape-compatible models
 - Automatic account switching across rate-limited operations
-
-## Sponsor
-
-<p align="center">
-  <a href="https://proxy-seller.com/?utm_source=github&utm_medium=referral&utm_campaign=partner_promo&utm_term=github&partner=A5588ADD6A634EF3">
-    <img src="https://raw.githubusercontent.com/vladkens/twscrape/840a475944e19d3bfccff1d4a5ec0e3a723b0c61/.github/proxyseller.png" alt="Proxy-Seller banner" width="600">
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://proxy-seller.com/?utm_source=github&utm_medium=referral&utm_campaign=partner_promo&utm_term=github&partner=A5588ADD6A634EF3"><strong>Proxy-Seller</strong></a> provides residential, ISP, IPv4 and IPv6 proxies in 220+ locations, from $0.70 per GB, with 24/7 support.
-</p>
-
-<p align="center">Promo code <code>TWSCRAPE</code> gives 15% off ISP, IPv4 and residential proxies.</p>
 
 ## Start With Cookies
 
@@ -96,7 +82,7 @@ twscrape add_cookie my_account
 
 Cookie accounts that include `auth_token` and `ct0` are activated immediately; no `login_accounts` step is needed.
 
-Ready-to-use cookie accounts are available from [this provider](https://kutt.to/ueeM5f). Proxy users can bring their own proxies or use [Proxy-Seller](https://proxy-seller.com/?utm_source=github&utm_medium=referral&utm_campaign=partner_promo&utm_term=github&partner=A5588ADD6A634EF3). These are referral links.
+Ready-to-use cookie accounts are available from [this provider](https://kutt.to/ueeM5f). This is a referral link.
 
 X/Twitter's Terms of Service discourage using multiple accounts. Use this project responsibly and at your own discretion.
 
@@ -139,6 +125,8 @@ api = API(raise_when_no_account=True, wait_timeout=30, wait_interval=1)
 ```
 
 `wait_timeout` limits how long to wait for a locked account, `wait_interval` controls how often the pool checks again, and `raise_when_no_account` raises `NoAccountError` instead of ending the operation. By default, twscrape waits indefinitely while active accounts are locked.
+
+X answers a banned session with a 403 that gives no reason, so twscrape deactivates the account on it. Working accounts sometimes get it too: `API(deactivate_on_403=False)` cools the account for 15 minutes instead, at the cost of retrying a banned one every 15 minutes.
 
 X sometimes sends a tweet without its author's profile. The tweet is still returned, with a placeholder `tweet.user` (the same goes for retweeted and quoted tweets): only `id` is known, plus `username` and sometimes `displayname` when the referencing tweet names the author. Its counts are 0, `created` is the Unix epoch and `profileImageUrl` is empty, which never happens for a real profile, so check `tweet.user.profileImageUrl == ""` before storing user stats.
 
@@ -183,6 +171,7 @@ Tweets:
 tweet_id = 20
 
 await api.tweet_details(tweet_id)  # Tweet
+await api.tweets_by_ids([tweet_id, 1649191520250245121])  # list[Tweet | None], in request order
 await gather(api.tweet_replies(tweet_id, limit=20))  # list[Tweet]
 await gather(api.tweet_thread(tweet_id, limit=20))  # list[Tweet]
 await gather(api.retweeters(tweet_id, limit=20))  # list[User]
@@ -196,6 +185,7 @@ user_login = "xdevelopers"
 user_id = 2244994945
 
 await api.user_by_id(user_id)  # User
+await api.users_by_ids([user_id, 783214])  # list[User | None], in request order
 await api.user_by_login(user_login)  # User
 await api.user_about(user_login)  # AccountAbout
 await gather(api.following(user_id, limit=20))  # list[User]
@@ -245,9 +235,9 @@ A failed request raises instead of looking like an empty result:
 - `AbortReqError` when twscrape gives up on a request, for example on an HTML block page, including `GqlFeaturesOutdatedError` when X requires GraphQL features twscrape can't enable
 - `ApiError`, its subclass, when X answers with errors and no data; a busy or timed-out X (`LoadShed`, `DeadlineExceeded`) is retried a few times first
 - `XClIdParseError` when the X client transaction ID can't be generated
-- `ParseError` when `tweet_details()`, `user_about()` or `community_info()` gets the requested object but twscrape can't parse it; its subclass `UserParseError` for `user_by_id()` and `user_by_login()`
+- `ParseError` when `tweet_details()`, `tweets_by_ids()`, `user_about()` or `community_info()` gets the requested object but twscrape can't parse it; its subclass `UserParseError` for `user_by_id()`, `users_by_ids()` and `user_by_login()`
 
-A paginated method raises on the page that failed, after yielding the earlier pages, and skips single items it can't parse. `None` from `tweet_details()`, `user_by_id()`, `user_by_login()`, `user_about()` or `community_info()` means X has no such object (or no account was available and `raise_when_no_account` is off). In the CLI, a failed request exits with code 1 without a traceback.
+A paginated method raises on the page that failed, after yielding the earlier pages, and skips single items it can't parse. `None` from `tweet_details()`, `user_by_id()`, `user_by_login()`, `user_about()` or `community_info()`, or in place of an item in the `users_by_ids()` or `tweets_by_ids()` list, means X has no such object (or no account was available and `raise_when_no_account` is off). In the CLI, a failed request exits with code 1 without a traceback.
 
 ## CLI
 
@@ -261,10 +251,12 @@ Commands:
 ```bash
 twscrape search "QUERY" --limit=20
 twscrape tweet_details TWEET_ID
+twscrape tweets_by_ids TWEET_ID [TWEET_ID ...]
 twscrape tweet_replies TWEET_ID --limit=20
 twscrape tweet_thread TWEET_ID --limit=20
 twscrape retweeters TWEET_ID --limit=20
 twscrape user_by_id USER_ID
+twscrape users_by_ids USER_ID [USER_ID ...]
 twscrape user_by_login USERNAME
 twscrape user_about USERNAME
 twscrape user_media USER_ID --limit=20
@@ -305,7 +297,7 @@ twscrape add_accounts ./accounts.txt username:password:email:email_password
 twscrape login_accounts
 ```
 
-`twscrape login_accounts` starts the login flow for each inactive account. If X asks for email verification and `email_password` is available, twscrape tries to read the code through IMAP and saves the resulting cookies for later use.
+`twscrape login_accounts` starts the login flow for each inactive account. If X asks for email verification and `email_password` is available, twscrape tries to read the code through IMAP and saves the resulting cookies for later use. When X refuses password login, the log shows `(366) flow name login is currently not accessible`: add such accounts from browser cookies, see [Start With Cookies](#start-with-cookies).
 
 `line_format` describes how each line is split. Supported tokens:
 
@@ -344,6 +336,7 @@ twscrape stats
 twscrape relogin user1 user2
 twscrape relogin_failed
 twscrape reactivate user1 user2
+twscrape deactivate user1 user2
 twscrape reset_locks
 twscrape delete_inactive
 twscrape del_accounts user1 user2
@@ -352,10 +345,10 @@ twscrape del_accounts user1 user2
 `twscrape accounts` prints the current account state:
 
 ```text
-username  logged_in  active  last_used            total_req  error_msg
-user1     True       True    2023-05-20 03:20:40  100        None
-user2     True       True    2023-05-20 03:25:45  120        None
-user3     False      False   None                 120        Login error
+username  logged_in  active  restricted  last_used            total_req  error_msg
+user1     True       True    False       2023-05-20 03:20:40  100        None
+user2     True       True    True        2023-05-20 03:25:45  120        None
+user3     False      False   False       None                 120        Login error
 ```
 
 ## Limits
@@ -363,6 +356,10 @@ user3     False      False   None                 120        Login error
 `limit` is the target number of parsed objects, not a page size. X/Twitter controls page size per endpoint, so a call can return fewer or more objects than requested.
 
 Rate limits are tracked per account and per endpoint. When an account is limited for one operation, twscrape locks it for that operation until the reset time and tries another active account.
+
+X suspends some accounts into a read-only mode: they still work on most operations, but `SearchTimeline`, `UsersByRestIds` and `ListLatestTweetsTimeline` answer them with a 404. After three 404s in a row on any operation, twscrape asks X whether the account is suspended; if so, it marks the account `restricted`, no longer uses it for those operations, and tries another active account. `twscrape reactivate` clears the mark.
+
+When `SearchTimeline` explicitly rejects a suspended account with the `LatestTabSrpDenySuspendedUsers` error, twscrape applies the same restriction immediately.
 
 `user_tweets` and `user_tweets_and_replies` are limited by X/Twitter to about 3200 tweets.
 

@@ -4,7 +4,7 @@ use crate::{
 	Input,
 	error::PResult,
 	lossless::TokenKind,
-	span::{Span, Syntax},
+	span::{InputExt, Span, Syntax},
 };
 
 pub const SINGLE_DELIMITER: &str = "`";

@@ -2,8 +2,7 @@ import logging
 from _ctypes import COMError
 from collections.abc import Callable, Iterator, Sequence
 from ctypes import WINFUNCTYPE, Structure, c_void_p
-from typing import TYPE_CHECKING, Any, Optional
-from typing import Union as _UnionT
+from typing import TYPE_CHECKING, Any
 
 import comtypes
 from comtypes import GUID, IUnknown, hresult
@@ -32,27 +31,30 @@ class E_NotImplemented(Exception):
     """COM method is not implemented"""
 
 
-def HRESULT_FROM_WIN32(errcode: Optional[int]) -> int:
-    "Convert a Windows error code into a HRESULT value."
-    if errcode is None:
-        return 0x80000000
-    if errcode & 0x80000000:
-        return errcode
-    return (errcode & 0xFFFF) | 0x80070000
-
-
 def winerror(exc: Exception) -> int:
     """Return the windows error code from a WindowsError or COMError
     instance."""
     if isinstance(exc, COMError):
-        return exc.hresult
+        hr = exc.hresult
+        # Raising COMError signals failure.  hresult=0 (S_OK) has no meaning
+        # on an error path—treat it like OSError with winerror=None and fall
+        # back to E_FAIL.
+        if hr == 0:
+            _warn_on_err_code_zero()
+            return hresult.E_FAIL
+        return hr
     elif isinstance(exc, WindowsError):
         code = exc.winerror
-        if isinstance(code, int):
-            return code
         # Sometimes, a WindowsError instance has no error code.  An access
         # violation raised by ctypes has only text, for example.  In this
         # cases we return a generic error code.
+        # winerror=0 is treated the same way, so that the result is never 0
+        # (S_OK) on an error path.
+        if isinstance(code, int):
+            if code == 0:
+                _warn_on_err_code_zero()
+                return hresult.E_FAIL
+            return code
         return hresult.E_FAIL
     raise TypeError(
         f"Expected comtypes.COMERROR or WindowsError instance, got {type(exc).__name__}"
@@ -68,10 +70,26 @@ def _do_implement(interface_name: str, method_name: str) -> Callable[..., int]:
     return _not_implemented
 
 
+def _warn_on_err_code_zero() -> None:
+    """Warn that an error code 0 was converted to E_FAIL.
+
+    `HRESULT_FROM_WIN32(0)` returns `S_OK` to match the Windows macro
+    `(HRESULT)(x) <= 0 ? (HRESULT)(x) : ...`.  On an error path this would
+    incorrectly report success and swallow the exception.  The caller must
+    replace it with `E_FAIL` (the same generic failure `winerror` uses when
+    a `WindowsError` has no code) so that a failure is never reported as
+    success.
+    """
+    _warning(
+        "HRESULT_FROM_WIN32(0) is S_OK; using E_FAIL instead so "
+        "that the failure is not reported as success"
+    )
+
+
 def catch_errors(
     obj: "hints.COMObject",
     mth: Callable[..., Any],
-    paramflags: Optional[tuple["hints.ParamFlagType", ...]],
+    paramflags: tuple["hints.ParamFlagType", ...] | None,
     interface: type[IUnknown],
     mthname: str,
 ) -> Callable[..., Any]:
@@ -90,7 +108,7 @@ def catch_errors(
                 mthname,
                 exc_info=True,
             )
-            return HRESULT_FROM_WIN32(winerror(details))
+            return hresult.HRESULT_FROM_WIN32(winerror(details))
         except E_NotImplemented:
             _warning("Unimplemented method %s.%s called", interface.__name__, mthname)
             return hresult.E_NOTIMPL
@@ -120,7 +138,7 @@ def catch_errors(
 def hack(
     inst: "hints.COMObject",
     mth: Callable[..., Any],
-    paramflags: Optional[tuple["hints.ParamFlagType", ...]],
+    paramflags: tuple["hints.ParamFlagType", ...] | None,
     interface: type[IUnknown],
     mthname: str,
 ) -> Callable[..., Any]:
@@ -189,7 +207,7 @@ def hack(
                 msg = str(details)
             else:
                 msg = f"{source}: {descr}"
-            hr = HRESULT_FROM_WIN32(hr)
+            hr = hresult.HRESULT_FROM_WIN32(winerror(err))
             return ReportError(msg, iid=interface._iid_, clsid=clsid, hresult=hr)
         except OSError as details:
             _error(
@@ -198,7 +216,7 @@ def hack(
                 mthname,
                 exc_info=True,
             )
-            hr = HRESULT_FROM_WIN32(winerror(details))
+            hr = hresult.HRESULT_FROM_WIN32(winerror(details))
             return ReportException(hr, interface._iid_, clsid=clsid)
         except E_NotImplemented:
             _warning("Unimplemented method %s.%s called", interface.__name__, mthname)
@@ -228,8 +246,8 @@ class _MethodFinder:
         self,
         interface: type[IUnknown],
         mthname: str,
-        paramflags: Optional[tuple["hints.ParamFlagType", ...]],
-        idlflags: _UnionT["_ComIdlFlags", "_DispIdlFlags"],
+        paramflags: tuple["hints.ParamFlagType", ...] | None,
+        idlflags: "_ComIdlFlags | _DispIdlFlags",
     ) -> Callable[..., Any]:
         mth = self.find_impl(interface, mthname, paramflags, idlflags)
         if mth is None:
@@ -250,9 +268,9 @@ class _MethodFinder:
         self,
         interface: type[IUnknown],
         mthname: str,
-        paramflags: Optional[tuple["hints.ParamFlagType", ...]],
-        idlflags: _UnionT["_ComIdlFlags", "_DispIdlFlags"],
-    ) -> Optional[Callable[..., Any]]:
+        paramflags: tuple["hints.ParamFlagType", ...] | None,
+        idlflags: "_ComIdlFlags | _DispIdlFlags",
+    ) -> Callable[..., Any] | None:
         fq_name = f"{interface.__name__}_{mthname}"
         if interface._case_insensitive_:
             # simple name, like 'QueryInterface'

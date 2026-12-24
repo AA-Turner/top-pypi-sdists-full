@@ -826,3 +826,17 @@ def test_awkward_ListArray_getitem_next_array_advanced_49():
 	assert tocarry == pytest_tocarry
 
 
+def test_awkward_ListArray_getitem_next_array_advanced_50():
+	tocarry = [123, 123]
+	toadvanced = [123, 123]
+	fromstarts = [0, 2]
+	fromstops = [2, 2]
+	fromarray = [-1, 0]
+	fromadvanced = [1, 0]
+	lenstarts = 2
+	lencontent = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_array_advanced')
+	with pytest.raises(Exception):
+		funcPy(tocarry = tocarry,toadvanced = toadvanced,fromstarts = fromstarts,fromstops = fromstops,fromarray = fromarray,fromadvanced = fromadvanced,lenstarts = lenstarts,lencontent = lencontent)
+
+

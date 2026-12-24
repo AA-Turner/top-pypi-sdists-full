@@ -808,6 +808,13 @@ ANNOUNCEMENT_OPERATIONS: tuple[Operation, ...] = (
         agent_rung=PERSON_ONLY,
     ),
     Operation(
+        "announcements_resume_deliveries", ("resume-deliveries",), "Put the named X Deliveries that wait on a pause or the budget back to ready, as the site's own role: what `resume` and `settings set --budget` do after they lift the guard.", "write",
+        obj({"deliveries": many(text(), "The ids of the Deliveries the caller read as blocked on a pause or the budget."), "now": text("The time they are due again, as an ISO timestamp.")}, ("deliveries",)),
+        record({"resumed": many({"type": "object"})}, ("resumed",)), ("constraint_conflict",),
+        (Example({"deliveries": [], "now": "2026-12-23T22:00:00Z"}, {"resumed": []}),), group="announcements", command_line=NOT_ON_THE_COMMAND_LINE, agent_rung=PERSON_ONLY,
+        notes="The announcements write door's step behind `resume` and a bigger budget, because a person's own token may not write a Delivery. A Delivery that is no longer blocked on a pause or the budget is left as it is.",
+    ),
+    Operation(
         "announcements_settings_show", ("settings", "show"), "Show the site's announcement settings: mode, the rules (numbered, each with its Story types, sections, bar and when it took effect), account, budget, prices and the pause.", "read",
         obj({}), record({"settings": SETTINGS, "connection": {"type": "object", "description": "The X connection's status: connection, handle, accountId and refresh health. Never a secret."}}, ("settings", "connection")), (),
         (Example({}, {"settings": _EX_SETTINGS, "connection": {"connection": "connected", "handle": "@mom_test", "accountId": "mom"}}),), group="announcements",
@@ -862,6 +869,62 @@ ANNOUNCEMENT_OPERATIONS: tuple[Operation, ...] = (
         notes="An admin of the site, a person or an agent in the admin's session. It saves the app keys the console's Save keys button saves, and the answer never carries the secret: a --dry-run shows it as (hidden). "
               "At a terminal, run it with no flags: it asks for the client ID and the secret (hidden). The secret is never a flag: set PAPYRUS_X_CLIENT_SECRET, or pipe it in (`printf %s \"$SECRET\" | papyrus announcements save-x-app-keys --client-id ID`). "
               "Connecting the account itself is still the browser step (`announcements connection show`).",
+    ),
+    Operation(
+        "announcements_linkedin_status", ("linkedin", "show"), "Show the LinkedIn connection: who posts (a company page or a member), whether it is connected, the permissions granted, how many days of access are left and a warning before they run out.", "read",
+        obj({}), record({"status": {"type": "object", "description": "authorType, authorId, authorUrn, connection, scopes, connectedAt, accessExpiresAt, accessDaysLeft, refreshesItself, warning and clientId. Never a secret."}}, ("status",)), (),
+        (Example({}, {"status": {"authorType": "organization", "authorId": "5515715", "authorUrn": "urn:li:organization:5515715", "connection": "connected", "accessDaysLeft": 41, "refreshesItself": False, "warning": None}}),), group="announcements",
+        notes="LinkedIn access lasts sixty days and only approved partners get a refresh token, so the owner signs in again before the days run out: `warning` says so ten days before. "
+              "The app's keys are saved with `announcements save-linkedin-app-keys`, the author is chosen with `announcements linkedin author`, and the sign-in is `announcements linkedin connect` then `announcements linkedin complete`.",
+    ),
+    Operation(
+        "announcements_linkedin_save_app", ("save-linkedin-app-keys",), "Save the LinkedIn developer app's client ID and client secret: the secret into SSM SecureString and the ID into the connection record, together.", "write",
+        obj({"clientId": text("The client ID of the LinkedIn app."), "clientSecret": text("The client secret. On the command line it is read from PAPYRUS_LINKEDIN_CLIENT_SECRET or from standard input, never from a flag.")},
+            ("clientId", "clientSecret")),
+        record({"status": record({"connection": text()}, ("connection",)), "saved": flag("True when both the secret and the client ID were saved.")}, ("saved",)), (),
+        (Example({"clientId": "client-id-1", "clientSecret": "client-secret-1"}, {"status": {"connection": "not_connected"}, "saved": True}),), group="announcements",
+        agent_rung=PERSON_ONLY, agent_refusal="blocked",
+        notes="An admin of the site, a person or an agent in the admin's session. The answer never carries the secret: a --dry-run shows it as (hidden). At a terminal, run it with no flags: it asks for the client ID and the secret (hidden). "
+              "The secret is never a flag: set PAPYRUS_LINKEDIN_CLIENT_SECRET, or pipe it in (`printf %s \"$SECRET\" | papyrus announcements save-linkedin-app-keys --client-id ID`).",
+    ),
+    Operation(
+        "announcements_linkedin_set_author", ("linkedin", "author"), "Choose who posts on LinkedIn: a company page (give its numeric id) or the member who signs in.", "write",
+        obj({"authorType": {"type": "string", "enum": ["organization", "person"], "description": "organization posts as a company page (scope w_organization_social); person posts as the member who signs in (w_member_social)."},
+             "authorId": text("The company page's numeric id, the number in its admin address (linkedin.com/company/<number>/admin). Not used for a person: LinkedIn tells us who signed in.")}, ("authorType",)),
+        record({"status": {"type": "object", "description": "The connection as `linkedin show` shows it."}}, ("status",)), (),
+        (Example({"authorType": "organization", "authorId": "5515715"}, {"status": {"authorType": "organization", "authorId": "5515715", "connection": "not_connected"}}),), group="announcements",
+        agent_rung=PERSON_ONLY, agent_refusal="blocked",
+        notes="Changing the author forgets the earlier connection, so the owner signs in again. Company page is the default.",
+    ),
+    Operation(
+        "announcements_linkedin_set_mode", ("linkedin", "mode"), "Choose whether Stories are announced on LinkedIn: off (the default), dry run (drafts and checks, sends nothing) or on.", "write",
+        obj({"mode": {"type": "string", "enum": ["off", "dry_run", "on"], "description": "off announces nothing on LinkedIn; dry_run builds and checks the posts and sends nothing; on sends them."}}, ("mode",)),
+        record({"status": {"type": "object", "description": "The connection as `linkedin show` shows it."}}, ("status",)), (),
+        (Example({"mode": "dry_run"}, {"status": {"mode": "dry_run", "connection": "connected"}}),), group="announcements",
+        agent_rung=PERSON_ONLY, agent_refusal="blocked",
+        notes="LinkedIn has its own mode: X's mode does not turn it on. Dry run and On need a connected LinkedIn author. The site's announcement rules (types, sections and the star bar) decide which Stories qualify, the same as on X; LinkedIn has no budget of its own.",
+    ),
+    Operation(
+        "announcements_linkedin_connect", ("linkedin", "connect"), "Start signing in to LinkedIn: print the address to open as the page's admin, the redirect address to register at LinkedIn and the state to bring back.", "write",
+        obj({"redirectUri": text("The redirect address registered at LinkedIn. Left out, it is the newsroom's callback page.")}),
+        record({"authorizeUrl": text("Open this address, signed in to LinkedIn as the company page's admin or as the member, and approve."), "state": text("Bring this back to `linkedin complete` with the code LinkedIn puts in the address it sends you to."),
+                "redirectUri": text("The address LinkedIn sends you to afterwards. It must be registered exactly in the LinkedIn app's authorized redirect URLs.")}, ("authorizeUrl", "state", "redirectUri")), ("service_unavailable",),
+        (Example({}, {"authorizeUrl": "https://www.linkedin.com/oauth/v2/authorization?response_type=code", "state": "nonce.mac", "redirectUri": "https://news.example.test/newsroom/settings/announcements/linkedin/callback"}),), group="announcements",
+        agent_rung=PERSON_ONLY, agent_refusal="blocked",
+        notes="Needs the app's keys and the author. It writes nothing; the state only proves the sign-in began here.",
+    ),
+    Operation(
+        "announcements_linkedin_complete", ("linkedin", "complete"), "Finish signing in to LinkedIn with the code LinkedIn gave and the state from `linkedin connect`.", "write",
+        obj({"code": text("The `code` in the address LinkedIn sent you to."), "state": text("The state `linkedin connect` printed."), "redirectUri": text("The same redirect address `linkedin connect` printed.")}, ("code", "state", "redirectUri")),
+        record({"status": {"type": "object", "description": "The connection as `linkedin show` shows it."}}, ("status",)), (),
+        (Example({"code": "code-1", "state": "nonce.mac", "redirectUri": "https://news.example.test/newsroom/settings/announcements/linkedin/callback"}, {"status": {"connection": "connected", "accessDaysLeft": 60}}),), group="announcements",
+        agent_rung=PERSON_ONLY, agent_refusal="blocked",
+        notes="Checks the permission LinkedIn granted, stores the tokens in SSM and lifts a pause for a disconnected account. A code works once.",
+    ),
+    Operation(
+        "announcements_linkedin_disconnect", ("linkedin", "disconnect"), "Forget the LinkedIn tokens and pause LinkedIn announcements.", "write",
+        obj({}), record({"status": {"type": "object", "description": "The connection as `linkedin show` shows it."}}, ("status",)), (),
+        (Example({}, {"status": {"connection": "not_connected"}}),), group="announcements", agent_rung=PERSON_ONLY, agent_refusal="blocked",
     ),
     Operation(
         "announcements_hashtags", ("hashtags", "list"), "List a Story's accepted tagged concepts as hashtags, most-used first: the context the announcement draft proposes its own hashtags from.", "read",
@@ -1342,10 +1405,11 @@ LIST_SETTINGS_OPERATIONS: tuple[Operation, ...] = (
     ),
     Operation(
         "announcements_lists_assemble", ("lists", "assemble"),
-        "Make or refill the coming issue of one list now, instead of waiting for a Story to go live: the assembler's own run for that list, at the rung draft. It writes the issue's Announcement and a draft email Delivery and says what it made. Nothing is approved or sent.",
+        "Make or refill the coming issue of one list now, instead of waiting for a Story to go live: the assembler's own run for that list, at the rung draft. It writes the issue's Announcement and a draft email Delivery and says what it made. A draft that is over its size limit is rebuilt to fit: the machine's own unpinned Stories leave it, worst ranked first, and are listed as left out for size; a Story a person wrote or pinned stays, and an issue a person approved is not touched. --dry-run says what it would do and writes nothing. Nothing is approved or sent.",
         "write",
-        obj({"list": _LIST_ID}, ("list",)),
-        record({"list": text(), "issue": text("The coming issue's once-only key, for example roundup:weekly:2026-W51."), "delivery": text("The draft email Delivery's id; to approve it, `announcements release` it."),
+        obj({"list": _LIST_ID, "dryRun": flag("Check only: say what the issue would keep, take out for size and leave out, and write nothing.")}, ("list",)),
+        record({"list": text(), "issue": text("The coming issue's once-only key, for example roundup:weekly:2026-W51."),
+                "wouldTrim": many(text(), "A dry run: the Stories a refill would take out of the issue because it is over its size limit."), "wouldKeep": many(text(), "A dry run: the Stories the issue would hold afterwards."), "delivery": text("The draft email Delivery's id; to approve it, `announcements release` it."),
                 "entries": many({"type": "object"}, "The issue's entries now, in order: story, title, url, owner (machine or person) and pinned."),
                 "added": many(text(), "The Stories this run added."), "removed": many(text(), "The Stories this run took out."),
                 "leftOut": {"type": "object", "description": "Each Story the run left out, with the reason."}, "version": whole("The Delivery version this run saved; left out when nothing changed."),
@@ -1380,6 +1444,95 @@ LIST_SETTINGS_OPERATIONS: tuple[Operation, ...] = (
 )
 
 OPERATIONS = OPERATIONS + LIST_SETTINGS_OPERATIONS
+
+_RULE_ID = text("The learned rule's id, as `learned show` lists it.")
+_LEARNED_RULE = {"type": "object", "description": "One learned rule: id, channel, kind, guidance, severity, reason, evidence and against (Delivery ids), state (proposed, accepted, rejected or retired) and its history of who, when and why."}
+_LEARNED_RULES_RESULT = record({"version": whole(minimum=0, description="The learned rules' version; 0 is a site that has never saved one."), "rules": many(_LEARNED_RULE, "The rules asked for."),
+                                "accepted": whole("How many accepted rules the drafter reads now.", minimum=0)}, ("version", "rules", "accepted"))
+_LEARNED_RULE_EXAMPLE = {"id": "rule-0123456789abcdef0123", "channel": "x", "kind": "story_published", "guidance": "Open with what changed, not with the company's name.", "severity": "guidance",
+                         "reason": "Two people made the same change.", "evidence": ["announcement-a#x#site#g1", "announcement-b#x#site#g1"], "against": [], "state": "proposed",
+                         "history": [{"state": "proposed", "by": "announce-learner", "at": "2026-12-24T07:00:00Z", "note": "Two people made the same change."}]}
+
+LEARNED_RULE_OPERATIONS_TABLE: tuple[Operation, ...] = (
+    Operation(
+        "announcements_learned_list", ("learned", "list"), "List everything the drafter has learned for a channel: the active examples and the learned rules, each with who, when and how it is doing (drafts sent unedited and changed by a person).", "read",
+        obj({"channel": choice("x"), "kind": text("The kind of announcement, default story_published.")}),
+        record({"examples": many({"type": "object", "description": "An active example: delivery, scope, by, at, reason and health."}, "The active examples, newest first."),
+                "rules": many({"type": "object", "description": "An accepted or retired learned rule: id, state, channel, guidance, severity, accepted, retired and health."}, "The learned rules in force or retired.")}, ("examples", "rules")),
+        ("constraint_conflict", "invalid_input"),
+        (Example({"channel": "x"}, {"examples": [{"delivery": "announcement-1#x#handle#g1", "scope": "channel", "by": "ellie", "at": "2026-12-20T10:00:00Z", "reason": "Open with the verb.",
+                                                  "health": {"drafts": 4, "sentUnedited": 3, "changedByAPerson": 1, "notSent": 0}}], "rules": []}),),
+        group="announcements",
+        notes="Health is read from the stored Deliveries each time, newest first through the account index, back to the oldest item listed. A draft is under an example when it recorded reading it, and under a rule "
+              "when it recorded a writing guideline version that held the rule's file. A rule not yet accepted is not listed here (`learned show` lists every rule).",
+    ),
+    Operation(
+        "announcements_example_stop", ("examples", "stop"), "Turn an example off: the next draft does not read it. It is recorded in the Delivery's history with who and why.", "write",
+        obj({"delivery": text("The Delivery that is the example."), "reason": REASON}, ("delivery", "reason")),
+        record({"id": text(), "exampleState": {"type": ["string", "null"]}, "exampleScope": {"type": ["string", "null"]}}, ("id", "exampleState")), ("not_found", "constraint_conflict", "human_required"),
+        (Example({"delivery": "announcement-1#x#handle#g1", "reason": "It no longer matches how we write."}, {"id": "announcement-1#x#handle#g1", "exampleState": "off", "exampleScope": "channel"}),),
+        group="announcements", positional=("delivery",), agent_rung=PERSON_ONLY,
+        notes="A person's decision, or an agent in an admin's session. Only an active example is turned off. To retire a learned rule use `learned retire`, which saves a guideline version without it.",
+    ),
+    Operation(
+        "announcements_learned_rules_show", ("learned", "show"), "Show the site's learned rules: what the announce drafter learned from people's edits, with the Deliveries that show each and where it stands.", "read",
+        obj({"state": choice("proposed", "accepted", "rejected", "retired"), "rule": _RULE_ID}), _LEARNED_RULES_RESULT, ("not_found",),
+        (Example({"state": "proposed"}, {"version": 3, "rules": [_LEARNED_RULE_EXAMPLE], "accepted": 0}),),
+        group="announcements",
+        notes="Only an accepted rule reaches the drafter. A proposed one waits for an admin; a rejected one is remembered, so the same words are not proposed again unless new Deliveries show them.",
+    ),
+    Operation(
+        "announcements_learned_rules_propose", ("learned", "propose"), "Propose a rule the drafter should follow, with the Deliveries that show it and any that argue against it. It has no effect until an admin accepts it.", "write",
+        obj({"channel": text("The channel the rule is for, for example x, or * for every channel."), "kind": text("The kind of announcement, for example story_published, or * for every kind."),
+             "guidance": text("What the drafter should do, in plain words (at most 600 characters)."), "severity": choice("guidance", "warn"),
+             "reason": REASON, "evidence": text("The Deliveries whose edits show this rule, their ids separated by commas."), "against": text("Deliveries that argue against it, their ids separated by commas.")},
+            ("channel", "kind", "guidance", "reason", "evidence")),
+        _LEARNED_RULES_RESULT, ("constraint_conflict", "invalid_input", "stale_version"),
+        (Example({"channel": "x", "kind": "story_published", "guidance": "Open with what changed, not with the company's name.", "reason": "Two people made the same change.",
+                  "evidence": "announcement-a#x#site#g1,announcement-b#x#site#g1"}, {"version": 3, "rules": [_LEARNED_RULE_EXAMPLE], "accepted": 0}),),
+        group="announcements", agent_rung="prepare",
+        notes="On the signed-in lane the proposal is a request to the site's function, which takes an admin's sign-in. A rule starts as guidance or warn and is never a check that refuses a post: the floors and the checks every draft passes are not changed by it. The same words for the same channel and kind are one rule. "
+              "A rule an admin rejected is refused (constraint_conflict) unless a Delivery not seen before shows it.",
+    ),
+    Operation(
+        "announcements_learned_rules_learn", ("learned", "learn"), "Run the learner now: read what people changed in earlier posts, and propose the rules those edits teach, each tested against the posts people approved unchanged.", "write",
+        obj({"channel": choice("x"), "kind": text("The kind of announcement, default story_published.")}),
+        record({"proposed": many(text(), "The ids of the rules proposed."), "skipped": many({"type": "object"}, "Each candidate it did not propose, with why."),
+                "narrowing": many(text(), "The ids of the proposals to narrow or retire an accepted rule that later edits undid (one for a rule; a later edit strengthens it)."),
+                "notNarrowed": many({"type": "object"}, "Each accepted rule it looked at and left alone, with why."),
+                "editsRead": whole("How many recorded edits it read.", minimum=0), "approvedPostsTested": whole("How many unchanged approved posts it tested the rules against.", minimum=0),
+                "version": whole("The learned rules' version after the run.", minimum=0)}, ("proposed", "skipped", "narrowing", "notNarrowed", "editsRead", "approvedPostsTested", "version")),
+        ("constraint_conflict", "invalid_input"),
+        (Example({"channel": "x"}, {"proposed": ["rule-0123456789abcdef0123"], "skipped": [], "narrowing": [], "notNarrowed": [], "editsRead": 3, "approvedPostsTested": 12, "version": 4}),),
+        group="announcements", agent_rung="prepare",
+        notes="On the signed-in lane it proposes through the site's function, which takes an admin's sign-in. It also holds each accepted rule to the evidence that made it: when people changed drafts written under it in a way that undoes it, it proposes narrowing or retiring that rule, once, and a later edit strengthens the same proposal. It only proposes. One edit with no stated reason proposes nothing; a rule that more unchanged approved posts argue against than edits support is left out and said in `skipped`. "
+              "Nothing it proposes has any effect until an admin accepts it.",
+    ),
+    Operation(
+        "announcements_learned_rules_accept", ("learned", "accept"), "Accept a proposed rule: it is written into the writing guidelines as a new version, so from the next draft the drafter for its channel reads it.", "write",
+        obj({"rule": _RULE_ID, "reason": REASON}, ("rule", "reason")), _LEARNED_RULES_RESULT, ("not_found", "constraint_conflict", "human_required"),
+        (Example({"rule": "rule-0123456789abcdef0123", "reason": "Matches how we write."}, {"version": 4, "rules": [{**_LEARNED_RULE_EXAMPLE, "state": "accepted"}], "accepted": 1}),),
+        group="announcements", positional=("rule",), agent_rung=PERSON_ONLY,
+        notes="An admin only, a person or an agent in that admin's session; an unattended run is told human_required. Only a proposed rule is accepted. It saves a new version of the writing guidelines with the rule as a rule file "
+              "(the publication needs writing guidelines first) and records that version in the rule's history; the drafter reads the guidelines and nothing else.",
+    ),
+    Operation(
+        "announcements_learned_rules_reject", ("learned", "reject"), "Reject a proposed rule. It is remembered, so the same words are not proposed again unless new Deliveries show them.", "write",
+        obj({"rule": _RULE_ID, "reason": REASON}, ("rule", "reason")), _LEARNED_RULES_RESULT, ("not_found", "constraint_conflict", "human_required"),
+        (Example({"rule": "rule-0123456789abcdef0123", "reason": "Too narrow."}, {"version": 4, "rules": [{**_LEARNED_RULE_EXAMPLE, "state": "rejected"}], "accepted": 0}),),
+        group="announcements", positional=("rule",), agent_rung=PERSON_ONLY,
+        notes="An admin only, a person or an agent in that admin's session; an unattended run is told human_required.",
+    ),
+    Operation(
+        "announcements_learned_rules_retire", ("learned", "retire"), "Retire an accepted rule at any time: the next draft does not read it.", "write",
+        obj({"rule": _RULE_ID, "reason": REASON}, ("rule", "reason")), _LEARNED_RULES_RESULT, ("not_found", "constraint_conflict", "human_required"),
+        (Example({"rule": "rule-0123456789abcdef0123", "reason": "No longer wanted."}, {"version": 5, "rules": [{**_LEARNED_RULE_EXAMPLE, "state": "retired"}], "accepted": 0}),),
+        group="announcements", positional=("rule",), agent_rung=PERSON_ONLY,
+        notes="An admin only, a person or an agent in that admin's session. It saves a new version of the writing guidelines without the rule's file. Drafts already made keep their text; what the rule changed is not undone.",
+    ),
+)
+
+OPERATIONS = OPERATIONS + LEARNED_RULE_OPERATIONS_TABLE
 
 RATING_OPERATIONS: tuple[Operation, ...] = (
     Operation(

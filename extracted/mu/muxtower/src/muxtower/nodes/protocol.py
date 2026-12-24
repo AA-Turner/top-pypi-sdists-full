@@ -14,7 +14,8 @@ per-account fields and `logins` came later, as additions an older hub ignores) a
 incidents, `security/`: a list of `IncidentSummary`, whole each time; the hub tells the owner) and `offers`
 (every way it answers, `offers/`: `Offers`, whole, on every link and when they change); a peer ignores
 events it does not know. The hub tells it `plan_usage` too (`PlanUsageSetting`: whether to read them
-at all; a node whose hub never said reads none, so an older hub is never sent what it cannot keep).
+at all; a node whose hub never said reads none, so an older hub is never sent what it cannot keep), and
+`plan_approval` (which choice of a plan Approve picks, `approval/plans.py`).
 The hub asks the node to act on its sessions with requests named like the daemon's own API (`METHODS`), and
 tells it first which version it runs (`hub`: `update.py`). Errors travel as HTTP statuses and come out on
 the other side as the same exception, so a 409 from a node is a 409 from the hub. Since protocol 2 the node
@@ -59,8 +60,10 @@ METHOD_SINCE = {
     "session_usage": 7,
     "fresh_start": 8,
     "side_chat": 9,
+    "send_held_input": 10,
+    "box_state": 11,
 }  # fmt: skip
-PROTOCOL = 9
+PROTOCOL = 11
 assert PROTOCOL == max(METHOD_SINCE.values())
 OLDEST = 1  # the oldest it still speaks
 MAX_FRAME_BYTES = 16 * 1024 * 1024
@@ -75,7 +78,8 @@ METHODS = frozenset({
     "settings", "set_settings", "mint_token", "revoke_token", "names", "default_folder", "ended_bridges",
     "carries", "attachment", "place", "claude_conversation", "shared", "media", "owner_input", "resolve_held_input",
     "send_if_no_dialog", "account_logins", "start_account_login", "account_login_screen", "account_login_input",
-    "resolve_unsent", "interrupt", "session_usage", "fresh_start", "side_chat",
+    "resolve_unsent", "interrupt", "session_usage", "fresh_start", "side_chat", "send_held_input",
+    "box_state",
 })  # fmt: skip
 
 
@@ -139,6 +143,10 @@ class Hello(BaseModel):
     accounts: list[AccountInfo] | None = None
     home_folder: str | None = Field(default=None, description="the home directory on this machine")
     icons: list[IconFrame] = Field(default_factory=list, description="its runtimes' marks (RuntimeInfo.icon)")
+    launch_prefs: bool = Field(
+        default=False,
+        description="whether this node accepts CreateSession.model/effort and CreateRequest.remember_prefs",
+    )
 
 
 class CreateRequest(BaseModel):
@@ -146,6 +154,7 @@ class CreateRequest(BaseModel):
 
     request: CreateSession
     continuation_source: str | None = None
+    remember_prefs: bool = False
 
 
 def agree(protocol: int, oldest: int | None) -> int | None:

@@ -12,6 +12,9 @@ from .logger import logger
 from .login import LoginConfig, login
 from .utils import get_env_bool, parse_cookies, utc
 
+# X refuses these endpoints to suspended (read-only) accounts with an empty 404
+RESTRICTED_QUEUES = {"SearchTimeline", "UsersByRestIds", "ListLatestTweetsTimeline"}
+
 
 class NoAccountError(Exception):
     pass
@@ -22,6 +25,7 @@ class AccountInfo(TypedDict):
     login_method: str
     logged_in: bool
     active: bool
+    restricted: bool
     last_used: datetime | None
     total_req: int
     error_msg: str | None
@@ -43,8 +47,11 @@ class AccountsPool:
         raise_when_no_account=False,
         wait_timeout: float | None = None,
         wait_interval: float = 5.0,
+        deactivate_on_403=True,
     ):
         self._db_file = db_file
+        # False cools an account for 15 minutes on a 403 without a reason instead of deactivating it
+        self.deactivate_on_403 = deactivate_on_403
         self._login_config = login_config or LoginConfig()
         self._raise_when_no_account = raise_when_no_account
         # When every active account is momentarily locked (in-use or rate-limited),
@@ -191,7 +198,11 @@ class AccountsPool:
             return True
         except HttpStatusError as e:
             rep = e.response
-            logger.error(f"Failed to login '{account.username}': {rep.status_code} - {rep.text}")
+            msg = f"Failed to login '{account.username}': {rep.status_code} - {rep.text}"
+            # (366) flow name login is currently not accessible: X refuses password login
+            if '"code":366' in rep.text:
+                msg += f"; set its session from browser cookies instead: twscrape add_cookie {account.username}"
+            logger.error(msg)
             return False
         except Exception as e:
             logger.error(f"Failed to login '{account.username}': {e}")
@@ -280,6 +291,14 @@ class AccountsPool:
         """
         await execute(self._db_file, qs, {"username": username})
 
+    async def mark_restricted(self, username: str):
+        qs = "UPDATE accounts SET restricted = true WHERE username = :username"
+        await execute(self._db_file, qs, {"username": username})
+
+    @staticmethod
+    def _usable(queue: str) -> str:
+        return "active = true AND NOT restricted" if queue in RESTRICTED_QUEUES else "active = true"
+
     async def _get_and_lock(self, queue: str, condition: str) -> Account | None:
         # if space in condition, it's a subquery, otherwise it's username
         condition = f"({condition})" if " " in condition else f"'{condition}'"
@@ -312,7 +331,7 @@ class AccountsPool:
     async def get_for_queue(self, queue: str) -> Account | None:
         q = f"""
         SELECT username FROM accounts
-        WHERE active = true AND (
+        WHERE {self._usable(queue)} AND (
             locks IS NULL
             OR json_extract(locks, '$.{queue}') IS NULL
             OR json_extract(locks, '$.{queue}') < datetime('now')
@@ -337,8 +356,8 @@ class AccountsPool:
                 "TWS_RAISE_WHEN_NO_ACCOUNT"
             )
 
-            # next_available_at returns None only when no active account exists at all,
-            # in which case waiting is futile. A timestamp means active accounts exist
+            # next_available_at returns None only when no active account usable for the queue
+            # exists at all (restricted accounts don't count), in which case waiting is futile. A timestamp means active accounts exist
             # but are all locked right now (in-use or rate-limited).
             nat = await self.next_available_at(queue)
             no_active = not nat
@@ -351,7 +370,7 @@ class AccountsPool:
                 if raise_no_account:
                     raise NoAccountError(f"No account available for queue {queue}")
                 if no_active:
-                    logger.warning("No active accounts. Stopping...")
+                    logger.warning(f"No active accounts for queue {queue}. Stopping...")
                     return None
                 if self._wait_timeout is not None:
                     return None
@@ -368,7 +387,7 @@ class AccountsPool:
         qs = f"""
         SELECT json_extract(locks, '$."{queue}"') as lock_until
         FROM accounts
-        WHERE active = true AND json_extract(locks, '$."{queue}"') IS NOT NULL
+        WHERE {self._usable(queue)} AND json_extract(locks, '$."{queue}"') IS NOT NULL
         ORDER BY lock_until ASC
         LIMIT 1
         """
@@ -414,9 +433,44 @@ class AccountsPool:
             return
 
         placeholders, params = self._usernames_where(usernames)
-        qs = f"UPDATE accounts SET active = true, error_msg = NULL WHERE username IN ({placeholders})"
+        qs = f"""
+        UPDATE accounts SET active = true, restricted = false, error_msg = NULL
+        WHERE username IN ({placeholders})
+        """
         await execute(self._db_file, qs, params)
         logger.info(f"Reactivated accounts: {', '.join(usernames)}")
+
+    async def deactivate(self, usernames: str | list[str]):
+        usernames = usernames if isinstance(usernames, list) else [usernames]
+        if not usernames:
+            logger.warning("No usernames provided")
+            return
+
+        placeholders, params = self._usernames_where(usernames)
+        qs = f"SELECT * FROM accounts WHERE username IN ({placeholders})"
+        accounts = [Account.from_rs(x) for x in await fetchall(self._db_file, qs, params)]
+        for x in sorted(set(usernames) - {a.username for a in accounts}):
+            logger.warning(f"Account {x} not found")
+
+        # an inactive account keeps its error_msg, the reason it was marked inactive
+        usernames = []
+        for x in accounts:
+            if x.active:
+                usernames.append(x.username)
+            else:
+                logger.warning(f"Account {x.username} is already inactive")
+
+        if not usernames:
+            return
+
+        # error_msg keeps the account out of login_accounts, which logs in accounts without one
+        placeholders, params = self._usernames_where(usernames)
+        qs = f"""
+        UPDATE accounts SET active = false, error_msg = 'Deactivated manually'
+        WHERE username IN ({placeholders})
+        """
+        await execute(self._db_file, qs, params)
+        logger.info(f"Deactivated accounts: {', '.join(usernames)}")
 
     async def stats(self):
         def locks_count(queue: str):
@@ -451,6 +505,7 @@ class AccountsPool:
                 "logged_in": x.has_session,
                 "login_method": x.login_method,
                 "active": x.active,
+                "restricted": x.restricted,
                 "last_used": x.last_used,
                 "total_req": sum(x.stats.values()),
                 "error_msg": str(x.error_msg)[0:60],

@@ -39,6 +39,7 @@ import cmpnd.exporter
 import cmpnd.optimizers.tracker
 from cmpnd.optimizers.gepa_callback import IterationFold
 from cmpnd_ingest.exporter_http import BatchExporter
+from tests._platform_http import PlatformHTTP
 from tests.real_models import _provider, _readiness
 from tests.real_models._reliability import is_external_outage, is_search_timeout, tolerate_external_outage
 
@@ -109,14 +110,7 @@ pytestmark = [pytest.mark.worker_independent, _provider.requires_platform()]
 
 class _ServerClient:
     def __init__(self):
-        self._client = httpx.Client(
-            base_url=PLATFORM_ENDPOINT,
-            headers={
-                "X-API-Key": PLATFORM_API_KEY or "",
-                "Content-Type": "application/json",
-            },
-            timeout=30.0,
-        )
+        self._client = PlatformHTTP(PLATFORM_ENDPOINT, PLATFORM_API_KEY or "")
 
     def close(self):
         self._client.close()

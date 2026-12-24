@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {"fsspec", "tempfile", "upath", "urllib.parse"}
+
 import enum
+import os.path
+import tempfile
 import typing as t
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -28,6 +32,9 @@ class BatchFileFormat(str, enum.Enum):
 
     PARQUET = "parquet"
     """Parquet format."""
+
+    ARROW = "arrow"
+    """Arrow IPC file format."""
 
 
 @dataclass(slots=True)
@@ -55,7 +62,7 @@ class BaseBatchFileEncoding:
 class JSONLinesEncoding(BaseBatchFileEncoding):
     """JSON Lines encoding for batch files."""
 
-    format: t.Literal["jsonl"] = "jsonl"
+    format: t.Literal["jsonl"] = "jsonl"  # ty: ignore[incompatible-mutable-override]
 
 
 @deprecated(
@@ -66,7 +73,7 @@ class JSONLinesEncoding(BaseBatchFileEncoding):
 class ParquetEncoding(BaseBatchFileEncoding):
     """Parquet encoding for batch files."""
 
-    format: t.Literal["parquet"] = "parquet"
+    format: t.Literal["parquet"] = "parquet"  # ty: ignore[incompatible-mutable-override]
 
 
 @dataclass(slots=True)
@@ -96,14 +103,22 @@ class SDKBatchMessage(Message):
 class StorageTarget:
     """Storage target for batch files."""
 
-    root: str
-    """"The root directory of the storage target."""
+    root: str = "file://"
+    """"The root directory of the storage target.
+
+    If not set, the system's temporary directory will be used.
+    """
 
     prefix: str | None = None
     """"The file prefix."""
 
     params: dict[str, t.Any] = field(default_factory=dict)
     """"The storage parameters."""
+
+    def __post_init__(self) -> None:
+        """Initialize the storage target."""
+        if self.root == "file://":
+            self.root = f"file://{os.path.join(tempfile.gettempdir(), 'singer-sdk')}"  # ruff: ignore[os-path-join]
 
     def asdict(self) -> dict[str, t.Any]:
         """Return a dictionary representation of the message.
@@ -180,8 +195,10 @@ class StorageTarget:
         fs = self._root_path.fs
         fs.start_transaction()
         self._root_path.mkdir(parents=True, exist_ok=True)
-        yield fs
-        fs.end_transaction()
+        try:
+            yield fs
+        finally:
+            fs.end_transaction()
 
     @contextmanager
     def open(
@@ -209,7 +226,7 @@ class BatchConfig:
     encoding: BaseBatchFileEncoding
     """The encoding of the batch file."""
 
-    storage: StorageTarget
+    storage: StorageTarget = field(default_factory=StorageTarget)
     """The storage target of the batch file."""
 
     batch_size: int = DEFAULT_BATCH_SIZE
@@ -220,27 +237,27 @@ class BatchConfig:
             self.encoding = BaseBatchFileEncoding.from_dict(self.encoding)  # type: ignore[unreachable]
 
         if isinstance(self.storage, dict):
-            self.storage = StorageTarget.from_dict(self.storage)  # ty: ignore[invalid-argument-type]
+            self.storage = StorageTarget.from_dict(self.storage)
 
         if self.batch_size is None:
             self.batch_size = DEFAULT_BATCH_SIZE  # type: ignore[unreachable]
 
     def asdict(self) -> dict[str, t.Any]:
-        """Return a dictionary representation of the message.
+        """Return a dictionary representation of the config.
 
         Returns:
-            A dictionary with the defined message fields.
+            A dictionary with the defined config fields.
         """
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, t.Any]) -> BatchConfig:
-        """Create an encoding from a dictionary.
+        """Create a config object from a dictionary.
 
         Args:
-            data: The dictionary to create the message from.
+            data: The dictionary to create the config from.
 
         Returns:
-            The created message.
+            The created config object.
         """
         return cls(**data)

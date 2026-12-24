@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import datetime
+
+from probe.sdk.keep_secrets import get_keep_reason, note_hidden
 from probe.foundation.compat.compat import UTC
 from typing import Any, NamedTuple
 #: With an observation id the server keys on the host too, and bounds it.
@@ -189,17 +191,17 @@ def _build_object_rows(
     """Rows for the objects a run's spools hold (`_SpooledObjects`): ``host`` is the
     storage endpoint, ``content_hash`` empty, ``fingerprint`` the ``obj1:`` identity.
     The observation id is derived from (run, endpoint, uri, identity), so two versions
-    stay two rows and a recovery's re-send replaces, never adds. A credential-shaped
-    key is never sent, nor one the run's ``.probeignore`` ``rules`` exclude."""
+    stay two rows and a recovery's re-send replaces, never adds. A credential file's
+    name is masked (`mask_object_name`) unless the run keeps its text; one the run's ``.probeignore`` ``rules`` exclude is
+    never sent."""
     out = ObjectRows([], [])
+    is_kept = get_keep_reason(run_id) is not None
     unsendable = [0, 0]
     ignored = [0, 0]
     for (kind, uri, host, fingerprint), note in sorted(objects.rows.items(), key=lambda kv: (str(kv[1].get("t", "")), kv[0])):
         reading = kind == "r"
         side = 0 if reading else 1
         if not (should_read if reading else should_write):
-            continue
-        if _is_object_excluded(uri):
             continue
         if _is_object_ignored(rules, uri):
             ignored[side] += 1
@@ -214,6 +216,9 @@ def _build_object_rows(
         else:
             row = _typed_output_row(uri, None, fingerprint, note.get("s"), host, seen_at, seen_at, observation)
         if row is not None and row["fingerprint"] is not None:
+            if not is_kept and (masked := mask_object_name(uri)) != uri:
+                row["path"] = masked
+                note_hidden("a cloud object's name", run=run_id, rule="key-file")
             (out.inputs if reading else out.outputs).append(row)
     return out._replace(
         unsendable_inputs=unsendable[0],
@@ -229,4 +234,4 @@ def _build_object_coverage(spooled: Any) -> str | None:
     from . import object_store
 
     return object_store.join_coverage([*object_store._STATUS.values(), *spooled])
-from probe.sdk.capture.lineage.exclusions import _is_object_excluded, _is_object_ignored, _sendable  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.lineage.exclusions import mask_object_name, _is_object_ignored, _sendable  # noqa: E402 -- pieces need each other; the front door loads this one first

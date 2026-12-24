@@ -24,6 +24,7 @@ from attn_gym.warpdrive import (
     Ring,
     RoleConfig,
     Slots,
+    SmemPlan,
     Threads,
     Tma,
     Tmem,
@@ -41,7 +42,7 @@ from attn_gym.warpdrive.examples.gemm import Gemm, compile_gemm, gemm
 from attn_gym.warpdrive.examples.persistent_gemm import PersistentGemm, persistent_gemm
 
 # A two-role toy kernel: producer warp 0 -> consumer warp 1 over two fixed slots with a
-# layer-owned SMEM payload. ``mode`` injects protocol violations at trace time.
+# planned SMEM buffer. ``mode`` injects protocol violations at trace time.
 
 
 class Toy(WarpSpecialized):
@@ -55,7 +56,7 @@ class Toy(WarpSpecialized):
 
     @cute.kernel
     def kernel(self, out: cute.Tensor, n: cutlass.Int32):
-        self.begin_roles()
+        self.begin_roles(layouts={"words": cute.make_layout((32, self.ch.n))} if self.smem_plan is not None else {})
         self.run_roles(self.context(out, n))
 
     @cute.jit
@@ -68,7 +69,9 @@ class Toy(WarpSpecialized):
 class SlotsToy(Toy):
     def __init__(self, mode: str = "ok"):
         self.mode = mode
-        self.ch = Slots(2, Threads, Threads, producer_role="prod", payload=(cutlass.Int32, (32,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.ch = Slots(2, Threads, Threads, producer_role="prod", buffer=words_buf)
 
     @role(warps=0)
     @cute.jit
@@ -142,7 +145,9 @@ class BoundToy(Toy):
     def __init__(self, mode: str = "ok"):
         self.mode = mode
         self.roles = {"prod": RoleConfig([range(1), range(1, 2)])}
-        self.ch = Slots(2, Threads, Threads, payload=(cutlass.Int32, (32,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.ch = Slots(2, Threads, Threads, buffer=words_buf)
 
     @role(warps=0)
     @cute.jit
@@ -173,7 +178,9 @@ class HoleToy(Toy):
     """
 
     def __init__(self):
-        self.ch = Slots(1, Threads, Threads, payload=(cutlass.Int32, (32,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.ch = Slots(1, Threads, Threads, buffer=words_buf)
 
     @role(warps=0, regs=56)
     @cute.jit
@@ -249,7 +256,7 @@ def compile_toy(op):
     return compile_tvm_ffi(op, out, cutlass.Int32(1), name="warpdrive_toy")
 
 
-def test_slots_payload_round_trip(requires_blackwell):
+def test_slots_buffer_round_trip(requires_blackwell):
     fn = compile_toy(SlotsToy())
     lane = torch.arange(32, device="cuda", dtype=torch.int32)
     for n in (1, 7):  # one pass, then wraps of both slots, on one compiled kernel
@@ -398,18 +405,14 @@ def test_register_budget_branches_are_warpgroup_uniform(monkeypatch, traced_comp
     events = []
     for fn in ("setmaxregister_increase", "setmaxregister_decrease"):
         real = getattr(cute.arch, fn)
-        monkeypatch.setattr(
-            cute.arch, fn, lambda regs, *a, _real=real, **kw: (events.append(regs), _real(regs))
-        )
+        monkeypatch.setattr(cute.arch, fn, lambda regs, *a, _real=real, **kw: (events.append(regs), _real(regs)))
     iket = tracing.iket
 
     def push(name):
         events.append(name)
         return iket.range_push(name)
 
-    monkeypatch.setattr(
-        tracing, "iket", SimpleNamespace(range_push=push, range_pop=iket.range_pop)
-    )
+    monkeypatch.setattr(tracing, "iket", SimpleNamespace(range_push=push, range_pop=iket.range_pop))
     compile_toy.cache_clear()  # trace even if another test compiled the same key
     compile_toy(HoleToy().with_settings(trace_backend="iket", trace_waits=False))
     assert [e for e in events if isinstance(e, int)] == [56, 232, 56]
@@ -463,6 +466,87 @@ def test_trace_time_errors(make, message):
     raises_protocol(message, lambda: compile_toy(make()))
 
 
+class ClosedHandleToy(Toy):
+    """Uses a stage after its handle closed (an error) or a legitimate pattern near a close."""
+
+    def __init__(self, mode: str):
+        self.mode = mode
+        self.smem_plan = SmemPlan()
+        self.ch = Ring(2, Threads, Threads, buffer=self.smem_plan.buffer("words", cutlass.Int32))
+
+    @role(warps=0)
+    @cute.jit
+    def prod(self, ch: Producer, ctx):
+        lane = cute.arch.lane_idx()
+        mode = self.mode
+        for _ in cutlass.range(ctx.n, unroll=1):
+            if cutlass.const_expr(mode == "access_after_commit"):
+                h = ch.acquire()
+                h.commit()
+                h.access(write=True)
+            elif cutlass.const_expr(mode in ("span_after_signal", "span_guarded")):
+                s = ch.span()
+                for v in cutlass.range(2):
+                    s.begin(v)
+                    s.commit(v)
+                    if cutlass.const_expr(mode == "span_after_signal"):
+                        s.access(write=True)
+                    elif v < 1:  # guarded branch after commit(v) may run only before the signalling last trip
+                        s.view(write=True)[lane] = v
+            elif cutlass.const_expr(mode == "raw_signal_accepted"):
+                h = ch.acquire()
+                h.data[lane] = lane
+                h.commit(signal=False)
+                cute.arch.mbarrier_arrive(h.full_barrier)
+            else:
+                with ch.produce() as h:
+                    h.data[lane] = lane
+        return ch
+
+    @role(warps=1)
+    @cute.jit
+    def cons(self, ch: Consumer, ctx):
+        lane = cute.arch.lane_idx()
+        mode = self.mode
+        acc = cutlass.Int32(0)
+        for _ in cutlass.range(ctx.n, unroll=1):
+            if cutlass.const_expr(mode == "data_after_release"):
+                h = ch.wait()
+                h.release()
+                acc += h.data[lane]
+            elif cutlass.const_expr(mode == "view_after_raw_release"):
+                h = ch.wait()
+                h.release(signal=False)
+                acc += h.view(read=True)[lane]
+                cute.arch.mbarrier_arrive(h.empty_barrier)
+            else:
+                with ch.consume() as h:
+                    acc += h.data[lane]
+        ctx.out[lane] = acc
+        return ch
+
+
+CLOSED = r"ch\[i\] (wait|acquire|span) opened at test_warpdrive\.py:\d+ is used \({op}\) at test_warpdrive\.py:\d+ after its handle closed \({close} at "
+
+
+@pytest.mark.parametrize(
+    "mode, op, close",
+    [
+        pytest.param("data_after_release", "data", "release", id="data_after_release"),
+        pytest.param("view_after_raw_release", r"view\(\)", r"release\(raw signal\)", id="view_after_raw_release"),
+        pytest.param("access_after_commit", r"access\(\)", "commit", id="access_after_commit"),
+        pytest.param("span_after_signal", r"access\(\)", "commit", id="span_after_signal"),
+    ],
+)
+def test_stage_use_after_close_raises(mode, op, close):
+    raises_protocol(CLOSED.format(op=op, close=close), lambda: compile_toy(ClosedHandleToy(mode)))
+
+
+@pytest.mark.parametrize("mode", ["span_guarded", "raw_signal_accepted"])
+def test_stage_uses_before_close_compile(mode):
+    compile_toy(ClosedHandleToy(mode))
+
+
 # Role context: a typed frozen dataclass, or a namespace
 
 
@@ -498,7 +582,9 @@ class TypedCtxToy(Toy):
     def __init__(self, ctx: str = "typed"):
         self.ctx = ctx
         self.seen = []
-        self.ch = Slots(1, Threads, Threads, payload=(cutlass.Int32, (32,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.ch = Slots(1, Threads, Threads, buffer=words_buf)
 
     def context(self, out, n):
         cls = {"typed": ToyCtx, "mutable": MutableToyCtx, "tuple": TupleCtx}
@@ -680,9 +766,7 @@ def test_multi_warp_arrival_counts():
 
 
 def test_tmem_plan_columns():
-    plan = (
-        TmemPlan().region("S", 128, 2).region("O", 128, 2).alias("P", of="S", offset=64, cols=64)
-    )
+    plan = TmemPlan().region("S", 128, 2).region("O", 128, 2).alias("P", of="S", offset=64, cols=64)
     assert [plan.col("P", j) for j in range(2)] == [64, 192]
     assert [plan.col("O", j) for j in range(2)] == [256, 384]
     assert plan.alloc_cols == 512
@@ -758,9 +842,7 @@ def check_gemm(fn, m, n, k, **config):
     assert err <= 2 * torch_err + 1e-3, (config, err, torch_err)
 
 
-@pytest.mark.parametrize(
-    "m, n, k", [(128, 256, 64), (300, 520, 136), (1, 8, 8), (1000, 1000, 1000)]
-)
+@pytest.mark.parametrize("m, n, k", [(128, 256, 64), (300, 520, 136), (1, 8, 8), (1000, 1000, 1000)])
 def test_gemm(requires_blackwell, m, n, k):
     check_gemm(gemm, m, n, k)
 
@@ -917,9 +999,7 @@ FA4_CONFIGS = [
 ]
 
 
-@pytest.mark.parametrize(
-    "options", FA4_CONFIGS, ids=["_".join(f"{k}{v}" for k, v in c.items()) for c in FA4_CONFIGS]
-)
+@pytest.mark.parametrize("options", FA4_CONFIGS, ids=["_".join(f"{k}{v}" for k, v in c.items()) for c in FA4_CONFIGS])
 def test_fa4_fwd_configs(requires_blackwell, options):
     """Vary tile, head-dim, stage, and threshold settings separately on ragged Q lengths.
 

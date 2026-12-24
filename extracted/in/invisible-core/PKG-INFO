@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: invisible_core
-Version: 77.91.0
+Version: 77.92.0
 Summary: Pure config for a stealth Firefox profile: seed -> fingerprint -> prefs, engine download, proxy, geo, and the Juggler client the wrappers drive it with. Zero Playwright.
 Project-URL: Homepage, https://github.com/oss-invisible/core
 Project-URL: Repository, https://github.com/oss-invisible/core
@@ -102,6 +102,12 @@ the core writes that as a declaration. `compose_session_prefs(profile, preload_n
 `InvisiblePlaywright(preload_newtab=False)`) turns off the New Tab page that every retail Firefox keeps preloaded in a process of its own (about 200 MB,
 and a second process for a Mozilla site beside it): the core writes `browser.newtab.preload` false. `None`, the default, writes nothing and
 leaves the retail's behaviour; `True` writes the retail's value; a `browser.newtab.preload` in `extra_prefs` wins over the option.
+
+## The page size a client asks for
+
+`viewport` (`get_default_stealth_prefs`, `build_launch_plan`, `generate_profile`) is the page size, `{"width": int, "height": int}` in CSS pixels, that the
+caller will ask its client for (`new_context(viewport=...)`). The screen is then drawn among the ones whose content area holds it, so the page never says it
+is larger than its screen. `None`, the default, draws the screen from the seed alone.
 
 ## Which libraries the engine uses
 

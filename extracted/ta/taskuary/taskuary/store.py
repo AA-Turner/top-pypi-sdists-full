@@ -10,7 +10,7 @@ from . import vault
 from .inboxes import TYPES as INBOXES, NAMES as INBOX_NAMES     # the helpdesks and newer trackers: seeded and triggering like the rest
 from .apireads import types as _read_types                     # a vendor's REST API read (apireads.json): each row a card
 from .connectorcatalog import map_secrets, secret_keys         # the config fields a card declares secret: sealed like the Secret column
-from . import shipped
+from . import shipped, slowwhere
 from .kinds import SHOWN, is_owner, shown as shown_agent   # the name a chip says for whoever works a task: Taskuary, never the profile
 
 # WHO HELD THE STORE, AND FOR HOW LONG (2026-10-23): three freezes in a day left a log where unrelated requests all finished in
@@ -470,7 +470,7 @@ _NOT_ORPHAN = '(rv.TaskId IS NULL OR t.TaskId IS NOT NULL)'
 # ...A REVIEW AS ITS CARD IS DRAWN: its row and the message it answers - its channel, sender and subject - read the same by the task and its chat,
 # live and as it settles (the real-data walk, 2026-12-08: a reply drawn from its bare row read as no email - To alone, its CC never shown, and
 # his Send went to both)
-_REVIEW_ROW = f'SELECT rv.*, m.FromName, m.FromEmail, m.Channel, m.SourceName, m.ConversationId, m.Subject {_REVIEW_FROM}'
+_REVIEW_ROW = f'SELECT rv.*, m.FromName, m.FromEmail, m.Channel, m.SourceName, m.ConversationId, m.Subject, m.SentAt AS OriginalSentAt, m.SourceLink AS OriginalLink {_REVIEW_FROM}'
 # ...the comment kinds that are prompt machinery, not something said on the task (Store.list_comments): a kept line, a line put back in the
 # owner's box, a turn's summary JSON (filed until 2026-12-09; a task from before holds them), and a brief - a user turn filed by Taskuary (general.BRIEF_ACTOR) - each its own ActorType already
 INTERNAL_TYPES = ('assistant_waiting', 'assistant_box', 'assistant_summary')
@@ -2667,6 +2667,8 @@ class SQLiteStore:
         "The writer's own count of what it wrote to `tables` (_Writer._wrote: every statement, whatever road ran it) - a look, no query."
         return self.cx.read_gen(tables) if hasattr(self.cx, 'read_gen') else self.cx.total_changes
     def _read(self, q, p=()):
+        with slowwhere.part('reads'): return self._read_now(q, p)
+    def _read_now(self, q, p=()):
         if (pin := getattr(_PINNED, 'at', None)) and pin[0] is self and q.lstrip()[:6].upper() == 'SELECT' and not self.lock._is_owned():
             return [dict(r) for r in pin[1].execute(q, p).fetchall()]
         if q.lstrip()[:6].upper() == 'SELECT' and self._off_writer():
@@ -5798,6 +5800,12 @@ class SQLiteStore:
     def last_route_id(self) -> int:
         r = self._rows('SELECT MAX(RouteId) m FROM route')
         return int((r[0]['m'] if r else 0) or 0)
+    # A FAILED ROW'S TRIES: its failures since the brain's last recovery (an outage spends nobody's) - or, where that is more, how many times it
+    # failed with other mail judged in between: a brain that answers everyone else is no outage, it is this row. Counted from the recovery alone,
+    # one mail no model could answer made every sync an "outage" the next mail ended, and was paid for again all day (2026-12-23)
+    TRIES = """(SELECT MAX(IFNULL(SUM(x.RouteId > ?), 0), COUNT(DISTINCT IFNULL((SELECT j.RouteId FROM route j WHERE j.RouteId < x.RouteId AND j.RoutedBy='triage'
+                 AND j.ParseError IS NULL AND j.Reason NOT LIKE 'awaiting AI triage%' ORDER BY j.RouteId DESC LIMIT 1), 0)))
+                 FROM route x WHERE x.MessageId=m.MessageId AND x.ParseError IS NOT NULL)"""
     def stranded_triage_failures(self, limit=25, since=None, tries_after=0, tries=0, failed_only=False) -> list:
         """Rows the AI never judged, oldest first, with how many times it has already been tried.
 
@@ -5827,8 +5835,7 @@ class SQLiteStore:
         like = self.FAILURE_LIKE + (() if failed_only else ('awaiting AI triage%',))
         auto = " AND IFNULL(Decision,'') <> ? AND Tries < ?" if tries else ''
         rows = self._rows(f"""SELECT * FROM (SELECT m.MessageId, m.SentAt, r.Reason, r.Decision,
-                               (SELECT COUNT(*) FROM route x WHERE x.MessageId=m.MessageId
-                                AND x.ParseError IS NOT NULL AND x.RouteId > ?) Tries
+                               {self.TRIES} Tries
                              FROM message m JOIN route r
                                ON r.RouteId=(SELECT MAX(RouteId) FROM route WHERE MessageId=m.MessageId)
                              WHERE m.Status='error'{' AND m.SentAt >= ?' if since else ''}
@@ -5848,8 +5855,7 @@ class SQLiteStore:
         spent, and - with `aged_from` - rows that slid out of the window since then, still unjudged."""
         aged = ' OR (SentAt >= ? AND SentAt < ?)' if aged_from and since else ''
         rows = self._rows(f"""SELECT * FROM (SELECT m.MessageId, m.TaskId, m.SentAt, r.Reason,
-                               (SELECT COUNT(*) FROM route x WHERE x.MessageId=m.MessageId
-                                AND x.ParseError IS NOT NULL AND x.RouteId > ?) Tries
+                               {self.TRIES} Tries
                              FROM message m JOIN route r
                                ON r.RouteId=(SELECT MAX(RouteId) FROM route WHERE MessageId=m.MessageId)
                              WHERE m.Status='error' AND IFNULL(r.Decision,'') <> ?

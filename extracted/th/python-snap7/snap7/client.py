@@ -11,6 +11,7 @@ import struct
 import sys
 import threading
 import time
+import warnings
 from collections.abc import Sequence
 from contextvars import ContextVar
 from enum import IntEnum
@@ -25,7 +26,7 @@ from ctypes import (
 )
 
 from .connection import ISOTCPConnection
-from .s7protocol import S7Protocol, S7UserDataGroup, S7UserDataSubfunction, get_return_code_description
+from .s7protocol import S7Protocol, S7UserDataGroup, S7UserDataSubfunction, get_return_code_description, mc7_code
 from .datatypes import S7DataTypes, S7WordLen
 from .error import S7Error, S7ConnectionError, S7PacketLostError, S7ProtocolError, S7StalePacketError, S7TimeoutError
 from .client_base import ClientMixin, _instrumented
@@ -34,12 +35,22 @@ from .optimizer import ReadItem, ReadPacket, sort_items, merge_items, packetize,
 from .rate_limiter import RateLimitAlgorithm, RateLimitBehavior, RequestRateLimiter
 from .tags import Tag, decode_tag, encode_tag
 
-from .szl import parse_cp_info_szl, parse_cpu_info_szl, parse_cpu_state_szl, parse_order_code_szl, parse_protection_szl
+from .szl import (
+    diagnostic_buffer_records,
+    szl_list_ids,
+    parse_cp_info_szl,
+    parse_cpu_info_szl,
+    parse_cpu_state_szl,
+    parse_order_code_szl,
+    parse_process_image_partitions_szl,
+    parse_protection_szl,
+)
 from .type import (
     Area,
     Block,
     BlocksList,
     ForceEntry,
+    ProcessImagePartition,
     S7CpuInfo,
     TS7BlockInfo,
     S7DataItem,
@@ -104,31 +115,6 @@ def _async_job(op_code: _AsyncOp) -> Callable[[Callable[_P, int]], Callable[_P, 
 # Old private names; ha-s7 releases up to 0.1.4 import these from here.
 _decode_tag = decode_tag
 _encode_tag = encode_tag
-
-
-def _parse_force_szl(raw: bytes) -> list[ForceEntry]:
-    """Parse SZL 0x0025 (force table) data into :class:`ForceEntry` items.
-
-    Each SZL 0x0025 entry is 8 bytes:
-      - bytes 0-1: area code (big-endian, 0x0081=PE, 0x0082=PA)
-      - bytes 2-3: byte offset (big-endian)
-      - byte 4:    bit number (0-7)
-      - byte 5:    force value (0x00=False, 0x01=True)
-      - bytes 6-7: reserved
-
-    Returns an empty list if *raw* is too short or contains no entries.
-    """
-    entry_size = 8
-    entries: list[ForceEntry] = []
-    offset = 0
-    while offset + entry_size <= len(raw):
-        area_code = struct.unpack(">H", raw[offset : offset + 2])[0]
-        byte_off = struct.unpack(">H", raw[offset + 2 : offset + 4])[0]
-        bit_num = raw[offset + 4]
-        val = raw[offset + 5] != 0
-        entries.append(ForceEntry(area=area_code, byte_offset=byte_off, bit=bit_num, value=val))
-        offset += entry_size
-    return entries
 
 
 class _OptimizationPlan:
@@ -312,7 +298,7 @@ class Client(ClientMixin):
             conn.connected = False
             raise
 
-    def _send_receive(self, request: bytes, max_stale_retries: int = 3) -> dict[str, Any]:
+    def _send_receive(self, request: bytes, max_stale_retries: int = 3, sent: Optional[list[bool]] = None) -> dict[str, Any]:
         """Send a request and receive/parse the response with stale packet retry.
 
         Wraps the repeated send_data -> receive_data -> parse_response pattern
@@ -323,6 +309,9 @@ class Client(ClientMixin):
         Args:
             request: Complete S7 PDU to send.
             max_stale_retries: Max times to retry receive on stale packets.
+            sent: If given, ``True`` is appended once the whole request has been
+                handed to the socket, so a caller can tell a request that never
+                left from one the PLC may have carried out.
 
         Returns:
             Parsed S7 response dict.
@@ -335,6 +324,8 @@ class Client(ClientMixin):
 
         with self._reconnect_lock:
             self._send_data(conn, request)
+            if sent is not None:
+                sent.append(True)
 
             for attempt in range(max_stale_retries + 1):
                 response_data = self._receive(conn)
@@ -351,28 +342,44 @@ class Client(ClientMixin):
 
         raise S7ProtocolError("Failed to receive valid response")  # Should not reach here
 
-    def _send_receive_with_reconnect(self, request_builder: Callable[[], bytes], max_stale_retries: int = 3) -> dict[str, Any]:
+    def _send_receive_with_reconnect(
+        self, request_builder: Callable[[], bytes], max_stale_retries: int = 3, *, replay_safe: bool = True
+    ) -> dict[str, Any]:
         """Send a request with automatic reconnection on connection loss.
 
         If auto_reconnect is disabled, behaves identically to _send_receive.
         When enabled, catches connection errors, reconnects, rebuilds the request
         (since the protocol sequence counter may have changed), and retries.
 
+        A request that is not ``replay_safe`` (a write) is only sent again when
+        it never left: once it has been sent, the PLC may have carried it out and
+        only its acknowledgement was lost, and sending it again would undo any
+        write another party made in between. The connection is still restored,
+        and S7ConnectionError tells the caller the outcome is unknown.
+
         Args:
             request_builder: Callable that builds the request bytes. Called again
                 after reconnection to get a fresh request with updated sequence.
             max_stale_retries: Max times to retry receive on stale packets.
+            replay_safe: Whether sending the request twice has the same effect as
+                sending it once.
 
         Returns:
             Parsed S7 response dict.
         """
+        sent: list[bool] = []
         try:
-            return self._send_receive(request_builder(), max_stale_retries)
+            return self._send_receive(request_builder(), max_stale_retries, sent=sent)
         except (S7ConnectionError, OSError) as e:
             if not self._auto_reconnect:
                 raise
             logger.warning(f"Connection lost during operation: {e}")
             self._do_reconnect()
+            if sent and not replay_safe:
+                raise S7ConnectionError(
+                    "Connection lost after the request was sent; it may have been carried out, so it was not "
+                    "sent again. The connection has been restored."
+                ) from e
             return self._send_receive(request_builder(), max_stale_retries)
 
     def _do_reconnect(self) -> None:
@@ -582,11 +589,13 @@ class Client(ClientMixin):
         host: str,
         router_rack: int,
         router_slot: int,
-        subnet: int,
+        subnet: Union[int, str],
         dest_rack: int,
         dest_slot: int,
         port: int = 102,
         timeout: float = 5.0,
+        *,
+        dest_address: Union[int, str, bytes],
     ) -> "Client":
         """Connect to an S7 PLC via a routing gateway on another subnet.
 
@@ -601,11 +610,14 @@ class Client(ClientMixin):
             host: IP address of the routing gateway PLC
             router_rack: Rack number of the gateway PLC
             router_slot: Slot number of the gateway PLC
-            subnet: Subnet ID of the target network (0x0000-0xFFFF)
+            subnet: S7 subnet ID of the target network, as shown in STEP 7 or TIA Portal
+                (``"0152-0013"``), or as one 32-bit ``int`` (``0x01520013``)
             dest_rack: Rack number of the destination PLC
             dest_slot: Slot number of the destination PLC
             port: TCP port (default 102)
             timeout: Connection timeout in seconds
+            dest_address: Address of the destination PLC on its subnet: an MPI/PROFIBUS
+                address (``int``) or an IPv4 address (``str``)
 
         Returns:
             Self for method chaining
@@ -628,7 +640,7 @@ class Client(ClientMixin):
                 local_tsap=self.local_tsap,
                 remote_tsap=self.remote_tsap,
             )
-            self.connection.set_routing(subnet, dest_rack, dest_slot)
+            self.connection.set_routing(subnet, dest_rack, dest_slot, dest_address, self.connection_type)
             self.connection.connect(timeout=timeout)
 
             # Setup communication and negotiate PDU length
@@ -638,7 +650,7 @@ class Client(ClientMixin):
             self._exec_time = int((time.time() - start_time) * 1000)
             logger.info(
                 f"Connected (routed) to {host}:{port} via rack {router_rack} slot {router_slot}, "
-                f"subnet {subnet:#06x} -> rack {dest_rack} slot {dest_slot}"
+                f"subnet {subnet} -> {dest_address!r} rack {dest_rack} slot {dest_slot}"
             )
         except Exception as e:
             self.disconnect()
@@ -785,10 +797,10 @@ class Client(ClientMixin):
             raise NotImplementedError("Symbolic (LID-based) tag access is not supported by the classic S7 client.")
         size = resolved.size
         buf = bytearray(size)
-        # For BOOL writes, we need the current byte to preserve other bits
+        # For BOOL writes, we need the current bytes to preserve the other bits
         if resolved.datatype.upper() == "BOOL":
-            current = self.read_area(Area(resolved.area), resolved.db_number, resolved.byte_offset, 1)
-            buf[0] = current[0]
+            current = self.read_area(Area(resolved.area), resolved.db_number, resolved.byte_offset, size)
+            buf[:] = current[:size]
         encode_tag(resolved, buf, value, encoding=encoding)
         return self.write_area(Area(resolved.area), resolved.db_number, resolved.byte_offset, buf)
 
@@ -1020,7 +1032,7 @@ class Client(ClientMixin):
                     area=s7_area, db_number=db_number, start=start, word_len=s7_word_len, data=bytes(data)
                 )
 
-            response = self._send_receive_with_reconnect(build_request)
+            response = self._send_receive_with_reconnect(build_request, replay_safe=False)
             self.protocol.check_write_response(response)
             self._exec_time = int((time.time() - start_time) * 1000)
             return 0
@@ -1038,7 +1050,7 @@ class Client(ClientMixin):
                     area=s7_area, db_number=db_number, start=start + o, word_len=s7_word_len, data=cd
                 )
 
-            response = self._send_receive_with_reconnect(build_chunk_request)
+            response = self._send_receive_with_reconnect(build_chunk_request, replay_safe=False)
             self.protocol.check_write_response(response)
             offset += chunk_size
             remaining -= chunk_size
@@ -1523,6 +1535,7 @@ class Client(ClientMixin):
         params = response.get("parameters", {})
         last_data_unit = params.get("last_data_unit", 0x00) if isinstance(params, dict) else 0x00
         sequence_number = params.get("sequence_number", 0) if isinstance(params, dict) else 0
+        data_unit_reference = params.get("data_unit_reference") if isinstance(params, dict) else None
         group = params.get("group", 0x03) if isinstance(params, dict) else 0x03
         subfunction = params.get("subfunction", 0x02) if isinstance(params, dict) else 0x02
 
@@ -1545,6 +1558,7 @@ class Client(ClientMixin):
 
             # Update multi-packet state
             params = response.get("parameters", {})
+            self.protocol.check_data_unit_reference(params, data_unit_reference)
             last_data_unit = params.get("last_data_unit", 0x00) if isinstance(params, dict) else 0x00
             sequence_number = params.get("sequence_number", 0) if isinstance(params, dict) else 0
 
@@ -1650,7 +1664,9 @@ class Client(ClientMixin):
         for fragment_index in range(1000):
             request = self.protocol.build_upload_request(upload_id)
             response = self._send_receive(request)
-            fragment, is_last = self.protocol.parse_upload_fragment(response, first_fragment=fragment_index == 0)
+            fragment, is_last = self.protocol.parse_upload_fragment(
+                response, first_fragment=fragment_index == 0, include_block_header=True
+            )
             block_data.extend(fragment)
             if is_last:
                 break
@@ -1662,8 +1678,9 @@ class Client(ClientMixin):
         response = self._send_receive(request)
         self.protocol.check_end_upload_response(response)
 
-        logger.info(f"Uploaded {len(block_data)} bytes from block {block_num}")
-        return block_data
+        code = mc7_code(block_data)
+        logger.info(f"Uploaded {len(code)} bytes of MC7 code from block {block_num}")
+        return code
 
     @_instrumented("download")
     def download(self, data: bytearray, block_num: int = -1) -> int:
@@ -1700,25 +1717,34 @@ class Client(ClientMixin):
             if response.get("raw_parameters") != bytes((0x1A,)):
                 raise S7ProtocolError("Invalid request-download acknowledgement")
 
-            offset = 0
-            max_slice = self.pdu_length - 18
-            if max_slice <= 0:
-                raise S7ProtocolError("Negotiated PDU is too small for download")
-            for _ in range(1000):
-                request_data = self._receive(conn)
-                sequence = self.protocol.parse_download_service_request(request_data, 0x1B, block_num)
-                fragment = bytes(data[offset : offset + max_slice])
-                offset += len(fragment)
-                is_last = offset == len(data)
-                self._send_data(conn, self.protocol.build_download_fragment_response(sequence, is_last, fragment))
-                if is_last:
-                    break
-            else:
-                raise S7ProtocolError("Download exceeded fragment limit")
+            # The PLC has started the download and now drives it. If it fails
+            # here, the PLC's download stays open on this connection, and the PLC
+            # refuses every other job on it, so the connection is closed.
+            try:
+                offset = 0
+                max_slice = self.pdu_length - 18
+                if max_slice <= 0:
+                    raise S7ProtocolError("Negotiated PDU is too small for download")
+                for _ in range(1000):
+                    request_data = self._receive(conn)
+                    sequence = self.protocol.parse_download_service_request(request_data, 0x1B, block_num)
+                    fragment = bytes(data[offset : offset + max_slice])
+                    offset += len(fragment)
+                    is_last = offset == len(data)
+                    self._send_data(conn, self.protocol.build_download_fragment_response(sequence, is_last, fragment))
+                    if is_last:
+                        break
+                else:
+                    raise S7ProtocolError("Download exceeded fragment limit")
 
-            request_data = self._receive(conn)
-            sequence = self.protocol.parse_download_service_request(request_data, 0x1C, block_num)
-            self._send_data(conn, self.protocol.build_download_ended_response(sequence))
+                request_data = self._receive(conn)
+                sequence = self.protocol.parse_download_service_request(request_data, 0x1C, block_num)
+                self._send_data(conn, self.protocol.build_download_ended_response(sequence))
+            except BaseException:
+                logger.warning("Download failed after the PLC started it; closing the connection")
+                conn.disconnect()
+                self.connected = False
+                raise
 
         logger.info(f"Downloaded {len(data)} bytes to block {block_num}")
         return 0
@@ -2046,30 +2072,43 @@ class Client(ClientMixin):
         logger.info(f"Cancelled force on {area.name} byte {byte_offset} bit {bit}")
 
     def read_force_table(self) -> list[ForceEntry]:
-        """Read the PLC force table via SZL 0x0025.
+        """Return an empty list: no S7 CPU reports its forced bits through an SZL.
 
-        On a real PLC this returns bits that have been forced through the
-        CPU's built-in force mechanism (e.g. via TIA Portal). Bits set
-        through :meth:`force_bit` (process-image writes) do **not** appear
-        here because they bypass the CPU force table.
+        .. deprecated::
+            This method read SZL 0x0025, which is not a force table: Siemens defines it as the
+            assignment of process image partitions to OBs. Use
+            :meth:`read_process_image_partitions` for that list. The method no longer sends a
+            request and will be removed in a future release.
+        """
+        warnings.warn(
+            "read_force_table() is deprecated: SZL 0x0025 is not a force table; it always returns []. "
+            "Use read_process_image_partitions() to read SZL 0x0025.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return []
+
+    def read_process_image_partitions(self, ob: Optional[int] = None) -> list[ProcessImagePartition]:
+        """Read which process image partitions are assigned to which OBs (SZL 0x0025).
+
+        S7-300 and S7-400 CPUs answer this list; S7-1200 and S7-1500 CPUs refuse it.
+
+        Args:
+            ob: Read only the partitions assigned to this OB (SZL 0x0225). By default all
+                assigned partitions are read (SZL 0x0025).
 
         Returns:
-            List of :class:`~snap7.type.ForceEntry` instances describing
-            each forced bit.  Returns an empty list when no bits are
-            currently forced or when the PLC does not support SZL 0x0025.
+            One :class:`~snap7.type.ProcessImagePartition` per assigned partition.
+
+        Raises:
+            S7ConnectionError: If not connected.
+            S7ProtocolError: If the CPU refuses the list or its reply is malformed.
         """
-        if not self.get_connected():
-            raise S7ConnectionError("Not connected to PLC")
-
-        try:
-            szl = self.read_szl(0x0025, 0x0000)
-        except (S7ProtocolError, RuntimeError):
-            # PLC does not support force table SZL or returned an error
-            logger.debug("SZL 0x0025 not available; returning empty force table")
-            return []
-
-        raw = bytes(szl.Data[: szl.Header.LengthDR])
-        return _parse_force_szl(raw)
+        if ob is None:
+            return parse_process_image_partitions_szl(self.read_szl(0x0025, 0x0000))
+        if not 0 <= ob <= 0xFFFF:
+            raise ValueError(f"OB number {ob} is out of range")
+        return parse_process_image_partitions_szl(self.read_szl(0x0225, ob))
 
     def set_session_password(self, password: str) -> int:
         """Set the session password to unlock a password-protected PLC.
@@ -2165,6 +2204,7 @@ class Client(ClientMixin):
         params = response.get("parameters", {})
         last_data_unit = params.get("last_data_unit", 0x00) if isinstance(params, dict) else 0x00
         sequence_number = params.get("sequence_number", 0) if isinstance(params, dict) else 0
+        data_unit_reference = params.get("data_unit_reference") if isinstance(params, dict) else None
         group = params.get("group", 0x04) if isinstance(params, dict) else 0x04
         subfunction = params.get("subfunction", 0x01) if isinstance(params, dict) else 0x01
 
@@ -2189,6 +2229,7 @@ class Client(ClientMixin):
 
             # Update multi-packet state
             params = response.get("parameters", {})
+            self.protocol.check_data_unit_reference(params, data_unit_reference)
             last_data_unit = params.get("last_data_unit", 0x00) if isinstance(params, dict) else 0x00
             sequence_number = params.get("sequence_number", 0) if isinstance(params, dict) else 0
 
@@ -2219,7 +2260,7 @@ class Client(ClientMixin):
         szl = self.read_szl(0x0000, 0)
 
         # Return raw data
-        return bytes(szl.Data[: szl.Header.LengthDR])
+        return szl_list_ids(szl)
 
     def read_diagnostic_buffer(self) -> list[dict[str, Any]]:
         """Read the PLC diagnostic buffer.
@@ -2234,29 +2275,31 @@ class Client(ClientMixin):
         """
         # SZL ID 0x00A0, index 0 = diagnostic buffer
         szl = self.read_szl(0x00A0, 0)
-        raw = bytes(szl.Data[: szl.Header.LengthDR])
-
-        return self._parse_diagnostic_buffer(raw)
+        return self._parse_diagnostic_buffer(diagnostic_buffer_records(szl))
 
     @classmethod
     def _parse_diagnostic_buffer(cls, raw: bytes) -> list[dict[str, Any]]:
-        """Decode raw SZL 0x00A0 data into diagnostic entries."""
+        """Decode SZL 0x00A0 records (without the partial-list header) into diagnostic entries.
+
+        Each 20-byte record is the event ID (2 bytes), the event information (10 bytes)
+        and the DATE_AND_TIME time stamp (8 bytes), in that order (Siemens, "SZL-ID
+        W#16#xyA0 - Diagnostic buffer").
+        """
         entries: list[dict[str, Any]] = []
-        # Each diagnostic entry is 20 bytes
         entry_size = 20
         offset = 0
         while offset + entry_size <= len(raw):
             event_id = struct.unpack(">H", raw[offset : offset + 2])[0]
 
-            # BCD-encoded timestamp at offset 2..9
-            ts_bytes = raw[offset + 2 : offset + 10]
+            # Event information at offset 2..11
+            info = raw[offset + 2 : offset + 12]
+
+            # BCD-encoded DATE_AND_TIME time stamp at offset 12..19
+            ts_bytes = raw[offset + 12 : offset + entry_size]
             try:
                 ts = cls._parse_bcd_timestamp(ts_bytes)
             except Exception:
                 ts = None
-
-            # Additional info at offset 10..19
-            info = raw[offset + 10 : offset + entry_size]
 
             entries.append(
                 {

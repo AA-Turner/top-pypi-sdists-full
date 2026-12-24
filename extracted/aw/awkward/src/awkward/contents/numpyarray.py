@@ -117,7 +117,7 @@ def _reduce_extended(reducer, array, offsets, starts, shifts, outlength):
     from awkward import _reducers
 
     backend = array.backend
-    data = array.data
+    (data,) = maybe_materialize(array.data)
     name = reducer.name
 
     if isinstance(
@@ -547,8 +547,12 @@ class NumpyArray(NumpyMeta, Content):
         if head is NO_HEAD:
             return self
 
-        elif is_integer_like(head):
-            where = (slice(None), head, *tail)
+        # Pass the raw buffers of any Index in the tail, not the Index itself:
+        # indexing with an Index goes through __array_interface__ (see #2749).
+        rawtail = tuple(x.data if isinstance(x, Index) else x for x in tail)
+
+        if is_integer_like(head):
+            where = (slice(None), head, *rawtail)
 
             try:
                 out = self._data[where]
@@ -561,7 +565,7 @@ class NumpyArray(NumpyMeta, Content):
                 return out
 
         elif isinstance(head, slice) or head is np.newaxis or head is Ellipsis:
-            where = (slice(None), head, *tail)
+            where = (slice(None), head, *rawtail)
             try:
                 out = self._data[where]
             except IndexError as err:
@@ -577,12 +581,12 @@ class NumpyArray(NumpyMeta, Content):
 
         elif isinstance(head, ak.index.Index64):
             if advanced is None:
-                where = (slice(None), head.data, *tail)
+                where = (slice(None), head.data, *rawtail)
             else:
                 where = (
                     self._backend.nplike.asarray(advanced.data),
                     head.data,
-                    *tail,
+                    *rawtail,
                 )
 
             try:
@@ -593,7 +597,7 @@ class NumpyArray(NumpyMeta, Content):
             return NumpyArray(out, parameters=self._parameters, backend=self._backend)
 
         elif isinstance(head, ak.contents.ListOffsetArray):
-            where = (slice(None), head, *tail)
+            where = (slice(None), head, *rawtail)
             try:
                 out = self._data[where]
             except IndexError as err:
@@ -819,10 +823,12 @@ class NumpyArray(NumpyMeta, Content):
         else:
             out = self._unique(negaxis, starts, offsets, outlength)
             if isinstance(out, ak.contents.ListOffsetArray):
-                return (
-                    out.content.length is not unknown_length
-                    and out.content.length == self.length
-                )
+                # Without known data (typetracer), uniqueness cannot be determined.
+                if not self._backend.nplike.known_data:
+                    return False
+                # The content buffer retains its original allocation after
+                # compaction; only the final offset counts the kept values.
+                return bool(out.offsets[-1] == offsets[-1] - offsets[0])
             else:
                 return out.length is not unknown_length and out.length == self.length
 
@@ -903,6 +909,16 @@ class NumpyArray(NumpyMeta, Content):
                 return None
 
             return ak._do.recursively_apply(out, _restore, return_array=True)
+
+        elif negaxis is None and self._data.dtype.kind == "c":
+            # No awkward_sort kernel for complex64/complex128 (reached e.g. by
+            # ak.validity_error on categorical complex content); unique_values
+            # does not need sorted input.
+            return NumpyArray(
+                self._backend.nplike.unique_values(self.to_contiguous()._data),
+                parameters=None,
+                backend=self._backend,
+            )
 
         elif negaxis is None:
             contiguous_self = self.to_contiguous()
@@ -1157,8 +1173,8 @@ class NumpyArray(NumpyMeta, Content):
                 nplike = self._backend.nplike
                 # Cast `counts` to np.intp because np.repeat enforces the
                 # 'safe' casting rule on its `repeats` parameter, and on
-                # platforms where np.intp is int32 (Windows 64-bit numpy <2.0,
-                # 32-bit numpy 2.x) an int64 counts array would raise
+                # platforms where np.intp is int32 (32-bit platforms) an int64
+                # counts array would raise
                 # "Cannot cast array data from dtype('int64') to dtype('int32')
                 # according to the rule 'safe'".
                 counts = offsets.data[1:] - offsets.data[:-1]
@@ -1444,6 +1460,23 @@ class NumpyArray(NumpyMeta, Content):
                 pyarrow, mask_node, validbytes, length, options
             )
         (nparray,) = maybe_materialize(self._raw(numpy))
+
+        if nparray.dtype.kind in "mM":
+            unit, count = np.datetime_data(nparray.dtype)
+            if count != 1:
+                # Arrow units have no multiplier (e.g. "2us"): convert to
+                # the base unit, which keeps the values. NumPy < 2.5 wraps
+                # values that overflow in the conversion, so check them here.
+                base = np.dtype(f"{nparray.dtype.kind}8[{unit}]")
+                ints = nparray.view(np.int64)
+                limit = np.iinfo(np.int64).max // count
+                nat = np.iinfo(np.int64).min
+                if ((ints > limit) | ((ints < -limit) & (ints != nat))).any():
+                    raise OverflowError(
+                        f"cannot convert {nparray.dtype} to {base} for Arrow: "
+                        "values do not fit in int64"
+                    )
+                nparray = nparray.astype(base)
 
         if (
             np.issubdtype(nparray.dtype, np.datetime64)

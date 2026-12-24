@@ -1,4 +1,6 @@
 import asyncio
+import csv
+import io
 import logging
 import os
 import sys
@@ -9,6 +11,7 @@ import subprocess
 import traceback
 from contextlib import contextmanager
 from typing import List, Optional, Tuple, Any
+from urllib.parse import quote
 
 import anyio
 from mysql.connector import connect, Error
@@ -224,6 +227,16 @@ def get_db_config(host=None, port=None):
 
     return config
 
+def format_csv(columns, rows, null="") -> str:
+    """Formats a result set as CSV text, quoting only the values that need it."""
+    table = [[null if v is None else str(v) for v in row] for row in [columns, *rows]]
+    if len(columns) == 1:
+        # Nothing to separate; keeps output such as EXPLAIN FORMAT=JSON readable.
+        return "\n".join(row[0] for row in table)
+    out = io.StringIO()
+    csv.writer(out, lineterminator="\n").writerows(table)
+    return out.getvalue()[:-1]
+
 # Create the MCP Server instance.
 app = Server("mysql_mcp_server")
 
@@ -245,7 +258,7 @@ async def list_resources() -> list[Resource]:
                             databases = cursor.fetchall()
                             return [
                                 Resource(
-                                    uri=f"mysql://database/{db[0]}",
+                                    uri=f"mysql://database/{quote(db[0], safe='$')}",
                                     name=f"database_{db[0]}",
                                     mimeType="text/plain",
                                     description=f"MySQL database: {db[0]}"
@@ -260,7 +273,7 @@ async def list_resources() -> list[Resource]:
                             for table in tables:
                                 resources.append(
                                     Resource(
-                                        uri=f"mysql://{table[0]}/data",
+                                        uri=f"mysql://{quote(table[0], safe='$')}/data",
                                         name=f"table_{table[0]}",
                                         mimeType="text/plain",
                                         description=f"Data in table: {table[0]}"
@@ -320,9 +333,7 @@ async def read_resource(uri: AnyUrl) -> str:
                         cursor.execute(f"SELECT * FROM `{table}` LIMIT 100")
                         columns = [desc[0] for desc in cursor.description]
                         rows = cursor.fetchall()
-                        # Format output as simple CSV-like text.
-                        result = [",".join("" if v is None else str(v) for v in row) for row in rows]
-                        return "\n".join([",".join(columns)] + result)
+                        return format_csv(columns, rows)
             except Error as e:
                 error_msg = getattr(e, 'msg', None) or str(e) or 'Unknown MySQL error'
                 raise RuntimeError(f"Database error: {error_msg}")
@@ -566,11 +577,8 @@ async def run_query(query: str) -> list[TextContent]:
                         elif any(query_upper.startswith(p) for p in ["DESCRIBE ", "DESC ", "SHOW COLUMNS FROM ", "SHOW FIELDS FROM "]):
                             columns = [desc[0] for desc in cursor.description]
                             rows = cursor.fetchall()
-                            results = [",".join(columns)]
-                            for row in rows:
-                                # Convert None values to the string "NULL" for clarity in output.
-                                results.append(",".join(str(v) if v is not None else "NULL" for v in row))
-                            return [TextContent(type="text", text="\n".join(results))]
+                            # Show None values as the string "NULL" for clarity in output.
+                            return [TextContent(type="text", text=format_csv(columns, rows, null="NULL"))]
 
                         # Handling for standard result sets (SELECT, etc.).
                         elif cursor.description is not None:
@@ -578,9 +586,7 @@ async def run_query(query: str) -> list[TextContent]:
                             rows = cursor.fetchall()
                             if not rows:
                                 return [TextContent(type="text", text="Query executed successfully. No results returned.")]
-                            # Format rows as CSV-like text.
-                            result = [",".join("" if v is None else str(v) for v in row) for row in rows]
-                            return [TextContent(type="text", text="\n".join([",".join(columns)] + result))]
+                            return [TextContent(type="text", text=format_csv(columns, rows))]
 
                         # Handling for Data Manipulation Language (DML) queries like INSERT, UPDATE, DELETE.
                         else:

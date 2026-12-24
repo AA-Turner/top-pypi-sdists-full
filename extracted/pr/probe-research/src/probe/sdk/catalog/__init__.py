@@ -150,14 +150,15 @@ _HOMES = {
     "_ambient": "probe.sdk.catalog.catalog",
     "_ambient_lock": "probe.sdk.catalog.catalog",
     "_client_for": "probe.sdk.catalog.catalog",
-    "CREDENTIAL_PARAMS": "probe.sdk.catalog.catalog",
-    "NAME_ONLY_USERINFO_SCHEMES": "probe.sdk.catalog.catalog",
-    "credential_in_uri": "probe.sdk.catalog.catalog",
-    "_refuse_credential": "probe.sdk.catalog.catalog",
     "source_body": "probe.sdk.catalog.catalog",
     "source": "probe.sdk.catalog.catalog",
     "use": "probe.sdk.catalog.catalog",
     "use_mixture": "probe.sdk.catalog.catalog",
+    # probe.sdk.catalog.uri_credentials
+    "find_uri_credential": "probe.sdk.catalog.uri_credentials",
+    "strip_credential": "probe.sdk.catalog.uri_credentials",
+    # probe.sdk.catalog.pointers
+    "drop_credential": "probe.sdk.catalog.pointers",
     # probe.sdk.catalog.environments
     "SAMPLE_LABEL_NAME": "probe.sdk.catalog.environments",
     "SAMPLE_LABEL_VERSION": "probe.sdk.catalog.environments",

@@ -22,6 +22,7 @@ from meltano.core.plugin.settings_service import PluginSettingsService
 from meltano.core.plugin_invoker import invoker_factory
 from meltano.core.runner import RunnerError
 from meltano.core.state_service import StateService
+from meltano.core.utils.subprocess_io import TransformedStreamWriter
 
 from .blockset import BlockSet, BlockSetValidationError
 from .future_utils import first_failed_future, handle_producer_line_length_limit_error
@@ -39,6 +40,11 @@ if t.TYPE_CHECKING:
     from meltano.core.project import Project
 
     from .ioblock import IOBlock
+
+    if sys.version_info >= (3, 11):
+        from typing import Self  # noqa: ICN003
+    else:
+        from typing_extensions import Self
 
     if sys.version_info >= (3, 13):
         from collections.abc import AsyncGenerator
@@ -60,7 +66,7 @@ class ELBContext(ELContextProtocol):
         self,
         *,
         project: Project,
-        session: Session | None = None,
+        session: Session,
         job: Job | None = None,
         full_refresh: bool | None = False,
         refresh_catalog: bool | None = False,
@@ -104,6 +110,7 @@ class ELBContext(ELContextProtocol):
         self.catalog = None
 
         self.base_output_logger = base_output_logger
+        self.loader: PluginContext | None = None
 
 
 class ELBContextBuilder:
@@ -135,7 +142,7 @@ class ELBContextBuilder:
 
         self._base_output_logger = None
 
-    def with_job(self, job: Job):  # noqa: ANN201
+    def with_job(self, job: Job) -> Self:
         """Set the associated job for the context.
 
         Args:
@@ -147,7 +154,7 @@ class ELBContextBuilder:
         self._job = job
         return self
 
-    def with_state_strategy(self, *, state_strategy: StateStrategy):  # noqa: ANN201
+    def with_state_strategy(self, *, state_strategy: StateStrategy) -> Self:
         """Set whether the state is to be merged or overwritten.
 
         Args:
@@ -160,7 +167,7 @@ class ELBContextBuilder:
         self._state_strategy = state_strategy
         return self
 
-    def with_full_refresh(self, *, full_refresh: bool):  # noqa: ANN201
+    def with_full_refresh(self, *, full_refresh: bool | None) -> Self:
         """Set whether this is a full refresh.
 
         Args:
@@ -172,7 +179,7 @@ class ELBContextBuilder:
         self._full_refresh = full_refresh
         return self
 
-    def with_refresh_catalog(self, *, refresh_catalog: bool):  # noqa: ANN201
+    def with_refresh_catalog(self, *, refresh_catalog: bool | None) -> Self:
         """Set whether cached catalog should be ignored.
 
         Args:
@@ -184,7 +191,7 @@ class ELBContextBuilder:
         self._refresh_catalog = refresh_catalog
         return self
 
-    def with_no_state_update(self, *, no_state_update: bool):  # noqa: ANN201
+    def with_no_state_update(self, *, no_state_update: bool | None) -> Self:
         """Set whether this run should not update state.
 
         By default we typically attempt to track state. This allows avoiding
@@ -199,7 +206,7 @@ class ELBContextBuilder:
         self._state_update = not no_state_update
         return self
 
-    def with_force(self, *, force: bool):  # noqa: ANN201
+    def with_force(self, *, force: bool | None) -> Self:
         """Set whether the execution of the job should be forced if it is stale.
 
         Args:
@@ -211,7 +218,7 @@ class ELBContextBuilder:
         self._force = force
         return self
 
-    def with_state_id_suffix(self, state_id_suffix: str):  # noqa: ANN201
+    def with_state_id_suffix(self, state_id_suffix: str | None) -> Self:
         """Set a state ID suffix for this run.
 
         Args:
@@ -223,7 +230,7 @@ class ELBContextBuilder:
         self._state_id_suffix = state_id_suffix
         return self
 
-    def with_run_id(self, run_id: uuid.UUID | None):  # noqa: ANN201
+    def with_run_id(self, run_id: uuid.UUID | None) -> Self:
         """Set a run ID for this run.
 
         Args:
@@ -364,6 +371,7 @@ class ExtractLoadBlocks(BlockSet[SingerBlock]):
                 self.tail,
             )
             self.context.job = Job(job_name=state_id)
+            self.context.loader = self.blocks[-1].context
             if self.context.run_id:
                 self.context.job.run_id = self.context.run_id
 
@@ -538,7 +546,12 @@ class ExtractLoadBlocks(BlockSet[SingerBlock]):
             raise RunnerError(msg)
 
         with closing(self.context.session) as session:
-            async with job.run(session):
+            async with job.run(
+                session,
+                heartbeat_interval=self.context.project.settings.get(
+                    "job_heartbeat_interval",
+                ),
+            ):
                 await self.execute()
 
     async def terminate(self, *, graceful: bool = False) -> None:
@@ -667,9 +680,11 @@ class ExtractLoadBlocks(BlockSet[SingerBlock]):
             )
             if block.consumer and block.stdin is not None:
                 if idx != 0 and self.blocks[idx - 1].producer:
-                    self.blocks[idx - 1].stdout_link(
-                        block.stdin,
-                    )  # link previous blocks stdout with current blocks stdin
+                    stdin = block.stdin
+                    if transformer := block.invoker.stdin_transformer:
+                        stdin = TransformedStreamWriter(stdin, transformer)
+                    # link previous blocks stdout with current blocks stdin
+                    self.blocks[idx - 1].stdout_link(stdin)
                 else:
                     raise BlockSetValidationError(  # noqa: TRY003
                         "run step requires input but has no upstream",  # noqa: EM101
@@ -709,6 +724,8 @@ class ELBExecutionManager:
             self._consumer_code,
             self._intermediate_codes,
         )
+        # Raise an error of the output handler, such as a failed state write.
+        self.elb.tail.proxy_stdout().result()
 
     async def _complete_upstream(self) -> None:
         """Wait for the upstream blocks to complete."""
@@ -823,6 +840,9 @@ class ELBExecutionManager:
             )
 
         await asyncio.wait([current_head.proxy_stdout(), current_head.proxy_stderr()])
+        # `asyncio.wait` does not raise the error of an output handler. Raise it before
+        # the next block gets the end of its input and commits an incomplete load.
+        current_head.proxy_stdout().result()
         # Close next inline stdin so downstream can cascade and complete naturally
         await next_head.close_stdin()
 

@@ -1083,30 +1083,43 @@ class Training:
     def deploy(
         self, step: int | None = None, *, region: str | None = "auto",
         executed: int | None = None,
+        into: Any = None,
+        note: str | None = None,
         engine: str | None = None,  # accepted from older code, ignored (one engine)
-    ) -> dict:
-        """A Deployment of a checkpoint (1-based ``step``; default the latest). It validates
-        on a GPU first; pass its ``model`` and ``id`` to ``dreamscale.connect``. ``region``: a
-        region id such as ``"japan"``, or ``"auto"`` (the default), the nearest region its base
-        serves, measured from here as ``dreamscale train deploy`` does (the server's default
-        when nothing could be measured). ``executed``: the rows the robot executes per chunk
-        (default: the run's own)."""
+    ):
+        """A Deployment of a checkpoint (1-based ``step``; default the latest). Pass ``into``
+        (a ``Deployment``, slug, or ID) to promote in-place into an existing deployment instead
+        of creating a new one. Returns a ``dreamscale.deployments.Deployment`` (also supports
+        dict indexing like ``deployment["id"]`` for backwards compatibility)."""
         from dreamscale.checkpoints_cmd import AUTO_REGION, _check_region, parse_region
+        from dreamscale.deployments import Deployment
 
         warn_engine_ignored(engine)
-        region = parse_region(region)
-        if region == AUTO_REGION:
+        into_ref = into.id if isinstance(into, Deployment) else into
+        resolved_region = None if into_ref is not None else parse_region(region)
+        if resolved_region == AUTO_REGION:
             base = self.data.get("base") or call(
                 self._client_factory, "get_training", self.id
             ).get("base")
-            region = (_check_region(self._client_factory, base, base, region,
-                                    print_fn=lambda _: None)
-                      if isinstance(base, str) else None)
+            resolved_region = (
+                _check_region(
+                    self._client_factory, base, base, resolved_region, print_fn=lambda _: None
+                )
+                if isinstance(base, str)
+                else None
+            )
         result = call(
-            self._client_factory, "deploy_training", self.id, step=step, region=region,
+            self._client_factory,
+            "deploy_training",
+            self.id,
+            step=step,
+            region=resolved_region,
             **({"executed_actions": executed} if executed is not None else {}),
+            **({"into": into_ref} if into_ref is not None else {}),
+            **({"note": note} if note is not None else {}),
         )
-        return result.get("deployment") or result
+        payload = result.get("deployment") or result
+        return Deployment(payload, client_factory=self._client_factory)
 
 
 def get(run_id: str) -> Training:

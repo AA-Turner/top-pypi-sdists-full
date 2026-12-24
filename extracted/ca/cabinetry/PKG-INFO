@@ -1,102 +1,114 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.5
 Name: cabinetry
-Version: 0.6.0
+Version: 0.7.0
 Summary: design and steer profile likelihood fits
-Home-page: https://github.com/scikit-hep/cabinetry
-Author: Alexander Held
-License: BSD 3-Clause
+Project-URL: Documentation, https://cabinetry.readthedocs.io/
+Project-URL: Homepage, https://github.com/scikit-hep/cabinetry
+Project-URL: Issue Tracker, https://github.com/scikit-hep/cabinetry/issues
+Project-URL: Releases, https://github.com/scikit-hep/cabinetry/releases
+Project-URL: Source Code, https://github.com/scikit-hep/cabinetry
+Author-email: Alexander Held <alexander.held@cern.ch>
+Maintainer-email: The Scikit-HEP admins <scikit-hep-admins@googlegroups.com>
+License: BSD-3-Clause
+License-File: LICENSE
+Keywords: fitting,physics,profile likelihood
 Classifier: Development Status :: 3 - Alpha
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
+Classifier: Intended Audience :: Science/Research
+Classifier: License :: OSI Approved :: BSD License
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
-Classifier: License :: OSI Approved :: BSD License
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Topic :: Scientific/Engineering
 Classifier: Topic :: Scientific/Engineering :: Physics
-Requires-Python: >=3.8
-Description-Content-Type: text/markdown
-License-File: LICENSE
-Requires-Dist: pyhf[minuit]~=0.7.0
-Requires-Dist: boost_histogram>=1.0.0
-Requires-Dist: tabulate>=0.8.1
-Requires-Dist: matplotlib>=3.5.0
-Requires-Dist: numpy
-Requires-Dist: pyyaml
+Requires-Python: >=3.10
+Requires-Dist: boost-histogram>=1.0.0
+Requires-Dist: click
+Requires-Dist: hist>=2.5.0
 Requires-Dist: iminuit
 Requires-Dist: jsonschema
-Requires-Dist: click
+Requires-Dist: matplotlib>=3.10.0
+Requires-Dist: numpy
+Requires-Dist: pyhf[minuit]~=0.8.0
+Requires-Dist: pyyaml
 Requires-Dist: scipy
-Requires-Dist: packaging
-Provides-Extra: contrib
-Requires-Dist: uproot>=4.1.5; extra == "contrib"
-Provides-Extra: test
-Requires-Dist: black; extra == "test"
-Requires-Dist: check-manifest; extra == "test"
-Requires-Dist: flake8; extra == "test"
-Requires-Dist: flake8-bugbear; extra == "test"
-Requires-Dist: flake8-import-order; extra == "test"
-Requires-Dist: flake8-print; extra == "test"
-Requires-Dist: mypy; extra == "test"
-Requires-Dist: pydocstyle; extra == "test"
-Requires-Dist: pytest; extra == "test"
-Requires-Dist: pytest-cov>=2.6.1; extra == "test"
-Requires-Dist: typeguard!=4.0.1,!=4.1.*,>=4.0.0; extra == "test"
-Requires-Dist: types-PyYAML; extra == "test"
-Requires-Dist: types-tabulate; extra == "test"
-Requires-Dist: uproot>=4.1.5; extra == "test"
-Provides-Extra: pyhf-backends
-Requires-Dist: pyhf[backends]; extra == "pyhf-backends"
-Provides-Extra: docs
-Requires-Dist: sphinx!=5.2.0.post0; extra == "docs"
-Requires-Dist: sphinx-click; extra == "docs"
-Requires-Dist: sphinx-copybutton; extra == "docs"
-Requires-Dist: sphinx-jsonschema; extra == "docs"
-Requires-Dist: sphinx-rtd-theme; extra == "docs"
-Provides-Extra: develop
-Requires-Dist: black; extra == "develop"
-Requires-Dist: check-manifest; extra == "develop"
-Requires-Dist: flake8; extra == "develop"
-Requires-Dist: flake8-bugbear; extra == "develop"
-Requires-Dist: flake8-import-order; extra == "develop"
-Requires-Dist: flake8-print; extra == "develop"
-Requires-Dist: mypy; extra == "develop"
-Requires-Dist: pre-commit; extra == "develop"
-Requires-Dist: pydocstyle; extra == "develop"
-Requires-Dist: pytest; extra == "develop"
-Requires-Dist: pytest-cov>=2.6.1; extra == "develop"
-Requires-Dist: sphinx!=5.2.0.post0; extra == "develop"
-Requires-Dist: sphinx-click; extra == "develop"
-Requires-Dist: sphinx-copybutton; extra == "develop"
-Requires-Dist: sphinx-jsonschema; extra == "develop"
-Requires-Dist: sphinx-rtd-theme; extra == "develop"
-Requires-Dist: twine; extra == "develop"
-Requires-Dist: typeguard!=4.0.1,!=4.1.*,>=4.0.0; extra == "develop"
-Requires-Dist: types-PyYAML; extra == "develop"
-Requires-Dist: types-tabulate; extra == "develop"
-Requires-Dist: uproot>=4.1.5; extra == "develop"
+Requires-Dist: tabulate>=0.8.1
 Provides-Extra: complete
-Requires-Dist: black; extra == "complete"
-Requires-Dist: check-manifest; extra == "complete"
-Requires-Dist: flake8; extra == "complete"
-Requires-Dist: flake8-bugbear; extra == "complete"
-Requires-Dist: flake8-import-order; extra == "complete"
-Requires-Dist: flake8-print; extra == "complete"
-Requires-Dist: mypy; extra == "complete"
-Requires-Dist: pre-commit; extra == "complete"
-Requires-Dist: pydocstyle; extra == "complete"
-Requires-Dist: pyhf[backends]; extra == "complete"
-Requires-Dist: pytest; extra == "complete"
-Requires-Dist: pytest-cov>=2.6.1; extra == "complete"
-Requires-Dist: sphinx!=5.2.0.post0; extra == "complete"
-Requires-Dist: sphinx-click; extra == "complete"
-Requires-Dist: sphinx-copybutton; extra == "complete"
-Requires-Dist: sphinx-jsonschema; extra == "complete"
-Requires-Dist: sphinx-rtd-theme; extra == "complete"
-Requires-Dist: twine; extra == "complete"
-Requires-Dist: typeguard!=4.0.1,!=4.1.*,>=4.0.0; extra == "complete"
-Requires-Dist: types-PyYAML; extra == "complete"
-Requires-Dist: types-tabulate; extra == "complete"
-Requires-Dist: uproot>=4.1.5; extra == "complete"
+Requires-Dist: black; extra == 'complete'
+Requires-Dist: check-manifest; extra == 'complete'
+Requires-Dist: flake8; extra == 'complete'
+Requires-Dist: flake8-bugbear; extra == 'complete'
+Requires-Dist: flake8-import-order; extra == 'complete'
+Requires-Dist: flake8-print; extra == 'complete'
+Requires-Dist: mypy; extra == 'complete'
+Requires-Dist: pre-commit; extra == 'complete'
+Requires-Dist: pydocstyle; extra == 'complete'
+Requires-Dist: pyhf[jax,minuit]; extra == 'complete'
+Requires-Dist: pytest; extra == 'complete'
+Requires-Dist: pytest-cov>=2.6.1; extra == 'complete'
+Requires-Dist: sphinx!=5.2.0.post0; extra == 'complete'
+Requires-Dist: sphinx-click; extra == 'complete'
+Requires-Dist: sphinx-copybutton; extra == 'complete'
+Requires-Dist: sphinx-jsonschema; extra == 'complete'
+Requires-Dist: sphinx-rtd-theme>=1.2; extra == 'complete'
+Requires-Dist: twine; extra == 'complete'
+Requires-Dist: typeguard>=4.0.0; extra == 'complete'
+Requires-Dist: types-pyyaml; extra == 'complete'
+Requires-Dist: types-tabulate; extra == 'complete'
+Requires-Dist: uproot>=4.1.5; extra == 'complete'
+Provides-Extra: contrib
+Requires-Dist: uproot>=4.1.5; extra == 'contrib'
+Provides-Extra: develop
+Requires-Dist: black; extra == 'develop'
+Requires-Dist: check-manifest; extra == 'develop'
+Requires-Dist: flake8; extra == 'develop'
+Requires-Dist: flake8-bugbear; extra == 'develop'
+Requires-Dist: flake8-import-order; extra == 'develop'
+Requires-Dist: flake8-print; extra == 'develop'
+Requires-Dist: mypy; extra == 'develop'
+Requires-Dist: pre-commit; extra == 'develop'
+Requires-Dist: pydocstyle; extra == 'develop'
+Requires-Dist: pytest; extra == 'develop'
+Requires-Dist: pytest-cov>=2.6.1; extra == 'develop'
+Requires-Dist: sphinx!=5.2.0.post0; extra == 'develop'
+Requires-Dist: sphinx-click; extra == 'develop'
+Requires-Dist: sphinx-copybutton; extra == 'develop'
+Requires-Dist: sphinx-jsonschema; extra == 'develop'
+Requires-Dist: sphinx-rtd-theme>=1.2; extra == 'develop'
+Requires-Dist: twine; extra == 'develop'
+Requires-Dist: typeguard>=4.0.0; extra == 'develop'
+Requires-Dist: types-pyyaml; extra == 'develop'
+Requires-Dist: types-tabulate; extra == 'develop'
+Requires-Dist: uproot>=4.1.5; extra == 'develop'
+Provides-Extra: docs
+Requires-Dist: sphinx!=5.2.0.post0; extra == 'docs'
+Requires-Dist: sphinx-click; extra == 'docs'
+Requires-Dist: sphinx-copybutton; extra == 'docs'
+Requires-Dist: sphinx-jsonschema; extra == 'docs'
+Requires-Dist: sphinx-rtd-theme>=1.2; extra == 'docs'
+Provides-Extra: pyhf-backends
+Requires-Dist: pyhf[jax,minuit]; extra == 'pyhf-backends'
+Provides-Extra: test
+Requires-Dist: black; extra == 'test'
+Requires-Dist: check-manifest; extra == 'test'
+Requires-Dist: flake8; extra == 'test'
+Requires-Dist: flake8-bugbear; extra == 'test'
+Requires-Dist: flake8-import-order; extra == 'test'
+Requires-Dist: flake8-print; extra == 'test'
+Requires-Dist: mypy; extra == 'test'
+Requires-Dist: pydocstyle; extra == 'test'
+Requires-Dist: pytest; extra == 'test'
+Requires-Dist: pytest-cov>=2.6.1; extra == 'test'
+Requires-Dist: typeguard>=4.0.0; extra == 'test'
+Requires-Dist: types-pyyaml; extra == 'test'
+Requires-Dist: types-tabulate; extra == 'test'
+Requires-Dist: uproot>=4.1.5; extra == 'test'
+Description-Content-Type: text/markdown
 
 <div align="center"><img src="https://raw.githubusercontent.com/scikit-hep/cabinetry/master/docs/_static/cabinetry_logo_small.png" alt="cabinetry logo"></div>
 
@@ -172,11 +184,11 @@ It requires additional dependencies obtained with `pip install cabinetry[contrib
 ## Documentation
 
 Find more information in the [documentation](https://cabinetry.readthedocs.io/) and tutorial material in the [cabinetry-tutorials](https://github.com/cabinetry/cabinetry-tutorials) repository.
-`cabinetry` is also described in a paper submitted to vCHEP 2021: [10.5281/zenodo.4627037](https://doi.org/10.5281/zenodo.4627037).
-
+`cabinetry` is also described in a paper submitted to vCHEP 2021: [10.1051/epjconf/202125103067](https://doi.org/10.1051/epjconf/202125103067).
 
 ## Acknowledgements
 
 [![NSF-1836650](https://img.shields.io/badge/NSF-1836650-blue.svg)](https://nsf.gov/awardsearch/showAward?AWD_ID=1836650)
+[![PHY-2323298](https://img.shields.io/badge/PHY-2323298-blue.svg)](https://nsf.gov/awardsearch/showAward?AWD_ID=2323298)
 
-This work was supported by the U.S. National Science Foundation (NSF) cooperative agreement [OAC-1836650 (IRIS-HEP)](https://nsf.gov/awardsearch/showAward?AWD_ID=1836650).
+This work was supported by the U.S. National Science Foundation (NSF) cooperative agreements [OAC-1836650](https://nsf.gov/awardsearch/showAward?AWD_ID=1836650) and [PHY-2323298](https://nsf.gov/awardsearch/showAward?AWD_ID=2323298) (IRIS-HEP).

@@ -7,8 +7,10 @@ from functools import wraps
 from typing import Annotated, Callable, Union
 from urllib.parse import urlparse
 
-from atproto_core.exceptions import InvalidNsidError
+from atproto_core.exceptions import InvalidAtUriError, InvalidNsidError
 from atproto_core.nsid import validate_nsid as atproto_core_validate_nsid
+from atproto_core.uri import SpaceRef as AtProtoCoreSpaceRef
+from atproto_core.uri.space import SPACE_URI_PREFIX
 from pydantic import BeforeValidator, Field, ValidationInfo
 from typing_extensions import Literal, TypeAliasType
 
@@ -116,7 +118,7 @@ def is_valid_handle(v: str) -> bool:
     Returns:
         :obj:`True` if the handle is valid, :obj:`False` otherwise.
     """
-    return len(v) <= MAX_HANDLE_LENGTH and DOMAIN_RE.match(v) is not None
+    return len(v) <= MAX_HANDLE_LENGTH and DOMAIN_RE.fullmatch(v) is not None
 
 
 @only_validate_if_strict
@@ -200,7 +202,7 @@ def validate_did(v: str, _: ValidationInfo) -> str:
                 raise ValueError('Invalid DID: invalid percent-encoding')
 
     # Check against regex pattern
-    if not DID_RE.match(v):
+    if not DID_RE.fullmatch(v):
         raise ValueError('Invalid DID: must be in format did:method:identifier (e.g. did:plc:1234abcd)')
 
     return v
@@ -263,7 +265,7 @@ def validate_language(v: str, _: ValidationInfo) -> str:
     Raises:
         ValueError: If language code format is invalid
     """
-    if not LANG_RE.match(v):
+    if not LANG_RE.fullmatch(v):
         raise ValueError('Invalid language code: must be ISO language code (e.g. en or en-US)')
     return v
 
@@ -289,7 +291,7 @@ def validate_record_key(v: str, _: ValidationInfo) -> str:
     Raises:
         ValueError: If record key format is invalid
     """
-    if v in INVALID_RECORD_KEYS or not RKEY_RE.match(v):
+    if v in INVALID_RECORD_KEYS or not RKEY_RE.fullmatch(v):
         raise ValueError(
             'Invalid record key: must contain only alphanumeric, dot, underscore, colon, tilde, or hyphen characters'
         )
@@ -315,7 +317,7 @@ def validate_cid(v: str, _: ValidationInfo) -> str:
     Raises:
         ValueError: If CID format is invalid
     """
-    if not CID_RE.match(v):
+    if not CID_RE.fullmatch(v):
         raise ValueError('Invalid CID: must be a valid Content Identifier with minimum length 8')
     return v
 
@@ -331,6 +333,8 @@ def validate_at_uri(v: str, _: ValidationInfo) -> str:
     - Contains handle or DID
 
     - Optional /collection/record-key path
+
+    - Or at:space/ followed by did/space-type/space-key and an optional /did/collection/record-key path
 
     - Max 8KB length
 
@@ -348,10 +352,51 @@ def validate_at_uri(v: str, _: ValidationInfo) -> str:
     if len(v) >= MAX_AT_URI_LENGTH:
         raise ValueError(f'Invalid AT-URI: must be under {MAX_AT_URI_LENGTH} chars')
 
-    if not AT_URI_RE.match(v):
+    if v.startswith(SPACE_URI_PREFIX):
+        try:
+            AtProtoCoreSpaceRef.from_uri(v)
+            return v
+        except InvalidAtUriError as e:
+            raise ValueError(f'Invalid AT-URI: {e}') from None
+
+    if not AT_URI_RE.fullmatch(v):
         raise ValueError('Invalid AT-URI: invalid format')
 
     return v
+
+
+@only_validate_if_strict
+def validate_space_ref(v: str, _: ValidationInfo) -> str:
+    """Validate an AT Protocol space reference.
+
+    Must follow pattern:
+
+    - Starts with at:space/
+
+    - Contains DID
+
+    - Followed by /space-type/space-key path
+
+    - Space type is an NSID
+
+    - Space key follows the record key syntax
+
+    - No query parameters or fragments
+
+    Args:
+        v: The space reference to validate (e.g. at:space/did:plc:z72i7hdynmk6r22z27h6tvur/com.example.group/default)
+
+    Returns:
+        The validated space reference
+
+    Raises:
+        ValueError: If space reference format is invalid
+    """
+    try:
+        AtProtoCoreSpaceRef.from_str(v)
+        return v
+    except InvalidAtUriError as e:
+        raise ValueError(f'Invalid space reference: {e}') from None
 
 
 @only_validate_if_strict
@@ -467,7 +512,7 @@ def validate_tid(v: str, _: ValidationInfo) -> str:
     Raises:
         ValueError: If TID format is invalid
     """
-    if not TID_RE.match(v):
+    if not TID_RE.fullmatch(v):
         raise ValueError(f'Invalid TID: must be exactly {TID_LENGTH} lowercase letters/numbers')
     return v
 
@@ -484,7 +529,7 @@ def validate_uri(v: str, _: ValidationInfo) -> str:
 
     - Max 8KB length
 
-    - No spaces allowed
+    - No whitespace allowed
 
     - Must follow RFC-3986 format
 
@@ -497,8 +542,8 @@ def validate_uri(v: str, _: ValidationInfo) -> str:
     Raises:
         ValueError: If URI format is invalid
     """
-    if len(v) >= MAX_URI_LENGTH or ' ' in v:
-        raise ValueError(f'Invalid URI: must be under {MAX_URI_LENGTH} chars and not contain spaces')
+    if len(v) >= MAX_URI_LENGTH or re.search(r'\s', v):
+        raise ValueError(f'Invalid URI: must be under {MAX_URI_LENGTH} chars and not contain whitespace')
     parsed = urlparse(v)
     if not (
         parsed.scheme
@@ -529,9 +574,13 @@ RecordKey = TypeAliasType('RecordKey', Annotated[str, BeforeValidator(_NamedVali
 #: A content identifier.
 #: Validated by :func:`validate_cid` when ``strict_string_format=True``.
 Cid = TypeAliasType('Cid', Annotated[str, BeforeValidator(_NamedValidator(validate_cid))])
-#: An ``at://`` URI addressing a repository, collection, or record.
+#: An ``at://`` URI addressing a repository, collection or record,
+#: or an ``at:space/`` URI addressing a space or a record in it.
 #: Validated by :func:`validate_at_uri` when ``strict_string_format=True``.
 AtUri = TypeAliasType('AtUri', Annotated[str, BeforeValidator(_NamedValidator(validate_at_uri))])
+#: A reference to a space, such as ``at:space/did:plc:z72i7hdynmk6r22z27h6tvur/com.example.group/default``.
+#: Validated by :func:`validate_space_ref` when ``strict_string_format=True``.
+SpaceRef = TypeAliasType('SpaceRef', Annotated[str, BeforeValidator(_NamedValidator(validate_space_ref))])
 # see https://github.com/python-pendulum/pendulum/issues/844
 #: An ISO 8601 timestamp.
 #: Validated by :func:`validate_datetime` when ``strict_string_format=True``.
@@ -551,7 +600,7 @@ AtIdentifier = TypeAliasType('AtIdentifier', Union[Handle, Did])
 AtProtoString = TypeAliasType(
     'AtProtoString',
     Annotated[
-        Union[Handle, Did, Nsid, AtUri, Cid, DateTime, Tid, RecordKey, Uri, Language],
+        Union[Handle, Did, Nsid, AtUri, SpaceRef, Cid, DateTime, Tid, RecordKey, Uri, Language],
         Field(description='ATProto string format'),
     ],
 )

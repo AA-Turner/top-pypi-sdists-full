@@ -3,6 +3,9 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
+from probe.generated.code_state import CODE_DIFF_KIND
+from probe.sdk.keep_secrets import WITHHELD_PATH, should_withhold_path, use_keep_reason
+
 if TYPE_CHECKING:
     from probe.sdk.delivery.journal.journal import Journal
 
@@ -24,16 +27,20 @@ def _record_upload_fallback(journal: "Journal", client: Any, op: dict) -> bool:
 
 def _upload_fallback_request(op: dict) -> tuple[str, dict] | None:
     """(path, body) of the reference row `_record_upload_fallback` writes for
-    an upload op, or None for an op that has no run to write it on."""
+    an upload op, or None for an op that has no run to write it on, and for a code diff: the server takes no
+    pointer for one, and the snapshot row behind it says what was not saved."""
     upload = op.get("upload") or {}
     anchor, anchor_id = upload.get("anchor"), upload.get("anchor_id")
-    if anchor != "run" or not anchor_id or not upload.get("name"):
+    if anchor != "run" or not anchor_id or not upload.get("name") or upload.get("kind") == CODE_DIFF_KIND:
         return None
     source = upload.get("src_path") or ""
+    # The op's own reason: this row is also made where no `op_handler` block is open (`probe outbox`).
+    with use_keep_reason(op.get("keep_secrets")):
+        is_withheld = bool(source) and should_withhold_path(source)
     body = {
         "kind": upload.get("kind") or "file",
         "name": upload["name"],
-        "uri": f"file://{source}" if source else None,
+        "uri": f"file://{source}" if source and not is_withheld else None,
         "content_hash": upload.get("blob"),
         "size_bytes": upload.get("size_bytes"),
         "content_type": upload.get("content_type"),
@@ -44,7 +51,7 @@ def _upload_fallback_request(op: dict) -> tuple[str, dict] | None:
         "labels": upload.get("labels") or None,
         "meta": {
             **(upload.get("meta") or {}),
-            "local_path": source,
+            "local_path": WITHHELD_PATH if is_withheld else source,
             "upload": "failed",
             "upload_error": op.get("last_error"),
         },

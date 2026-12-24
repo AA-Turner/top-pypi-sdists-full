@@ -73,6 +73,7 @@
 //! # }
 //! ```
 
+use crate::port::details::chunk_mut_shared_state::ChunkMutInnerSharedState;
 use crate::port::details::data_segment_shared_state::DataSegmentSharedState;
 use crate::port::port_lifetime_tag::PortLifetimeTag;
 use crate::port::port_name::PortName;
@@ -118,7 +119,6 @@ use iceoryx2_cal::zero_copy_connection::{CHANNEL_STATE_CLOSED, CHANNEL_STATE_OPE
 use iceoryx2_log::{fail, warn};
 
 use super::details::data_segment::DataSegment;
-use super::details::segment_state::SegmentState;
 use super::details::sender::{ReceiverDetails, Sender};
 use super::{
     ReceiveError,
@@ -173,6 +173,10 @@ impl<Service: service::Service> DataSegmentSharedState for SharedServerState<Ser
 
     fn return_loan(&self, offset: PointerOffset) {
         self.response_sender.return_loaned_chunk(offset);
+    }
+
+    fn loaned_chunks(&self) -> &mut SlotMap<ChunkMutInnerSharedState> {
+        self.response_sender.loaned_chunks()
     }
 }
 
@@ -381,7 +385,7 @@ impl<
         let origin = "Server::new()";
         let service = &server_factory.factory.service;
         let server_id = fail!(from origin,
-            when UniqueServerId::new::<Service>(server_factory.config.port_name, service.shared_node().config()),
+            when UniqueServerId::new::<Service>(server_factory.config.port_name, service.shared_node().id_generator()),
             with ServerCreateError::UnableToGenerateUniqueServerId, "{msg} since the UniqueServerId could not be generated.");
         // !MUST! be the first thing that is created when a new port is instantiated otherwise the
         // port resources might leak if this process is killed in between.
@@ -477,15 +481,10 @@ impl<
             with ServerCreateError::UnableToCreateDataSegment,
             "{} since the server data segment could not be created.", msg);
 
+        let sender_max_borrowed_chunks = server_factory.config.max_loaned_responses_per_request
+            * static_config.max_active_requests_per_client
+            * static_config.max_clients;
         let response_sender = Sender {
-            segment_states: {
-                let mut v =
-                    alloc::vec::Vec::<SegmentState>::with_capacity(max_number_of_segments as usize);
-                for _ in 0..max_number_of_segments {
-                    v.push(SegmentState::new(number_of_responses))
-                }
-                v
-            },
             data_segment,
             connections: (0..client_list.capacity())
                 .map(|_| UnsafeCell::new(None))
@@ -494,9 +493,7 @@ impl<
             shared_node: service.shared_node().clone(),
             receiver_max_buffer_size: static_config.max_response_buffer_size,
             receiver_max_borrowed_chunks: static_config.max_borrowed_responses_per_pending_response,
-            sender_max_borrowed_chunks: server_factory.config.max_loaned_responses_per_request
-                * static_config.max_active_requests_per_client
-                * static_config.max_clients,
+            sender_max_borrowed_chunks,
             enable_safe_overflow: static_config.enable_safe_overflow_for_responses,
             number_of_chunks: number_of_responses,
             max_number_of_segments,
@@ -505,6 +502,7 @@ impl<
             service_state: service.clone(),
             tagger: CyclicTagger::new(),
             loan_counter: AtomicUsize::new(0),
+            loaned_chunks: UnsafeCell::new(SlotMap::new(sender_max_borrowed_chunks)),
             backpressure_strategy: server_factory.config.backpressure_strategy,
             message_type_details: static_config.response_message_type_details,
             number_of_channels: number_of_requests_per_client,

@@ -4,11 +4,13 @@ above it. The same words read the same at any width or height, however long the 
 
 A line that fits nothing means "not known", not a guess: no input box, then."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from pydantic import BaseModel, field_validator
 
 from muxtower.matching import TIMED_OUT
+from muxtower.runtimes.cells import cells
 from muxtower.runtimes.patterns import MULTILINE, ScreenPattern
 
 
@@ -29,11 +31,47 @@ class LayoutConfig(BaseModel):
     # What is typed in that block, group 1, matched at its start: read whatever it says, a dialog's words too. Without
     # it, `SubmitConfig.box` finds it.
     typed: str | None = None
+    # The same block in the agent's shell mode, where what is typed runs as a command: it opens with `mark` in the place
+    # of `sign` (both plain text), and `shell` is matched at its start. It then reads as the input box opened with
+    # `sign`, holding all it shows, its mark first: never empty. All three, or none.
+    shell: str | None = None
+    mark: str | None = None
+    sign: str | None = None
     item: str  # the line an item of the conversation starts with
     aside: str | None = None  # matched at an item's start: no item, drawn like one (messages waiting to be sent)
 
+    # The line a dialog opens with, drawn from the pane's left edge to its right one: what a dialog quotes is indented,
+    # so no line of that reaches both.
+    dialog: str | None = None
+    # A dialog with no such line, drawn right under the owner's last message and indented as a long draft is: searched
+    # in the whole screen, anchored at its end (its own choices, then its footer; a draft has the box's under it).
+    dialog_end: str | None = None
+    # The rule with the session's name in it that closes a dialog, right under its footer and the last line on the
+    # screen: matched from the pane's left edge. The input box's top rule can look the same, over the box.
+    named_end: str | None = None
+    # The same rule where a long name leaves few of its own characters before it, or none: taken only when it fills the
+    # pane exactly, whose width is known. (`named_end` asks for no width: a joined emoji measures wider than drawn.)
+    # It is also the input box's top rule with such a name, in place of `above`: only when as wide as the box's edge.
+    named_edge: str | None = None
+
     @field_validator(
-        "bottom", "under", "closing", "above", "draft", "composer", "not_composer", "typed", "item", "aside"
+        "bottom",
+        "under",
+        "closing",
+        "above",
+        "draft",
+        "composer",
+        "not_composer",
+        "typed",
+        "shell",
+        "mark",
+        "sign",
+        "item",
+        "aside",
+        "dialog",
+        "dialog_end",
+        "named_end",
+        "named_edge",
     )
     @classmethod
     def not_empty(cls, pattern: str | None) -> str | None:
@@ -47,6 +85,10 @@ class Read:
     composer: int | None  # the line the input box starts on; None: it does not show, or that is not known
     last_item: list[str]  # the conversation's last item, down to what is no part of it; its end, where it starts above
     status: list[str] | None = None  # what is under the box's edge; None: no box, or one that has none
+
+
+class PlainLines(list[str]):
+    """Lines as `Layout.plain` gives them: not gone through again by the next reader."""
 
 
 def _fits(pattern: ScreenPattern, text: str) -> bool:
@@ -66,25 +108,91 @@ class Layout:
         self.above = one("above", config.above) if config.above else None
         self.draft = one("draft", config.draft)
         self.typed = one("typed", config.typed) if config.typed else None
+        self.shell = one("shell", config.shell) if config.shell and config.mark and config.sign else None
+        self.mark, self.sign = config.mark or "", config.sign or ""
         self.aside = one("aside", config.aside) if config.aside else None
+        self.dialog = one("dialog", config.dialog) if config.dialog else None
+        self.dialog_end = one("dialog_end", config.dialog_end) if config.dialog_end else None
+        self.named_end = one("named_end", config.named_end) if config.named_end else None
+        self.named_edge = one("named_edge", config.named_edge) if config.named_edge else None
 
     def patterns(self) -> list[ScreenPattern]:
-        found = [self.bottom, self.under, self.composer, self.item, self.not_composer, self.typed, self.aside]
-        found += [self.closing, self.above, self.draft]
+        found = [
+            self.bottom,
+            self.under,
+            self.composer,
+            self.item,
+            self.not_composer,
+            self.typed,
+            self.shell,
+            self.aside,
+        ]
+        found += [self.closing, self.above, self.draft, self.dialog, self.dialog_end, self.named_end, self.named_edge]
         return [p for p in found if p is not None]
 
     def read(self, lines: list[str]) -> Read:
-        block = self.block(lines)
+        block, lines = self.block(lines), self.plain(lines)
         composer = block if block is not None and self._is_composer("\n".join(lines[block:])) else None
         if block is None or self.closing is None:
             return Read(composer, self._last_item(lines[:block]))
         edge = next(at for at in range(block, len(lines)) if _fits(self.closing, lines[at]))
         return Read(composer, self._last_item(lines[: block - 1 if self.above else block]), lines[edge + 1 :])
 
+    def dialog_top(self, lines: list[str], width: int | None, is_choice: Callable[[str], bool]) -> int | None:
+        """The line the dialog at the bottom opens with, the pane being `width` cells wide. None when that is not known:
+        no such line below the conversation's last item (`is_choice`: a cursor on a choice, drawn like an item, is
+        none), two of them, a pane whose width is not known, or one resized and not drawn again."""
+        if self.dialog is None or width is None:
+            return None
+        top: int | None = None
+        for at in range(len(lines) - 1, -1, -1):
+            opens, item = self.dialog.match(lines[at]), self.item.match(lines[at])
+            if opens is TIMED_OUT or item is TIMED_OUT:
+                return None
+            if item is not None and not is_choice(lines[at]):
+                return top
+            if opens is None or cells(lines[at].rstrip()) != width:
+                continue
+            if top is not None:
+                return None
+            top = at
+        return top
+
+    def is_dialog_line(self, line: str) -> bool:
+        return self.dialog is not None and _fits(self.dialog, line)
+
+    def is_named_end(self, line: str, width: int | None) -> bool:
+        if self.named_end is not None and _fits(self.named_end, line):
+            return True
+        return self.named_edge is not None and cells(line.rstrip()) == width and _fits(self.named_edge, line)
+
+    def ends_in_dialog(self, lines: list[str]) -> bool:
+        found = self.dialog_end.search("\n".join(lines).rstrip()) if self.dialog_end is not None else None
+        return found is not None and found is not TIMED_OUT
+
+    def is_item(self, line: str) -> bool:
+        return _fits(self.item, line)
+
+    def item_above(self, lines: list[str], at: int) -> list[str]:
+        """The conversation's item that ends right above line `at`; empty when none starts on the screen."""
+        start = next((i for i in range(at - 1, -1, -1) if _fits(self.item, lines[i])), None)
+        return [] if start is None else lines[start:at]
+
+    def under_items(self, lines: list[str], is_choice: Callable[[str], bool]) -> list[str]:
+        """What shows below the line the conversation's last item starts on; all of it, where none does."""
+        for at in range(len(lines) - 1, -1, -1):
+            if self.item.match(lines[at]) is not None and not is_choice(lines[at]):
+                return lines[at + 1 :]
+        return lines
+
+    def has_item(self, lines: list[str], is_choice: Callable[[str], bool]) -> bool:
+        return any(self.item.match(line) is not None and not is_choice(line) for line in lines)
+
     def block(self, lines: list[str]) -> int | None:
         """The line the block at the bottom starts on: the input box, or what is drawn like one."""
         if self.closing is not None:
-            return self._framed(lines, self.closing)
+            framed = self._framed(lines, self.closing)
+            return None if framed is None else framed[0]
         for at in range(len(lines) - 1, -1, -1):
             if _fits(self.bottom, lines[at]):
                 return at
@@ -92,8 +200,42 @@ class Layout:
                 return None
         return None
 
-    def _framed(self, lines: list[str], closing: ScreenPattern) -> int | None:
-        """From the last edge up to the line the box opens with, over edges in the status bar."""
+    def plain(self, lines: list[str]) -> list[str]:
+        """`lines` with the input box as it is mostly drawn: a plain rule over it, where a long name takes that one, and
+        its usual sign, where it is in shell mode. Whatever looks for the box, or for what is typed in it, looks here:
+        all find the same one."""
+        if isinstance(lines, PlainLines):
+            return lines
+        lines = PlainLines(self._plain_top(lines))
+        if (at := self.shell_at(lines)) is not None:
+            lines[at] = f"{self.sign} {lines[at].rstrip()}"
+        return lines
+
+    def shell_at(self, lines: list[str]) -> int | None:
+        """The line the input box starts on, while it is in shell mode."""
+        if self.shell is None or not any(line.startswith(self.mark) for line in lines):  # before the slower look
+            return None
+        at = self.block(lines)
+        return at if at is not None and _fits(self.shell, "\n".join(lines[at:])) else None
+
+    def _plain_top(self, lines: list[str]) -> list[str]:
+        """`lines` with the input box's top rule as a session with a short name, or none, has it: a long name in it
+        leaves too little of the rule for `above`."""
+        if self.closing is None or self.above is None or self.named_edge is None:
+            return lines
+        edge = next((at for at in range(len(lines) - 1, -1, -1) if _fits(self.closing, lines[at])), 0)
+        end = lines[edge].rstrip()[-1:] if edge else ""
+        # Told by their ends first, both a rule's: a tall draft is not gone through for a screen with no such line.
+        if not any(line.rstrip().endswith(end) and _fits(self.named_edge, line) for line in lines[:edge]):
+            return lines
+        framed = self._framed(lines, self.closing)
+        if framed is None or _fits(self.above, lines[framed[0] - 1]):
+            return lines
+        at, edge = framed
+        return [*lines[: at - 1], lines[edge], *lines[at:]]
+
+    def _framed(self, lines: list[str], closing: ScreenPattern) -> tuple[int, int] | None:
+        """From the last edge up to the line the box opens with, over edges in the status bar: that line, the edge."""
         edge: int | None = None
         for at in range(len(lines) - 1, -1, -1):
             if _fits(closing, lines[at]):
@@ -105,10 +247,20 @@ class Layout:
                 if not all(_fits(self.draft, line) for line in lines[at + 1 : edge]):
                     return None
                 if self.above is None or (at > 0 and _fits(self.above, lines[at - 1])):
-                    return at
+                    return at, edge
+                if at > 0 and self._long_named(lines[at - 1], lines[edge], closing):
+                    return at, edge
                 if not _fits(self.draft, lines[at]):  # a box whose every line looks alike goes on above
                     return None
         return None
+
+    def _long_named(self, top: str, edge: str, closing: ScreenPattern) -> bool:
+        """Whether `top` is a box's top rule with a long name in it: both go from edge to edge, so it is exactly as wide
+        as the box's `edge`, which is nothing but a rule. (A joined emoji measures wider than drawn: not known.)"""
+        if self.named_edge is None or not _fits(self.named_edge, top) or cells(top.rstrip()) != cells(edge.rstrip()):
+            return False
+        rule = closing.match(edge)
+        return rule is not None and rule is not TIMED_OUT and rule.end() == len(edge.rstrip())
 
     def _is_composer(self, block: str) -> bool:
         if not _fits(self.composer, block):

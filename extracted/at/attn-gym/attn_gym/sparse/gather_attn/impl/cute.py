@@ -24,7 +24,8 @@ from functools import cache
 
 import torch
 
-from attn_gym._backends.arch import SM100_KERNELS_REQUIREMENT, runs_sm100_kernels
+from attn_gym._backends.arch import SM100_KERNELS_REQUIREMENT, device_runs_sm100_kernels
+from attn_gym._backends.cute.utils import untracked
 
 # ---------------------------------------------------------------------------
 # Validation
@@ -35,23 +36,24 @@ VALUE_DIM = 512
 ROPE_DIMS = (0, 64)
 
 
-def _constraint_violation(
-    query: torch.Tensor, share_kv: bool, query_rope: torch.Tensor | None
+def _metadata_violation(
+    query: torch.Tensor,
+    share_kv: bool,
+    query_rope: torch.Tensor | None,
+    *,
+    report_heads: bool = False,
 ) -> Exception | None:
-    """Return the error for metadata this backend cannot run, or None when it qualifies."""
-    _b, h, _s, d = query.shape
-    if query.device.type != "cuda":
-        return ValueError("CuTe backend requires CUDA tensors.")
-    if not runs_sm100_kernels(torch.cuda.get_device_capability(query.device)):
-        return ValueError(f"CuTe backend requires {SM100_KERNELS_REQUIREMENT}.")
     if query.dtype != torch.bfloat16:
         return TypeError("CuTe backend requires bfloat16.")
     if not share_kv:
         return ValueError("CuTe backend requires one KV head that is also the values.")
-    if d != VALUE_DIM or (0 if query_rope is None else query_rope.shape[-1]) not in ROPE_DIMS:
+    if query.shape[-1] != VALUE_DIM or (query_rope is not None and query_rope.shape[-1] not in ROPE_DIMS):
         return ValueError("CuTe backend requires latent width 512 and RoPE width 0 or 64.")
-    if not 0 < h <= 128:
-        return ValueError(f"CuTe backend requires at most 128 query heads, got {h}.")
+    if not 0 < query.shape[1] <= 128:
+        # Routing runs under tracing, where formatting a symbolic head count would specialize
+        # the compiled Triton fallback; only the launch, with concrete shapes, reports it.
+        got = f", got {query.shape[1]}" if report_heads else ""
+        return ValueError(f"CuTe backend requires at most 128 query heads{got}.")
     return None
 
 
@@ -81,10 +83,7 @@ def _fa4_available(with_sink: bool, *, padded_heads: bool = False) -> bool:
         if with_sink:
             from flash_attn.cute.flash_fwd_mla_sm100 import FlashAttentionMLAForwardSm100
 
-            return (
-                "learnable_sink"
-                in inspect.signature(FlashAttentionMLAForwardSm100.__call__).parameters
-            )
+            return "learnable_sink" in inspect.signature(FlashAttentionMLAForwardSm100.__call__).parameters
     except ImportError:
         return False
     return True
@@ -96,33 +95,32 @@ def _environment_supported(device: torch.device, with_sink: bool, padded_heads: 
 
     Do not pass tensors or hide model sizes/determinism here: the caller guards those.
     """
-    if not runs_sm100_kernels(torch.cuda.get_device_capability(device)):
+    if not device_runs_sm100_kernels(device):
         return False
     return _fa4_available(with_sink, padded_heads=padded_heads)
 
 
 def is_supported(query, attention_sink, share_kv, query_rope) -> bool:
     """Guard tensor metadata; inspect optional FA4 features without tracing its launcher."""
-    if (
-        query.device.type != "cuda"
-        or query.dtype != torch.bfloat16
-        or not share_kv
-        or query.shape[-1] != VALUE_DIM
-        or (0 if query_rope is None else query_rope.shape[-1]) not in ROPE_DIMS
-        or not 0 < query.shape[1] <= 128
-    ):
+    if query.device.type != "cuda" or _metadata_violation(query, share_kv, query_rope) is not None:
         return False
     # FA4 requires a unit leading stride. Its contiguous repair skips singleton views,
     # which PyTorch considers contiguous even when their stride is not one.
-    if (
-        attention_sink is not None
-        and attention_sink.numel() == 1
-        and attention_sink.stride(0) != 1
-    ):
+    if attention_sink is not None and attention_sink.numel() == 1 and attention_sink.stride(0) != 1:
         return False
     # An explicit branch guards symbolic head counts and passes a concrete bool to the probe.
     padded_heads = False if query.shape[1] == 128 else True  # noqa: SIM211
     return _environment_supported(query.device, attention_sink is not None, padded_heads)
+
+
+@cache
+def _launchers():
+    """Import FA4's interface and the Triton index kernels once, on the first launch."""
+    from flash_attn.cute import interface
+
+    from . import indices, packed_kv
+
+    return interface, indices, packed_kv
 
 
 def _check_backward_mode() -> None:
@@ -139,8 +137,6 @@ def _check_backward_mode() -> None:
 
 def _sparse_mla_operands(query, kv, query_rope, kv_rope):
     # The exact same latent KV operand contributes both score and value gradients.
-    if query_rope is not None and query_rope.shape[-1] == 0:
-        query_rope = kv_rope = None
     return {"qv": query, "v": kv, "q": query_rope, "k": kv_rope}
 
 
@@ -160,10 +156,8 @@ def _prepare_inputs(
     cu_seqlens_k: torch.Tensor | None,
     sliding_window_size: int,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
-    from .indices import build_gather_indices
-    from .packed_kv import launch_pack_kv
-
-    indices = build_gather_indices(
+    _, index_kernels, packed_kv = _launchers()
+    indices = index_kernels.build_gather_indices(
         kv_indices,
         cu_seqlens,
         cu_seqlens_k,
@@ -186,15 +180,15 @@ def _prepare_inputs(
         return (
             _sequence_major(query, True),
             _sequence_major(sparse_kv, True),
-            indices[0],
+            indices.select(0, 0),
             cu_q,
             cu_kv,
         )
     if cu_seqlens is None:
         kv = torch.cat([local_kv, sparse_kv], dim=2).permute(0, 2, 1, 3)
         return query.permute(0, 2, 1, 3), kv, indices, None, None
-    kv, cu_q, cu_kv = launch_pack_kv(local_kv, sparse_kv, cu_seqlens, cu_seqlens_k)
-    return query.squeeze(0).transpose(0, 1), kv, indices[0], cu_q, cu_kv
+    kv, cu_q, cu_kv = packed_kv.launch_pack_kv(local_kv, sparse_kv, cu_seqlens, cu_seqlens_k)
+    return query.squeeze(0).transpose(0, 1), kv, indices.select(0, 0), cu_q, cu_kv
 
 
 def _launch_forward(
@@ -215,10 +209,11 @@ def _launch_forward(
     sparse_rope: torch.Tensor | None = None,
     local_rope: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, tuple[torch.Tensor | None, ...]]:
-    if (error := _constraint_violation(query, share_kv, query_rope)) is not None:
-        raise error
-    from flash_attn.cute.interface import _flash_attn_fwd
-
+    if not device_runs_sm100_kernels(query.device):
+        raise ValueError(f"CuTe backend requires {SM100_KERNELS_REQUIREMENT}.")
+    if (violation := _metadata_violation(query, share_kv, query_rope, report_heads=True)) is not None:
+        raise violation
+    interface, _, packed_kv = _launchers()
     q, kv, indices, cu_q, cu_kv = _prepare_inputs(
         query, local_kv, sparse_kv, kv_indices, cu_seqlens, cu_seqlens_k, sliding_window_size
     )
@@ -226,27 +221,22 @@ def _launch_forward(
     # supply detached inputs to this opaque launcher; mark a private view explicitly.
     q_rope = _sequence_major(query_rope, cu_seqlens is not None)
     kv_rope = None
-    if query_rope is not None and query_rope.shape[-1] != 0:
+    if query_rope is not None:
         if local_kv is None:
             kv_rope = _sequence_major(sparse_rope, cu_seqlens is not None)
         elif cu_seqlens is None:
             kv_rope = torch.cat((local_rope, sparse_rope), dim=2).permute(0, 2, 1, 3)
         else:
-            from .packed_kv import launch_pack_kv
-
-            kv_rope, _, _ = launch_pack_kv(local_rope, sparse_rope, cu_seqlens, cu_seqlens_k)
-    operands = _sparse_mla_operands(q, kv, q_rope, kv_rope)
-    operands = {
-        name: None if tensor is None else tensor.detach() for name, tensor in operands.items()
-    }
-    operands["qv"].requires_grad_(needs_backward)
-    out, lse, p, row_max, o_lo = _flash_attn_fwd(
+            kv_rope, _, _ = packed_kv.launch_pack_kv(local_rope, sparse_rope, cu_seqlens, cu_seqlens_k)
+    q = q.detach().requires_grad_() if needs_backward else untracked(q)
+    operands = _sparse_mla_operands(q, untracked(kv), untracked(q_rope), untracked(kv_rope))
+    out, lse, p, row_max, o_lo = interface._flash_attn_fwd(
         **operands,
         cu_seqlens_q=cu_q,
         cu_seqlens_k=cu_kv,
         gather_kv_indices=indices,
         softmax_scale=scale,
-        learnable_sink=None if attention_sink is None else attention_sink.detach(),
+        learnable_sink=untracked(attention_sink),
         causal=False,
         pack_gqa=True,
         return_lse=True,
@@ -258,7 +248,7 @@ def _launch_forward(
         # Preserve FA4's sequence-major storage without making the custom Function
         # return a view. The fake advertises the same strides.
         out.permute(0, 2, 1, 3).detach(),
-        lse.permute(0, 2, 1).contiguous(),
+        lse.permute(0, 2, 1).detach(),
         (
             None if local_kv is None else kv,
             indices,
@@ -313,10 +303,7 @@ def _launch_backward(
             )
         )
     _check_backward_mode()
-    from flash_attn.cute.interface import _flash_attn_bwd_sparse_mla
-
-    from .packed_kv import launch_unpack_kv
-
+    interface, _, packed_kv = _launchers()
     kv, indices, cu_q, cu_kv, p, row_max, o_lo, kv_rope = state
     if local_kv is None:
         kv = _sequence_major(sparse_kv, cu_seqlens is not None)
@@ -334,10 +321,8 @@ def _launch_backward(
     if cu_seqlens is not None:
         native_grad_query = native_grad_query.squeeze(0)
     grad_query_rope = None if query_rope is None else query_rope.new_empty(query_rope.shape)
-    _, dk, dv, _, dsink = _flash_attn_bwd_sparse_mla(
-        **_sparse_mla_operands(
-            q, kv, _sequence_major(query_rope, cu_seqlens is not None), kv_rope
-        ),
+    _, dk, dv, _, dsink = interface._flash_attn_bwd_sparse_mla(
+        **_sparse_mla_operands(q, kv, _sequence_major(query_rope, cu_seqlens is not None), kv_rope),
         out=out,
         dout=dout,
         lse=native_lse,
@@ -351,9 +336,7 @@ def _launch_backward(
         cu_seqlens_k=cu_kv,
         recompute_p=bwd_recompute_p,
         dqv=native_grad_query,
-        dq=None
-        if query_rope is None or query_rope.shape[-1] == 0
-        else _sequence_major(grad_query_rope, cu_seqlens is not None),
+        dq=_sequence_major(grad_query_rope, cu_seqlens is not None),
     )
 
     # FA4 may return FP32 scatter accumulators. The public autograd wrapper normally
@@ -371,10 +354,10 @@ def _launch_backward(
         if cu_seqlens is None:
             grad = grad.permute(0, 2, 1, 3)
             return (
-                grad[:, :, : local.shape[2]].clone(memory_format=torch.contiguous_format),
-                grad[:, :, local.shape[2] :].clone(memory_format=torch.contiguous_format),
+                grad.narrow(2, 0, local.shape[2]).clone(memory_format=torch.contiguous_format),
+                grad.narrow(2, local.shape[2], sparse.shape[2]).clone(memory_format=torch.contiguous_format),
             )
-        return launch_unpack_kv(grad, local.shape, sparse.shape, cu_seqlens, cu_seqlens_k)
+        return packed_kv.launch_unpack_kv(grad, local.shape, sparse.shape, cu_seqlens, cu_seqlens_k)
 
     grad_local, grad_sparse = split_grad(dv, local_kv, sparse_kv)
     grad_local_rope, grad_sparse_rope = split_grad(dk, local_rope, sparse_rope)

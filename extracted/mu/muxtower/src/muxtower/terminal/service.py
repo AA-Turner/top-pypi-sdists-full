@@ -1,16 +1,20 @@
 import logging
 import time
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from muxtower.attachments.store import AttachmentStore, as_pasted
-from muxtower.errors import AgentEnded, BoxTaken, InputDisabled, NotFound
+from muxtower.errors import NOT_SEEN, AgentEnded, BoxInShell, BoxNotKnown, BoxTaken, InputDisabled, NotFound
+from muxtower.runtimes.box import BoxState
 from muxtower.runtimes.spec import Runtime
 from muxtower.sessions.monitor import Monitor
 from muxtower.sessions.ports import SessionRecord
 from muxtower.sessions.service import SessionService
+from muxtower.slash.syntax import command_word
 from muxtower.terminal.as_sent import PASTE_SECONDS, as_sent, is_pasted
 from muxtower.terminal.images import ImageDrop
-from muxtower.terminal.models import Resize, Screen, SendInput
+from muxtower.terminal.models import Resize, Screen, Sender, SendInput
 from muxtower.terminal.submit import SubmitChecks
 
 MAX_HISTORY = 5000
@@ -19,7 +23,13 @@ MAX_HISTORY = 5000
 MIN_ROWS = 40
 
 
+LOOK_SECONDS = 0.25  # between two looks for an input box that is not seen: a redraw hides it for a moment
+UNSEEN_SECONDS = 1.0  # how long it is looked for before a send is refused
+STARTING_SECONDS = 5.0  # the same, for a session started in the last `STARTED_SECONDS`: its agent may still draw
+STARTED_SECONDS = 60.0
+
 BOX_TAKEN = "the agent's input box already holds text: send or clear it there first"
+SHELL_MODE = "the agent's input box is in shell mode, where a message would run as a command: leave that there first"
 logger = logging.getLogger("muxtower.terminal")
 
 
@@ -32,6 +42,8 @@ class TerminalService:
         self.images = images
         self.attachments = attachments
         self.submits = SubmitChecks(sessions, monitor)  # whether what was typed was sent (`submit.py`)
+        self.sleep: Callable[[float], None] = time.sleep
+        self._unseen: set[str] = set()  # sessions whose input box was not seen, as logged: until it is again
 
     def screen(self, session_id: str, history: int) -> Screen:
         record = self.sessions.record(session_id)
@@ -42,22 +54,21 @@ class TerminalService:
         ansi = self.sessions.tmux.capture(record.pane, ansi=True, history=history)
         return Screen(session_id=session_id, text=text, ansi=ansi)
 
-    def send(self, session_id: str, body: SendInput, push: bool = False) -> None:
-        """`push`: a message muxtower typed there before and gave up on is sent first (`SubmitChecks.push`): for what
-        agents and muxtower type. Never for the owner's own, who sees it waiting and decides."""
+    def send(
+        self, session_id: str, body: SendInput, sender: Sender = Sender.OWNER, *, into_dialog: bool = False
+    ) -> None:
+        """`sender`: whose words they are, which decides what they may be typed at (`_check_box`). `into_dialog`: they
+        answer the dialog it shows, where no input box is."""
         record = self.sessions.record(session_id)
-        if not self.runs(record):
-            raise AgentEnded
+        self.sessions.require_pane(record)
         checked = pasted = False
         text = ""
         files = self.attachments.paths(session_id, body.attachments)  # each one there, before anything is typed
-        if body.text is not None and body.dialog_rule is None:
-            if push and not body.text.startswith("/"):
-                self._takes_messages(record)
-            self._box_empty(record, push)
         if body.text is not None:
             text = as_sent(self._words(record, body, bool(files)))
             pasted = is_pasted(text)
+            if body.dialog_rule is None:
+                self._check_box(record, body, sender, into_dialog)  # the last thing before it is typed
             if body.enter and body.dialog_rule is None:
                 # Known as muxtower's own before a key of it goes in, whatever fails on the way.
                 checked = self.submits.expect(
@@ -75,11 +86,12 @@ class TerminalService:
         self.monitor.wake()  # what was typed shows at once, not at the next tick
 
     def runs(self, record: SessionRecord) -> bool:
-        """Its pane's process is alive. A dead pane can stay a few seconds, its last screen (an empty box) still on it,
-        while tmux does not say how it ended (`Reconciler._wait`): tmux takes keys for it without a word, and they are
-        lost."""
-        pane = self.sessions.tmux.pane_info(record.pane)
-        return pane is not None and not pane.dead
+        """Whether it takes anything typed now (`SessionService.require_pane`)."""
+        try:
+            self.sessions.require_pane(record)
+        except AgentEnded:
+            return False
+        return True
 
     def _type(self, record: SessionRecord, body: SendInput, files: list[Path], text: str, pasted: bool,
               checked: bool) -> None:  # fmt: skip
@@ -123,48 +135,84 @@ class TerminalService:
         runtime = self.sessions.runtime_of(record)
         return (runtime.config.image_only_text if runtime else None) or text
 
-    def box_taken(self, session_id: str) -> bool:
-        """Blocking. Whether its agent's input box holds text now (as `_box_empty` reads it)."""
-        try:
-            self._box_empty(self.sessions.record(session_id))
-        except BoxTaken:
-            return True
-        return False
-
-    def _takes_messages(self, record: SessionRecord) -> None:
-        """What agents and muxtower type would be lost in a box that takes none (`SubmitConfig.disabled`): refused
-        (409), and a task stays held. Not a command, which such a box can still take, nor the owner's own words: the
-        agent answers those itself, before their eyes."""
+    def box_state(self, session_id: str, *, wait: bool = True) -> BoxState:
+        """Blocking. What its agent's input box holds now; EMPTY for a runtime that says nothing of it (no
+        `[submit]`). `wait`: one not seen is looked for a moment longer."""
+        record = self.sessions.record(session_id)
         runtime = self.sessions.runtime_of(record)
-        if runtime is None or not runtime.submit_disabled:
-            return
-        captured = self.sessions.tmux.capture_box(record.pane)
-        if captured is not None and runtime.input_disabled(captured[0]):
-            raise InputDisabled
+        if runtime is None or runtime.config.submit is None:
+            return BoxState.EMPTY
+        state = self._look_at_box(record, runtime, message=False, wait=wait)
+        self._note_box(session_id, state)
+        return state
 
-    def _box_empty(self, record: SessionRecord, push: bool = False) -> None:
-        """A message is typed only into an empty input box, as the runtime reads it (`SubmitConfig`): text already
-        there (a draft, a message whose Enter was lost) would be sent with it, as one. Refused then (409): a task
-        stays held and is tried again; the owner sees why. `push`: a message of muxtower's own still there, given up
-        on, is sent first (`SubmitChecks.push`), so it never holds back what follows it."""
+    def _check_box(self, record: SessionRecord, body: SendInput, sender: Sender, into_dialog: bool) -> None:
+        """A message is typed only into an input box seen to be empty, as the runtime reads it (`SubmitConfig`), on
+        one capture right before the keys. Refused otherwise (409), nothing typed:
+        - it holds text (a draft, a message whose Enter was lost): that would be sent with it, as one. A message of
+          muxtower's own still there, given up on, is sent first for a teammate's (`SubmitChecks.push`), so it never
+          holds back what follows it; the owner sees it waiting, and decides.
+        - it is in shell mode, empty or not: a message would run as a command. No word of the owner's passes this.
+        - it takes no messages (`SubmitConfig.disabled`): a teammate's would be lost. Not a command, which such a box
+          can still take, nor the owner's own words: the agent answers those itself, before their eyes.
+        - it is not seen (`BoxState.NOT_KNOWN`): whose words they are decides. The owner's go all the same once they say
+          so (`SendInput.box_unseen_ok`); anyone else's wait. Not asked of a slash command, of words put there without
+          an Enter, or of an answer to a dialog."""
         runtime = self.sessions.runtime_of(record)
         if runtime is None or runtime.config.submit is None:
             return
-        if self._holds_text(record, runtime) and not (
-            push and self.submits.push(record, runtime) and not self._holds_text(record, runtime)
-        ):
+        if record.login_terminal and sender is Sender.OWNER:
+            return  # no agent runs there, only its CLI's sign-in, waiting for the owner's code: it has no input box
+        command = command_word(body.text or "", compat=False) is not None
+        allowed = sender is Sender.OWNER and body.box_unseen_ok is True
+        unseen_ok = command or into_dialog or not body.enter or allowed
+        message = sender is Sender.TEAM and not command
+        # One already said not to be seen is not waited for again at each round of what is held for it.
+        wait = sender is Sender.OWNER or (sender is Sender.TEAM and record.id not in self._unseen)
+        state = self._look_at_box(record, runtime, message=message, wait=wait and not unseen_ok)
+        if state is BoxState.TAKEN and sender is Sender.TEAM and self.submits.push(record, runtime):
+            state = self._look_at_box(record, runtime, message=message, wait=not unseen_ok)
+        if state is BoxState.TAKEN:
             raise BoxTaken(BOX_TAKEN)
+        if state is BoxState.SHELL:
+            raise BoxInShell(SHELL_MODE)
+        if state is BoxState.DISABLED:
+            raise InputDisabled
+        if state is BoxState.NOT_KNOWN and unseen_ok:
+            return
+        self._note_box(record.id, state)
+        if state is BoxState.NOT_KNOWN:
+            raise BoxNotKnown
 
-    def _holds_text(self, record: SessionRecord, runtime: Runtime) -> bool:
-        captured = self.sessions.tmux.capture_box(record.pane)
-        return captured is not None and bool(runtime.typed_text(*captured))
+    def _look_at_box(self, record: SessionRecord, runtime: Runtime, *, message: bool, wait: bool) -> BoxState:
+        """The state on the last capture taken, never on an earlier one."""
+        started = (datetime.now(UTC) - record.created_at).total_seconds()
+        seconds = STARTING_SECONDS if started < STARTED_SECONDS else UNSEEN_SECONDS
+        looks = round(seconds / LOOK_SECONDS) if wait else 0
+        while True:
+            state = runtime.box_state(self.sessions.tmux.capture_box(record.pane), message=message)
+            if state is not BoxState.NOT_KNOWN or looks <= 0:
+                return state
+            looks -= 1
+            self.sleep(LOOK_SECONDS)
+
+    def _note_box(self, session_id: str, state: BoxState) -> None:
+        """Said once in the log while it is not seen, without a word of its screen."""
+        if state is not BoxState.NOT_KNOWN:
+            self._unseen.discard(session_id)
+        elif session_id not in self._unseen:
+            self._unseen.add(session_id)
+            logger.warning("session %s: %s: messages for it wait", session_id, NOT_SEEN)
 
     def resize(self, session_id: str, body: Resize) -> None:
         """Fit the pane to a viewer. Any session may be resized because release() gives the size back."""
         record = self.sessions.record(session_id)
+        if not self.sessions.has_pane(record):
+            raise AgentEnded("its agent has ended: its terminal was not resized")
         self.sessions.tmux.resize(record.pane, body.cols, max(body.rows, MIN_ROWS))
 
     def release(self, session_id: str) -> None:
-        """The viewer left or stopped fitting: hand the size back to attached terminals."""
+        """The viewer left or stopped fitting: hand the size back to attached terminals, if its pane is still there."""
         record = self.sessions.record(session_id)
-        self.sessions.tmux.release_size(record.pane)
+        if self.sessions.has_pane(record):
+            self.sessions.tmux.release_size(record.pane)

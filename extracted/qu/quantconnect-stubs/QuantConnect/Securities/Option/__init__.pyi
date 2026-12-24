@@ -438,7 +438,7 @@ class Option(QuantConnect.Securities.Security, QuantConnect.Securities.IDerivati
         
         :param symbol: The symbol of the security
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
+        :param quote_currency: The cash object that represents the quote currency
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount
         instances into units of the account currency
@@ -465,7 +465,7 @@ class Option(QuantConnect.Securities.Security, QuantConnect.Securities.IDerivati
         Constructor for the option security
         
         :param exchange_hours: Defines the hours this exchange is open
-        :param quote_currency: The cash object that represent the quote currency
+        :param quote_currency: The cash object that represents the quote currency
         :param config: The subscription configuration for this security
         :param symbol_properties: The symbol properties for this security
         :param currency_converter: Currency converter used to convert CashAmount
@@ -570,8 +570,8 @@ class Option(QuantConnect.Securities.Security, QuantConnect.Securities.IDerivati
         :param min_strike: The min strike rank relative to market price, for example, -1 would put
         a lower bound of one strike under market price, where a +1 would put a lower bound of one strike
         over market price
-        :param max_strike: The max strike rank relative to market place, for example, -1 would put
-        an upper bound of on strike under market price, where a +1 would be an upper bound of one strike
+        :param max_strike: The max strike rank relative to market price, for example, -1 would put
+        an upper bound of one strike under market price, where a +1 would be an upper bound of one strike
         over market price
         """
         ...
@@ -598,8 +598,8 @@ class Option(QuantConnect.Securities.Security, QuantConnect.Securities.IDerivati
         :param min_strike: The min strike rank relative to market price, for example, -1 would put
         a lower bound of one strike under market price, where a +1 would put a lower bound of one strike
         over market price
-        :param max_strike: The max strike rank relative to market place, for example, -1 would put
-        an upper bound of on strike under market price, where a +1 would be an upper bound of one strike
+        :param max_strike: The max strike rank relative to market price, for example, -1 would put
+        an upper bound of one strike under market price, where a +1 would be an upper bound of one strike
         over market price
         :param min_expiry: The minimum time until expiry to include, for example, TimeSpan.FromDays(10)
         would exclude contracts expiring in less than 10 days
@@ -617,8 +617,8 @@ class Option(QuantConnect.Securities.Security, QuantConnect.Securities.IDerivati
         :param min_strike: The min strike rank relative to market price, for example, -1 would put
         a lower bound of one strike under market price, where a +1 would put a lower bound of one strike
         over market price
-        :param max_strike: The max strike rank relative to market place, for example, -1 would put
-        an upper bound of on strike under market price, where a +1 would be an upper bound of one strike
+        :param max_strike: The max strike rank relative to market price, for example, -1 would put
+        an upper bound of one strike under market price, where a +1 would be an upper bound of one strike
         over market price
         :param min_expiry_days: The minimum time, expressed in days, until expiry to include, for example, 10
         would exclude contracts expiring in less than 10 days
@@ -808,7 +808,7 @@ class IQLUnderlyingVolatilityEstimator(metaclass=abc.ABCMeta):
     @property
     @abc.abstractmethod
     def is_ready(self) -> bool:
-        """Indicates whether volatility model is warmed up or no"""
+        """Indicates whether volatility model is warmed up or not"""
         ...
 
     def estimate(self, security: QuantConnect.Securities.Security, slice: QuantConnect.Data.Slice, contract: QuantConnect.Data.Market.OptionContract) -> float:
@@ -826,7 +826,7 @@ class IQLUnderlyingVolatilityEstimator(metaclass=abc.ABCMeta):
 
 class ConstantQLUnderlyingVolatilityEstimator(System.Object, QuantConnect.Securities.Option.IQLUnderlyingVolatilityEstimator):
     """
-    Class implements default underlying constant volatility estimator (IQLUnderlyingVolatilityEstimator.), that projects the underlying own volatility
+    Class implements default underlying constant volatility estimator (IQLUnderlyingVolatilityEstimator.), that projects the underlying's own volatility
     model into corresponding option pricing model.
     """
 
@@ -994,7 +994,7 @@ class OptionStrategy(System.Object):
 
     def set_symbols(self) -> None:
         """
-        Sets the option legs symbols based on the canonical symbol and the leg data.
+        Sets the option legs' symbols based on the canonical symbol and the leg data.
         If the canonical symbol is not set, it will be created using the underlying symbol.
         """
         ...
@@ -1014,7 +1014,7 @@ class OptionStrategyPositionGroupBuyingPowerModel(QuantConnect.Securities.Positi
     def get_contemplated_groups_initial_margin(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, contemplated_groups: QuantConnect.Securities.Positions.PositionGroupCollection, orders_positions: typing.List[QuantConnect.Securities.Positions.IPosition]) -> float:
         """
         Gets the initial margin required for the specified contemplated position group.
-        Used by QuantConnect.Securities.Positions.PositionGroupBuyingPowerModel.GetReservedBuyingPowerImpact to get the contemplated groups margin.
+        Used by QuantConnect.Securities.Positions.PositionGroupBuyingPowerModel.GetReservedBuyingPowerImpact to get the contemplated group's margin.
         
         
         This Class is protected.
@@ -1043,7 +1043,7 @@ class OptionStrategyPositionGroupBuyingPowerModel(QuantConnect.Securities.Positi
         Gets the margin currently allocated to the specified holding
         
         :param parameters: An object containing the security
-        :returns: The maintenance margin required for the.
+        :returns: The maintenance margin required for the holding.
         """
         ...
 
@@ -1585,7 +1585,7 @@ class OptionStrategies(System.Object):
         with the same strikes but with the long call having a further expiration date.
         
         :param canonical_option: Option symbol
-        :param strike: The strike price of the both legs
+        :param strike: The strike price of both legs
         :param near_expiration: Near expiration date for the short option
         :param far_expiration: Far expiration date for the long option
         :returns: Option strategy specification.
@@ -1633,11 +1633,11 @@ class OptionStrategies(System.Object):
     def iron_butterfly(canonical_option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], otm_put_strike: float, atm_strike: float, otm_call_strike: float, expiration: typing.Union[datetime.datetime, datetime.date]) -> QuantConnect.Securities.Option.OptionStrategy:
         """
         Creates a new Iron Butterfly strategy which consists of a short ATM call, a short ATM put, a long OTM call, and a long OTM put.
-        all with the same expiration date and with increasing strikes prices in the mentioned order.
+        all with the same expiration date and with increasing strike prices in the mentioned order.
         
         :param canonical_option: Option symbol
         :param otm_call_strike: OTM call option strike price
-        :param atm_strike: 2 ATM options strike price
+        :param atm_strike: 2 ATM options' strike price
         :param otm_put_strike: OTM put option strike price
         :param expiration: Expiration date for all the options
         :returns: Option strategy specification.
@@ -1647,8 +1647,8 @@ class OptionStrategies(System.Object):
     @staticmethod
     def iron_condor(canonical_option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], long_put_strike: float, short_put_strike: float, short_call_strike: float, long_call_strike: float, expiration: typing.Union[datetime.datetime, datetime.date]) -> QuantConnect.Securities.Option.OptionStrategy:
         """
-        Creates a new Iron Condor strategy which consists of a long put, a short put, a short call and a long option,
-        all with the same expiration date and with increasing strikes prices in the mentioned order.
+        Creates a new Iron Condor strategy which consists of a long put, a short put, a short call and a long call,
+        all with the same expiration date and with increasing strike prices in the mentioned order.
         
         :param canonical_option: Option symbol
         :param long_put_strike: Long put option strike price
@@ -1667,7 +1667,7 @@ class OptionStrategies(System.Object):
         with the same strikes and the same pair of expiration dates.
         
         :param canonical_option: Option symbol
-        :param strike: The strike price of the all legs
+        :param strike: The strike price of all the legs
         :param near_expiration: Near expiration date for the short call and the long put
         :param far_expiration: Far expiration date for the long call and the short put
         :returns: Option strategy specification.
@@ -1771,7 +1771,7 @@ class OptionStrategies(System.Object):
         with the same strikes but with the long put having a further expiration date.
         
         :param canonical_option: Option symbol
-        :param strike: The strike price of the both legs
+        :param strike: The strike price of both legs
         :param near_expiration: Near expiration date for the short option
         :param far_expiration: Far expiration date for the long option
         :returns: Option strategy specification.
@@ -1856,7 +1856,7 @@ class OptionStrategies(System.Object):
         with the same strikes but with the short call having a further expiration date.
         
         :param canonical_option: Option symbol
-        :param strike: The strike price of the both legs
+        :param strike: The strike price of both legs
         :param near_expiration: Near expiration date for the long option
         :param far_expiration: Far expiration date for the short option
         :returns: Option strategy specification.
@@ -1867,12 +1867,12 @@ class OptionStrategies(System.Object):
     def short_iron_butterfly(canonical_option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], otm_put_strike: float, atm_strike: float, otm_call_strike: float, expiration: typing.Union[datetime.datetime, datetime.date]) -> QuantConnect.Securities.Option.OptionStrategy:
         """
         Creates a new Short Iron Butterfly strategy which consists of a long ATM call, a long ATM put, a short OTM call, and a short OTM put,
-        all with the same expiration date and with increasing strikes prices in the mentioned order.
+        all with the same expiration date and with increasing strike prices in the mentioned order.
         It is the inverse of an .
         
         :param canonical_option: Option symbol
         :param otm_call_strike: OTM call option strike price
-        :param atm_strike: 2 ATM options strike price
+        :param atm_strike: 2 ATM options' strike price
         :param otm_put_strike: OTM put option strike price
         :param expiration: Expiration date for all the options
         :returns: Option strategy specification.
@@ -1883,7 +1883,7 @@ class OptionStrategies(System.Object):
     def short_iron_condor(canonical_option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], short_put_strike: float, long_put_strike: float, long_call_strike: float, short_call_strike: float, expiration: typing.Union[datetime.datetime, datetime.date]) -> QuantConnect.Securities.Option.OptionStrategy:
         """
         Creates a new Short Iron Condor strategy which consists of a short put, a long put, a long call and a short call,
-        all with the same expiration date and with increasing strikes prices in the mentioned order.
+        all with the same expiration date and with increasing strike prices in the mentioned order.
         
         :param canonical_option: Option symbol
         :param short_put_strike: Short put option strike price
@@ -1902,7 +1902,7 @@ class OptionStrategies(System.Object):
         with the same strikes and the same pair of expiration dates.
         
         :param canonical_option: Option symbol
-        :param strike: The strike price of the all legs
+        :param strike: The strike price of all the legs
         :param near_expiration: Near expiration date for the short call and the long put
         :param far_expiration: Far expiration date for the long call and the short put
         :returns: Option strategy specification.
@@ -1930,7 +1930,7 @@ class OptionStrategies(System.Object):
         with the same strikes but with the short put having a further expiration date.
         
         :param canonical_option: Option symbol
-        :param strike: The strike price of the both legs
+        :param strike: The strike price of both legs
         :param near_expiration: Near expiration date for the long option
         :param far_expiration: Far expiration date for the short option
         :returns: Option strategy specification.
@@ -1969,7 +1969,7 @@ class OptionStrategies(System.Object):
         Method creates new Straddle strategy, that is a combination of buying a call and buying a put, both with the same strike price and expiration.
         
         :param canonical_option: Option symbol
-        :param strike: The strike price of the both legs
+        :param strike: The strike price of both legs
         :param expiration: Option expiration date
         :returns: Option strategy specification.
         """
@@ -1978,7 +1978,7 @@ class OptionStrategies(System.Object):
     @staticmethod
     def strangle(canonical_option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], call_leg_strike: float, put_leg_strike: float, expiration: typing.Union[datetime.datetime, datetime.date]) -> QuantConnect.Securities.Option.OptionStrategy:
         """
-        Method creates new Strangle strategy, that buying a call option and a put option with the same expiration date
+        Method creates new Strangle strategy, that consists of buying a call option and a put option with the same expiration date
         The strike price of the call is above the strike of the put.
         
         :param canonical_option: Option symbol
@@ -2023,7 +2023,7 @@ class QLOptionPriceModel(QuantConnect.Securities.Option.OptionPriceModel):
         """
         Method constructs QuantLib option price model with necessary estimators of underlying volatility, risk free rate, and underlying dividend yield
         
-        :param pricing_engine_func: Function modeled stochastic process, and returns new pricing engine to run calculations for that option
+        :param pricing_engine_func: Function takes modeled stochastic process, and returns new pricing engine to run calculations for that option
         :param underlying_vol_estimator: The underlying volatility estimator
         :param risk_free_rate_estimator: The risk free rate estimator
         :param dividend_yield_estimator: The underlying dividend yield estimator
@@ -2087,7 +2087,7 @@ class DefaultOptionAssignmentModel(System.Object, QuantConnect.Securities.Option
         Creates a new instance
         
         :param required_in_the_money_percent: The percent in the money the option has to be to trigger the option assignment
-        :param prior_expiration: For OptionStyle.AMERICAN, the time span prior to expiration were we will try to evaluate option assignment
+        :param prior_expiration: For OptionStyle.AMERICAN, the time span prior to expiration where we will try to evaluate option assignment
         """
         ...
 
@@ -2239,7 +2239,7 @@ class OptionSymbol(System.Object):
     @staticmethod
     def map_to_underlying(option_ticker: str, security_type: QuantConnect.SecurityType) -> str:
         """
-        Maps the option ticker to it's underlying
+        Maps the option ticker to its underlying
         
         :param option_ticker: The option ticker to map
         :param security_type: The security type of the option or underlying
@@ -2306,10 +2306,10 @@ class FuturesOptionsMarginModel(QuantConnect.Securities.Future.FutureMarginModel
     def get_margin_requirement(option: QuantConnect.Securities.Option.Option, underlying_requirement: float, position_side: QuantConnect.PositionSide = ...) -> int:
         """
         Gets the margin requirement for a future option based on the underlying future margin requirement and the position side to trade.
-        FOPs margin requirement is an 'S' curve based on the underlying requirement around it's current price, see https://en.wikipedia.org/wiki/Logistic_function
+        FOPs' margin requirement is an 'S' curve based on the underlying requirement around its current price, see https://en.wikipedia.org/wiki/Logistic_function
         
         :param option: The future option contract to trade
-        :param underlying_requirement: The underlying future associated margin requirement
+        :param underlying_requirement: The underlying future's associated margin requirement
         :param position_side: The position side to trade, long by default. This is because short positions require higher margin requirements
         """
         ...

@@ -19,6 +19,7 @@ import cutlass
 from cuda.bindings import driver as cuda
 from cutlass import Int32, cute
 from cutlass.cute.arch import inline_ptx
+from kernel_ptx import compile_ptx
 
 from attn_gym.warpdrive import (
     Consumer,
@@ -39,10 +40,9 @@ from attn_gym.warpdrive.named import TMEM_TEARDOWN_BARRIER_ID
 from attn_gym.warpdrive.protocol import fence_skip, teardown_skip
 from attn_gym.warpdrive.ptx_check import (
     UNCHECKED_COPY_DRAIN_FILE,
-    capture_ptx,
     check_bulk_copies,
+    check_cluster_arrivals,
     check_tcgen05_sync,
-    read_ptx,
 )
 
 # ---- the checker on hand-written PTX ----------------------------------------------------
@@ -66,6 +66,119 @@ AFTER = "\ttcgen05.fence::after_thread_sync;"
 BEFORE = "\ttcgen05.fence::before_thread_sync;"
 MMA = "\t{ .reg .pred p; setp.ne.b32 p, %r6, 0; tcgen05.mma.cta_group::1.kind::f16 [%r1], %rd2, %rd3, %r4, p; }"
 COMMIT = "\ttcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%r1];"
+
+
+@pytest.mark.parametrize("scope", ["", ".release.cta", ".relaxed.cta"])
+@pytest.mark.parametrize("order", ["acquire", "relaxed"])
+def test_cluster_arrivals_match_peer_barriers_by_offset(scope, order):
+    ptx = _entry(f"""
+        add.s32 %r2, %r1, 160;
+        mapa.shared::cluster.u32 %r3, %r2, 0;
+        mbarrier.arrive{scope}.shared::cluster.b64 _, [%r3], 1;
+        mbarrier.arrive.release.cluster.shared::cluster.b64 _, [%r3], 1;
+        mbarrier.arrive.expect_tx.shared::cluster.b64 _, [%r3], 16;
+        mbarrier.arrive.shared.b64 %rd1, [%r2];
+        add.s32 %r4, %r1, 168;
+        mapa.shared::cluster.u32 %r5, %r4, 0;
+        mbarrier.arrive.shared::cluster.b64 _, [%r5], 1;
+        add.s32 %r6, %r1, 160;
+        mbarrier.try_wait.parity.{order}.cluster.shared::cta.b64 %p1, [%r6], 0;
+        fence.acquire.sync_restrict::shared::cluster.cluster;
+    """)
+    findings = check_cluster_arrivals(ptx)
+    # Only a full cluster acquire permits the local CTA arrival, full release and transaction arm.
+    assert len(findings) == (4 if order == "relaxed" else 1)
+    assert all(f.rule == "cluster-arrive" and "[%r6]" in f.origin_text for f in findings)
+    assert "[%r3]" in findings[0].text
+
+
+RESTRICTED_RELEASE = "fence.release.sync_restrict::shared::cta.cluster;"
+REMOTE = "mbarrier.arrive.shared::cluster.b64 _, [%r2], 1;"
+RELAXED = "mbarrier.arrive.relaxed.cluster.shared::cluster.b64 _, [%r2], 1;"
+
+
+@pytest.mark.parametrize(
+    "setup, arrival",
+    [
+        ("mapa.u64 %rd2, %rd1, 0;", "mbarrier.arrive.b64 _, [%rd2];"),
+        ("", "mbarrier.arrive.release.cta.shared::cluster.multicast::cluster::32b.b64 _, [%rd1], 3;"),
+    ],
+)
+def test_cluster_arrivals_recognize_remote_addressing(setup, arrival):
+    wait = "mbarrier.try_wait.parity.acquire.cluster.b64 %p1, [%rd1], 0;"
+    (finding,) = check_cluster_arrivals(_entry(setup + arrival + wait))
+    assert finding.rule == "cluster-arrive"
+
+
+@pytest.mark.parametrize(
+    "arrival",
+    [
+        REMOTE.replace("arrive.", "arrive.release.cluster."),
+        RESTRICTED_RELEASE + RELAXED,
+        RESTRICTED_RELEASE + RELAXED.replace("shared::cluster", "shared::cta"),
+    ],
+)
+def test_cluster_arrival_needs_cluster_wait(arrival):
+    (finding,) = check_cluster_arrivals(_entry(arrival + "mbarrier.try_wait.parity.shared.b64 %p1, [%r2], 0;"))
+    assert finding.rule == "cluster-arrive"
+
+
+@pytest.mark.parametrize("boundary", ["@%p1 bra done;", "st.shared.b32 [%r1], 0;", "bar.sync 0;", "target:"])
+def test_restricted_release_cannot_cross_boundary(boundary):
+    setup = "shl.b32 %r3, %r4, 3; selp.b32 %r5, %r3, 0, %p2;"
+    assert not check_cluster_arrivals(_entry(RESTRICTED_RELEASE + setup + RELAXED))
+    branch = "@%p1 bra target;" if boundary == "target:" else ""
+    ptx = _entry(branch + RESTRICTED_RELEASE + boundary + "\n" + setup + RELAXED + "done:\n")
+    assert "cluster-fence" in {f.rule for f in check_cluster_arrivals(ptx)}
+
+
+@pytest.mark.parametrize("between", ["", "bar.warp.sync -1;", "@%p1 membar.cta;", "@%p1 bra skip; membar.cta; skip:\n"])
+def test_remote_arrival_needs_lane_fence_on_every_path(between):
+    ptx = _entry("st.shared.b32 [%r1], 1;" + between + REMOTE)
+    (finding,) = check_cluster_arrivals(ptx)
+    assert finding.rule == "cluster-store" and finding.origin_text.startswith("st.shared")
+
+
+@pytest.mark.parametrize(
+    "fence",
+    [
+        "membar.cta;",
+        "fence.proxy.async.shared::cta;",
+        "fence.proxy.async::generic.release.sync_restrict::shared::cta.cluster;",
+        "fence.acq_rel.cta;",
+    ],
+)
+def test_lane_fence_orders_remote_arrival(fence):
+    store = "st.shared.b32 [%r1], 1;"
+    assert not check_cluster_arrivals(_entry(store + fence + REMOTE))
+    assert not check_cluster_arrivals(_entry(store + REMOTE.replace("arrive.", "arrive.release.cluster.")))
+
+
+def test_remote_arrival_on_another_lane_does_not_publish_this_lanes_store():
+    ptx = _entry(f"setp.eq.u32 %p1, %tid.x, 0; @%p1 st.shared.b32 [%r1], 1; @!%p1 {REMOTE}")
+    assert not check_cluster_arrivals(ptx.replace(")\n{", ") .reqntid 32\n{"))
+
+
+def test_cluster_scheduler_store_does_not_reach_a_different_warps_arrival():
+    # Like MLA, the scheduler is selected by both warp and CTA rank, the relay by warp alone.
+    ptx = _entry(f"""
+        setp.ge.u32 %p1, %tid.x, 32;
+        setp.ne.u32 %p2, %cluster_ctarank, 0;
+        or.pred %p3, %p1, %p2;
+        @%p3 bra skip;
+        st.shared.b32 [%r1], 1;
+        skip:
+        @%p1 {REMOTE}
+    """).replace(")\n{", ") .reqntid 64\n{")
+    assert not check_cluster_arrivals(ptx)
+    (finding,) = check_cluster_arrivals(ptx.replace("@%p1 ", "@!%p1 "))
+    assert finding.rule == "cluster-store"
+
+
+def test_count_only_exemption_does_not_publish_to_other_barriers():
+    ptx = _entry("st.shared.b32 [%r1], 1;" + REMOTE.replace("%r2", "%r2+8") + REMOTE)
+    (finding,) = check_cluster_arrivals(ptx, count_only_offsets={8})
+    assert finding.rule == "cluster-store" and "[%r2]" in finding.text
 
 
 def _rules(*lines: str, **kwargs) -> list[str]:
@@ -162,6 +275,22 @@ _TEARDOWN = "barrier.sync 2, 64;"
 _FULL_WAIT = WAIT.replace("%r2, 10000000", "0, 10000000")
 
 
+@pytest.mark.parametrize(
+    "copy_group,commit_group,wait,expected",
+    [
+        (2, 2, WAIT, []),
+        (2, 1, WAIT, ["copy-drain"]),
+        (1, 2, WAIT, ["copy-drain"]),
+        (2, 2, "", ["copy-drain"]),
+    ],
+    ids=["matched-pair", "pair-copy-single-commit", "single-copy-pair-commit", "missing-wait"],
+)
+def test_tmem_copy_needs_same_cta_group_commit_and_wait(copy_group, commit_group, wait, expected):
+    copy = f"tcgen05.cp.cta_group::{copy_group}.128x256b [%r7], %rd1;"
+    commit = COMMIT.replace("cta_group::1", f"cta_group::{commit_group}")
+    assert _rules(copy, commit, wait, BEFORE, _TEARDOWN, teardown_barrier=2) == expected
+
+
 def test_unchecked_copy_drain_only_waives_its_own_origin():
     mark = ".loc 1 7 1"
     other = _COPY.replace("%r7", "%r8")
@@ -191,9 +320,7 @@ def test_unchecked_copy_drain_only_waives_its_own_origin():
             check(f"{mark}{tail}\n{_COPY}\n{BEFORE}{_TEARDOWN}")
     # A commented-out .file directive must not turn an ordinary source line into an opt-out.
     bogus_file = f'/*\n.file 2 "{UNCHECKED_COPY_DRAIN_FILE}"\n*/'
-    assert [f.rule for f in check(f"{bogus_file}\n.loc 2 7 1\n{_COPY}\n{BEFORE}{_TEARDOWN}")] == [
-        "copy-drain"
-    ]
+    assert [f.rule for f in check(f"{bogus_file}\n.loc 2 7 1\n{_COPY}\n{BEFORE}{_TEARDOWN}")] == ["copy-drain"]
     assert [f.rule for f in check(f"{WAIT}\n{mark}\n{_COPY}\n{BEFORE}{_TEARDOWN}")] == ["after"]
 
 
@@ -235,10 +362,7 @@ def test_checker_tmem_copy_needs_a_completion_witness_on_the_empty_path():
         f"@%p3 bra NO_WAIT;\n{_FULL_WAIT}\nret;\nNO_WAIT:",
         # The producer's acquire of an initially EMPTY stage is not a tail. Even if its
         # parity toggles, it may finish the last item without waiting for the final release.
-        (
-            f"mov.u32 %r2, 1;\nLOOP:\n{WAIT}\nmbarrier.arrive.shared.b64 _, [%r8];\n"
-            "xor.b32 %r2, %r2, 1; @%p8 bra LOOP;"
-        ),
+        (f"mov.u32 %r2, 1;\nLOOP:\n{WAIT}\nmbarrier.arrive.shared.b64 _, [%r8];\nxor.b32 %r2, %r2, 1; @%p8 bra LOOP;"),
         _FULL_WAIT.replace("0, 10000000", "1, 10000000"),
     ):
         assert orphan_copies(kernel(guard, not_a_handoff))
@@ -261,9 +385,7 @@ def test_checker_tmem_copy_needs_a_completion_witness_on_the_empty_path():
     ],
 )
 def test_tmem_copy_completion_by_the_issuer(handoff, unwitnessed):
-    assert (
-        "copy-drain" in _rules(_COPY, handoff, BEFORE, _TEARDOWN, teardown_barrier=2)
-    ) == unwitnessed
+    assert ("copy-drain" in _rules(_COPY, handoff, BEFORE, _TEARDOWN, teardown_barrier=2)) == unwitnessed
 
 
 @pytest.mark.parametrize(
@@ -345,6 +467,12 @@ def test_checker_rejects_calls():
     assert _rules(WAIT, "\t@%p1 call.uni __assertfail, (%r2);", LD) == ["after"]
 
 
+def test_conditional_setter_preserves_pending_checks():
+    assert _rules(WAIT, "\tcall.uni cudaGraphSetConditional, (%rd1, %r2);", LD) == ["after"]
+    with pytest.raises(ValueError, match="calls are not supported"):
+        _rules("\tcall.uni cudaGraphSetConditionalOther, (%rd1, %r2);")
+
+
 def test_checker_names_source_lines():
     """``.loc`` directives (``CUTE_DSL_LINEINFO=1``) name each finding's source lines."""
     body = f"{WAIT}\n\t.loc\t1 42 3\n$L__BB0_3:\n\t.loc\t1 43 3\n{LD}"
@@ -363,10 +491,7 @@ def test_checker_scopes_inline_labels():
     [
         ".visible .entry k(\n\t.param .u64 p\n)\n{\n\tbar.sync 3, 128;\n{LD}\n\tret;\n}\n",
         ".visible .entry k(.param .u64 p) { bar.sync 3, 128;\n{LD}\n\tret; }\n",
-        (
-            ".visible .entry k\n(\n\t.param .u64 p\n)\n.maxntid 128, 1, 1\n"
-            "{\n\tbar.sync 3, 128;\n{LD}\n\tret;\n}"
-        ),
+        (".visible .entry k\n(\n\t.param .u64 p\n)\n.maxntid 128, 1, 1\n{\n\tbar.sync 3, 128;\n{LD}\n\tret;\n}"),
         (
             '.file 1 "a{b}.py" // }\n.global .b32 g[2] = {0, 1};\n'
             ".visible .entry k(.param .u64 p) {bar.sync 3, 128; {LD} ret;}"
@@ -406,9 +531,7 @@ THREADS = 128
 
 @cute.jit
 def _st(taddr, value):
-    inline_ptx(
-        "tcgen05.st.sync.aligned.32x32b.x1.b32 [$0], {$1};", read_only_args=[Int32(taddr), value]
-    )
+    inline_ptx("tcgen05.st.sync.aligned.32x32b.x1.b32 [$0], {$1};", read_only_args=[Int32(taddr), value])
 
 
 @cute.jit
@@ -436,9 +559,7 @@ class SyncToy(WarpSpecialized):
     def __init__(self, skip: str | None = None):
         self.skip = skip  # b's fwd consume skips this fence (a needed one)
         self.fwd = Ring(2, Threads, Warps, commit_fence="tmem_store", release_fence="tmem_load")
-        self.back = Ring(
-            1, Threads, Threads, sync="named", commit_fence="tmem_store", release_fence="tmem_load"
-        )
+        self.back = Ring(1, Threads, Threads, sync="named", commit_fence="tmem_store", release_fence="tmem_load")
         self.done = NamedBarrier(threads=2 * THREADS)
         self.tmem_plan = TmemPlan().region("x", 32, slots=2).region("y", 32).region("z", 32)
 
@@ -492,14 +613,11 @@ def compile_toy(op):
     return compile_tvm_ffi(op, out, name="sync_toy")
 
 
-def _ptx_findings(build, op, tmp_path):
+def _ptx_findings(build, op, tmp_path, *, count_only_offsets=()):
     """Checker findings in the PTX of an uncached compile of ``op``."""
-    with capture_ptx(tmp_path) as out:
-        build.__wrapped__(op)
-    (path,) = out.glob("*.ptx")
-    text = read_ptx(path)
+    text = compile_ptx(tmp_path, build, op)
     sync = check_tcgen05_sync(text, teardown_barrier=TMEM_TEARDOWN_BARRIER_ID)
-    return text, sync + check_bulk_copies(text)
+    return text, sync + check_bulk_copies(text) + check_cluster_arrivals(text, count_only_offsets=count_only_offsets)
 
 
 def test_toy_hands_tmem_back_and_forth(requires_blackwell):
@@ -554,9 +672,7 @@ def test_tcgen05_roles_alone_take_the_fences(requires_blackwell, tmp_path):
     op = Gemm()
     _, found = _ptx_findings(compile_gemm, op, tmp_path)
     assert not found, "\n".join(f.describe() for f in found)
-    assert [op._issues_tcgen05(r) for r in op._ws_roles] == [
-        r.role in ("mma", "epilogue") for r in op._ws_roles
-    ]
+    assert [op._issues_tcgen05(r) for r in op._ws_roles] == [r.role in ("mma", "epilogue") for r in op._ws_roles]
 
 
 def test_teardown_completes_tmem_accesses(requires_blackwell, tmp_path):
@@ -592,9 +708,7 @@ def test_persistent_gemm_ptx_is_fenced(requires_blackwell, tmp_path, pair):
 
 
 @pytest.mark.parametrize("kernel", ["grouped", "persistent", "persistent_late"])
-def test_gemm_epilogue_completes_its_loads_before_releasing_the_accumulator(
-    requires_blackwell, tmp_path, kernel
-):
+def test_gemm_epilogue_completes_its_loads_before_releasing_the_accumulator(requires_blackwell, tmp_path, kernel):
     """The MMA role overwrites a released accumulator stage for the next tile, so the epilogue's
     release follows ``tcgen05.wait::ld`` (ISA 9.7.18.6.4.4): its registers holding the loaded
     values do not order the memory (9.7.18.6.4.5), and the teardown's wait comes too late."""
@@ -616,8 +730,8 @@ def test_gemm_epilogue_completes_its_loads_before_releasing_the_accumulator(
 
 @pytest.mark.parametrize("pair", [False, True], ids=["cta", "pair"])
 def test_fa4_bwd_ptx_is_fenced(requires_blackwell, tmp_path, pair):
-    """The pair's raw dS arrival (``signal_ds``) follows the compute role's tcgen05.ld of S,
-    whose tail the MMA role's dQ overwrites."""
+    """Compute signals xchg after its tcgen05.ld of S, whose tail dQ overwrites.
+    Only the relays publish dS at cluster scope."""
     pytest.importorskip("flash_attn.cute")
     from attn_gym.warpdrive.examples.fa4_bwd import (
         FlashAttentionBackward,
@@ -626,5 +740,8 @@ def test_fa4_bwd_ptx_is_fenced(requires_blackwell, tmp_path, pair):
     )
 
     op = FlashAttentionBackward2Cta() if pair else FlashAttentionBackward()
-    _, found = _ptx_findings(compile_fa4_bwd, op, tmp_path)
+    # dp EMPTY publishes TMEM dS to dK, not the sdS stores awaiting their proxy fence.
+    text, found = _ptx_findings(compile_fa4_bwd, op, tmp_path, count_only_offsets={op.barrier_offset("dp", "empty")})
     assert not found, "\n".join(f.describe() for f in found)
+    if pair:
+        assert "mbarrier.arrive.relaxed.cluster.shared::cluster" in text

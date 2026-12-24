@@ -9,13 +9,13 @@ Compiled training and CUDA graph replay are covered in test_gather_attn_cute_com
 """
 
 import inspect
-import math
 
 import pytest
 import torch
 
 from attn_gym._backends.arch import cuda_runs_sm100_kernels
 from attn_gym.sparse.gather_attn import AuxRequest, Impl, gather_attn
+from attn_gym.testing.gather_attn import assert_matches_low_precision_eager
 from attn_gym.testing.kda import assert_relative_rms_within
 
 
@@ -32,55 +32,8 @@ def skip_unsupported_cute_sink(sink_dtype: torch.dtype | None) -> None:
         return
     mla = pytest.importorskip("flash_attn.cute.flash_fwd_mla_sm100")
     # The public flash_attn_func already accepted sinks before the MLA kernel did.
-    if (
-        "learnable_sink"
-        not in inspect.signature(mla.FlashAttentionMLAForwardSm100.__call__).parameters
-    ):
+    if "learnable_sink" not in inspect.signature(mla.FlashAttentionMLAForwardSm100.__call__).parameters:
         pytest.skip("installed FA4 sparse-MLA kernel does not support attention sinks yet")
-
-
-@torch.no_grad()
-def assert_matches_low_precision_eager(
-    actual,
-    low_precision_expected,
-    high_precision_expected,
-    reduction_sizes,
-    computation_dtype=None,
-):
-    """Bound kernel error by low-precision eager error against an FP64 measuring stick."""
-    actual_difference = (actual.double() - high_precision_expected).abs()
-    eager_difference = (low_precision_expected.double() - high_precision_expected).abs()
-    finite, actual_mean, eager_mean, actual_max, eager_max, expected_mean, expected_max = (
-        torch.stack(
-            (
-                torch.isfinite(actual).all(),
-                actual_difference.mean(),
-                eager_difference.mean(),
-                actual_difference.max(),
-                eager_difference.max(),
-                high_precision_expected.abs().mean(),
-                high_precision_expected.abs().max(),
-            )
-        ).tolist()
-    )
-    assert finite
-    accumulation_eps = (
-        sum(math.sqrt(size) for size in reduction_sizes) * torch.finfo(torch.float32).eps
-    )
-    output_rounding_eps = torch.finfo(computation_dtype or actual.dtype).eps
-    rounding_eps = accumulation_eps + output_rounding_eps
-    mean_atol = rounding_eps * expected_mean
-    max_atol = (accumulation_eps + len(reduction_sizes) * output_rounding_eps) * expected_max
-    assert actual_mean <= eager_mean + mean_atol
-    assert actual_max <= eager_max + max_atol
-    # The pointwise budgets above catch outliers; two source-dtype eps bound aggregate drift.
-    assert_relative_rms_within(
-        actual,
-        high_precision_expected,
-        "gather_attn",
-        max_eps=2,
-        source_dtype=computation_dtype or actual.dtype,
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -117,9 +70,7 @@ def check_cute_precision(
     if packed:
         assert batch == 1
         cu_seqlens = torch.tensor([0, seq_len // 2, seq_len], dtype=torch.int32, device=device)
-        cu_seqlens_k = torch.tensor(
-            [0, sparse_seq_len // 2, sparse_seq_len], dtype=torch.int32, device=device
-        )
+        cu_seqlens_k = torch.tensor([0, sparse_seq_len // 2, sparse_seq_len], dtype=torch.int32, device=device)
 
     # --- Generate inputs in bf16 (the "quantized" source) ---
     gen = torch.Generator(device=device).manual_seed(seed)
@@ -141,17 +92,11 @@ def check_cute_precision(
         else [(0, seq_len, sparse_seq_len)]
     )
     for start, end, pool_length in segments:
-        scores = torch.randn(
-            batch, end - start, pool_length, dtype=dtype, device=device, generator=gen
-        )
+        scores = torch.randn(batch, end - start, pool_length, dtype=dtype, device=device, generator=gen)
         selected = scores.topk(min(num_topk, pool_length), dim=-1).indices
         kv_indices[:, start:end, : selected.shape[-1]] = selected
 
-    sink = (
-        torch.linspace(-2, 8, heads * 2, device=device, dtype=sink_dtype)[::2]
-        if sink_dtype is not None
-        else None
-    )
+    sink = torch.linspace(-2, 8, heads * 2, device=device, dtype=sink_dtype)[::2] if sink_dtype is not None else None
 
     grad_gen = torch.Generator(device=device).manual_seed(1234)
     grad_lp = torch.randn(query_lp.shape, dtype=dtype, device=device, generator=grad_gen)
@@ -189,9 +134,7 @@ def check_cute_precision(
     num_keys = sliding_window_size + effective_topk
     fwd_reduction_sizes = (head_dim, num_keys, num_keys)
     dq_reduction_sizes = fwd_reduction_sizes + (head_dim,) + (num_keys,) + (batch,)
-    dkv_reduction_sizes = (
-        fwd_reduction_sizes + (head_dim,) + (sliding_window_size, sliding_window_size) + (batch,)
-    )
+    dkv_reduction_sizes = fwd_reduction_sizes + (head_dim,) + (sliding_window_size, sliding_window_size) + (batch,)
     dsparse_kv_reduction_sizes = fwd_reduction_sizes + (effective_topk,) + (batch,)
 
     names = ("output", "query", "local_kv", "sparse_kv")
@@ -205,28 +148,28 @@ def check_cute_precision(
         assert actual[-1].dtype == sink_dtype
         names += ("sink",)
         reductions += (fwd_reduction_sizes + (head_dim, batch * seq_len),)
-    for name, got, low_ref, high_ref, reduction in zip(
-        names, actual, low, high, reductions, strict=True
-    ):
+    for name, got, low_ref, high_ref, reduction in zip(names, actual, low, high, reductions, strict=True):
         if name == "sparse_kv" and effective_topk == 0:
             continue
+        # Sink arithmetic uses BF16 output/dout even for an FP32 sink parameter.
+        rounding_dtype = dtype if name == "sink" else got.dtype
         assert_matches_low_precision_eager(
             got,
             low_ref,
             high_ref,
-            reduction_sizes=reduction,
-            # Sink arithmetic uses BF16 output/dout even for an FP32 sink parameter.
-            computation_dtype=dtype if name == "sink" else None,
+            reduction,
+            max_output_roundings=len(reduction),
+            output_dtype=rounding_dtype,
         )
+        # The pointwise budgets catch outliers; two source-dtype eps bound aggregate drift.
+        assert_relative_rms_within(got, high_ref, "gather_attn", max_eps=2, source_dtype=rounding_dtype)
 
 
 @pytest.mark.parametrize(
     "heads,kernel_options,sink_dtype",
     [pytest.param(128, {"backend": "cute"}, torch.float32, id="forced-sink")]
     + [
-        pytest.param(
-            heads, None, sink_dtype, id=f"auto-{heads}-{'sink' if sink_dtype else 'no-sink'}"
-        )
+        pytest.param(heads, None, sink_dtype, id=f"auto-{heads}-{'sink' if sink_dtype else 'no-sink'}")
         for heads in (1, 24, 64, 128)
         for sink_dtype in (None, torch.float32)
     ],
@@ -240,11 +183,7 @@ def test_cute_dependency_smoke(heads, kernel_options, sink_dtype):
     if not _fa4_available(with_sink=sink_dtype is not None, padded_heads=heads != 128):
         pytest.skip("installed FA4 does not support the requested sparse-MLA features")
     query = torch.empty(1, heads, 8, 512, device="cuda", dtype=torch.bfloat16)
-    sink = (
-        torch.empty(heads * 2, device="cuda", dtype=sink_dtype)[::2]
-        if sink_dtype is not None
-        else None
-    )
+    sink = torch.empty(heads * 2, device="cuda", dtype=sink_dtype)[::2] if sink_dtype is not None else None
     # A singleton strided sink is unsupported by FA4's layout conversion.
     expected_backend = "triton" if heads == 1 and sink is not None else "cute"
     assert _select_backend(query, sink, True, num_keys=6) == expected_backend
@@ -331,9 +270,7 @@ def test_cute_determinism_enabled_after_forward(kernel_options, warn_only):
 )
 @pytest.mark.parametrize("packed", [False, True], ids=["dense", "packed"])
 @pytest.mark.parametrize("sliding_window_size", [64, 128])
-def test_cute_precision_vs_fp64(
-    num_topk, packed, seq_len, sparse_seq_len, sliding_window_size, sink_dtype, scale
-):
+def test_cute_precision_vs_fp64(num_topk, packed, seq_len, sparse_seq_len, sliding_window_size, sink_dtype, scale):
     """Cover the original shape grid with representative sink/scale forward and gradients."""
     _skip_no_sm100()
     pytest.importorskip("flash_attn.cute", reason="gather-attention CuTe tests require FA4")
@@ -456,11 +393,7 @@ def test_cute_lse_matches_manual_computation(sink_dtype, scale):
     local_kv = torch.randn(batch, 1, seq_len, head_dim, device=device, dtype=dtype)
     sparse_kv = torch.randn(batch, 1, sparse_seq_len, head_dim, device=device, dtype=dtype)
     kv_indices = torch.randint(0, sparse_seq_len, (batch, seq_len, num_topk), device=device)
-    sink = (
-        torch.linspace(-2, 8, heads, device=device, dtype=sink_dtype)
-        if sink_dtype is not None
-        else None
-    )
+    sink = torch.linspace(-2, 8, heads, device=device, dtype=sink_dtype) if sink_dtype is not None else None
 
     _, aux_cute = gather_attn(
         query,
@@ -490,6 +423,8 @@ def test_cute_lse_matches_manual_computation(sink_dtype, scale):
     lse_eager = aux_eager.lse
 
     assert lse_cute.shape == (batch, heads, seq_len)
+    # The operator keeps FA4's token-major LSE for backward; the public result is contiguous.
+    assert lse_cute.is_contiguous()
     assert lse_eager.shape == (batch, heads, seq_len)
     # CuTe operates in bf16/fp32 so allow tolerance comparable to the forward output.
     torch.testing.assert_close(lse_cute.double(), lse_eager, atol=0.05, rtol=0.02)

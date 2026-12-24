@@ -353,6 +353,8 @@ def _drawn(r: dict) -> bool:
 
 def _item(r: dict) -> dict:
     b = json.loads(r['Body'] or '{}')
+    # A poll and a push can carry different snapshots of the same growing message.
+    if r['Kind'] == 'step' and b.get('k') == 'said': b['wordRev'] = r['Rev']
     if r['Kind'] == 'card':
         b['status'] = r['State']                       # ...where a card stands is its row's State, its one copy
         # ...a settled card is drawn as it settled (card.settle): its view as kept, never worked out again
@@ -502,11 +504,13 @@ def read(store, tid: int, level: str = None, ending: bool = False, also=None, ca
     """`name`: the chat's name as the caller read it before this read (stamp) - the same name read before is the same chat, built then.
     `over`: nothing works - a turn the log still holds at work is drawn over (_serve)."""
     import pickle
+    from . import slowwhere
     k = (id(store), int(tid), level or '', bool(ending), bool(over))
     if name and not catch and (hit := _BUILT.get(k)) and hit[0] == name and hit[2]() is store:
+        slowwhere.note('transcript as built', 'kept')
         with store.pinned_read(): side = also() if also else None
         return {**pickle.loads(hit[1]), **({'also': side} if also else {})}
-    got = _read(store, tid, level, ending, also, catch, over)
+    with slowwhere.part('chat built'): got = _read(store, tid, level, ending, also, catch, over)
     if name and not catch:
         if len(_BUILT) >= BUILT_KEEP and k not in _BUILT: _BUILT.pop(next(iter(_BUILT)))
         _BUILT[k] = (name, pickle.dumps({x: y for x, y in got.items() if x != 'also'}, protocol=5), weakref.ref(store))
@@ -1357,7 +1361,7 @@ def opener(store, tid: int, at: float = None, above: bool = False, his: bool = F
     first (came_in) - the item goes above it, unless a message of the task is that item itself (started_by `message`). `his`: a line he typed
     is about to open it - the item goes above it, and his line is his ask, said once."""
     from . import ownwork
-    from .conversation import started_by, stamp, _mail
+    from .conversation import idea_card, run_card, started_by, stamp, _mail
     # ...NEVER UNDER A CARD THAT WAITS (the owner, 2026-12-06: "NOTHING SHOULD BE WRITTEN ABOVE OR BELOW.. EVER"): written that late, his ask
     # would read as his line moving the chat past the card (waits_from) and let the agent's words under it
     if _inputs(store, tid): return
@@ -1371,7 +1375,7 @@ def opener(store, tid: int, at: float = None, above: bool = False, his: bool = F
     if (by := started_by(store, t)):
         if not (above and by.get('message')):
             put(store, tid, 'arrival', f's:{tid}', {'who': by['head'], 'head': by['head'], 'channel': by['channel'], 'own': False,
-                                                   'at': t.get('CreatedAt'), 'files': 0, 'words': by['words']}, src='started', at=at)
+                                                   'at': t.get('CreatedAt'), 'files': 0, 'words': by['words'], **idea_card(store, t), **run_card(store, t)}, src='started', at=at)
     # ...else his own ask - where no message came in to open it (one that did is drawn as it is heard)
     elif not (above or his) and not any((x.get('Channel') or '') != OWN for x in ms) and (said := ownwork.ask(store, t, row)):
         when = row['T'] if row else _when(t.get('CreatedAt'))
@@ -2026,12 +2030,18 @@ def owed(store, tid: int, timeout: float = 3.) -> None:
     k = (id(store), int(tid))
     if threading.current_thread() is _SOON_T[0]: return
     with _SOON_LOCK: job = None if k in _FILING else _SOON.pop(k, None)
+    from . import slowwhere
     if job:
-        try: _job(store, int(tid), job[2])
+        slowwhere.note('pass', 'here')
+        try:
+            with slowwhere.part('its pass'): _job(store, int(tid), job[2])
         except BaseException:          # ...A PASS THAT RAISED IS STILL OWED (gap-review-2: popped, it was lost with its exception): back on the queue, for the next read or the worker
             with _SOON_LOCK: _SOON[k] = (job[0], job[1], max(int(job[2]), int(_SOON[k][2]) if k in _SOON else 0))
             raise
-    with _SOON_RUN: _SOON_RUN.wait_for(lambda: k not in _SOON_LEFT, timeout)
+    with _SOON_RUN:
+        if timeout and k in _SOON_LEFT:
+            with slowwhere.part('waited for the worker'): came = _SOON_RUN.wait_for(lambda: k not in _SOON_LEFT, timeout)
+            slowwhere.note('worker', 'came' if came else 'gave up')
 def let_go(store, timeout: float = 10.) -> None:
     """Before `store` closes: what the worker was told of it is dropped, and a job at work on it is waited for - nothing reads it after."""
     with _SOON_LOCK:

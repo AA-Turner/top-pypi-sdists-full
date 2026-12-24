@@ -3,7 +3,7 @@
 import logging
 import sys
 from ctypes import HRESULT, POINTER, byref, c_ulong, c_void_p
-from typing import TYPE_CHECKING, Any, ClassVar, Optional, TypeVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 import comtypes
 from comtypes import GUID, _CoUninitialize
@@ -13,7 +13,6 @@ from comtypes._post_coinit.instancemethod import instancemethod
 
 if TYPE_CHECKING:
     from typing import Literal
-    from typing import Union as _UnionT
 
     from comtypes import hints  # type: ignore
     from comtypes._memberspec import _ComMemberSpec, _DispMemberSpec
@@ -97,7 +96,7 @@ class _cominterface_meta(type):
             # Depending on a version or revision of Python, this may be essential.
             return self
 
-        # If we sublass a COM interface, for example:
+        # If we subclass a COM interface, for example:
         #
         # class IDispatch(IUnknown):
         #     ....
@@ -113,15 +112,7 @@ class _cominterface_meta(type):
             _ptr_bases = (self, POINTER(bases[0]))
 
         # The interface 'self' is used as a mixin.
-        # HACK: Could `type(_compointer_base)` be replaced with `_compointer_meta`?
-        # `type(klass)` returns its metaclass.
-        # Since this specification, `type(_compointer_base)` will return the
-        # `_compointer_meta` type as per the class definition.
-        # The reason for this implementation might be a remnant of the differences in
-        # how metaclasses work between Python 3.x and Python 2.x.
-        # If there are no problems with the versions of Python that `comtypes`
-        # supports, this replacement could make the process flow easier to understand.
-        p = type(_compointer_base)(
+        p = _compointer_meta(
             f"POINTER({self.__name__})",
             _ptr_bases,
             {"__com_interface__": self, "_needs_com_addref_": None},
@@ -299,10 +290,10 @@ class _compointer_base(c_void_p, metaclass=_compointer_meta):
         return hash(super().value)
 
     # redefine the .value property; return the object itself.
-    def __get_value(self) -> "hints.Self":
+    @property
+    def value(self) -> "hints.Self":
+        """Return self."""
         return self
-
-    value = property(__get_value, doc="""Return self.""")
 
     def __repr__(self) -> str:
         ptr = super().value
@@ -315,7 +306,7 @@ class _compointer_base(c_void_p, metaclass=_compointer_meta):
     # It also allows to pass a COMObject instance to an api expecting a COM interface.
     @classmethod
     def from_param(
-        cls, value: "_UnionT[None, Literal[0], hints.Self, IUnknown, hints.COMObject]"
+        cls, value: "None | Literal[0] | hints.Self | IUnknown | hints.COMObject"
     ) -> Any:
         """Convert 'value' into a COM pointer to the interface.
 
@@ -397,7 +388,7 @@ class IUnknown(_IUnknown_Base, metaclass=_cominterface_meta):
     # And if `isinstance(p, POINTER(T))` is `True`, then `isinstance(p, T)` is also `True`.
     # So returning `T` is not a lie, and good way to know what members the class has.
     def QueryInterface(
-        self, interface: type[_T_IUnknown], iid: Optional[GUID] = None
+        self, interface: type[_T_IUnknown], iid: GUID | None = None
     ) -> _T_IUnknown:
         """QueryInterface(interface) -> instance"""
         p = POINTER(interface)()

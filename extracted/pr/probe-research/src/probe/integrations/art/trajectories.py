@@ -449,9 +449,9 @@ def _get_metadata_extras(trajectory: Any) -> dict:
     }
     if not metadata or len(json.dumps(metadata, default=str)) > MAX_METADATA_EXTRAS_BYTES:
         return {}
-    from probe.sdk.redaction import default_scrub
+    from probe.sdk.keep_secrets import scrub_unless_kept
 
-    return {"metadata": default_scrub(metadata)}
+    return {"metadata": scrub_unless_kept(metadata, "a trajectory's metadata", is_job=True)}
 
 
 def _lookup_metadata(trajectory: Any, group: Any, name: str) -> Any:

@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -15,6 +15,143 @@ import pytest
 from awkward_cpp.cpu_kernels import lib
 
 def test_unit_cpuawkward_sort_bool_1():
+    toptr = [True, True, True, True, True, True, True]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    toptr = [1, 1, 1, 1, 1, 1, 1]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    fromptr = [0, 0, 1, 0, 1, 0, 0]
+    fromptr = (ctypes.c_bool*len(fromptr))(*fromptr)
+    offsets = [2, 4, 4, 6]
+    offsets = (ctypes.c_int64*len(offsets))(*offsets)
+    offsetslength = 4
+    length = 7
+    ascending = True
+    stable = True
+    funcC = getattr(lib, 'awkward_sort_bool')
+    ret_pass = funcC(toptr, fromptr, length, offsets, offsetslength, ascending, stable)
+    pytest_toptr = [0, 0, 0, 1, 0, 1, 1]
+    assert toptr[:len(pytest_toptr)] == pytest.approx(pytest_toptr)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_sort_bool_2():
+    toptr = [True, True, True, True, True, True, True]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    toptr = [1, 1, 1, 1, 1, 1, 1]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    fromptr = [0, 0, 1, 0, 1, 0, 0]
+    fromptr = (ctypes.c_bool*len(fromptr))(*fromptr)
+    offsets = [2, 4, 4, 6]
+    offsets = (ctypes.c_int64*len(offsets))(*offsets)
+    offsetslength = 4
+    length = 7
+    ascending = False
+    stable = True
+    funcC = getattr(lib, 'awkward_sort_bool')
+    ret_pass = funcC(toptr, fromptr, length, offsets, offsetslength, ascending, stable)
+    pytest_toptr = [0, 0, 1, 0, 1, 0, 1]
+    assert toptr[:len(pytest_toptr)] == pytest.approx(pytest_toptr)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_sort_bool_3():
+    toptr = [True, True, True, True, True, True, True]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    toptr = [1, 1, 1, 1, 1, 1, 1]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    fromptr = [0, 0, 1, 0, 1, 0, 0]
+    fromptr = (ctypes.c_bool*len(fromptr))(*fromptr)
+    offsets = [2, 1]
+    offsets = (ctypes.c_int64*len(offsets))(*offsets)
+    offsetslength = 2
+    length = 7
+    ascending = True
+    stable = True
+    funcC = getattr(lib, 'awkward_sort_bool')
+    assert funcC(toptr, fromptr, length, offsets, offsetslength, ascending, stable).str.decode('utf-8') == "offsets must be nondecreasing"
+
+def test_unit_cpuawkward_sort_bool_4():
+    toptr = [True, True, True, True, True]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    toptr = [1, 1, 1, 1, 1]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    fromptr = [1, 0, 0, 1, 1]
+    fromptr = (ctypes.c_bool*len(fromptr))(*fromptr)
+    offsets = [0, 2]
+    offsets = (ctypes.c_int64*len(offsets))(*offsets)
+    offsetslength = 2
+    length = -1
+    ascending = True
+    stable = True
+    funcC = getattr(lib, 'awkward_sort_bool')
+    assert funcC(toptr, fromptr, length, offsets, offsetslength, ascending, stable).str.decode('utf-8') == "length must be non-negative"
+
+def test_unit_cpuawkward_sort_bool_5():
+    toptr = [True, True, True, True, True]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    toptr = [1, 1, 1, 1, 1]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    fromptr = [1, 0, 0, 1, 1]
+    fromptr = (ctypes.c_bool*len(fromptr))(*fromptr)
+    offsets = [0]
+    offsets = (ctypes.c_int64*len(offsets))(*offsets)
+    offsetslength = -1
+    length = 5
+    ascending = True
+    stable = True
+    funcC = getattr(lib, 'awkward_sort_bool')
+    assert funcC(toptr, fromptr, length, offsets, offsetslength, ascending, stable).str.decode('utf-8') == "offsetslength must be non-negative"
+
+def test_unit_cpuawkward_sort_bool_6():
+    toptr = [True, True, True, True, True]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    toptr = [1, 1, 1, 1, 1]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    fromptr = [1, 0, 0, 1, 1]
+    fromptr = (ctypes.c_bool*len(fromptr))(*fromptr)
+    offsets = [1, 2]
+    offsets = (ctypes.c_int64*len(offsets))(*offsets)
+    offsetslength = 2
+    length = 5
+    ascending = True
+    stable = True
+    funcC = getattr(lib, 'awkward_sort_bool')
+    ret_pass = funcC(toptr, fromptr, length, offsets, offsetslength, ascending, stable)
+    pytest_toptr = [1, 0, 1, 1, 1]
+    assert toptr[:len(pytest_toptr)] == pytest.approx(pytest_toptr)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_sort_bool_7():
+    toptr = [True, True, True, True, True]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    toptr = [1, 1, 1, 1, 1]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    fromptr = [1, 0, 0, 1, 1]
+    fromptr = (ctypes.c_bool*len(fromptr))(*fromptr)
+    offsets = [0, 3, 2]
+    offsets = (ctypes.c_int64*len(offsets))(*offsets)
+    offsetslength = 3
+    length = 5
+    ascending = True
+    stable = True
+    funcC = getattr(lib, 'awkward_sort_bool')
+    assert funcC(toptr, fromptr, length, offsets, offsetslength, ascending, stable).str.decode('utf-8') == "offsets must be nondecreasing"
+
+def test_unit_cpuawkward_sort_bool_8():
+    toptr = [True, True, True, True, True]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    toptr = [1, 1, 1, 1, 1]
+    toptr = (ctypes.c_bool*len(toptr))(*toptr)
+    fromptr = [1, 0, 0, 1, 1]
+    fromptr = (ctypes.c_bool*len(fromptr))(*fromptr)
+    offsets = [0, 6]
+    offsets = (ctypes.c_int64*len(offsets))(*offsets)
+    offsetslength = 2
+    length = 5
+    ascending = True
+    stable = True
+    funcC = getattr(lib, 'awkward_sort_bool')
+    assert funcC(toptr, fromptr, length, offsets, offsetslength, ascending, stable).str.decode('utf-8') == "offsets exceed length"
+
+def test_unit_cpuawkward_sort_bool_9():
     toptr = [True, True, True, True, True]
     toptr = (ctypes.c_bool*len(toptr))(*toptr)
     toptr = [1, 1, 1, 1, 1]
@@ -33,7 +170,7 @@ def test_unit_cpuawkward_sort_bool_1():
     assert toptr[:len(pytest_toptr)] == pytest.approx(pytest_toptr)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_sort_bool_2():
+def test_unit_cpuawkward_sort_bool_10():
     toptr = [True, True, True, True, True]
     toptr = (ctypes.c_bool*len(toptr))(*toptr)
     toptr = [1, 1, 1, 1, 1]
@@ -52,7 +189,7 @@ def test_unit_cpuawkward_sort_bool_2():
     assert toptr[:len(pytest_toptr)] == pytest.approx(pytest_toptr)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_sort_bool_3():
+def test_unit_cpuawkward_sort_bool_11():
     toptr = [True, True, True, True, True]
     toptr = (ctypes.c_bool*len(toptr))(*toptr)
     toptr = [1, 1, 1, 1, 1]
@@ -71,7 +208,7 @@ def test_unit_cpuawkward_sort_bool_3():
     assert toptr[:len(pytest_toptr)] == pytest.approx(pytest_toptr)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_sort_bool_4():
+def test_unit_cpuawkward_sort_bool_12():
     toptr = []
     toptr = (ctypes.c_bool*len(toptr))(*toptr)
     fromptr = []
@@ -88,7 +225,7 @@ def test_unit_cpuawkward_sort_bool_4():
     assert toptr[:len(pytest_toptr)] == pytest.approx(pytest_toptr)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_sort_bool_5():
+def test_unit_cpuawkward_sort_bool_13():
     toptr = [True, True, True, True, True, True, True]
     toptr = (ctypes.c_bool*len(toptr))(*toptr)
     fromptr = [8, 6, 7, 5, 3, 0, 9]
@@ -105,7 +242,7 @@ def test_unit_cpuawkward_sort_bool_5():
     assert toptr[:len(pytest_toptr)] == pytest.approx(pytest_toptr)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_sort_bool_6():
+def test_unit_cpuawkward_sort_bool_14():
     toptr = [True, True, True, True, True, True, True]
     toptr = (ctypes.c_bool*len(toptr))(*toptr)
     fromptr = [8, 6, 7, 5, 3, 0, 9]
@@ -122,7 +259,7 @@ def test_unit_cpuawkward_sort_bool_6():
     assert toptr[:len(pytest_toptr)] == pytest.approx(pytest_toptr)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_sort_bool_7():
+def test_unit_cpuawkward_sort_bool_15():
     toptr = [True, True, True, True, True, True, True]
     toptr = (ctypes.c_bool*len(toptr))(*toptr)
     fromptr = [8, 6, 7, 5, 3, 0, 9]
@@ -139,7 +276,7 @@ def test_unit_cpuawkward_sort_bool_7():
     assert toptr[:len(pytest_toptr)] == pytest.approx(pytest_toptr)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_sort_bool_8():
+def test_unit_cpuawkward_sort_bool_16():
     toptr = [True, True, True, True, True, True, True]
     toptr = (ctypes.c_bool*len(toptr))(*toptr)
     fromptr = [8, 6, 7, 5, 3, 0, 9]

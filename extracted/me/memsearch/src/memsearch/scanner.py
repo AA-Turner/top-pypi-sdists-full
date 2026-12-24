@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from pathspec import GitIgnoreSpec
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,7 @@ def scan_paths(
     ignore_hidden: bool = True,
     ignore_files: list[str] | tuple[str, ...] | None = None,
     exclude: list[str] | tuple[str, ...] | None = None,
+    on_error: Callable[[OSError], None] | None = None,
 ) -> list[ScannedFile]:
     """Recursively scan *paths* for markdown files.
 
@@ -33,10 +38,20 @@ def scan_paths(
     skipped when *ignore_hidden* is ``True``. Ignore files are discovered at
     each directory within an explicit directory root and never from a parent
     directory. Explicit file paths always remain eligible for indexing.
+    Directory listing errors are logged and passed to ``on_error`` unless
+    the directory disappeared during traversal.
     """
     results: list[ScannedFile] = []
     seen: set[str] = set()
     policy = IgnorePolicy(ignore_files=ignore_files, exclude=exclude)
+
+    def handle_walk_error(error: OSError) -> None:
+        if isinstance(error, FileNotFoundError):
+            logger.warning("Skipping %s: directory no longer exists", error.filename)
+            return
+        logger.warning("Cannot scan directory: %s", error)
+        if on_error is not None:
+            on_error(error)
 
     for p in paths:
         root = Path(p).expanduser().resolve()
@@ -44,7 +59,7 @@ def scan_paths(
             _maybe_add(root, extensions, seen, results)
         elif root.is_dir():
             matcher = policy.matcher(root)
-            for dirpath, dirnames, filenames in os.walk(root):
+            for dirpath, dirnames, filenames in os.walk(root, onerror=handle_walk_error):
                 directory = Path(dirpath)
                 matcher.load_directory(directory)
                 if ignore_hidden:
@@ -78,8 +93,12 @@ def _maybe_add(
     real = str(fp.resolve())
     if real in seen:
         return
+    try:
+        stat = fp.stat()
+    except FileNotFoundError:
+        logger.warning("Skipping %s: file or symlink target does not exist", fp)
+        return
     seen.add(real)
-    stat = fp.stat()
     results.append(ScannedFile(path=fp, mtime=stat.st_mtime, size=stat.st_size))
 
 
@@ -129,19 +148,23 @@ class _RootIgnoreMatcher:
             specs.append(GitIgnoreSpec.from_lines(lines))
         self._specs_by_directory[directory] = tuple(specs)
 
-    def load_ancestors(self, path: Path) -> None:
-        """Load ignore files from the root through the path's parent."""
+    def allows_file(self, path: Path) -> bool:
+        """Check a watch event using the same directory pruning as scan_paths."""
         path = path.resolve()
         try:
             relative_parent = path.parent.relative_to(self.root)
         except ValueError:
-            return
+            return False
 
         directory = self.root
         self.load_directory(directory)
         for part in relative_parent.parts:
             directory /= part
+            # A scan never reads rules inside a directory it skips.
+            if self.is_ignored(directory, is_directory=True):
+                return False
             self.load_directory(directory)
+        return not self.is_ignored(path)
 
     def is_ignored(self, path: Path, *, is_directory: bool = False) -> bool:
         """Return whether *path* is excluded by the currently loaded rules."""
@@ -213,9 +236,7 @@ def should_index_path(
             continue
         if not policy.enabled:
             return True
-        matcher = policy.matcher(root)
-        matcher.load_ancestors(candidate)
-        if not matcher.is_ignored(candidate):
+        if policy.matcher(root).allows_file(candidate):
             return True
     return False
 

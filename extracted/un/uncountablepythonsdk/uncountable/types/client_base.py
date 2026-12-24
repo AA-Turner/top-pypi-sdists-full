@@ -1986,7 +1986,7 @@ class ClientMethods(ABC):
         socket_request: sockets_t.SocketTokenRequest,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> register_sockets_token_t.Data:
-        """Register a connection token for an integration session or for a sandbox session of the caller. Instrument integration sessions target equipment entities. Enforces a per-user token limit. Registering again for the same room replaces the earlier token. Returns a token UUID and room key for connecting to the realtime server.
+        """Register a connection token for an integration session or for a sandbox session of the caller. Instrument integration sessions target equipment entities. Enforces a per-user token limit. Registering again for the same room replaces the earlier token. Returns a token and room key for connecting to the realtime server.
 
         """
         args = register_sockets_token_t.Arguments(

@@ -390,8 +390,9 @@ class CloseDrainMixin:
         self._release_run_lock()
         return {"finish_queued": True, "delivered": 0, "remaining": left + 1}
 
-    def _wait_for_worker(self, wait_limit: float | None):
-        """Wait on the worker for this run (the one waiter, R15), beating meanwhile (R6)."""
+    def _wait_for_worker(self, wait_limit: float | None, **stop_limits: float):
+        """Wait on the worker for this run (the one waiter, R15), beating meanwhile (R6). ``stop_limits``: the waiter's
+        ``outage_limit`` and ``stall_limit``."""
         from ...delivery.outbox.waiter import DeliveryWaiter
 
         return DeliveryWaiter(
@@ -401,6 +402,7 @@ class CloseDrainMixin:
             deadline=wait_limit,
             min_epoch=self.write_epoch,
             on_poll=getattr(self._client, "_say_team_slowed", None),
+            **stop_limits,
         ).wait()
 
     def _settle_wait(
@@ -412,7 +414,7 @@ class CloseDrainMixin:
         marking them (D28); within a sliver when the caller's limit left no time at all (``queue_only``).
         The capture check ends by ``warn_by``, the close's deadline less its reserve (skipped once it passed); the
         draining beat by the caller's limit, else ``deadline`` (past either: only its own 1 s floor)."""
-        from ...delivery.outbox.waiter import DeliveryIncomplete, WaitOutcome, get_recovery_server
+        from ...delivery.outbox.waiter import DeliveryIncomplete, WaitOutcome, get_recovery_server, render_drain_command
         from ...delivery.transport.deadlines import deadline_scope
         from ..launch import preempt
 
@@ -461,10 +463,11 @@ class CloseDrainMixin:
                 f"probe: run {self.id}: stopped waiting with {result.pending} write(s) still queued in "
                 f"{self._client.journal.outbox_root}; "
                 "the background worker keeps sending them, then the run closes; where no Probe service runs, "
-                "`probe outbox drain` sends them. See `probe outbox status`.",
+                f"`{render_drain_command(self._client, self.id)}` sends them. See `probe outbox status`.",
                 stacklevel=5,
             )
             return {"finish_queued": True, "delivered": result.delivered, "remaining": result.pending}
+        result.drain_command = render_drain_command(self._client, self.id)
         raise DeliveryIncomplete(result)
 
     def _read_landed_unsent_close(self, result, wait_limit: float | None) -> dict | None:

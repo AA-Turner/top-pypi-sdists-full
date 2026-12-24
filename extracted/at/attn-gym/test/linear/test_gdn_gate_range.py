@@ -7,8 +7,7 @@ import torch.nn.functional as F
 from attn_gym._backends.arch import cuda_runs_sm100_kernels
 from attn_gym.linear import chunk_gdn, recurrent_gdn
 from attn_gym.testing.kda import (
-    assert_matches_low_precision_reference,
-    assert_rms_matches_low_precision_reference,
+    assert_low_precision_accuracy,
     cumulative_sequence_offsets,
 )
 
@@ -25,15 +24,12 @@ def test_supported_large_negative_gates_match_recurrent_reference(backend: str, 
     if backend == "warpdrive":
         pytest.importorskip("cutlass.experimental")
         if not cuda_runs_sm100_kernels():
-            pytest.skip("the cuDNN backend requires an SM100-family GPU")
+            pytest.skip("the warpdrive backend requires an SM100-family GPU")
 
     lengths = [200, 65, 0, 127]
     shape = (1, sum(lengths), 2, 128)
     generator = torch.Generator(device="cuda").manual_seed(21)
-    q, k = (
-        F.normalize(torch.randn(shape, device="cuda", generator=generator), dim=-1).bfloat16()
-        for _ in range(2)
-    )
+    q, k = (F.normalize(torch.randn(shape, device="cuda", generator=generator), dim=-1).bfloat16() for _ in range(2))
     v = (torch.randn(shape, device="cuda", generator=generator) * 0.5).bfloat16()
     gate = -torch.rand(shape[:-1], device="cuda", generator=generator)
     beta = torch.rand(shape[:-1], device="cuda", generator=generator)
@@ -64,8 +60,5 @@ def test_supported_large_negative_gates_match_recurrent_reference(backend: str, 
     )
     # The shared error budget includes eager error and two BF16 rounding bands; it is not
     # fitted to these gate magnitudes. Check both the worst element and aggregate error.
-    for name, result, high, low in zip(
-        ("output", "final_state"), actual, high_precision, low_precision, strict=True
-    ):
-        assert_matches_low_precision_reference(result, high, low, name)
-        assert_rms_matches_low_precision_reference(result, high, low, name)
+    for name, result, high, low in zip(("output", "final_state"), actual, high_precision, low_precision, strict=True):
+        assert_low_precision_accuracy(result, high, low, name)

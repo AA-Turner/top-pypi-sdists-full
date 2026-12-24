@@ -106,7 +106,7 @@ class ExecutionModel(QuantConnect.Python.BasePythonWrapper[QuantConnect_Algorith
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -115,7 +115,7 @@ class ExecutionModel(QuantConnect.Python.BasePythonWrapper[QuantConnect_Algorith
 
 
 class VolumeWeightedAveragePriceExecutionModel(QuantConnect.Algorithm.Framework.Execution.ExecutionModel):
-    """Execution model that submits orders while the current market price is more favorable that the current volume weighted average price."""
+    """Execution model that submits orders while the current market price is more favorable than the current volume weighted average price."""
 
     class SymbolData(System.Object):
         """
@@ -186,7 +186,7 @@ class VolumeWeightedAveragePriceExecutionModel(QuantConnect.Algorithm.Framework.
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -205,7 +205,7 @@ class VolumeWeightedAveragePriceExecutionModel(QuantConnect.Algorithm.Framework.
 
 class StandardDeviationExecutionModel(QuantConnect.Algorithm.Framework.Execution.ExecutionModel):
     """
-    Execution model that submits orders while the current market prices is at least the configured number of standard
+    Execution model that submits orders while the current market price is at least the configured number of standard
     deviations away from the mean in the favorable direction (below/above for buy/sell respectively)
     """
 
@@ -293,7 +293,7 @@ class StandardDeviationExecutionModel(QuantConnect.Algorithm.Framework.Execution
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -312,13 +312,13 @@ class StandardDeviationExecutionModel(QuantConnect.Algorithm.Framework.Execution
 
 
 class SpreadExecutionModel(QuantConnect.Algorithm.Framework.Execution.ExecutionModel):
-    """Execution model that submits orders while the current spread is in desirably tight extent."""
+    """Execution model that submits orders while the current spread is in a desirably tight extent."""
 
     def __init__(self, accepting_spread_percent: float = 0.005, asynchronous: bool = True) -> None:
         """
         Initializes a new instance of the SpreadExecutionModel class
         
-        :param accepting_spread_percent: Maximum spread accepted comparing to current price in percentage.
+        :param accepting_spread_percent: Maximum spread accepted compared to current price in percentage.
         :param asynchronous: If true, orders will be submitted asynchronously
         """
         ...
@@ -367,7 +367,7 @@ class ImmediateExecutionModel(QuantConnect.Algorithm.Framework.Execution.Executi
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -407,7 +407,7 @@ class ExecutionModelPythonWrapper(QuantConnect.Algorithm.Framework.Execution.Exe
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm

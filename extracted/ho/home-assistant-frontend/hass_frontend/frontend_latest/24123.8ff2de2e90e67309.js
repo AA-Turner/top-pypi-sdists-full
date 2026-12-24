@@ -1,0 +1,2 @@
+export const __rspack_esm_ids=[24123];export const __webpack_modules__={88566(e,a,t){t.r(a);var s=t(96250),p=t(44190),r=t(80056);class _ extends p.m{static async generate(e,a){return{type:"panel",title:a.localize("panel.map"),icon:"mdi:map",cards:[{type:"map",auto_fit:!0,show_all:!0}]}}}_.registryDependencies=[],_=s._([r.E("map-view-strategy")],_),t.d(a,{MapViewStrategy:()=>_})}};
+//# sourceMappingURL=24123.8ff2de2e90e67309.js.map

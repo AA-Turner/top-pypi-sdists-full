@@ -23,12 +23,13 @@ def test_validate():
     }
     assert configuration.validate(config_valid)
 
-    # not exactly one data sample
+    # not exactly one data sample, custom additional top-level properties
     config_multiple_data_samples = {
         "General": {"Measurement": "", "HistogramFolder": "", "InputPath": ""},
         "Regions": [{"Name": "", "Filter": "", "Variable": "", "Binning": [0, 1]}],
         "Samples": [{"Name": "", "Tree": ""}],
         "NormFactors": [{"Name": ""}],
+        "ABC": [],
     }
     with pytest.raises(
         NotImplementedError, match="can only handle cases with exactly one data sample"
@@ -275,7 +276,7 @@ def test_histogram_is_needed(reg_sam_sys_tem, is_needed):
 
 
 def test_histogram_is_needed_unknown():
-    # non-supported systematic
+    # unsupported systematic
     with pytest.raises(ValueError, match="unknown systematics type: unknown"):
         configuration.histogram_is_needed({}, {}, {"Type": "unknown"}, "Up")
 
@@ -294,3 +295,11 @@ def test_region_dict(caplog):
 
     with pytest.raises(ValueError, match="region abc not found in config"):
         configuration.region_dict(config, "abc")
+
+
+def test__input_is_ntuple():
+    config_ntuple = {"Samples": [{"Name": "", "Tree": ""}]}
+    config_histogram = {"Samples": [{"Name": ""}]}
+
+    assert configuration._input_is_ntuple(config_ntuple) is True
+    assert configuration._input_is_ntuple(config_histogram) is False

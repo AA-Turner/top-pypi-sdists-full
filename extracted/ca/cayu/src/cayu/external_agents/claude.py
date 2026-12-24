@@ -11,7 +11,7 @@ from contextlib import AbstractAsyncContextManager, aclosing, suppress
 from dataclasses import dataclass
 from decimal import Decimal
 from importlib import import_module
-from typing import Any
+from typing import Any, Literal, get_args
 
 from jsonschema import Draft202012Validator
 
@@ -26,6 +26,7 @@ from cayu.external_agents.base import (
     ExternalAgentError,
     ExternalAgentEvent,
     ExternalAgentLaunch,
+    cli_ended_error,
     failure_codes,
     used_up_quota,
 )
@@ -136,6 +137,11 @@ def _usage(value: dict[str, Any]) -> dict[str, int]:
     return result
 
 
+# The Agent SDK's own names.
+_SettingSource = Literal["user", "project", "local"]
+_SETTING_SOURCES = get_args(_SettingSource)
+
+
 class ClaudeAgentAdapter:
     """Run Claude Code as a Cayu session. See ``cayu guide external-agents``."""
 
@@ -152,12 +158,22 @@ class ClaudeAgentAdapter:
         mcp_servers: dict[str, Any] | None = None,
         fail_on_nonzero_exit: bool = False,
         raw_events: bool = False,
+        setting_sources: tuple[_SettingSource, ...] = (),
     ) -> None:
         """``model=None`` runs the model Claude Code picks for its login and records it.
+
+        ``setting_sources`` names the settings Claude Code reads as it does for a person:
+        ``"project"`` (the folder's ``CLAUDE.md``, settings and hooks), ``"user"`` and
+        ``"local"``. None by default.
 
         ``raw_events=True`` also records each event as Claude Code wrote it, except
         partial messages.
         """
+        if isinstance(setting_sources, str) or any(
+            name not in _SETTING_SOURCES for name in setting_sources
+        ):
+            raise ValueError(f"setting_sources takes a tuple of {', '.join(_SETTING_SOURCES)}.")
+        self.setting_sources = setting_sources
         self.raw_events = raw_events
         self.fail_on_nonzero_exit = fail_on_nonzero_exit
         self.model = model
@@ -229,6 +245,9 @@ class ClaudeAgentAdapter:
         streams: dict[str | None, tuple[str, str, dict[str, Any]]] = {}
         final_usage: set[str | None] = set()
         async with self.launch(context) as launch:
+            # The latest quota state the CLI reported, for the reset time if it ends the run.
+            rate_limit: Any = None
+            answered = ended = False
             try:
                 launch.protect_secrets(context.protect_secret)
                 options = sdk.ClaudeAgentOptions(
@@ -241,7 +260,7 @@ class ClaudeAgentAdapter:
                     allowed_tools=[],
                     can_use_tool=permission,
                     hooks={"PreToolUse": [sdk.HookMatcher(hooks=[pre_tool])]},
-                    setting_sources=[],
+                    setting_sources=list(self.setting_sources),
                     include_partial_messages=True,
                     # Guest diagnostics bypass recorder policy and can contain
                     # scoped capabilities or private tool data. Never publish them.
@@ -257,8 +276,6 @@ class ClaudeAgentAdapter:
                 )
                 client_type = _raw_events_client(sdk) if self.raw_events else sdk.ClaudeSDKClient
                 model_reported = self.model is not None
-                # The latest quota state the CLI reported, for the reset time if it ends the run.
-                rate_limit: Any = None
                 sequence = 0
                 raw_sequence = 0
                 async with aclosing(_owned_messages(client_type, options, prompt())) as stream:
@@ -350,6 +367,7 @@ class ClaudeAgentAdapter:
                                             f"result:{sequence}:{index}",
                                         )
                         elif isinstance(message, sdk.ResultMessage):
+                            answered = True
                             # SDK total keys may alias API message model IDs.
                             # Reconcile aggregate counters first so a model alias
                             # cannot charge the same completed calls twice.
@@ -452,5 +470,17 @@ class ClaudeAgentAdapter:
                                 },
                                 "final:result",
                             )
+                ended = True
+                if not answered:
+                    raise ExternalAgentError("Claude exited without a result.")
+            except Exception as failure:
+                quota = {}
+                if not answered and (ended or isinstance(failure, sdk.ProcessError)):
+                    # Claude Code died before its result, so it never said why.
+                    quota = failure_codes(context, _quota_codes(rate_limit))
+                error = cli_ended_error(failure, launch, quota)
+                if error is failure:
+                    raise
+                raise error from None
             finally:
                 await close_external_guest(launch.close)

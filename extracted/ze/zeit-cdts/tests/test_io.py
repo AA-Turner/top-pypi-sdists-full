@@ -272,6 +272,52 @@ def test_zarr_and_netcdf_round_trip(ndvi, tmp_path):
     assert load_raster(nc).dims == ("time", "y", "x")
 
 
+@pytest.mark.parametrize("suffix", [".nc", ".zarr"])
+def test_a_cube_with_attributes_the_format_cannot_hold_is_written(ndvi, tmp_path, suffix):
+    """build_time_series leaves stackstac's RasterSpec in the attributes: the cube could not be saved."""
+    from collections import namedtuple
+    if suffix == ".nc" and not {"netcdf4", "h5netcdf", "scipy"} & set(xr.backends.list_engines()):
+        pytest.skip("no netCDF engine installed")
+    spec = namedtuple("RasterSpec", "epsg bounds")(32720, (0.0, 0.0, 1.0, 1.0))
+    cube = load_raster(ndvi[0])
+    cube["time"] = cube.time.values.astype("datetime64[ns]") + np.timedelta64(35_612_345_678_000, "ns")   # 09:53:32.3
+    cube.attrs.update(spec=spec, orbit="83 descending", resolution=10.0, flag=True, nothing=None, box=(1.0, 2.0),
+                      transform=cube.rio.transform())
+    cube["x"].attrs["spec"] = spec
+    lists = np.empty(cube.sizes["time"], dtype=object)
+    lists[:] = [["VV", "VH"]] * len(lists)
+    cube = cube.assign_coords({"sar:polarizations": ("time", lists), "proj:shape": ((), None),
+                               "sat:relative_orbit": ("time", np.full(len(lists), 83))})
+    before = dict(cube.attrs)
+    back = load_raster(str(save_raster(cube, tmp_path / f"cube{suffix}")))
+    np.testing.assert_array_equal(back.values, ndvi[1])
+    assert abs(back.time.values - cube.time.values).max() <= np.timedelta64(1, "us")
+    assert back.attrs["orbit"] == "83 descending" and back.attrs["resolution"] == 10.0
+    assert "32720" in back.attrs["spec"] and list(back.attrs["box"]) == [1.0, 2.0]
+    assert back["sat:relative_orbit"].values.tolist() == [83] * len(lists)
+    assert back["sat:relative_orbit"].attrs == {}
+    assert "VV" in str(back["sar:polarizations"].values[0]) and cube["sar:polarizations"].values[0] == ["VV", "VH"]
+    assert back.rio.write_crs(32720).rio.transform() == cube.rio.transform()     # what every algorithm does to a result
+    assert cube.attrs == before and cube.attrs["spec"] is spec and cube["x"].attrs["spec"] is spec
+
+
+def test_an_integer_map_made_from_a_float_cube_is_written(tmp_path):
+    """``(cube < x).astype("uint8")`` keeps the cube's NaN nodata, which no integer can hold."""
+    cube = xr.DataArray(np.array([[1.0, np.nan], [3.0, 4.0]], "float32"), dims=("y", "x"),
+                        coords={"y": [15.0, 5.0], "x": [5.0, 15.0]}).rio.write_crs(32720)
+    for where in ("attrs", "encoding"):
+        mask = cube.rio.write_nodata(np.nan, encoded=where == "encoding")
+        attrs, encoding = dict(mask.attrs), dict(mask.encoding)
+        mask = (mask > 2).astype("uint8")
+        mask.attrs, mask.encoding = attrs, encoding
+        with rasterio.open(save_raster(mask, tmp_path / f"{where}.tif")) as src:
+            assert src.nodata is None and src.dtypes == ("uint8",)
+            np.testing.assert_array_equal(src.read(1), [[0, 0], [1, 1]])
+        np.testing.assert_array_equal(zeit.mmu_sieve(mask, 1), [[0, 0], [1, 1]])
+        polygons = zeit.polygonize(mask, min_pixels=1)
+        assert float(polygons[polygons.value == 1].area.sum()) == 200
+
+
 def test_validate_warnings(tmp_path):
     array = np.random.rand(2, 5, 5).astype(np.float32)
     path = write_stack(tmp_path / "small.tif", array)
@@ -515,3 +561,25 @@ def test_save_raster_categories_and_colors_are_checked(tmp_path):
         save_raster(one.astype("uint8"), tmp_path / "c.tif", colors={1: "green"})
     with pytest.raises(ValueError, match="one map"):
         save_raster({"a": xr.DataArray(one, dims=("y", "x"))}, tmp_path / "d", categories={1: "x"})
+
+
+@pytest.mark.parametrize("ids, bands", [
+    (["S1B_IW_GRDH_1SDV_20210606T094849_20210606T094914_027234_0340D3_E46A",
+      "S1A_IW_GRDH_1SDV_20210612T094937_20210612T095002_038305_04853B_06D6"], ["VV", "VH"]),
+    (["1_1_LC08_217076_20200105", "1_2_LE07_217076_20200113"], ["SR_B2", "SR_B3"]),
+    (["20240101T131239_20240101T131240_T23KPQ", "20240106T131241_20240106T131242_T23KPQ"], ["blue", "red"]),
+    (["1_T23KPQ_20240101T130000", "2_T23KPQ_20240106T130001"], ["NDVI"]),
+])
+def test_scene_ids_of_an_earth_engine_stack_are_not_part_of_the_band_names(ids, bands):
+    from zeit._time import dates_from_labels
+
+    dates, names = dates_from_labels([f"{i}_{b}" for i in ids for b in bands])
+    assert names == bands * 2 and len(dates.unique()) == 2
+
+
+def test_band_names_that_repeat_or_do_not_match_stay_as_they_are():
+    from zeit._time import dates_from_labels
+
+    for labels in (["2020-01-05_S2_red", "2020-01-05_S2_nir", "2020-02-05_S2_red", "2020-02-05_S2_nir"],
+                   ["2020-01-05_red", "2020-02-05_nir"], ["2020-01-05_red", "2020-01-05_nir", "2020-02-05_red"]):
+        assert dates_from_labels(labels)[1] == [lab[11:] for lab in labels]

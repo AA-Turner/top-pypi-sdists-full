@@ -12,6 +12,7 @@ pytest.importorskip("cutlass.cute")
 import cutlass
 from cuda.bindings import driver as cuda
 from cutlass import Int32, cute
+from kernel_ptx import compile_ptx
 
 from attn_gym.testing.warpdrive import INVALID_LAUNCH
 from attn_gym.warpdrive import (
@@ -23,6 +24,7 @@ from attn_gym.warpdrive import (
     ProtocolError,
     Raster,
     SingleCta,
+    SmemPlan,
     StaticPersistent,
     WarpSpecialized,
     WorkCursor,
@@ -33,7 +35,6 @@ from attn_gym.warpdrive import (
 )
 from attn_gym.warpdrive.cache import compile_tvm_ffi, jit_cache, make_fake_compact_tensor
 from attn_gym.warpdrive.examples.persistent_gemm import PersistentGemm, compile_persistent_gemm
-from attn_gym.warpdrive.ptx_check import capture_ptx, read_ptx
 from attn_gym.warpdrive.scheduling import tile_grid_dims
 
 SCHEDULES = {
@@ -162,9 +163,23 @@ def test_bound_static_tile_extents_stay_static(mapping):
     assert mapping.bind((0, Int32(3), Int32(5))) == (1, 1, 0)  # statically empty
 
 
-@pytest.mark.parametrize(
-    "space", [(5, 3, 2), (2**31 - 1, 1, 1), (65537, 65537, 1), (2**31 - 1, 2**31 - 1, 4)]
-)
+def test_raster_rejects_unrepresentable_static_extents_instead_of_losing_work():
+    stream = WorkStream(schedule=StaticPersistent())
+    assert stream.bind((2**31 - 1, 1, 1), max_ctas=1).total == 2**31 - 1
+    for space in [(2**31, 1, 1), (1, 2**31, Int32(1)), (1, 1, 2**31)]:
+        with pytest.raises(ValueError, match="Int32"):
+            stream.bind(space, max_ctas=1)
+
+
+def test_flat_oneshot_empty_runtime_layer_has_safe_divisors():
+    # The 1-D prologue computes words even for the idle CTA. Its Uint32 layer size would wrap to zero.
+    stream = WorkStream(schedule=OneShot(grid="1d"))
+    bound = stream.bind((65536, 65536, Int32(0)))
+    _, index, _, _ = scheduling._local_start(stream, Int32(0), bound)
+    assert int(index) >= int(bound.total) == 0
+
+
+@pytest.mark.parametrize("space", [(5, 3, 2), (2**31 - 1, 1, 1), (65537, 65537, 1), (2**31 - 1, 2**31 - 1, 4)])
 def test_count64_is_exact_within_int32_and_never_wraps(space):
     exact = space[0] * space[1] * space[2]
     size = int(Raster().count64(Raster().bind(space)))
@@ -372,9 +387,7 @@ class ScheduleToy(StreamToy):
     ):
         bound = self.work.bind(self.space(em, en, el), workspace, max_ctas)
         self.kernel.set_name_prefix(self.get_name())
-        self.kernel(log, hits, em, en, bound).launch(
-            grid=bound.grid(), block=(self.num_threads, 1, 1), stream=stream
-        )
+        self.kernel(log, hits, em, en, bound).launch(grid=bound.grid(), block=(self.num_threads, 1, 1), stream=stream)
 
 
 @jit_cache
@@ -428,11 +441,7 @@ def test_every_role_sees_every_tile_once(requires_blackwell, schedule, ext, max_
     assert (hits == 1).all(), f"tiles missed or repeated: {hits}"
     # Both roles of a CTA see the same sequence (for the first MAX_ITEMS items).
     assert torch.equal(log[0], log[1])
-    if (
-        SCHEDULES[schedule].persistent
-        and total > max_ctas
-        and not isinstance(op.work.schedule, ClusterLaunchControl)
-    ):
+    if SCHEDULES[schedule].persistent and total > max_ctas and not isinstance(op.work.schedule, ClusterLaunchControl):
         assert (log[0][:, 1] >= 0).all(), "persistent CTAs should run several tiles"
     if isinstance(op.work.schedule, ClusterLaunchControl) and total > 4 * 148:
         assert (log[0][:, 1] >= 0).any(), "no CLC cancellation succeeded"
@@ -502,9 +511,7 @@ def test_cluster_assignment_gives_every_cta_of_a_unit_its_items():
     """max_ctas counts CTAs: 6 CTAs are 3 pairs, and pair u runs u, u + 3, ..."""
     op = PersistentGemm(cluster=CtaPair())
     rows = op.work.assignment((4, 3, 1), max_ctas=6)
-    assert [[i for i, _ in row] for row in rows] == [
-        [u, u + 3, u + 6, u + 9] for u in (0, 0, 1, 1, 2, 2)
-    ]
+    assert [[i for i, _ in row] for row in rows] == [[u, u + 3, u + 6, u + 9] for u in (0, 0, 1, 1, 2, 2)]
     assert all(rows[2 * u] == rows[2 * u + 1] for u in range(3))
 
 
@@ -518,10 +525,7 @@ def test_assignment_leaves_out_dropped_items():
     with pytest.raises(ValueError, match="pass its host counterpart as decode"):
         stream.assignment(ext, stride)
     rows = stream.assignment(ext, stride, decode=lambda i: (sum(tiles[i]) % 2 == 0, tiles[i]))
-    assert rows == [
-        [(i, tiles[i]) for i in range(b, 15, stride) if sum(tiles[i]) % 2 == 0]
-        for b in range(stride)
-    ]
+    assert rows == [[(i, tiles[i]) for i in range(b, 15, stride) if sum(tiles[i]) % 2 == 0] for b in range(stride)]
 
 
 def test_assignment_needs_a_local_schedule_and_its_cap():
@@ -733,20 +737,6 @@ def _count_items(fn, ws, space, max_ctas):
     return count.tolist()
 
 
-def _check_valid_launch(op, fn, ws):
-    """30 items over a capped grid (persistent units run several each): every role in every
-    CTA of a unit counts each kept item, and the atomic counter is zeroed again."""
-    space = (5, 3, 2)
-    mapping = op.work.mapping
-    kept = sum(
-        not mapping.skips or mapping.kept(item)
-        for item in itertools.product(*(range(e) for e in space))
-    )
-    want = kept * op.cluster.size
-    assert _count_items(fn, ws, space, 4) == [want, want]
-    assert ws[:2].tolist() == [0, 0]
-
-
 OVERFLOWING_SPACES = [
     (65537, 65537, 1),  # 2**32 + 131073 items wrap to 131073 in Int32
     (2**17, 65535, 1),  # n and l fit gridDim.y/z, so OneShot selects the tile grid
@@ -755,14 +745,12 @@ OVERFLOWING_SPACES = [
 ]
 
 
-@pytest.mark.parametrize("case, cluster", COUNT_RUNS)
-def test_empty_and_overflowing_spaces(requires_blackwell, case, cluster):
+def check_space_bounds(schedule, mapping, cluster):
     """Empty and negative spaces launch one idle unit and leave the atomic counter zeroed.
 
     Reject item counts, grids, and persistent terminal indices past Int32 without partial
     or wrapped coverage. Empty and rejected launches must not affect later valid launches.
     """
-    schedule, mapping = COUNT_CASES[case]
     op = CountToy(schedule, mapping, cluster)
     fn = compile_count_toy(op)
     ws, _ = op.work.launch_args("cuda")
@@ -778,7 +766,16 @@ def test_empty_and_overflowing_spaces(requires_blackwell, case, cluster):
     for space in spaces:
         with pytest.raises(Exception, match=INVALID_LAUNCH):
             _count_items(fn, ws, space, 148)
-    _check_valid_launch(op, fn, ws)
+    # A later valid launch counts each kept tile in every CTA of its unit.
+    space = (5, 3, 2)
+    kept = sum(not mapping.skips or mapping.kept(item) for item in itertools.product(*(range(e) for e in space)))
+    assert _count_items(fn, ws, space, 4) == [kept * cluster.size] * 2
+    assert ws[:2].tolist() == [0, 0]
+
+
+@pytest.mark.parametrize("case, cluster", COUNT_RUNS)
+def test_empty_and_overflowing_spaces(requires_blackwell, case, cluster):
+    check_space_bounds(*COUNT_CASES[case], cluster)
 
 
 def test_concurrent_launches_use_one_workspace_per_stream(requires_blackwell):
@@ -895,6 +892,54 @@ def test_describe_places_scheduler_and_counts():
     assert "work_ring" not in local and "decoded locally in every role" in local
 
 
+def test_scheduler_buffers_survive_cache_restore(requires_blackwell, tmp_path, monkeypatch):
+    monkeypatch.setenv("WARPDRIVE_CACHE_DIR", str(tmp_path))
+    monkeypatch.delenv("CUTE_DSL_NO_CACHE", raising=False)
+    compile_count_toy.cache_clear()
+    schedule = ClusterLaunchControl(stages=3)
+    cold = CountToy(schedule, cluster=CtaPair())
+    compile_count_toy(cold)
+    text = cold.describe()
+    # Three 16-byte local work items, three 16-byte relay items, plus one CLC response per CTA.
+    assert "SMEM plan: 112 B per CTA in 3 buffer(s)" in text
+    assert "storage   buffer work_ring\n" in text
+    assert "storage   buffer work_cluster\n" in text
+    assert "storage   buffer work_clc, release_fence smem_async" in text
+    compile_count_toy.cache_clear()
+    warm = CountToy(schedule, cluster=CtaPair())
+    compile_count_toy(warm)
+    assert compile_count_toy.cache_info().hits == 1
+    assert warm.describe() == text
+
+
+def test_scheduler_buffer_cannot_shadow_kernel_storage():
+    class Conflict(CountToy):
+        def __init__(self):
+            super().__init__(AtomicPersistent())
+            self.smem_plan = SmemPlan()
+            self.smem_plan.buffer("work_ring", Int32)
+
+    with pytest.raises(ProtocolError, match="work_ring.*reserved for the scheduler"):
+        Conflict().describe()
+
+
+def test_schedule_cannot_replace_work_ring():
+    class BadChannel(AtomicPersistent):
+        def fetch_channels(self, plan, name):
+            return {"ring": None}
+
+    class BadLayout(AtomicPersistent):
+        def fetch_layouts(self, name):
+            return {f"{name}_ring": None}
+
+    with pytest.raises(ProtocolError, match="work_ring.*reserved"):
+        CountToy(BadChannel()).describe()
+    op = CountToy(BadLayout())
+    op.describe()
+    with pytest.raises(ProtocolError, match="work_ring.*reserved"):
+        op.work.scheduler_layouts()
+
+
 class SchedulerInDefaultBudgetGroup(WarpSpecialized):
     """Warpgroup 0 keeps the default budget and warp 1 is a hole, so the atomic scheduler
     lands there; another warpgroup sets ``regs=160``."""
@@ -997,10 +1042,7 @@ def check_gemm(schedule, m, n, k, *, max_ctas=None, mapping=None, cluster=None, 
 def test_clc_coordinate_query_is_guarded(requires_blackwell, tmp_path, cluster):
     """PTX forbids executing get_first_ctaid on a failed cancel, even if its result is unused."""
     op = PersistentGemm(schedule=ClusterLaunchControl(), cluster=cluster)
-    with capture_ptx(tmp_path) as out:
-        compile_persistent_gemm.__wrapped__(op)
-    (artifact,) = out.glob("*.ptx")
-    ptx = read_ptx(artifact)
+    ptx = compile_ptx(tmp_path, compile_persistent_gemm, op)
     query = r"clusterlaunchcontrol\.query_cancel\."
     # Both queries must consume the same opaque response, with its success predicate on the
     # coordinate instruction itself. A later selp on the returned coordinate is too late.
@@ -1082,9 +1124,7 @@ def check_fa4_twice(b, h, sq, sk, **options):
 def test_fa4_fwd_persistent(requires_blackwell, schedule, b, h, sq, sk, max_ctas, turnstile):
     """(8, 16, 1024) has 256 work items, so most CTAs run two (S/O/Q slots reused); with 3 CTAs
     each runs ~85, wrapping every slot and ring. sk=384 is an odd key-block count."""
-    check_fa4_twice(
-        b, h, sq, sk, schedule=SCHEDULES[schedule], max_ctas=max_ctas, turnstile=turnstile
-    )
+    check_fa4_twice(b, h, sq, sk, schedule=SCHEDULES[schedule], max_ctas=max_ctas, turnstile=turnstile)
 
 
 @pytest.mark.parametrize("grid", ["3d", "2d"])

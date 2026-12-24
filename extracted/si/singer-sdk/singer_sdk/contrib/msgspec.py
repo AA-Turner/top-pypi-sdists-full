@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import datetime
+__lazy_modules__ = {"datetime", "singer_sdk.singerlib.exceptions"}
+
+import datetime as dt
 import decimal
 import logging
 import sys
@@ -14,6 +16,16 @@ import msgspec.json
 from singer_sdk.singerlib.encoding.base import GenericSingerReader, GenericSingerWriter
 from singer_sdk.singerlib.encoding.simple import Message
 from singer_sdk.singerlib.exceptions import InvalidInputLine
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
+
+__all__ = [
+    "MsgSpecReader",
+    "MsgSpecWriter",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +39,7 @@ def enc_hook(obj: t.Any) -> t.Any:  # noqa: ANN401
     Returns:
         The object converted to the appropriate type, default is str
     """
-    return obj.isoformat(sep="T") if isinstance(obj, datetime.datetime) else str(obj)
+    return obj.isoformat(sep="T") if isinstance(obj, dt.datetime) else str(obj)
 
 
 def dec_hook(type: type, obj: t.Any) -> t.Any:  # noqa: ARG001, A002, ANN401
@@ -68,7 +80,8 @@ class MsgSpecReader(GenericSingerReader[str]):
 
     default_input = sys.stdin
 
-    def deserialize_json(self, line: str) -> dict:  # noqa: PLR6301
+    @override
+    def deserialize_json(self, line: str) -> dict:
         """Deserialize a line of json.
 
         Args:
@@ -91,7 +104,8 @@ class MsgSpecReader(GenericSingerReader[str]):
 class MsgSpecWriter(GenericSingerWriter[bytearray, Message]):
     """Interface for all plugins writing Singer messages to stdout."""
 
-    def serialize_message(self, message: Message) -> bytearray:  # noqa: PLR6301
+    @override
+    def serialize_message(self, message: Message) -> bytearray:
         """Serialize a dictionary into a line of json.
 
         Args:
@@ -102,6 +116,7 @@ class MsgSpecWriter(GenericSingerWriter[bytearray, Message]):
         """
         return serialize_jsonl(message.to_dict())
 
+    @override
     def write_message(self, message: Message) -> None:
         """Write a message to stdout.
 

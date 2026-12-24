@@ -49,18 +49,38 @@ What is checked
   job list drifted with every workflow edit; one row may group jobs that
   share an environment.
 
+release.yml has the same hand-kept list in the jobs that collect artifacts.
+``download-artifact`` with a ``pattern`` takes what exists when it runs and
+says nothing of what does not, so a job that downloads by pattern must need,
+by name, every job that uploads a matching artifact. ``github-release``
+lacked ``build-windows``, and was right only because ``publish-python``, which
+it needs, had it. A download by ``name`` fails by itself when it is absent.
+A ``${{ }}`` in either name stands for any text, so two match when they can.
+The job that uploads to PyPI, the one whose own permissions have ``id-token:
+write``, is held to more. That upload cannot be taken back, so whatever a job
+after it downloads, by ``pattern`` or by ``name``, it must itself need the job
+that uploaded it. After it means through any number of ``needs``. It did not
+wait for the C archives, so a C build that failed would have left the wheels
+public and no GitHub Release (#3820). A download by ``name`` counts here,
+because failing by itself is too late. What a job after it uploads is left
+out: it cannot be waited for. Finding no such job is a failure, not a pass.
+What cannot be judged is refused: an upload with no ``name``, a download with
+neither key, which takes everything, and a pattern of more than ``*``.
+
 Usage
 -----
 ::
 
-    python scripts/check_ci_aggregator.py            # ci.yml + docs/dev/ci.md
+    python scripts/check_ci_aggregator.py            # both + docs/dev/ci.md
     python scripts/check_ci_aggregator.py FILE       # a named workflow
     python scripts/check_ci_aggregator.py FILE --doc DOC
+    python scripts/check_ci_aggregator.py --release FILE   # the collectors
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import pathlib
 import re
 import sys
@@ -69,6 +89,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+RELEASE = WORKFLOW.with_name("release.yml")
 DOC = ROOT / "docs" / "dev" / "ci.md"
 AGGREGATOR = "ci-passed"
 REQUIRED_NAME = "CI passed"
@@ -303,6 +324,162 @@ def _check_retired(path: pathlib.Path, jobs: dict, agg: dict) -> list[str]:
     return problems
 
 
+def _artifacts(job: dict, action: str) -> list[dict[str, str]]:
+    """The ``with`` of every ``actions/<action>`` step, ``${{ }}`` as ``*``."""
+    return [
+        {
+            k: re.sub(r"\$\{\{.*?\}\}", "*", str(v), flags=re.S)
+            for k, v in (step.get("with") or {}).items()
+        }
+        for step in (job or {}).get("steps") or []
+        if str(step.get("uses", "")).startswith(f"actions/{action}@")
+    ]
+
+
+@functools.cache
+def overlap(a: str, b: str) -> bool:
+    """Whether some text matches both globs, where ``*`` is any text.
+
+    Examples
+    --------
+    >>> overlap("python-dist-*", "python-dist-*-x86_64"), overlap("*", "a-b")
+    (True, True)
+    >>> overlap("python-dist-*", "c-dist-*")
+    False
+    """
+    if not a or not b:
+        return not (a + b).strip("*")
+    if a[0] == "*":
+        return overlap(a[1:], b) or overlap(a, b[1:])
+    if b[0] == "*":
+        return overlap(b, a)
+    return a[0] == b[0] and overlap(a[1:], b[1:])
+
+
+def _publishes(job: dict) -> bool:
+    """Whether a job's own permissions let it upload to PyPI (OIDC)."""
+    own = (job or {}).get("permissions")
+    return own == "write-all" or (
+        isinstance(own, dict) and own.get("id-token") == "write"
+    )
+
+
+def _after(jobs: dict, first: str) -> list[str]:
+    """Every job that needs ``first``, directly or through another.
+
+    Examples
+    --------
+    >>> _after({"a": {}, "b": {"needs": "a"}, "c": {"needs": ["b"]}}, "a")
+    ['b', 'c']
+    """
+    found: set[str] = set()
+    while more := {
+        name
+        for name, job in jobs.items()
+        if name not in found and _needs(job or {}) & (found | {first})
+    }:
+        found |= more
+    return sorted(found)
+
+
+def _check_upload_is_last(
+    path: pathlib.Path, jobs: dict, uploads: dict[str, list[dict[str, str]]]
+) -> list[str]:
+    """The PyPI job needs all that the jobs after it download."""
+    publishers = [name for name, job in jobs.items() if _publishes(job)]
+    if not publishers:
+        return [
+            f"{path}: no job's own permissions have `id-token: write`, so "
+            "none is known to upload to PyPI and nothing holds what it "
+            "waits for"
+        ]
+    problems = []
+    for first in publishers:
+        after = _after(jobs, first)
+        for name in after:
+            wanted = [
+                step.get("name") or step.get("pattern") or "*"
+                for step in _artifacts(jobs[name], "download-artifact")
+            ]
+            problems += [
+                f"{path}: `{name}` publishes what `{up}` uploads, after "
+                f"`{first}`, which does not need `{up}`: if it fails, "
+                f"what `{first}` published is public without it"
+                for up, ups in uploads.items()
+                if up != first
+                and up not in after
+                and up not in _needs(jobs[first])
+                and any(
+                    overlap(want, u["name"])
+                    for want in wanted
+                    for u in ups
+                    if "name" in u
+                )
+            ]
+    return problems
+
+
+def check_collectors(path: pathlib.Path) -> tuple[list[str], int]:
+    """A job downloading by pattern needs every job that uploads a match.
+
+    Returns the problems and how many ``(collector, uploader)`` pairs hold.
+    None at all is a problem: the file is release.yml, which collects.
+    """
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    jobs = doc.get("jobs") or {}
+    uploads = {
+        name: _artifacts(job, "upload-artifact") for name, job in jobs.items()
+    }
+    problems = [
+        f"{path}: job `{name}` uploads an artifact with no `name`, so no "
+        "collector can be held to it"
+        for name, ups in uploads.items()
+        for up in ups
+        if "name" not in up
+    ]
+    held = 0
+    for name, job in jobs.items():
+        for step in _artifacts(job, "download-artifact"):
+            if "name" in step:
+                continue
+            pattern = step.get("pattern")
+            if pattern is None or set(pattern) & set("?[]{}!()+@|"):
+                problems.append(
+                    f"{path}: job `{name}` downloads "
+                    + (
+                        "with neither `name` nor `pattern`, which takes "
+                        "every artifact there is"
+                        if pattern is None
+                        else f"`{pattern}`; only `*` can be judged here"
+                    )
+                )
+                continue
+            for up in jobs:
+                names = [
+                    u["name"]
+                    for u in uploads[up]
+                    if "name" in u and overlap(pattern, u["name"])
+                ]
+                if not names:
+                    continue
+                if up in _needs(job):
+                    held += 1
+                    continue
+                problems.append(
+                    f"{path}: job `{name}` downloads `{pattern}` but does "
+                    f"not need `{up}`, which uploads "
+                    + (
+                        "one"
+                        if any(n.strip("*") for n in names)
+                        else "under a name that can be judged against nothing"
+                    )
+                    + ": its artifact can be missing and nothing says so"
+                )
+    if not problems and not held:
+        problems.append(f"{path}: no job collects artifacts by pattern")
+    return problems + _check_upload_is_last(path, jobs, uploads), held
+
+
 def _norm(expr: str) -> str:
     """An ``if:`` with its ``${{ }}`` wrapper and spacing normalized."""
     e = expr.strip()
@@ -501,7 +678,14 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("paths", nargs="*", type=pathlib.Path)
     ap.add_argument("--doc", type=pathlib.Path)
+    ap.add_argument("--release", type=pathlib.Path)
     args = ap.parse_args(argv)
+    release = args.release or (None if args.paths else RELEASE)
+    apart, held = check_collectors(release) if release else ([], 0)
+    for p in apart:
+        print(f"ci-aggregator-check: {p}")
+    if args.release and not args.paths:
+        return 1 if apart else 0
     paths = args.paths or [WORKFLOW]
     doc = args.doc or (None if args.paths else DOC)
     problems = [p for path in paths for p in check(path)]
@@ -510,8 +694,13 @@ def main(argv: list[str]) -> int:
         problems += check_jobs_doc(paths[0], doc)
     for p in problems:
         print(f"ci-aggregator-check: {p}")
-    if problems:
+    if problems or apart:
         return 1
+    if release:
+        print(
+            f"ci-aggregator-check: OK -- {release.name}'s collecting jobs "
+            f"need every uploader ({held} pairs), and PyPI waits for all"
+        )
     doc = yaml.safe_load(paths[0].read_text(encoding="utf-8")) or {}
     jobs = doc.get("jobs") or {}
     gated = len(jobs) - 1  # every job but the aggregator

@@ -16,6 +16,7 @@ from ...secret_gate import (
     CredentialBlocked,
     freeze_upload,
     original_upload_path)
+from ...keep_secrets import WITHHELD_PATH, should_withhold_path
 from ...artifact.storage_handlers import multipart as _multipart
 from ...artifact.storage_handlers import r2 as _upload_many
 from ...artifact.filetype import kind_to_send, name_with_extension
@@ -136,7 +137,7 @@ class UploadsMixin:
         client = self._client
         from ... import secret_gate as _gate
 
-        if not _gate.policy().allow_opaque:
+        if _gate.strict_policy():
             # `PROBE_ARTIFACT_OPAQUE_POLICY=block`: this user asked for nothing
             # that cannot be inspected to leave the machine, and a multipart
             # upload's bytes are stored before anything reads them.
@@ -381,7 +382,6 @@ class UploadsMixin:
         path: str,
         reason: str,
         *,
-        withhold_path: bool,
         kind: str,
         content_type: str | None,
         span_id: str | None,
@@ -403,22 +403,21 @@ class UploadsMixin:
         checkpoint must not be read to record that it was not uploaded.
 
         One exception to the pointer: a credential in the PATH
-        (``withhold_path``). The path is the thing that must not be stored, so
-        the row carries a placeholder instead of it (``CredentialInPath``'s
-        whole contract).
+        (`should_withhold_path`). The path is the thing that must not be stored,
+        so the row carries a placeholder instead of it.
 
         ``sync`` is the caller's: a caller that asked for the row in hand
         (harbor's capture ledger, `sync=True`) gets it back, with its reason,
         instead of a journaled write that returns None.
         """
-        if withhold_path:
+        if should_withhold_path(path, run=self.id):
             fields: dict[str, Any] = {
                 "uri": None,
                 # NEVER EMPTY: the server refuses a reference with neither a
                 # uri nor a meta.local_path (`_validate_reference_coherence`,
                 # app/artifacts/schemas.py), and this row is the only record
                 # that the file existed.
-                "meta": {"local_path": "<withheld: the path looks like it holds a credential>"},
+                "meta": {"local_path": WITHHELD_PATH},
             }
             try:
                 fields["size_bytes"] = os.path.getsize(path)
@@ -460,13 +459,10 @@ class UploadsMixin:
         refusal (`_record_refused_upload`) or a failed upload
         (`_upload_file`'s fallback). Once per run per reason: a checkpoint
         saved every N steps must not print the same line N times, and every
-        row still carries its own ``meta.upload``/``meta.upload_error``.
-
-        Silent while `_OWN_UPLOAD_WARNING` is set: that caller says what
-        happened in its own words, once. Named to `collect_unstored` either way."""
+        row still carries its own ``meta.upload``/``meta.upload_error``. Named to `collect_unstored` either way."""
         if (unstored := _UNSTORED.get()) is not None:
             unstored.append(name)
-        if _OWN_UPLOAD_WARNING.get() or reason in self._uploads_warned:
+        if reason in self._uploads_warned:
             return
         self._uploads_warned.add(reason)
         _diagnostics.warn(
@@ -578,10 +574,11 @@ class UploadsMixin:
             except OSError:
                 # The source is gone; keep what we have rather than lose the row.
                 local_hash, local_size = content_hash, size_bytes
+            is_withheld = should_withhold_path(local, run=self.id)
             fallback = ArtifactCreate(
                 kind=kind,
                 name=name,
-                uri=local_file_uri(local),
+                uri=None if is_withheld else local_file_uri(local),
                 content_hash=local_hash,
                 size_bytes=local_size,
                 content_type=content_type,
@@ -590,7 +587,7 @@ class UploadsMixin:
                 step_index=step_index,
                 meta={
                     **meta,
-                    "local_path": local,
+                    "local_path": WITHHELD_PATH if is_withheld else local,
                     "host": socket.gethostname(),
                     "upload": "failed",
                     # The transport's own gate refusing (a source that changed
@@ -725,4 +722,3 @@ class UploadsMixin:
 #: One definition, shared with the anchored-upload path in sdk/client/client.py — the hash
 #: is part of the wire contract, so two copies could silently diverge.
 _fingerprint = fingerprint
-from probe.sdk.run.files.code_upload import _OWN_UPLOAD_WARNING  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -469,7 +469,7 @@ class Report(System.Object):
         """
         Gets the regex pattern in the given input string
         
-        :param pattern: Regex pattern to be find the input string
+        :param pattern: Regex pattern to find in the input string
         :param input: Input string that may contain the regex pattern
         :returns: The regex pattern in the input string if found. Otherwise, null.
         """
@@ -528,7 +528,7 @@ class CrisisEvent(IntEnum):
     """Meme-craze era like GME, AMC, and DOGE (14)"""
 
     RUSSIA_INVADES_UKRAINE = 15
-    """Russia invased Ukraine (15)"""
+    """Russia invaded Ukraine (15)"""
 
     AI_BOOM = 16
     """Artificial intelligence boom (16)"""
@@ -722,7 +722,7 @@ class OrderTypeNormalizingJsonConverter:
 
 
 class PortfolioLooperAlgorithm(QuantConnect.Algorithm.QCAlgorithm):
-    """Fake algorithm that initializes portfolio and algorithm securities. Never ran."""
+    """Fake algorithm that initializes portfolio and algorithm securities. Never run."""
 
     def __init__(self, starting_cash: float, orders: typing.List[QuantConnect.Orders.Order], algorithm_configuration: QuantConnect.AlgorithmConfiguration = None) -> None:
         """
@@ -750,7 +750,7 @@ class PortfolioLooperAlgorithm(QuantConnect.Algorithm.QCAlgorithm):
 class PortfolioLooper(System.Object, System.IDisposable):
     """
     Runs LEAN to calculate the portfolio at a given time from Order objects.
-    Generates and returns PointInTimePortfolio objects that represents
+    Generates and returns PointInTimePortfolio objects that represent
     the holdings and other miscellaneous metrics at a point in time by reprocessing the orders
     as they were filled.
     """

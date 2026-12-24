@@ -1,6 +1,7 @@
-"""The run-open snapshot's off-thread part: the execution record sent on its own thread with a hard
-deadline (it also sets the run's env_ref), queued instead when Probe does not answer, and the row
-rewrite after it; both queued in order and never after the close."""
+"""What a run's start still has to learn once the program is running, each on a thread of its own: `PendingSnapshot`,
+the changes git had no time for, the remote's answer (D60, D81) or the file names of a folder without git (D67);
+`PendingCommit`, whether a commit somebody named may take the place of the recorded one. `BackgroundCapture` is the gate
+every such thread writes through, so nothing of the start lands behind the run's terminal status."""
 
 from __future__ import annotations
 
@@ -10,310 +11,220 @@ import threading
 import time
 import weakref
 from collections.abc import Callable
-from typing import Any
 
-from ....foundation.durable.durable import backoff_delays
-from ....foundation.safe_warn import safe_warn as _diagnostics
-from ... import errors
-from ...capture import code as _snapshot
-from ...routes import WriteOp, path_for
-from .record_route import ask_record_route, send_record_old_way
+from ....generated.code_state import NOT_CHECKED, NOT_PUSHED, SET_BY_HAND, is_code_warning
+from ....foundation.safe_warn import safe_warn
+from ...capture import owndirs
+from ...capture.code import SnapshotError
+from ...capture.code.diff import CodeSnapshot
 
-#: The execution record's send at run open, on its own thread: every attempt (retries
-#: included) ends by this many seconds after the first one starts; past it the record is queued.
-#: The server hashes the body AFTER its content guard scrubs it, so the client cannot name
-#: `content_hash` itself.
-EXECUTION_RECORD_TIMEOUT_SECONDS = 5.0
-#: How long the record waits for the pushed base before it POSTs: it is part of the record
-#: (`base_commit`/`remote`), so the env_ref matches what `run.snapshot()` would pin.
-PUSHED_BASE_WAIT_SECONDS = _snapshot.LS_REMOTE_OPEN_CAP + 0.5
-#: How long past the record's deadline a close still waits for its thread to say how it went
-#: (the request ends AT the deadline; the answer takes milliseconds more).
-_ANSWER_GRACE_SECONDS = 0.25
-#: The least time a close must have left to wake a record still waiting for `ls-remote`: with
-#: less, a POST started now would most likely land after the close gave up on it (an orphan).
-_RECORD_WAKE_FLOOR_SECONDS = 0.5
-#: The retry pause, 0.2 s doubling to 1 s: a blip's scale, inside a 5 s budget.
-_RETRY_BACKOFF = (0.2, 1.0)
-_RETRY_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
+#: A close waits for the start's captures only until this long after the start: a run of two seconds is recorded
+#: whole, and a longer one never waits.
+SETTLE_SECONDS = 3.0
+#: An asked-for snapshot (`run.snapshot()`, `probe snapshot`) may read git this long, and so may a start's second read of
+#: the changes: nothing waits for either to start.
+SNAPSHOT_TIMEOUT_SECONDS = 120.0
 
-#: The most the interpreter's exit waits for open snapshots nobody closed (`client.run()`
-#: without `finish()`): their records, then their writes, before the process is gone.
-_AT_EXIT_WAIT_SECONDS = 3.0
-
-_WAITING: Any = object()
-#: Every started snapshot of this process, for `_settle_at_exit`.
+#: Every started capture of this process, for `_settle_at_exit`.
 _STARTED: weakref.WeakSet = weakref.WeakSet()
 _at_exit_lock = threading.Lock()
 _is_at_exit_registered = False
 
 
-def post_execution_record(
-    client: Any, run_id: str, body: dict, *, deadline: float, should_stop: Callable[[], bool] | None = None
-) -> tuple[str | None, bool]:
-    """Send the run's record by ``deadline`` (`time.monotonic()`), retrying what a retry can fix (a
-    lost connection, 429, 5xx): ``(content_hash, is_old_way)``. The route also sets the run's env_ref
-    to it (T9.11) and is content-addressed, so a replay is harmless; a server without the route takes
-    it at the old door (``is_old_way``: env_ref is still to PATCH, review of #6875 B1). ``should_stop``
-    (the close shut the gate) ends the retries. A deferred run's client never sends (it queues at
-    once). Raises the last error."""
-    from ...delivery.transport.deadlines import deadline_scope
+class BackgroundCapture:
+    """One daemon thread that learns something and queues it once (`_capture_rest`), unless the run closed first."""
 
-    path = path_for(WriteOp.EXECUTION_RECORD, run_id)
-    pauses = backoff_delays(None, _RETRY_BACKOFF)
-    while True:
-        try:
-            with deadline_scope(deadline):
-                if ask_record_route(client) is False:
-                    return (send_record_old_way(client, body) or {}).get("content_hash"), True
-                reply = client.transport.post(path, body)
-            return (reply or {}).get("content_hash"), False
-        except errors.DeadlineExceeded:
-            raise
-        except errors.RosError as exc:
-            if getattr(exc, "offline", False):
-                raise  # a deferred run's client: no request ever leaves it, so no retry would either
-            if not isinstance(exc, errors.TransportError) and exc.status not in _RETRY_STATUSES:
-                raise
-            pause = max(next(pauses), exc.retry_after or 0.0)
-            if time.monotonic() + pause >= deadline:
-                raise
-            time.sleep(pause)
-            if should_stop is not None and should_stop():
-                raise
-
-
-def is_record_refused(exc: BaseException) -> bool:
-    """Whether Probe answered the record with a refusal a resend cannot change (a 4xx other than
-    408/425/429): queued, it would only be dead-lettered."""
-    if isinstance(exc, (errors.DeadlineExceeded, errors.TransportError)) or not isinstance(exc, errors.RosError):
-        return False
-    return exc.status is not None and exc.status not in _RETRY_STATUSES
-
-
-def note_record_gap(client: Any, why: str) -> str:
-    """A record Probe refused at open: a capture gap (counted in the outbox). Returns the one
-    warning to say, which the caller says after the gate's work is done (a stderr may block)."""
-    reason = f"execution record not recorded at run open: {why}"
-    try:
-        client.journal.note_capture_gap(reason)
-    except Exception:  # noqa: BLE001 -- a client with no journal has no gap ledger
-        pass
-    return (
-        f"probe: {reason}; this run has no env_ref. Its code bytes, code-snapshot row and "
-        "launch context were queued at open."
-    )
-
-
-class PendingSnapshot:
-    """The open's writes that wait for the execution record, queued once each, in this order:
-    ``pin(content_hash, body, is_old_way)`` (the env_ref the record's send set, or PATCHed for a
-    server without the route; or the record itself queued in the run's lane when Probe gave no
-    answer, T9.11), then the code-snapshot row again with
-    its env_ref and pushed base (``rewrite_row``; the open already queued it without them).
-
-    One thread waits for the pushed base (`answer_pushed`, the `ls-remote` thread), sends the
-    record and queues both. `settle` (a close, a terminal status, an explicit `snapshot()`)
-    shuts the gate: it waits for the record at most to its deadline, then queues whatever is
-    missing itself (the record too), and an answer arriving after it queues nothing. Writes run
-    under one lock and are journal appends only (`queue_only`); warnings go out after the lock
-    is released. So no write of this snapshot lands behind the run's terminal status however
-    long its send hangs, and a close never waits on more than one local append (O3).
-    """
-
-    def __init__(
-        self,
-        client: Any,
-        record_body: dict,
-        *,
-        run_id: str,
-        pin: Callable[[str | None, dict, bool], str | None],
-        rewrite_row: Callable[[str | None, str | None, str | None], None],
-        should_wait_for_pushed: bool,
-    ) -> None:
-        self._client = client
-        self._run_id = run_id
-        self._record_body = record_body
-        #: Probe refused the record (a 4xx): a gap, never queued (it would only be dead-lettered).
-        self._is_record_refused = False
-        #: A server without the record route took it at the old door: the pin PATCHes env_ref (B1).
-        self._is_old_way = False
-        self._pin = pin
-        self._rewrite_row = rewrite_row
+    def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._record: Any = _WAITING
-        self._pushed: Any = _WAITING if should_wait_for_pushed else (None, None)
-        self._pushed_answered = threading.Event()
-        if not should_wait_for_pushed:
-            self._pushed_answered.set()
-        self._is_pinned = False
-        self._is_row_final = False
-        self._is_settled = False
-        #: When a close woke the record (`settle`): its POST must end by then, while the close
-        #: still waits for the answer.
-        self._post_by: float | None = None
-        #: Set once the record's outcome is final and its PATCH queued (or the gate shut).
-        self._record_done = threading.Event()
-        self._deadline = time.monotonic()
-        #: The process that owns this snapshot: a forked child never settles it (it would wait
-        #: on a lock its fork may have copied held, and blank the parent's row).
+        self._is_shut = False
+        self._done = threading.Event()
+        self._started_at = time.monotonic()
+        #: A forked child has no thread to wait for, and the parent's capture is not its to close.
         self._pid = os.getpid()
 
-    @property
-    def is_settled(self) -> bool:
-        return self._is_settled
-
     def start(self) -> None:
-        """Start the record's thread: the pushed-base wait, then the POST's own deadline."""
-        self._deadline = (
-            time.monotonic() + PUSHED_BASE_WAIT_SECONDS + EXECUTION_RECORD_TIMEOUT_SECONDS
-        )
         _settle_at_exit_once()
         _STARTED.add(self)
-        thread = threading.Thread(
-            target=self._post_record, name="probe-execution-record", daemon=True
-        )
         try:
-            thread.start()
-        except RuntimeError:
-            # No thread to be had: the record (pushed-base wait included, up to ~7.5 s)
-            # runs on the caller's thread instead.
-            self._post_record()
-
-    def answer_pushed(self, base: str | None, remote: str | None) -> None:
-        """The `ls-remote` thread's answer. Queues nothing: it rides the record and the row."""
-        with self._lock:
-            if self._pushed is _WAITING:
-                self._pushed = (base, remote)
-        self._pushed_answered.set()
-
-    def wait_for_record(self) -> None:
-        """Block until the record's outcome is final (its PATCH queued), at most until its
-        deadline: for a reader of `Run.env_ref` that must not race the pin."""
-        self._record_done.wait(self._get_seconds_left(None))
+            threading.Thread(target=self._run, name="probe-code-snapshot", daemon=True).start()
+        except RuntimeError:  # a thread limit: what is queued already stands
+            self._finish()
 
     def settle(self, wait_until: float | None = None) -> None:
-        """Shut the gate: wait for the record until ``wait_until`` (never past its own
-        deadline), then queue what is still missing, here. Idempotent, and a second call
-        finishes what an interrupted first one left. A no-op in a forked child."""
+        """Wait for the thread until `SETTLE_SECONDS` after the start (never past ``wait_until``), then shut the gate.
+        Idempotent; a no-op in a forked child."""
         if os.getpid() != self._pid:
             return
         try:
-            seconds_left = 0.0 if self._is_settled else self._get_seconds_left(wait_until)
-            if seconds_left >= _RECORD_WAKE_FLOOR_SECONDS:
-                # A close does not wait out `ls-remote`: the pushed base rides the record only if
-                # it answered first (plan T5), so the POST starts now. Only with time to wait
-                # for its answer, and ending in it: with less, or past it, the gate shuts first
-                # and the woken thread could POST an orphan record after it.
-                with self._lock:
-                    self._post_by = time.monotonic() + seconds_left - _ANSWER_GRACE_SECONDS
-                self.answer_pushed(None, None)
-            if seconds_left > 0:
-                self._record_done.wait(seconds_left)  # a record already on its way
+            until = self._started_at + SETTLE_SECONDS
+            seconds_left = (until if wait_until is None else min(until, wait_until)) - time.monotonic()
+            if not self._is_shut and seconds_left > 0:
+                self._done.wait(seconds_left)
         finally:
-            # Even when the wait is interrupted (Ctrl-C in a close): the status queued next
-            # must still find the gate shut.
-            self._shut_gate()
+            with self._lock:  # held while something is being queued: local appends only
+                self._is_shut = True
 
-    def _get_seconds_left(self, wait_until: float | None) -> float:
-        until = self._deadline + _ANSWER_GRACE_SECONDS
-        if wait_until is not None:
-            until = min(until, wait_until)
-        return max(0.0, until - time.monotonic())
-
-    def _post_record(self) -> None:
-        self._pushed_answered.wait(PUSHED_BASE_WAIT_SECONDS)
+    def queue(self, write: Callable[[], None]) -> bool:
+        """Run ``write`` (it queues ops, no network) unless the gate is shut; whether it ran."""
         with self._lock:
-            if self._pushed is _WAITING:
-                self._pushed = (None, None)  # too late to be part of the record
-            base, remote = self._pushed
-            is_settled = self._is_settled
-            post_by = self._post_by
-        if is_settled:
-            return  # the close shut the gate first: a record now is one nobody pins (an orphan)
-        body = _with_pushed_base(self._record_body, base, remote)
-        failure: Exception | None = None
-        deadline = min(self._deadline, time.monotonic() + EXECUTION_RECORD_TIMEOUT_SECONDS)
-        if post_by is not None:
-            deadline = min(deadline, post_by)
+            if self._is_shut:
+                return False
+            write()
+            return True
+
+    def close(self) -> None:
+        """Free what the capture holds on disk. Idempotent."""
+
+    def _capture_rest(self) -> None:
+        raise NotImplementedError
+
+    def _run(self) -> None:
         try:
-            content_hash, is_old_way = post_execution_record(
-                self._client, self._run_id, body, deadline=deadline, should_stop=lambda: self._is_settled
-            )
-        except Exception as exc:  # noqa: BLE001 -- capture never fails a run
-            content_hash, is_old_way, failure = None, False, exc
-        with self._lock:
-            if self._is_settled:
-                return  # the close gave up waiting and queued the record itself
-            self._record = content_hash
-            self._is_old_way = is_old_way
-            self._is_record_refused = failure is not None and is_record_refused(failure)
-            notices = self._queue_ready()
-        if self._is_record_refused:
-            notices.insert(0, note_record_gap(self._client, f"{type(failure).__name__} ({failure})"))
-        # Done before anything is said: a stderr that blocks must not hold a reader of the pin,
-        # queued already (final review of #3792).
-        self._record_done.set()
-        self._say(notices)
-
-    def _shut_gate(self) -> None:
-        with self._lock:
-            self._is_settled = True
-            if self._record is _WAITING:
-                self._record = None
-            if self._pushed is _WAITING:
-                self._pushed = (None, None)
-        # A record thread still waiting for the pushed base wakes, sees the gate shut, posts nothing.
-        # An abandoned record (no answer yet) is queued below, ahead of the status the close queues next.
-        self._pushed_answered.set()
-        notices: list[str] = []
-        try:
-            with self._lock:
-                notices = self._queue_ready()
-            self._record_done.set()
+            self._capture_rest()
+        except Exception:  # noqa: BLE001 -- what is queued already stands; capture never fails a run
+            pass
         finally:
-            self._say(notices)
+            self._finish()
+        owndirs.delete_old_code_folders()
 
-    def _queue_ready(self) -> list[str]:
-        """Under the lock: queue whatever the answers allow, in order, as journal appends only
-        (`queue_only`: never a direct send, which a hung DNS lookup could hold past any
-        deadline). Each flag flips only after its write returned, so an interrupted write is
-        retried by the next settle."""
-        from ...delivery.sender import queue_only
-        from ..context.context import detached
+    def _finish(self) -> None:
+        self.close()
+        self._done.set()
 
-        notices: list[str] = []
-        if self._record is _WAITING:
-            return notices
-        # `detached`: the row belongs to the run, not to a unit the settling thread has open.
-        with queue_only(), detached():
-            self._queue_writes(notices)
-        return notices
 
-    def _queue_writes(self, notices: list[str]) -> None:
-        if not self._is_pinned and not self._is_record_refused:
-            base, remote = (None, None) if self._pushed is _WAITING else self._pushed
-            body = _with_pushed_base(self._record_body, base, remote)
-            notice = self._run_quietly(self._pin, self._record, body, self._is_old_way)
-            self._is_pinned = True
-            if notice:
-                notices.append(notice)
-        if self._pushed is _WAITING or self._is_row_final:
+class PendingSnapshot(BackgroundCapture):
+    """Owns ``code`` from here on and closes it. ``queue_again(is_record_changed)`` queues what an answer changed;
+    ``say`` prints the run's code warning: at once when it is known, again only when an answer changes it, and at the
+    latest when the run closes. ``deliver`` sends what is
+    queued, for a client nothing else sends for (a command's); None where a drainer does."""
+
+    def __init__(
+        self, code: CodeSnapshot, queue_again: Callable[[bool], None], *, say: Callable[[], None],
+        deliver: Callable[[], None] | None = None,
+    ) -> None:  # fmt: skip
+        super().__init__()
+        self._code = code
+        self._queue_again = queue_again
+        self._say = say
+        self._deliver = deliver
+        self._say_lock = threading.Lock()
+        self._said: tuple[str, str | None] | None = None
+
+    def start(self) -> None:
+        is_waiting, state = self._code.is_waiting_for_remote, self._code.state
+        # The remote may say it was pushed after all, or give the commit somebody named.
+        is_open = is_waiting and state.state in (NOT_PUSHED, NOT_CHECKED) and state.is_checked is False
+        if not (is_open or self._code.has_unread_changes):
+            self._say_state()
+        is_known = bool(self._code.repositories) and not is_waiting and not self._code.has_unread_changes
+        if is_known and self._deliver is None:
+            self._finish()
+        else:
+            super().start()
+
+    def settle(self, wait_until: float | None = None) -> None:
+        super().settle(wait_until)
+        if os.getpid() == self._pid:
+            self._say_state()  # a short run that ends before the remote answered
+            self.close()  # nothing read from here on is queued: a read under way stops
+
+    def close(self) -> None:
+        self._code.close()
+
+    def _say_state(self) -> None:
+        """Say a state that warns, or a commit nobody checked, unless it was said already."""
+        state = self._code.state
+        with self._say_lock:
+            said = (state.state, state.reason)
+            if said == self._said or not (is_code_warning(state.state) or state.state == SET_BY_HAND):
+                return
+            self._said = said
+        self._say()
+
+    def _capture_rest(self) -> None:
+        code = self._code
+        if self._deliver is not None:
+            self._deliver()
+        if code.has_unread_changes and os.name != "nt":  # there no file says when it last changed (`LateFiles`)
+            self._read_again()
+        if self._is_shut:
             return
-        self._run_quietly(self._rewrite_row, self._record, *self._pushed)
-        self._is_row_final = True
+        if not code.repositories:
+            self._run_question(lambda: code.list_files(should_stop=lambda: self._is_shut))
+        if code.is_waiting_for_remote:
+            self._run_question(code.ask_remotes)
+        if not self._is_shut:
+            self._say_state()
 
-    @staticmethod
-    def _run_quietly(write: Callable[..., Any], *args: Any) -> Any:
+    def _read_again(self) -> None:
+        """The changes git had no time for at the start. The snapshot takes them only as they are queued: what a run that
+        ended first is told is what its record says."""
+        if self._is_shut:
+            return
         try:
-            return write(*args)
-        except Exception as exc:  # noqa: BLE001 -- runs on a daemon thread or in a close
-            return f"probe: the open's code snapshot was not fully queued ({exc})"
+            again = self._code.read_again(SNAPSHOT_TIMEOUT_SECONDS)
+        except (SnapshotError, OSError):
+            return  # the commit alone stands
+        if not self.queue(lambda: self._take_over(again)):
+            again.close()
+        elif self._deliver is not None:
+            self._deliver()
 
-    @staticmethod
-    def _say(notices: list[str]) -> None:
-        for notice in notices:
-            _diagnostics.warn(notice)
+    def _take_over(self, again: CodeSnapshot) -> None:
+        self._code.take_over(again)
+        self._queue_again(True)
+
+    def _run_question(self, ask: Callable[[], object]) -> None:
+        """Run ``ask`` and queue what it changed, before the next question: a process killed during that one keeps it."""
+        code = self._code
+        before, state = code.build_record_code(), code.state
+        ask()
+        record = code.build_record_code()
+        if (record, code.state) == (before, state):
+            return
+        self.queue(lambda: self._queue_again(record != before))
+        if self._deliver is not None:
+            self._deliver()
+
+
+class PendingCommit(BackgroundCapture):
+    """A commit somebody named for a run that recorded one of its own. Its repository is asked first: ``queue_code``
+    queues it once it is known to hold what ran, else the recorded commit and its changes stand, and that is said."""
+
+    def __init__(self, code: CodeSnapshot, queue_code: Callable[[], None], *, deliver: Callable[[], None] | None = None) -> None:
+        super().__init__()
+        self._code, self._queue_code, self._deliver = code, queue_code, deliver
+        self._say_lock = threading.Lock()
+        self._is_answered = False
+
+    def settle(self, wait_until: float | None = None) -> None:
+        super().settle(wait_until)
+        if os.getpid() == self._pid:
+            self._answer("its repository did not answer in time. Nothing was changed")
+
+    def close(self) -> None:
+        self._code.close()
+
+    def _capture_rest(self) -> None:
+        try:
+            self._code.ask_remotes()
+        except SnapshotError as exc:
+            self._answer(str(exc))
+            return
+        if self.queue(self._queue_and_answer) and self._deliver is not None:
+            self._deliver()
+
+    def _queue_and_answer(self) -> None:
+        self._queue_code()
+        self._answer(None)
+
+    def _answer(self, problem: str | None) -> None:
+        with self._say_lock:
+            if self._is_answered:
+                return
+            self._is_answered = True
+        if problem is not None:
+            safe_warn.warn(f"probe: the commit you named was not used: {problem}.", stacklevel=2)
 
 
 def _settle_at_exit_once() -> None:
@@ -325,23 +236,12 @@ def _settle_at_exit_once() -> None:
 
 
 def _settle_at_exit() -> None:
-    """The interpreter is exiting: settle this process's snapshots nobody closed, so their
-    records' answers (or the gaps saying there were none) are queued, not lost silently.
-    A closed run's is settled already: a no-op."""
-    deadline = time.monotonic() + _AT_EXIT_WAIT_SECONDS
-    for pending in list(_STARTED):
+    """The interpreter is exiting: settle the captures nobody closed (`client.run()` without `finish()`), and delete
+    the temporary folder of one whose thread will not live to do it."""
+    for capture in list(_STARTED):
         try:
-            pending.settle(deadline)
+            capture.settle()
+            if capture._pid == os.getpid():
+                capture.close()
         except Exception:  # noqa: BLE001 -- interpreter teardown: never raise from here
             pass
-
-
-def _with_pushed_base(body: dict, base: str | None, remote: str | None) -> dict:
-    """The record body with the pushed base in its manifest, as `run.snapshot()` sends it."""
-    manifest = (body.get("code") or {}).get("manifest")
-    if not isinstance(manifest, dict):
-        return body
-    return {
-        **body,
-        "code": {**body["code"], "manifest": {**manifest, "base_commit": base, "remote": remote}},
-    }

@@ -6,7 +6,7 @@
 # forward ports.
 
 """Helpers shared by the warpdrive KDA kernels: raw TMEM-handoff barrier ops, swizzled SMEM
-offsets, the upstream pointer loads and stores, the dtype maps and the work-item row layout."""
+offsets, staged operands and the upstream pointer loads and stores."""
 
 from typing import NamedTuple
 
@@ -16,66 +16,44 @@ from cutlass import Float32, Int32, Int64, cute
 from cutlass.cute.arch import inline_ptx
 from cutlass.cute.nvgpu import tcgen05
 
+from attn_gym.warpdrive import AFTER_FENCE_COVERED, BEFORE_FENCE_COVERED
 from attn_gym.warpdrive.thread_sync import tcgen05_after_thread_sync, tcgen05_before_thread_sync
 
 from .blockwise_inverse import invert_unit_lower_16x16_fragments, invert_unit_lower_16x16_tf32
+from .common import CUTE_DTYPES, RCP_LN2, uncut_work_items
+from .common import KDA_B_T as B_T
 from .ptx import (
     elect_sync,
     f16x2_to_f32,
     fmul2,
     fp32_to_fp16,
+    ld_global_v,
+    ld_shared_f32,
     ldmatrix,
     mma_step,
     mma_step_tf32,
+    st_global_v,
     st_shared_v4,
-    stmatrix,
+    swizzle_xor_128b,
     tf32_round,
-    tmem_ld,
-    tmem_st,
 )
-from .ragged import RaggedTma, ragged_load
+from .tmem_tiles import lane_half, load_tmem, pack_operand, store_tmem, tmem_tile
 from .umma import (
     SWIZZLE_32B,
+    SWIZZLE_NONE,
     MmaDesc,
     desc_opaque,
     instr_desc,
     mma_ts_op,
     mma_ts_tf32_op,
     smem_desc,
-    tf32_k_major_desc,
 )
 
-B_T = 16
-CUTE_DTYPES = {"fp16": cutlass.Float16, "bf16": cutlass.BFloat16, "fp32": cutlass.Float32}
-TORCH_NAMES = {torch.float16: "fp16", torch.bfloat16: "bf16", torch.float32: "fp32"}
-# Work-item row (bounds in chunks): batch, head x value tile, write_start, write_end,
-# compute_start, compute_end, batch_start, batch_end (tokens), final_dst, dstate_dst.
-WORK_ITEM_FIELDS = 10
-FINAL_DST = 8
 
-
-@cute.jit
-def load_rows(
-    load: RaggedTma,
-    dtype: cutlass.Constexpr,
-    addr,
-    layout,
-    rows,
-    head,
-    col_box,
-    cols: cutlass.Constexpr[int],
-    bar,
-    desc,
-):
-    """TMA column box ``col_box`` (``cols`` wide) of the tokens ``rows = (token, valid)`` of head
-    ``head`` into the 16-row box of ``layout`` at SMEM byte address ``addr``; rows past
-    ``valid`` load as zeros, as from upstream's per-sequence descriptors. ``desc``: the item's
-    ``ragged.sequence_descriptors`` entry for ``load``."""
-    dst = cute.make_tensor(
-        cute.make_ptr(dtype, addr, cute.AddressSpace.smem, assumed_align=1024), layout
-    )
-    token, valid = rows
-    ragged_load(load, dst, token, valid, head, col_box, bar, B_T, cols, desc)
+def uncut_work(cu_seqlens: torch.Tensor, heads: int, tiles_per_head: int = 1):
+    """Standalone KDA's longest-first table, count and zeroed scheduler."""
+    items, count = uncut_work_items(cu_seqlens, heads, tiles_per_head, b_t=B_T, dstate_dst=True)
+    return items, count, torch.zeros(1, dtype=torch.int32, device=cu_seqlens.device)
 
 
 @cute.jit
@@ -118,16 +96,10 @@ def umma_commit(bar, elect):
 
 
 @cute.jit
-def swz128(row, col, elem_bytes: cutlass.Constexpr[int] = 2):
-    """Element column of ``(row, col)`` in a 128-byte swizzled row."""
-    return col ^ ((row & 7) * (16 // elem_bytes))
-
-
-@cute.jit
 def box128(row, col):
     """16-bit ``(row, col)`` in segment-major 128-byte swizzled ``[16 x 64]`` boxes."""
     box = col // 64
-    return box * (B_T * 64) + row * 64 + swz128(row, col - box * 64)
+    return box * (B_T * 64) + row * 64 + swizzle_xor_128b(row, col - box * 64)
 
 
 @cute.jit
@@ -144,9 +116,7 @@ def opaque_i32(value):
 
 @cute.jit
 def lds_f32(addr):
-    return inline_ptx(
-        "ld.shared.f32 $0, [$1];", write_only_types=[Float32], read_only_args=[Int32(addr)]
-    )
+    return inline_ptx("ld.shared.f32 $0, [$1];", write_only_types=[Float32], read_only_args=[Int32(addr)])
 
 
 @cute.jit
@@ -166,28 +136,6 @@ def lds_16_f32(addr, dtype: cutlass.Constexpr):
 
 
 @cute.jit
-def lds_v2_f32(addr):
-    return list(
-        inline_ptx(
-            "ld.shared.v2.f32 {$0, $1}, [$2];",
-            write_only_types=[Float32] * 2,
-            read_only_args=[Int32(addr)],
-        )
-    )
-
-
-@cute.jit
-def lds_v4_f32(addr):
-    return list(
-        inline_ptx(
-            "ld.shared.v4.f32 {$0, $1, $2, $3}, [$4];",
-            write_only_types=[Float32] * 4,
-            read_only_args=[Int32(addr)],
-        )
-    )
-
-
-@cute.jit
 def lds_v4(addr):
     return list(
         inline_ptx(
@@ -201,22 +149,6 @@ def lds_v4(addr):
 @cute.jit
 def sts_f32(addr, value):
     inline_ptx("st.shared.f32 [$0], $1;", read_only_args=[Int32(addr), value])
-
-
-@cute.jit
-def ldg_v4(addr):
-    return list(
-        inline_ptx(
-            "ld.global.v4.b32 {$0, $1, $2, $3}, [$4];",
-            write_only_types=[Int32] * 4,
-            read_only_args=[Int64(addr)],
-        )
-    )
-
-
-@cute.jit
-def stg_v4(addr, words):
-    inline_ptx("st.global.v4.b32 [$0], {$1, $2, $3, $4};", read_only_args=[Int64(addr), *words])
 
 
 @cute.jit
@@ -263,9 +195,7 @@ def shift_words(words, shift, count: cutlass.Constexpr[int]):
 @cute.jit
 def funnel_half(low, high):
     """The 32-bit word that starts half way into ``low`` (``(high:low) >> 16``)."""
-    return inline_ptx(
-        "shf.r.clamp.b32 $0, $1, $2, 16;", write_only_types=[Int32], read_only_args=[low, high]
-    )
+    return inline_ptx("shf.r.clamp.b32 $0, $1, $2, 16;", write_only_types=[Int32], read_only_args=[low, high])
 
 
 @cute.jit
@@ -274,10 +204,7 @@ def realign_words(words, misalignment, count: cutlass.Constexpr[int]):
     two below 16) bytes into ``words``; needs ``count + 4`` words."""
     shifted = shift_words(words, misalignment >> 2, count + 1)
     half = ((misalignment >> 1) & 1) != 0
-    return [
-        cutlass.select_(half, funnel_half(shifted[j], shifted[j + 1]), shifted[j])
-        for j in range(count)
-    ]
+    return [cutlass.select_(half, funnel_half(shifted[j], shifted[j + 1]), shifted[j]) for j in range(count)]
 
 
 @cute.jit
@@ -302,11 +229,11 @@ def load_state(tile, align: cutlass.Constexpr[int] = 16):
         edge_words = [packed[j] for j in range(4)]
         words = list(edge_words)
         for g in cutlass.range_constexpr(1, blocks):
-            words += ldg_v4(base + g * 16)
+            words += ld_global_v(base + g * 16, Int32, 4)
         words = realign_words(words + edge_words, misalignment, 4 * blocks)
     else:
         for g in cutlass.range_constexpr(blocks):
-            words += ldg_v4(addr + g * 16)
+            words += ld_global_v(addr + g * 16, Int32, 4)
     vals = []
     for w in words:
         if cutlass.const_expr(dtype is cutlass.Float32):
@@ -314,15 +241,6 @@ def load_state(tile, align: cutlass.Constexpr[int] = 16):
         else:
             lo, hi = f16x2_to_f32(w, dtype=dtype)
             vals += [lo, hi]
-    return vals
-
-
-@cute.jit
-def load_seed(tile, align: cutlass.Constexpr[int], load_initial):
-    # A null route may have no backing pool at all. Zero the operand, not the seed handshake.
-    vals = [Float32(0.0)] * cute.size(tile)
-    if load_initial:
-        vals = load_state(tile, align)
     return vals
 
 
@@ -342,14 +260,14 @@ def store_unaligned_state_32(tile, vals):
     base = addr - misalignment
     if misalignment == 0:
         for g in cutlass.range_constexpr(blocks):
-            stg_v4(base + g * 16, words[4 * g : 4 * g + 4])
+            st_global_v(base + g * 16, words[4 * g : 4 * g + 4], Int32)
     else:
         # A head of 16 - misalignment bytes up to the first 16-byte boundary, blocks - 1 full
         # blocks from base + 16 holding the values from that byte on, and a tail of
         # misalignment bytes.
         interior = realign_words(words, 16 - misalignment, len(words) - 4)
         for g in cutlass.range_constexpr(blocks - 1):
-            stg_v4(base + (g + 1) * 16, interior[4 * g : 4 * g + 4])
+            st_global_v(base + (g + 1) * 16, interior[4 * g : 4 * g + 4], Int32)
         head_elems = (16 - misalignment) // element_bytes
         tail_elems = misalignment // element_bytes
         for e in cutlass.range_constexpr(16 // element_bytes - 1):
@@ -371,81 +289,52 @@ def store_state_32(tile, vals, align: cutlass.Constexpr[int] = 16):
         addr = tile.iterator.toint()
         if cutlass.const_expr(dtype is Float32):
             for g in cutlass.range_constexpr(8):
-                stg_v4(addr + g * 16, [as_i32(vals[g * 4 + t]) for t in range(4)])
+                st_global_v(addr + g * 16, [as_i32(vals[g * 4 + t]) for t in range(4)], Int32)
         else:
             for g in cutlass.range_constexpr(4):
-                words = [
-                    fp32_to_fp16(vals[g * 8 + 2 * t], vals[g * 8 + 2 * t + 1], dtype=dtype)
-                    for t in range(4)
-                ]
-                stg_v4(addr + g * 16, words)
+                words = [fp32_to_fp16(vals[g * 8 + 2 * t], vals[g * 8 + 2 * t + 1], dtype=dtype) for t in range(4)]
+                st_global_v(addr + g * 16, words, Int32)
 
 
 @cute.jit
 def store_tmem_state(
     dst,
-    taddr,
+    state: cute.Tensor,
     row_valid,
     first: cutlass.Constexpr[int],
     width: cutlass.Constexpr[int],
     align: cutlass.Constexpr[int],
 ):
-    """Store a key slice of this lane's FP32 TMEM state row as the destination dtype.
+    """Store a key slice of this lane's row of the FP32 TMEM ``state`` tile as the destination dtype.
 
     The load is warp-wide even for a 64-row value tile, where only half the lanes own rows.
     """
     for block in cutlass.range_constexpr(first // 32, (first + width) // 32):
-        vals = tmem_ld("32x32b", 32, taddr + block * 32)
+        vals = load_tmem(cute.local_tile(state, (32, 32), (block, 0)))
         if row_valid:
             store_state_32(cute.local_tile(dst, (32,), (block,)), vals, align)
 
 
 @cute.jit
-def beta_residual(
-    v_word, beta0, beta1, ks0, ks1, dtype: cutlass.Constexpr, with_state: cutlass.Constexpr
-):
-    """``beta * (v - ks)`` for one packed V pair, in fp32."""
-    v0, v1 = f16x2_to_f32(v_word, dtype=dtype)
-    if cutlass.const_expr(with_state):
-        v0, v1 = cute.arch.add_packed_f32x2((v0, v1), (-ks0, -ks1))
-    return fmul2(beta0, beta1, v0, v1)
+def next_tile(sched, skip_fence=None):
+    """The next tile of the item list; ``skip_fence`` as for the consume (its reason is
+    ``AFTER_FENCE_COVERED``/``BEFORE_FENCE_COVERED``)."""
+    reason = BEFORE_FENCE_COVERED if skip_fence == "before" else AFTER_FENCE_COVERED
+    with sched.consume(skip_fence=skip_fence, reason=reason) as h:
+        tile = h.data[0]
+    return sched, tile
 
 
 @cute.jit
-def mask_pair(word, token0, valid):
-    """Zero the halves of a packed (token0, token0 + 1) pair at or past ``valid`` tokens."""
-    word = word if token0 + 1 < valid else word & Int32(0x0000FFFF)
-    return word if token0 < valid else Int32(0)
-
-
-@cute.jit
-def resolve_paged_state(batch, state_indices, has_initial_state):
-    """``(slot, active, load_initial, clear_empty)``: non-positive routes are null; the optional
-    byte mask marks resumed (nonzero) versus fresh slots."""
-    slot = batch
-    active = cutlass.Boolean(True)
-    load_initial = cutlass.Boolean(True)
-    clear_empty = cutlass.Boolean(False)
-    if cutlass.const_expr(state_indices is not None):
-        route = state_indices[batch]
-        active = route > 0
-        slot = route if active else Int32(0)
-        load_initial = active
-        if cutlass.const_expr(has_initial_state is not None):
-            load_initial = active and has_initial_state[batch] != 0
-            clear_empty = active and has_initial_state[batch] == 0
-    return slot, active, load_initial, clear_empty
-
-
-@cute.jit
-def raw_beta_wait(
-    raw, beta, n, stages: cutlass.Constexpr[int], fence: cutlass.Constexpr[bool] = True
-):
+def raw_beta_wait(raw, beta, n, stages: cutlass.Constexpr[int], fence: cutlass.Constexpr[bool] = True):
     """Waits on chunk ``n``'s stages of two ``stages``-deep rings that a compute group consumes
     once per chunk, in order, driven by one shared counter through the end accessors, then
     ``tcgen05.fence::after_thread_sync`` as after a managed wait in a TMEM role (``fence`` as
     for ``spin_wait``). Returns the stage."""
-    stage = n & (stages - 1)
+    if cutlass.const_expr(stages & (stages - 1) == 0):
+        stage = n & (stages - 1)
+    else:
+        stage = n % stages
     phase = (n // stages) & 1
     cute.arch.mbarrier_wait(raw.full_barrier(stage), phase)
     cute.arch.mbarrier_wait(beta.full_barrier(stage), phase)
@@ -472,9 +361,7 @@ def ldg_l2_f32(addr, dtype: cutlass.Constexpr):
     ``.cg`` (cached in L2 only): a per-chunk scalar load that allocated L1 lines next to the
     TMA ring made the KDA summary bimodal (6-18% slower) depending on the sequence offsets."""
     if cutlass.const_expr(dtype is Float32):
-        return inline_ptx(
-            "ld.global.cg.f32 $0, [$1];", write_only_types=[Float32], read_only_args=[Int64(addr)]
-        )
+        return inline_ptx("ld.global.cg.f32 $0, [$1];", write_only_types=[Float32], read_only_args=[Int64(addr)])
     if cutlass.const_expr(dtype is cutlass.BFloat16):
         return inline_ptx(
             "{ .reg .b16 h; ld.global.cg.b16 h, [$1]; mov.b32 $0, {0, h}; }",
@@ -497,12 +384,227 @@ def gate_tile(d_k: int):
 
 
 @cute.jit
-def gate_offset(row, dim, d_k: cutlass.Constexpr[int]):
-    """Byte offset of exp2(g) ``(row, dim)`` in the gate exchange, where chunk ``c`` of segment
-    ``s`` sits at ``c ^ (row ^ s) & 7`` so a row's eight-lane reads span two segments without
-    bank conflicts. A CuTe swizzle XORs one bit field, so the segment's part is folded into the
-    column before ``gate_tile`` applies the row's."""
-    return 4 * cute.crd2idx((row, dim ^ ((dim >> 5) << 2)), gate_tile(d_k))
+def gate_offset(row, channel, layout=None):
+    """Byte offset of exp2(g) in the gate exchange. Chunk ``c`` of segment ``s`` sits at
+    ``c ^ ((row ^ s) & 7)`` so eight lanes can read two segments without bank conflicts.
+
+    Prefill and bprop-summary fold the segment into the column before ``gate_tile`` swizzles
+    the row. The other kernels address the segments directly: the layout decomposition adds
+    address instructions on SM103a and grows bprop's stack from 8 to 24 bytes.
+    """
+    if cutlass.const_expr(layout is not None):
+        return 4 * cute.crd2idx((row, channel ^ ((channel >> 5) << 2)), layout)
+    return segment_gate_offset(row, channel, channel // 32)
+
+
+@cute.jit
+def decay_state_row(vals, first: int, s_ex, layout=None) -> list:
+    """This lane's 32x32b row ``vals`` of state columns ``first`` on, times the chunk's last-row
+    decay exp2(g_last) from the gate exchange ``s_ex``, read four columns per vector load."""
+    scaled = []
+    for grp in cutlass.range_constexpr(len(vals) // 4):
+        f = ld_shared_f32(s_ex + gate_offset(B_T - 1, first + grp * 4, layout), 4)
+        for t in cutlass.range_constexpr(2):
+            scaled += fmul2(vals[grp * 4 + 2 * t], vals[grp * 4 + 2 * t + 1], f[2 * t], f[2 * t + 1])
+    return scaled
+
+
+@cute.jit
+def segment_gate_offset(row, channel, segment):
+    """Address within a known segment; bprop reuses its per-channel segment here."""
+    base = segment * (B_T * 32) + row * 32
+    col = swizzle_xor_128b(row ^ segment, channel - segment * 32, 4)
+    return 4 * (base + col)
+
+
+@cute.jit
+def load_log_gate(s_gate, gate_offsets, dtype: cutlass.Constexpr):
+    g = cute.make_rmem_tensor((B_T,), Float32)
+    for row in cutlass.range_constexpr(B_T):
+        if cutlass.const_expr(dtype is Float32):
+            raw_g = lds_f32(s_gate + 4 * (gate_offsets[row % 8] + row * 32))
+        else:
+            raw_g = lds_16_f32(s_gate + 2 * (gate_offsets[row % 8] + row * 64), dtype)
+        g[row] = raw_g * Float32(RCP_LN2)
+    return g
+
+
+@cute.jit
+def exp_gate_prefix(g, chunk_start, seqlen, fastmath: cutlass.Constexpr):
+    ragged = chunk_start + B_T > seqlen
+    if ragged:  # padded rows carry no decay
+        for row in cutlass.range_constexpr(B_T):
+            g[row] = Float32(0.0) if chunk_start + row >= seqlen else g[row]
+    acc = Float32(0.0)
+    for pair in cutlass.range_constexpr(B_T // 2):
+        g0 = g[2 * pair]
+        g1 = g[2 * pair + 1]
+        p0, pair_sum = cute.arch.add_packed_f32x2((acc, g0), (g0, g1))
+        p1 = acc + pair_sum
+        g[2 * pair] = p0
+        g[2 * pair + 1] = p1
+        acc = p1
+    for row in cutlass.range_constexpr(B_T):
+        g[row] = cute.math.exp2(g[row], fastmath=fastmath)
+    return ragged
+
+
+@cute.jit
+def load_gate_prefix(
+    s_gate,
+    gate_offsets,
+    chunk_start,
+    seqlen,
+    dtype: cutlass.Constexpr,
+    fastmath: cutlass.Constexpr,
+):
+    g = load_log_gate(s_gate, gate_offsets, dtype)
+    if cutlass.const_expr(dtype is Float32):
+        # The caller may store exp2(g) in place over this raw gate stage, into slots that
+        # only this warp read: the warp sync orders every lane's reads before them.
+        cute.arch.sync_warp()
+    ragged = exp_gate_prefix(g, chunk_start, seqlen, fastmath)
+    return g, ragged
+
+
+@cute.jit
+def store_gate_prefix(s_ex, g, lane, segment, seg_base, col, prefix_offsets, d_k: cutlass.Constexpr[int]):
+    channel_rows = d_k // 4
+    store_rows = B_T * channel_rows // 32
+    store_row_base = (lane // channel_rows) * store_rows
+    for row_off in cutlass.range_constexpr(store_rows):
+        if cutlass.const_expr(channel_rows < 32):
+            row = store_row_base + row_off
+            value = g[row_off + B_T // 2] if lane >= channel_rows else g[row_off]
+            idx = seg_base + swizzle_xor_128b(row ^ segment, row * 32 + col, 4)
+        else:
+            value = g[row_off]
+            idx = prefix_offsets[row_off % 8] + row_off * 32
+        sts_f32(s_ex + 4 * idx, value)
+
+
+@cute.jit
+def gate_fragment(s_ex, row, dim_base, layout=None):
+    """The eight contiguous key channels of one lane's FP32 decay fragment."""
+    vals = []
+    for grp in cutlass.range_constexpr(2):
+        vals += ld_shared_f32(s_ex + gate_offset(row, dim_base + grp * 4, layout), 4)
+    return vals
+
+
+@cute.jit
+def decay_operands(
+    raw_k,
+    exp_g,
+    exp_last,
+    io: cutlass.Constexpr,
+    tf32: cutlass.Constexpr,
+    fastmath: cutlass.Constexpr,
+):
+    """K_decay, K_inv and K_restore, plus the unrounded inputs to TF32 decay products."""
+    kd, ki, kr, kd32, ki32 = [], [], [], [], []
+    for p in cutlass.range_constexpr(len(raw_k) // 2):
+        i = 2 * p
+        kd0, kd1 = fmul2(raw_k[i], raw_k[i + 1], exp_g[i], exp_g[i + 1])
+        kd.append(fp32_to_fp16(kd0, kd1, dtype=io))
+        inv0 = cute.math.rcp(exp_g[i], approx=True, ftz=fastmath)
+        inv1 = cute.math.rcp(exp_g[i + 1], approx=True, ftz=fastmath)
+        ki0, ki1 = fmul2(raw_k[i], raw_k[i + 1], inv0, inv1)
+        if cutlass.const_expr(tf32):
+            kd32 += [kd0, kd1]
+            ki32 += [ki0, ki1]
+        else:
+            ki.append(fp32_to_fp16(ki0, ki1, dtype=io))
+        kr0, kr1 = fmul2(ki0, ki1, exp_last[i], exp_last[i + 1])
+        kr.append(fp32_to_fp16(kr0, kr1, dtype=io))
+    return kd, ki, kr, kd32, ki32
+
+
+@cute.jit
+def decay_tile(
+    raw_k,
+    exp_g,
+    s_ex,
+    lane_in_row,
+    io: cutlass.Constexpr,
+    tf32: cutlass.Constexpr,
+    fastmath: cutlass.Constexpr,
+    layout=None,
+):
+    """Load the last-row decay and form the operands one key half at a time; hoisting both
+    halves' SMEM loads ahead of the arithmetic changes their instruction schedule."""
+    operands = ([], [], [], [], [])
+    for half in cutlass.range_constexpr(len(raw_k) // 8):
+        lo, hi = half * 8, (half + 1) * 8
+        exp_last = gate_fragment(s_ex, B_T - 1, half * 64 + lane_in_row * 8, layout)
+        parts = decay_operands(raw_k[lo:hi], exp_g[lo:hi], exp_last, io, tf32, fastmath)
+        for operand, part in zip(operands, parts):
+            operand.extend(part)
+    return operands
+
+
+@cute.jit
+def pair_token(lane, r: cutlass.Constexpr[int]):
+    return ((r // 2) * 4 + (lane & 3)) * 2
+
+
+@cute.jit
+def mask_pair(word, token0, valid):
+    """Zero the halves of a packed (token0, token0 + 1) pair at or past ``valid`` tokens."""
+    word = word if token0 + 1 < valid else word & Int32(0x0000FFFF)
+    return word if token0 < valid else Int32(0)
+
+
+@cute.jit
+def load_v(s_v, stage, ov_lo, ov_hi, lane, chunk_start, seqlen, d_v: cutlass.Constexpr[int]):
+    """The transposed V pairs for this lane, zeroed past the sequence end."""
+    addr = s_v + stage * (d_v * B_T * 2)
+    lo = ldmatrix(addr + 2 * ov_lo, 4, trans=True)
+    hi = [Int32(0)] * 4
+    if cutlass.const_expr(d_v == 128):
+        hi = ldmatrix(addr + 2 * ov_hi, 4, trans=True)
+    if chunk_start + B_T > seqlen:
+        valid = seqlen - chunk_start
+        for r in cutlass.range_constexpr(4):
+            token = pair_token(lane, r)
+            lo[r] = mask_pair(lo[r], token, valid)
+            if cutlass.const_expr(d_v == 128):
+                hi[r] = mask_pair(hi[r], token, valid)
+    return lo, hi
+
+
+@cute.jit
+def value_residual(v_word, ks0, ks1, dtype: cutlass.Constexpr):
+    """Unpack one V pair and subtract the state product, when present, in FP32."""
+    v0, v1 = f16x2_to_f32(v_word, dtype=dtype)
+    if cutlass.const_expr(ks0 is not None):
+        v0, v1 = cute.arch.add_packed_f32x2((v0, v1), (-ks0, -ks1))
+    return v0, v1
+
+
+@cute.jit
+def beta_residual(v_word, beta0, beta1, ks0, ks1, dtype: cutlass.Constexpr):
+    """``beta * (v - ks)`` for one packed V pair, in fp32."""
+    v0, v1 = value_residual(v_word, ks0, ks1, dtype)
+    return fmul2(beta0, beta1, v0, v1)
+
+
+@cute.jit
+def stage_y(dst, y_lo, y_hi, two: cutlass.Constexpr[bool], dtype: cutlass.Constexpr, ready):
+    """Round the FP32 residual Y to the solve dtype, store it to the warp's ``solve_tile`` ``dst``
+    (both 16-row halves when ``two``) and publish it to the MMA warp."""
+    for half, y in enumerate((y_lo, y_hi) if two else (y_lo,)):
+        store_solve_operand(lane_half(dst, half), y, dtype)
+    cute.arch.fence_view_async_tmem_store()
+    warp_arrive(ready)
+
+
+@cute.jit
+def stage_u16(src: cute.Tensor, dst: cute.Tensor, dtype: cutlass.Constexpr, ready):
+    """Publish the FP32 U tile ``src`` in the input dtype (``dst``) for the state update."""
+    store_tmem(dst, pack_operand(load_tmem(src), dtype))
+    cute.arch.fence_view_async_tmem_store()
+    warp_arrive(ready)
 
 
 # ---- Operand precision options -----------------------------------------------------------
@@ -536,6 +638,9 @@ class OperandDtypes(NamedTuple):
     decay_dtype: str  # "tf32" or the io dtype
     solve_dtype: str  # "tf32" or the io dtype
 
+    def __cute_runtime_key__(self) -> tuple[str, str]:
+        return tuple(self)
+
 
 # ``intra_chunk_dtypes`` value -> its operand dtypes under bf16 io.
 INTRA_CHUNK_DTYPES = {
@@ -548,16 +653,12 @@ FP16_OPERAND_DTYPES = OperandDtypes("tf32", "fp16")
 
 
 def operand_dtypes(io: str, intra_chunk_dtypes: str) -> OperandDtypes:
-    """Map a validated option to its kernel dtypes. FP16 kernels also accept the old raw-op
-    default (``"bf16"``) so serialized calls still select TF32 decay and FP16 solve operands.
-    """
+    """Map a validated option to its kernel dtypes. FP16 io has one kernel set, so every valid value
+    selects it."""
     if io == "fp16" and intra_chunk_dtypes == FP16_INTRA_CHUNK_DTYPES:
         return FP16_OPERAND_DTYPES
     if intra_chunk_dtypes not in INTRA_CHUNK_DTYPES:
-        raise ValueError(
-            f"intra_chunk_dtypes must be one of {tuple(INTRA_CHUNK_DTYPES)}, "
-            f"got {intra_chunk_dtypes!r}"
-        )
+        raise ValueError(f"intra_chunk_dtypes must be one of {tuple(INTRA_CHUNK_DTYPES)}, got {intra_chunk_dtypes!r}")
     if io == "fp16":
         return FP16_OPERAND_DTYPES
     return INTRA_CHUNK_DTYPES[intra_chunk_dtypes]
@@ -583,49 +684,27 @@ def precision_suffix(io: str, dtypes: OperandDtypes) -> str:
     return decay + solve_suffix(io, dtypes.solve_dtype)
 
 
-def row_halves(two: bool) -> tuple[int, ...]:
-    """TMEM address offsets of a fragment's 16-lane halves: ``(0, 16 << 16)`` when ``two``."""
-    return (0, 16 << 16) if two else (0,)
-
-
-@cute.jit
-def pack_fragment(vals, dtype: cutlass.Constexpr):
-    """Pack eight FP32 values into four 32-bit words, two 16-bit operands per word."""
-    return [fp32_to_fp16(vals[2 * r], vals[2 * r + 1], dtype=dtype) for r in range(4)]
-
-
-@cute.jit
-def store_tf32_rows(rows):
-    """Store the fp32 fragments of ``rows`` (``(TMEM address, 16x256b x2 fragment)`` pairs),
-    rounded to tf32, as a ``.kind::tf32`` TMEM operand (one column per token). The caller
-    completes the stores (``tcgen05.wait::st``)."""
-    for addr, vals in rows:
-        tmem_st("16x256b", addr, [tf32_round(vals[i]) for i in range(8)])
-
-
 def tf32_k_major_tile():
     """Map (n, k) to a 32-bit word in the 16 x 16 TF32 B tile. Each unswizzled core matrix
-    has eight rows of four words; ``tf32_k_major_desc`` describes that layout to the MMA."""
+    has eight rows of four words; ``solve_tile_desc`` describes that layout to the MMA."""
     return cute.make_layout(((8, 2), (4, 4)), stride=((4, 128), (1, 32)))
 
 
-TF32_TILE_BYTES = B_T * B_T * 4
-
-
 @cute.jit
-def store_tf32_k_major(base, acc, lane, transpose: cutlass.Constexpr[bool] = False):
+def store_tf32_k_major(dst: cute.Tensor, acc, lane, transpose: cutlass.Constexpr[bool] = False):
     """Round an m16n16 mma.sync accumulator fragment to tf32 and store it K-major."""
+    # Keep the byte address as a scalar until the stores. Native indexed stores split the
+    # pairs and grow the TF32 recompute stack; per-element pointer casts also spill in bprop.
+    base = dst.iterator.toint()
     for p in cutlass.range_constexpr(4):
         n = lane // 4 + (8 if p % 2 else 0)
         k = (p // 2) * 8 + 2 * (lane % 4)
         if cutlass.const_expr(transpose):
             for j in cutlass.range_constexpr(2):
-                addr = base + 4 * cute.crd2idx((k + j, n), tf32_k_major_tile())
-                inline_ptx(
-                    "st.shared.b32 [$0], $1;", read_only_args=[addr, tf32_round(acc[2 * p + j])]
-                )
+                addr = base + 4 * dst.layout((k + j, n))
+                inline_ptx("st.shared.b32 [$0], $1;", read_only_args=[addr, tf32_round(acc[2 * p + j])])
         else:
-            addr = base + 4 * cute.crd2idx((n, k), tf32_k_major_tile())
+            addr = base + 4 * dst.layout((n, k))
             sts_v2_b32(addr, tf32_round(acc[2 * p]), tf32_round(acc[2 * p + 1]))
 
 
@@ -660,32 +739,51 @@ def a_record_words(dtypes: OperandDtypes) -> int:
 
 def solve_tile_bytes(dtype) -> int:
     """Bytes of one 16 x 16 T^-1 or A tile of solve dtype ``dtype``."""
-    return TF32_TILE_BYTES if dtype is Float32 else B_T * B_T * 2
+    return B_T * B_T * (dtype.width // 8)
+
+
+def solve_tile(tmem, name: str, warp, dtype):
+    """This warp's tile of a 16-token solve operand region: TF32 words, or 16-bit pairs."""
+    if dtype is Float32:
+        return tmem_tile(tmem, name, warp, B_T)
+    return tmem_tile(tmem, name, warp, B_T // 2, Int32)
 
 
 @cute.jit
-def store_solve_operand(rows, dtype: cutlass.Constexpr):
-    """Round each (TMEM address, FP32 fragment) pair to the solve dtype and store it as a TMEM
-    A operand. The caller waits for the stores before publishing the operand."""
+def store_solve_operand(dst, vals, dtype: cutlass.Constexpr):
+    """Round one FP32 16x256b x2 fragment to the solve dtype and store it to the 16-row operand
+    tile ``dst`` (``solve_tile``, one column per token). The caller waits for the store before
+    publishing the operand."""
     if cutlass.const_expr(dtype is Float32):
-        store_tf32_rows(rows)
+        store_tmem(dst, [tf32_round(vals[i]) for i in range(8)])
     else:
-        for addr, vals in rows:
-            tmem_st("16x128b", addr, pack_fragment(vals, dtype))
+        store_tmem(dst, pack_operand(vals, dtype))
+
+
+def solve_smem_layout(dtype, stages: int):
+    """SMEM (row, column, stage) layout shared by the inverse and causal-score rings: K-major
+    TF32, or 16-bit rows in a 32-byte swizzle. ``solve_tile_desc`` describes it to the MMA."""
+    if dtype is Float32:
+        return cute.append(tf32_k_major_tile(), cute.make_layout(stages, stride=B_T * B_T))
+    atom = tcgen05.make_smem_layout_atom(tcgen05.SmemLayoutAtomKind.K_SW32, dtype)
+    return cute.tile_to_shape(atom, (B_T, B_T, stages), (0, 1, 2))
 
 
 @cute.jit
-def store_solve_tile(base, acc, lane, idx, dtype: cutlass.Constexpr):
-    """Store a 16 x 16 fp32 mma.sync accumulator fragment (T^-1 or A) as the solve MMA's B tile
-    at shared address ``base``: K-major tf32 (``store_tf32_k_major``), or 16-bit through
-    ``stmatrix`` at the lane's 32-byte swizzled element offset ``idx``."""
+def store_solve_tile(dst: cute.Tensor, acc, lane, adjoint: cutlass.Constexpr[bool] = False):
+    """Store one 16 x 16 accumulator as T^-1 or A. The adjoint uses an MN-major
+    16-bit MMA, but TF32 must transpose the tile itself to stay K-major."""
+    dtype = dst.element_type
     if cutlass.const_expr(dtype is Float32):
-        store_tf32_k_major(base, acc, lane)
+        store_tf32_k_major(dst, acc, lane, transpose=adjoint)
     else:
-        stmatrix(
-            base + 2 * idx,
-            [fp32_to_fp16(acc[2 * i], acc[2 * i + 1], dtype=dtype) for i in range(4)],
-        )
+        atom = cute.make_copy_atom(cute.nvgpu.warp.StMatrix8x8x16bOp(num_matrices=4), dtype)
+        regs = cute.make_rmem_tensor((4,), Int32)
+        for i in cutlass.range_constexpr(4):
+            regs[i] = fp32_to_fp16(acc[2 * i], acc[2 * i + 1], dtype=dtype)
+        # Each lane supplies one 16-byte row of the four 8 x 8 matrices, rows first.
+        row = cute.local_tile(dst, (1, 8), (lane % 16, lane // 16))
+        cute.copy(atom, cute.recast_tensor(regs, dtype), cute.coalesce(row))
 
 
 @cute.jit
@@ -697,11 +795,19 @@ def invert_solve(l_regs, lane, dtype: cutlass.Constexpr):
 
 
 @cute.jit
-def solve_tile_desc(addr, dtype: cutlass.Constexpr):
-    """Shared-memory descriptor of the solve B tile at ``addr`` (``store_solve_tile``)."""
-    if cutlass.const_expr(dtype is Float32):
-        return desc_opaque(tf32_k_major_desc(addr))
-    return desc_opaque(smem_desc(addr, 16, 256, SWIZZLE_32B))
+def solve_tile_desc(src: cute.Tensor, stage=None):
+    """The solve MMA's B descriptor. The stride spans eight rows; the leading offset is
+    128 bytes between adjacent TF32 core matrices in K, or 16 bytes for SW32."""
+    width = src.element_type.width // 8
+    addr = src.iterator.toint()
+    if cutlass.const_expr(stage is not None):
+        # KDA summary: keeping the stage displacement in bytes avoids extra spills for d_k=64.
+        addr += src.layout((0, 0, stage)) * width
+        src = src[None, None, 0]
+    stride = src.layout((8, 0)) * width
+    if cutlass.const_expr(src.element_type is Float32):
+        return desc_opaque(smem_desc(addr, src.layout((0, 4)) * width, stride, SWIZZLE_NONE))
+    return desc_opaque(smem_desc(addr, 16, stride, SWIZZLE_32B))
 
 
 @cute.jit
@@ -759,16 +865,77 @@ def tf32_offset(row, dim, d_k: cutlass.Constexpr[int], umma: cutlass.Constexpr[b
 
 
 @cute.jit
-def sts_tf32x8(
-    base, row, dim, values, d_k: cutlass.Constexpr[int], umma: cutlass.Constexpr = False
-):
+def sts_tf32x8(base, row, dim, values, d_k: cutlass.Constexpr[int], umma: cutlass.Constexpr = False):
     """Round eight fp32 ``values`` of row ``row``, columns ``[dim, dim + 8)``, to tf32
     (``tf32_round``) and store them into the tile at ``base``."""
     words = [tf32_round(v) for v in values]
     for half in cutlass.range_constexpr(2):
-        st_shared_v4(
-            base + tf32_offset(row, dim + 4 * half, d_k, umma), words[4 * half : 4 * half + 4]
-        )
+        st_shared_v4(base + tf32_offset(row, dim + 4 * half, d_k, umma), words[4 * half : 4 * half + 4])
+
+
+def stage_offset(tile: cute.Tensor, stage):
+    """Byte offset of a decay stage in a flat (element, stage) ring. Keep it separate
+    from the lane offset: projecting 16-bit stores first with ``h.view`` costs four spill
+    pairs on d_k 128 KDA prefill. Scaling the combined offsets also changes scheduling."""
+    return tile.layout((0, stage)) * (tile.element_type.width // 8)
+
+
+def stage_address(tile: cute.Tensor, stage):
+    return tile.iterator.toint() + stage_offset(tile, stage)
+
+
+@cute.jit
+def store_decay_keys(params, kh, row, lane_in_row, kd, ki, kd32, ki32, restore=None):
+    """Store this lane's K decay and inverse rows. Backward summary includes the restored
+    key in this stage; other kernels pass it on a separate channel."""
+    decay, inv = params.s_kdecay, params.s_kinv
+    kh.access("Kdecay", write=True)
+    d_k = cute.size(decay, mode=[0]) // B_T
+    if cutlass.const_expr(inv.element_type is Float32):
+        inv32 = kh.view("Kinv", write=True)
+        decay32 = kh.view("Kdecay32", write=True)
+    else:
+        assert decay.layout == inv.layout
+        kh.access("Kinv", write=True)
+    if cutlass.const_expr(restore is not None):
+        restored = kh.view("Krestore", write=True)
+    for half in cutlass.range_constexpr(d_k // 64):
+        col = half * 64 + lane_in_row * 8
+        box = 2 * box128(row, col)
+        off = stage_offset(decay, kh.index) + box
+        if cutlass.const_expr(inv.element_type is Float32):
+            sts_tf32x8(inv32.iterator.toint(), row, col, ki32[8 * half : 8 * half + 8], d_k)
+            sts_tf32x8(decay32.iterator.toint(), row, col, kd32[8 * half : 8 * half + 8], d_k)
+        else:
+            st_shared_v4(inv.iterator.toint() + off, ki[4 * half : 4 * half + 4])
+        if cutlass.const_expr(restore is not None):
+            st_shared_v4(restored.iterator.toint() + box, restore[4 * half : 4 * half + 4])
+        st_shared_v4(decay.iterator.toint() + off, kd[4 * half : 4 * half + 4])
+
+
+@cute.jit
+def store_decay_queries(decay: cute.Tensor, qh, row, lane_in_row, qd, qd32, tf32: cutlass.Constexpr[bool]):
+    """Store the IO query and, for a TF32 decay product, its TF32 copy."""
+    qh.access("Qdecay", write=True)
+    d_k = cute.size(decay, mode=[0]) // B_T
+    if cutlass.const_expr(tf32):
+        decay32 = qh.view("Qdecay32", write=True)
+    for half in cutlass.range_constexpr(d_k // 64):
+        col = half * 64 + lane_in_row * 8
+        off = stage_offset(decay, qh.index) + 2 * box128(row, col)
+        st_shared_v4(decay.iterator.toint() + off, qd[4 * half : 4 * half + 4])
+        if cutlass.const_expr(tf32):
+            sts_tf32x8(decay32.iterator.toint(), row, col, qd32[8 * half : 8 * half + 8], d_k)
+
+
+@cute.jit
+def store_restore(dst: cute.Tensor, h, row, lane_in_row, words):
+    """Store one lane of the restored key at its own ring stage."""
+    h.access("Krestore", write=True)
+    for half in cutlass.range_constexpr(cute.size(dst, mode=[0]) // (B_T * 64)):
+        col = half * 64 + lane_in_row * 8
+        off = stage_offset(dst, h.index) + 2 * box128(row, col)
+        st_shared_v4(dst.iterator.toint() + off, words[4 * half : 4 * half + 4])
 
 
 def _tf32_period(umma: bool) -> tuple[int, int]:
@@ -793,9 +960,7 @@ def tf32_fragment_offsets(lane, d_k: int, *, b_operand: bool, umma: bool = False
 
 
 @cute.jit
-def mma_tf32_16x16(
-    acc, s_a, s_b, a_offs, b_offs, d_k: cutlass.Constexpr[int], umma: cutlass.Constexpr = False
-):
+def mma_tf32_16x16(acc, s_a, s_b, a_offs, b_offs, d_k: cutlass.Constexpr[int], umma: cutlass.Constexpr = False):
     """``acc[16, 16] += A B^T`` over ``d_k`` columns of two tf32 decay tiles (A rows at ``s_a``,
     B rows at ``s_b``), in the m16n8k16 accumulator layout."""
     period, box = _tf32_period(umma)
@@ -846,22 +1011,22 @@ def decay_fragment_offsets(lane, d_k: cutlass.Constexpr[int], tf32: cutlass.Cons
         ki_col = 8 if (lane // 8) % 2 else 0
         a_row = lane % 8 + (8 if (lane // 8) % 2 else 0)
         a_col = 8 if (lane // 8) // 2 else 0
-        kinv_offs = [opaque_i32(ki_row * 64 + swz128(ki_row, i * 16 + ki_col)) for i in range(4)]
-        a_offs = [opaque_i32(swz128(a_row, a_row * 64 + i * 16 + a_col)) for i in range(4)]
+        kinv_offs = [opaque_i32(ki_row * 64 + swizzle_xor_128b(ki_row, i * 16 + ki_col)) for i in range(4)]
+        a_offs = [opaque_i32(swizzle_xor_128b(a_row, a_row * 64 + i * 16 + a_col)) for i in range(4)]
     return a_offs, kinv_offs
 
 
-def decay_stage_addresses(h_rows, rows: str, kh, s_rows, s_kinv, d_k: int, tf32: bool):
-    """``mma_decay_16x16``'s ``(s_a, s_kinv, stage)`` at a decay ring stage, recording the
-    reads: the views of the tf32 tiles ``rows + "32"`` of handle ``h_rows`` and ``Kinv`` of
-    ``kh`` (stage 0) under ``tf32``, else the 16-bit tiles at ``s_rows`` and ``s_kinv`` and
-    ``h_rows``'s stage offset (the rings advance together)."""
-    if tf32:
+def decay_stage_addresses(h_rows, rows: str, kh, src: cute.Tensor, inv: cute.Tensor):
+    """Return (s_a, s_kinv, stage) for the register MMA, recording both reads. The byte
+    displacement stage is zero for TF32: those views already select the stage."""
+    if inv.element_type is Float32:
         return (
             h_rows.view(rows + "32", read=True).iterator.toint(),
             kh.view("Kinv", read=True).iterator.toint(),
             0,
         )
-    h_rows.access(rows, read=True, by="threads")
-    kh.access("Kinv", read=True, by="threads")
-    return s_rows, s_kinv, h_rows.index * (d_k * B_T * 2)
+    assert src.layout == inv.layout
+    h_rows.access(rows, read=True)
+    kh.access("Kinv", read=True)
+    # The two rings advance together; share the stage displacement across all ldmatrix loads.
+    return src.iterator.toint(), inv.iterator.toint(), stage_offset(src, h_rows.index)

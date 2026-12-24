@@ -30,6 +30,7 @@ from bitfab.langgraph_integration import (
     _is_encoded_tool_result,
     _revive_nested,
 )
+from bitfab.replay_failures import raise_kept_replay_failure
 
 if TYPE_CHECKING:
     from bitfab.langgraph_integration import BitfabLangGraphIntegration
@@ -362,6 +363,7 @@ class _GraphRun:
                 _revive_root_input(root_input), config, **self.kwargs
             )
             self._report_stream_result()
+            raise_kept_replay_failure()
 
         if self.opens_root:
             yield from self._root_span(run)(_encode_root_input(self.input))
@@ -380,6 +382,7 @@ class _GraphRun:
                 async for chunk in chunks:
                     yield chunk
             self._report_stream_result()
+            raise_kept_replay_failure()
 
         chunks = (
             self._root_span(run)(_encode_root_input(self.input))

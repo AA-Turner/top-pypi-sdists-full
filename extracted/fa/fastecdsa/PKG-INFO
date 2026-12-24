@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fastecdsa
-Version: 4.0.0
+Version: 4.0.1
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Topic :: Security :: Cryptography
@@ -16,14 +16,13 @@ Classifier: Operating System :: POSIX :: Linux
 License-File: LICENSE
 Summary: Fast elliptic curve digital signatures
 Keywords: elliptic,curve,cryptography,ecdsa,ecc
-Home-Page: https://pypi.org/project/fastecdsa/
 Author-email: Anton Kueltz <kueltz.anton@gmail.com>
 License-Expression: CC0-1.0
 Requires-Python: >=3.11
 Description-Content-Type: text/x-rst; charset=UTF-8
-Project-URL: docs, https://fastecdsa.readthedocs.io
+Project-URL: documentation, https://fastecdsa.readthedocs.io
 Project-URL: pypi, https://pypi.org/project/fastecdsa/
-Project-URL: repo, https://github.com/AntonKueltz/fastecdsa
+Project-URL: source, https://github.com/AntonKueltz/fastecdsa
 
 fastecdsa
 =========
@@ -562,6 +561,7 @@ Thanks to those below for contributing improvements:
 - akaIDIOT
 - Peter-Bergman
 - DimitriPapadopoulos
+- hikaru0706
 
 Much of this work is based upon the following articles, research and standards:
 

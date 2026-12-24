@@ -636,6 +636,7 @@ def take_run_token(client: Any, handle: Any, answer: dict | None, *, ref: str | 
     from ...settings.settings import TOKEN_ENV
     from ..journal.journal import Journal
     from ..outbox.drain.adoption import move_lane
+    from ...keep_secrets import copy_run_reason
 
     token, run_id = str(answer["token"]), str(answer["run_id"])
     if root is None:
@@ -652,6 +653,7 @@ def take_run_token(client: Any, handle: Any, answer: dict | None, *, ref: str | 
     own = {} if producer_id is _EVERY_PRODUCER else {"producer_id": producer_id}
     moved = move_lane(root, ref, client.journal, **own)
     _start_drain(client)
+    copy_run_reason(ref, run_id)
     handle._data = {**handle._data, "id": run_id, "write_epoch": int(answer.get("write_epoch") or 1)}
     logger.info("probe: run %s is %s; this worker sends its queued writes (%s moved now) with the run's token", ref,
                 run_id, "some" if moved is None else moved)

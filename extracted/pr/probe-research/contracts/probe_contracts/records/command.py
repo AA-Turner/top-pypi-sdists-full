@@ -163,8 +163,8 @@ COMMAND_ARGS: dict[CommandKind, type[BaseModel]] = {
 
 
 class RunCapabilities(BaseModel):
-    """What a run's script can be asked, sent on its writer beat: the built-in run kinds it has a handler for, and
-    the values of its own `StrEnum` kinds. A beat without it comes from an SDK older than run commands.
+    """What a run's script can be asked, and what it still has to do, sent on its writer beat: the built-in run kinds it
+    has a handler for, and the values of its own `StrEnum` kinds. A beat without it comes from an SDK older than run commands.
 
     Lenient on purpose: it rides the writer beat, which must never fail on it. A kind this server does not know (a
     newer SDK's), a sample kind, a name that is not a custom kind's and names past the first 64 are dropped, not
@@ -172,6 +172,14 @@ class RunCapabilities(BaseModel):
 
     kinds: list[CommandKind] = Field(default_factory=list)
     custom: list[str] = Field(default_factory=list)
+    #: Not an ask: this process still has to look for the run's output files. A writer that dies with it set, and no word
+    #: from its machine since, leaves files nobody can name (`held_outputs.MACHINE_STOPPED`).
+    has_unswept_outputs: bool = False
+
+    @field_validator("has_unswept_outputs", mode="before")
+    @classmethod
+    def _keep_a_flag(cls, value: Any) -> bool:
+        return value is True
 
     @field_validator("kinds", mode="before")
     @classmethod

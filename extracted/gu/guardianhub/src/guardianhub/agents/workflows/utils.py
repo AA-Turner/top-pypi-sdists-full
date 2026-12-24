@@ -1,8 +1,9 @@
+import asyncio
 import json
 from datetime import timedelta
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError, ChildWorkflowError, is_cancelled_exception
 
 from guardianhub.models.template.agent_plan import MissionRequest, MacroPlan, SovereignStep
 from temporalio import workflow
@@ -69,6 +70,25 @@ def worker_stopped(error: BaseException) -> bool:
     """The step was cut off because its worker stopped (a rebuild, a restart), not because it went wrong."""
     return isinstance(error, ActivityError) and any(
         isinstance(c, ApplicationError) and c.type in WORKER_STOPPED_TYPES for c in _causes(error))
+
+
+def _cancel_requested() -> bool:
+    try:
+        return workflow.cancellation_reason() is not None
+    except Exception:                                  # not in a workflow, or a client without it
+        return False
+
+
+def end_if_cancelled(error: Optional[BaseException] = None) -> None:
+    """
+    Call first in an `except Exception` around an activity or a child workflow, and after a child workflow returned
+    (one that caught its own cancellation returns a report): ends the workflow when it was cancelled.
+    A cancelled workflow that waits for an activity or a child does not see a CancelledError but an ActivityError or a
+    ChildWorkflowError, which `except Exception` catches like any failure: the workflow went on to its next step, its
+    debrief and its callback. A worker that stopped under the activity is not a cancellation (see worker_stopped).
+    """
+    if (error is not None and is_cancelled_exception(error)) or _cancel_requested():
+        raise asyncio.CancelledError("the workflow was cancelled") from error
 
 
 def failure_reason(error: BaseException) -> str:
@@ -183,13 +203,18 @@ async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, A
         )
 
         # 🟢 FIX: Capture the actual result returned by the child workflow
-        child_result = await workflow.execute_child_workflow(
-            workflow_name,
-            arg=child_request,
-            id=f"{request.session_id}-{step_id}",
-            retry_policy=custom_retry_policy,
-            task_queue=task_queue
-        )
+        try:
+            child_result = await workflow.execute_child_workflow(
+                workflow_name,
+                arg=child_request,
+                id=f"{request.session_id}-{step_id}",
+                retry_policy=custom_retry_policy,
+                task_queue=task_queue
+            )
+        except ChildWorkflowError as e:
+            end_if_cancelled(e)
+            raise
+        end_if_cancelled()
 
         # 🟢 NORMALIZE CHILD WORKFLOW OUTPUT FOR AKSHI BOARD LEDGER
         if isinstance(child_result, dict):
@@ -283,6 +308,7 @@ async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, A
         try:
             return await workflow.execute_activity(target_activity, arg=activity_payload, **options)
         except ActivityError as e:
+            end_if_cancelled(e)
             if not (tool_args.get("rerun_on_restart") is True and worker_stopped(e)
                     and workflow.patched("rerun-on-restart-v1")):
                 raise

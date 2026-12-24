@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: probe-research
-Version: 0.964.0
+Version: 0.980.0
 Summary: Probe: an agent-native Weights & Biases alternative for ML teams and their coding agents (SDK, CLI, hosted read-only MCP server).
 Project-URL: Homepage, https://www.useprobe.ai
 Project-URL: Documentation, https://docs.prbe.ai
@@ -36,7 +36,7 @@ Requires-Dist: anyio>=4.5; extra == 'all'
 Requires-Dist: cryptography>=3.4; extra == 'all'
 Requires-Dist: mcp<3,>=1.30; extra == 'all'
 Requires-Dist: pillow>=10.3; extra == 'all'
-Requires-Dist: probe-research-cli==0.964.0; extra == 'all'
+Requires-Dist: probe-research-cli==0.980.0; extra == 'all'
 Requires-Dist: questionary<3,>=2.0; extra == 'all'
 Requires-Dist: tiktoken<0.15,>=0.8; extra == 'all'
 Requires-Dist: tomlkit>=0.12; extra == 'all'
@@ -45,13 +45,13 @@ Requires-Dist: zstandard>=0.23; extra == 'all'
 Provides-Extra: cli
 Requires-Dist: cryptography>=3.4; extra == 'cli'
 Requires-Dist: pillow>=10.3; extra == 'cli'
-Requires-Dist: probe-research-cli==0.964.0; extra == 'cli'
+Requires-Dist: probe-research-cli==0.980.0; extra == 'cli'
 Requires-Dist: questionary<3,>=2.0; extra == 'cli'
 Requires-Dist: tomlkit>=0.12; extra == 'cli'
 Requires-Dist: typer<0.29,>=0.12; extra == 'cli'
 Requires-Dist: zstandard>=0.23; extra == 'cli'
 Provides-Extra: daemon
-Requires-Dist: probe-research-cli==0.964.0; extra == 'daemon'
+Requires-Dist: probe-research-cli==0.980.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-harness[skills]==0.59.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-skills==2.0.0; extra == 'daemon'
 Requires-Dist: pydantic-ai-slim[mcp,openai]==2.59.0; extra == 'daemon'
@@ -76,7 +76,7 @@ Requires-Dist: safetensors>=0.4; extra == 'dev'
 Requires-Dist: zstandard>=0.23; extra == 'dev'
 Provides-Extra: harbor
 Requires-Dist: harbor<0.28,>=0.20; (python_version >= '3.12') and extra == 'harbor'
-Requires-Dist: probe-research-cli==0.964.0; extra == 'harbor'
+Requires-Dist: probe-research-cli==0.980.0; extra == 'harbor'
 Requires-Dist: semver>=3.1.3; (python_version >= '3.12') and extra == 'harbor'
 Provides-Extra: huggingface
 Requires-Dist: transformers[torch]>=4.46; extra == 'huggingface'
@@ -387,16 +387,33 @@ atomic. On rented compute, put the queue on durable storage with
 `PROBE_SPOOL_DIR=/shared/probe/spool` or `probe --spool-dir /shared/probe/spool …`.
 Pass `strict=True` to make a write raise.
 
-`run.snapshot()` / `probe snapshot RUN` records git state, dependencies and hardware,
-and stores the files git cannot supply. Each file becomes its own artifact row on
-the run (visible in the artifact explorer, deduped across runs and users by
-content, uploaded in windows of 256 with every byte verified against the manifest
-before it leaves the machine); `PROBE_CODE_STORAGE=archive` keeps the older
-one-`code-bytes`-archive-per-run behaviour, and `--max-upload-mb` caps both
-storages. `probe snapshot-show RUN` lists every captured
-file and where its bytes are (`captured` row, `code-bytes` archive, or
-`needs-upload`); `probe snapshot-restore RUN DEST` rebuilds the tree, taking each
-file from the run's capture rows first and the archive second; `probe artifact tree
+`run.snapshot()` / `probe snapshot RUN` records a run's code, packages and machine. The
+code is the last pushed commit plus one compressed diff of what differs from it, submodules
+included; `probe.init()` and `probe exec` do it by themselves at the start.
+Your repository is only read. A new or binary file over 1 MB, a text change over 1 MB, a file
+git ignores and one that looks like a key are named, not stored. A folder that is not in git stores no code: the run says
+"code not tracked" until you fix it, during or after the run. The same when ten code files or
+more are new, and more than in git: `git add` and commit them first.
+
+| the run's code | what clears the mark |
+|---|---|
+| is not in git | commit and push it, then `probe snapshot RUN` in its folder |
+| is a copy of a repository on this machine | `probe snapshot RUN --cwd COPY --git REPO` |
+| is a copy of a repository elsewhere | `probe snapshot RUN --repo URL --commit SHA [--path FOLDER]` |
+
+The last two compare the files that ran with that commit: all the same clears the mark, files
+that differ are named, and a repository this machine cannot read is saved as set by hand, not
+checked. What could not be compared for any other reason (a slow repository, an empty folder,
+only details from the environment) keeps the mark, with the command that settles it. A run that
+recorded a commit of its own keeps it, unless what you name holds the same files; one named only
+by `probe.init()` or the environment never replaces it. Several runs can go in one command. A launch takes the same: `probe exec --git REPO`
+or `--repo URL --commit SHA`, `probe.init(repo=..., commit=..., path=...)`,
+`run.snapshot(...)`, or `PROBE_GIT_REPO`, `PROBE_GIT_COMMIT` and `PROBE_GIT_PATH` in the job's
+environment. An address is https, ssh or `git@host:owner/repo`; a login in an https address is
+dropped, and a password in the last form is refused. `probe snapshot-show RUN` lists what changed and what was
+saved; `probe snapshot-restore RUN DEST` fetches the commit with your own git sign-in and
+applies the diff. Runs from an older Probe hold a copy of every file, and both commands
+still read them. `probe artifact tree
 RUN --prefix P` prints one folder level of the run's artifacts.
 
 ## Miles tracking backend (`probe.connectors.miles`)
@@ -972,7 +989,7 @@ changing the SDK, CLI, MCP, or skill contracts.
 | `run.log()` / `run.log_hw()` | `POST /v1/runs/{id}/metrics`, and `/steps` for non-numeric values |
 | `run.span()` / `run.step()` | `POST /v1/runs/{id}/spans` \| `/steps` |
 | `run.log_artifact()` | `POST /v1/runs/{id}/artifacts` |
-| `run.snapshot()` | `POST /v1/execution-records`, then one row per file via `POST /v1/runs/{id}/artifacts/uploads/batch` + `POST /v1/artifacts/confirm/batch` — or, with `PROBE_CODE_STORAGE=archive`, the `code-bytes` archive via `POST /v1/runs/{id}/artifacts` |
+| `run.snapshot()` | `POST /v1/runs/{id}/execution-record`, then each diff (`kind=code_diff`) and the snapshot row via `POST /v1/runs/{id}/artifacts` |
 | `client.list_run_artifact_tree()` (`probe artifact tree`) | `GET /v1/runs/{id}/artifacts/tree?prefix=&limit=` |
 | `client.presign_download_batch()` (used by `probe snapshot-restore`) | `POST /v1/artifacts/download/batch` |
 | `run.link()` | `PATCH /v1/runs/{id}` (merges `metadata.foreign_keys`) |

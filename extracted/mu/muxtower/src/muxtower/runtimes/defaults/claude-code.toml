@@ -55,11 +55,15 @@ paste_is_one_prompt = true
 agent_slash_commands = ["clear", "compact", "context", "cost", "usage"]
 left_backgrounds = true
 option_values = [
-  "--model", "--fallback-model", "--permission-mode", "--settings", "--setting-sources", "--mcp-config",
+  "--model", "--fallback-model", "--effort", "--permission-mode", "--settings", "--setting-sources", "--mcp-config",
   "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file",
   "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--add-dir", "--agent",
   "--agents", "--remote-control", "--resume", "-r", "--session-id", "--plugin-dir", "--betas", "-n", "--name",
 ]
+model_args = ["--model", "{model}"]
+model_options = ["--model"]
+effort_args = ["--effort", "{effort}"]
+effort_options = ["--effort"]
 # Its name in muxtower is its name in Claude Code too (the prompt box, /resume, claude.ai's Remote Control
 # list, which takes it from there): `--name`, unless the arguments give one.
 name_args = ["--name", "{name}"]
@@ -99,10 +103,20 @@ above = '─{8,}'
 composer = '❯(?![ \t\u00a0]*\d+\.[ \t])'
 # A dialog drawn between rules: a cursor on a choice, or its footer of keys under the lower one.
 not_composer = '^[ \t]*❯[ \t]*\d+\.[ \t]|(?i:enter\s+to\s+(?:submit|confirm|continue|select)|esc\s+to\s+(?:cancel|exit|go\s+back))'
+# Shell mode: "!" in the place of "❯", alone or before the command (2.1.357).
+shell = '!'
+mark = '!'
+sign = '❯'
 typed = '❯[ \t\u00a0]?([^\n]*(?:\n(?!─{8,})[^\n]*)*)\n─{8,}'
 item = '[●⏺❯>!]|[·✢✳✶✻✽*][ \t]'
 # "✻ Worked for 1m 48s", drawn once a turn is over, also under its error.
 aside = '[·✢✳✶✻✽*]\s+\S+\s+for\s+\d'
+# A dialog's or a panel's top rule.
+dialog = '[─▔]{8,}[ \t]*$'
+# In a session with a name, the last rule of a dialog says it: "──────── Made-up worker ─" (seen in 2.1.357).
+# A long name leaves less of the rule before it: 6 "─", or a space alone and the name cut with "…" (45 columns).
+named_edge = '(?:─| \S)[^\n]* ─[ \t]*$'
+named_end = '─{8,}[ \t]+\S[^\n]*[ \t]─+[ \t]*$'
 
 [concierge]
 confine_args = [
@@ -139,13 +153,39 @@ reachable_label = "Also reachable from the Claude apps"
 # "Ctrl+": in lower case it is also its transcript view's status line ("ctrl+o to toggle"), no dialog.
 
 [[rules]]
+# AskUserQuestion, by the footer under its own choices: "Enter to select · ↑/↓ to navigate · Esc to cancel", since 2.1.353
+# "↑/↓ to navigate · enter to select · esc to cancel" (no arrows in a narrow pane), "enter to submit" on its free-text
+# row. These three come first, each told by words of its own: a question may ask "Do you want to …?" over "1. Yes", and
+# what a plan quotes is no permission.
+name = "question"
+state = "needs_answer"
+pattern = '\n[ \t]*❯[ \t]*(?:\d+\.|\[)[^\n]*\n(?s:.*)(?i:Enter\s+to\s+(?:select|submit))\b'
+dialog = true
+own_words = true
+
+[[rules]]
+name = "question-multi-step"
+state = "needs_answer"
+pattern = '\A(?:[─▔]{8,}[ \t]*\n)?(?:[ \t]*\n)*[^\n]*☐[^\n]*✔\s*Submit'
+dialog = true
+
+[[rules]]
+name = "plan-review"
+state = "plan_review"
+# "How would you like to proceed?" in older builds, "Would you like to proceed?" since (seen in 2.1.357).
+pattern = '(?:How\s+w|W)ould\s+you\s+like\s+to\s+proceed\?'
+dialog = true
+own_words = true
+
+[[rules]]
 # Both /login and first start replace the composer with a framed field under this cue.
 name = "login-code"
 state = "needs_answer"
 takes_text = true
 login = true
 replaces_prompt = true
-last_lines = 12
+dialog = true
+title = '[ \t]*Paste code here if prompted[ \t]*$'
 pattern = '(?m)^[ \t]*Paste code here if prompted[ \t]*\n(?:[ \t]*\n)*[ \t]*╭─+╮[ \t]*\n(?:[ \t]*│[^\n]*│[ \t]*\n)+[ \t]*╰─+╯[ \t]*\n(?:[ \t]*\n)*[ \t]*(?i:Esc to (?:cancel|go back))[ \t]*\Z'
 
 [[rules]]
@@ -155,7 +195,7 @@ name = "peer-message"
 state = "needs_permission"
 kind = "peer_message"
 # At the bottom: its last choice is the screen's last line (a reply quoting the dialog is none).
-last_lines = 40
+dialog = true
 pattern = 'Another\s+Claude\s+session\s+sent\s+a\s+message:.*Deliver\s+this\s+message\s+to\s+Claude[^\n]*(?:\n[ \t]*)*\Z'
 sender = '^[ \t]*Another\s+Claude\s+session\s+sent\s+a\s+message:\s+from\s+([^\n]+?)[ \t]*$'
 
@@ -164,35 +204,27 @@ name = "tool-permission"
 deliver_after = true
 state = "needs_permission"
 pattern = '(?i:Tab\s+to\s+amend).*(?i:ctrl\+e\s+to\s+explain)'
-last_lines = 4
+dialog = true
+own_words = true
 
 [[rules]]
 # The tool approval's own prompt and rejection choice together identify it.
 name = "tool-permission-confirm"
 state = "needs_permission"
 deliver_after = true
-pattern = 'Do\s+you\s+want\s+to\s+proceed\?[^\n]*\n[ \t]*❯?[ \t]*1\.[ \t]*Yes\b(?:[^\n]*\n){1,8}?[ \t]*(?:❯[ \t]*)?\d+\.[ \t]*No, and tell Claude what to do differently[^\n]*\Z'
-last_lines = 12
+pattern = 'Do\s+you\s+want\s+to\s+proceed\?[^\n]*\n[ \t]*❯?[ \t]*1\.[ \t]*Yes\b(?:[^\n]*\n)+?[ \t]*(?:❯[ \t]*)?\d+\.[ \t]*No, and tell Claude what to do differently[^\n]*\Z'
+dialog = true
+own_words = true
 
 [[rules]]
+# Muxtower may approve this one on its own, so it needs a sign that only a permission has, under its choices: "Tab to
+# amend" in the footer, or its own way to say no as the last choice (a web fetch). A question may ask the same words;
+# without the sign the owner answers.
 name = "tool-permission-generic"
 state = "needs_permission"
-pattern = 'Do\s+you\s+want\s+to.*?\n\s*❯?\s*1\.\s*Yes'
-last_lines = 12
-
-[[rules]]
-# AskUserQuestion: "Enter to select · ↑/↓ to navigate · Esc to cancel". Other menus say "to navigate" too
-# (/config, /mcp, a multi-select): those are panels or dialogs (below), not a question.
-name = "question"
-state = "needs_answer"
-pattern = '(?i:Enter\s+to\s+select)\b[^\n]*\b(?i:to\s+navigate)'
-last_lines = 4
-
-[[rules]]
-name = "question-multi-step"
-state = "needs_answer"
-pattern = '☐[^\n]*✔\s*Submit'
-last_lines = 40
+pattern = 'Do\s+you\s+want\s+to[^?]*\?[^\n]*\n\s*❯?\s*1\.\s*Yes(?!.*\b(?i:enter\s+to\s+(?:select|submit))\b).*(?:\n[ \t]*(?:[^\n]*·[ \t]*)?(?i:tab\s+to\s+amend)\b[ \t]*(?:·[^\n]*(?:\n[ \t]*\S[^\n]*)?)?|\n[ \t]*(?:❯[ \t]*)?\d+\.[ \t]*No,\s+and\s+tell\s+Claude\s+what\s+to\s+do\s+differently\b[^\n]*(?:\n(?![ \t]*(?:❯[ \t]*)?\d+\.)[^\n]*)*)\s*\Z'
+dialog = true
+own_words = true
 
 [[rules]]
 name = "mcp-server-trust"
@@ -200,20 +232,20 @@ state = "needs_trust"
 # Anchored (\A): an unanchored lookahead is tried at every position of the screen, each scanning to its end.
 # The dialog's last line is its footer (a quote of these words sits above the input box instead).
 pattern = '\A(?=.*MCP\s+server).*(?i:Enter\s+to\s+confirm)[^\n]*\Z'
-last_lines = 40
+dialog = true
 
 [[rules]]
 # The first start in bypass mode asks to accept it: the owner's to answer, as a trust prompt.
 name = "bypass-mode-confirm"
 state = "needs_trust"
 pattern = '\A(?=.*Bypass\s+Permissions\s+mode).*Yes,\s+I\s+accept'
-last_lines = 30
+dialog = true
 
 [[rules]]
 name = "workspace-trust"
 state = "needs_trust"
 pattern = '\A(?=.*trust\s+this\s+folder).*(?i:Enter\s+to\s+confirm)[^\n]*\Z'
-last_lines = 40
+dialog = true
 # The folder it asks about: its one line under "Accessing workspace:" (a path wrapped past it reads short, and
 # then matches no folder). muxtower may answer it for a folder of the team's own repository (`[trust]`).
 detail = ['(?m)^[ \t]*Accessing\s+workspace:[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)']
@@ -229,34 +261,36 @@ scope_repository = '(?i)\brepositor(?:y|ies)\b|\bworktrees?\b'
 
 [[rules]]
 # The first start, before any input box: the theme, then how to sign in. Both are the owner's to choose
-# (needs_answer: never approved for them), each matched by its own last line.
+# (needs_answer: never approved for them). The theme is told by any line of its own with only indented ones under it:
+# a short pane shows part of its list ("↓ 3 more") and no title, and its footer, drawn last, changed between versions.
 name = "first-start-theme"
 state = "needs_answer"
-pattern = 'Choose\s+the\s+text\s+style\b.*(?:(?i:\(ctrl\+t\s+to\s+(?:dis|en)able\))|Light\s+mode\s+\(ANSI\s+colors\s+only\))[^\n]*\Z'
-last_lines = 30
+pattern = '''(?x)(?m:^)[ \t]*
+  (?:Choose\s+the\s+text\s+style\b | To\s+change\s+this\s+later,\s+run\s+/theme\b | Syntax[ ]theme:
+    | (?:❯[ \t]*)?(?:✔[ \t]*)?(?:Dark|Light)[ ]mode[ ]\((?:colorblind-friendly|ANSI[ ]colors[ ]only)\)
+    | \d[ \t]+(?:[-+][ \t]+console\.log\("Hello,[ ](?:World|Claude)!"\);|function[ ]greet\(\)[ ]\{)
+  )[^\n]*(?:\n(?:[ \t]+\S[^\n]*|[ \t]*))*\Z'''
+dialog = true
+title = '[ \t]*Choose\s+the\s+text\s+style\b'
 
 [[rules]]
 # The in-session selector has a footer; first start can end with the options.
+# A narrow pane wraps its choices.
 name = "first-start-login"
 state = "needs_answer"
 login = true
 replaces_prompt = true
-pattern = '(?m)^[ \t]*Select login method:[ \t]*\n(?:[ \t]*\n)*(?:[ \t]*(?:❯[ \t]*)?\d+\.[^\n]*(?:\n|\Z))+(?:(?:[ \t]*\n)*[ \t]*(?i:Esc to (?:cancel|go back))[ \t]*)?\Z'
-last_lines = 12
-
-[[rules]]
-name = "plan-review"
-state = "plan_review"
-pattern = 'How\s+would\s+you\s+like\s+to\s+proceed\?'
-last_lines = 12
+pattern = '(?m)^[ \t]*Select login method:[ \t]*\n(?:[ \t]*\n)*(?:[ \t]*(?:❯[ \t]*)?\d+\.[^\n]*(?:\n[ \t]+(?!\d+\.|❯|(?i:Esc to))\S[^\n]*)*(?:\n|\Z))+(?:(?:[ \t]*\n)*[ \t]*(?i:Esc to (?:cancel|go back))[ \t]*)?\Z'
+dialog = true
+title = '[ \t]*Select login method:[ \t]*$'
 
 [[rules]]
 name = "teach-auto-mode"
 state = "needs_answer"
 kind = "dialog"
 deliver_after = true
-last_lines = 20
-pattern = '(?m)^[ \t]*Teach auto mode about your environment\?[ \t]*\n(?:[^\n]*\n){0,16}?[ \t]*(?i:Enter to confirm|↑/↓ to navigate)[^\n]*(?i:Esc to cancel)[ \t]*\Z'
+dialog = true
+pattern = '\A(?:[─▔]{8,}[ \t]*\n)?(?:[ \t]*\n)*[ \t]*Teach auto mode about your environment\?[ \t]*\n(?:[^\n]*\n)*?[ \t]*(?i:Enter to confirm|↑/↓ to navigate)[^\n]*(?i:Esc to cancel)[ \t]*\Z'
 detail = ['(?m)^([ \t]*Teach auto mode about your environment\?)[ \t]*$']
 
 [[rules]]
@@ -284,16 +318,17 @@ name = "dialog-footer"
 state = "needs_answer"
 kind = "dialog"
 pattern = '(?m)^(?![^\n]*(?:⏵|(?i:shift\+tab|esc\s+to\s+inter)))[ \t]*(?:[^\n]*·[ \t]+)?(?:(?i:Esc|Enter|Space|Tab)|Ctrl\+\S+|[↑↓←→](?:/[↑↓←→])?)[ \t]+to[ \t]+\w[^\n]*(?:\n[ \t]*)*\Z'
-last_lines = 3
+dialog = true
 detail = ['\A[─▔]{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)']
 
 [[rules]]
 # A list of numbered choices with the cursor on one ("❯ 1. Resume" over "  2. Start a new conversation").
+# In a short pane the first or last one drawn has a scroll arrow ("  ↓ 2. No").
 name = "dialog-menu"
 state = "needs_answer"
 kind = "dialog"
-pattern = '(?m)\A(?=.*^[ \t]*❯[ \t]*\d+\.[ \t]+\S)(?=.*^[ \t]+\d+\.[ \t]+\S)'
-last_lines = 12
+pattern = '(?m)\A(?=.*^[ \t]*❯[ \t]*\d+\.[ \t]+\S)(?=.*^[ \t]+(?:[↑↓][ \t]*)?\d+\.[ \t]+\S)'
+dialog = true
 detail = ['\A[─▔]{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)']
 
 [[rules]]
@@ -301,8 +336,8 @@ detail = ['\A[─▔]{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)']
 name = "dialog-checkboxes"
 state = "needs_answer"
 kind = "dialog"
-pattern = '(?m)^[ \t]*(?:❯[ \t]*)?(?:\[[ xX✔✓]\]|[◯◉☐☒☑])[ \t]+\S[^\n]*\n(?:[^\n]*\n){0,8}?[ \t]*(?:❯[ \t]*)?(?:\[[ xX✔✓]\]|[◯◉☐☒☑])[ \t]+\S'
-last_lines = 20
+pattern = '(?m)^[ \t]*(?:❯[ \t]*)?(?:\[[ xX✔✓]\]|[◯◉☐☒☑])[ \t]+\S[^\n]*\n(?:[^\n]*\n)*?[ \t]*(?:❯[ \t]*)?(?:\[[ xX✔✓]\]|[◯◉☐☒☑])[ \t]+\S'
+dialog = true
 detail = ['\A[─▔]{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)']
 
 [[rules]]
@@ -374,7 +409,7 @@ detail = [
   # A message from another session, held: its body.
   '(?s)Message\s+body\s+\(this\s+is\s+what\s+will\s+be\s+delivered\):[ \t]*\n(.*?)\n[ \t]*❯',
   # A permission dialog: what sits between its title ("Bash command") and "Do you want to proceed?".
-  '(?s)\A[^\n]*\n[^\n]*\n(.*?)\n[ \t]*Do\s+you\s+want\s+to',
+  '(?s)\A[─▔]{8,}[ \t]*\n(?:[ \t]*\n)*[ \t]*[^\s][^\n]*\n(.*?)\n[ \t]*Do\s+you\s+want\s+to',
   # Trusting a folder: which one.
   '(?m)^[ \t]*Accessing\s+workspace:[ \t]*\n(?:[ \t]*\n)*[ \t]*([^\n]+)',
   # Any other dialog (an MCP server, bypass mode): its first line under the rule.
@@ -446,9 +481,23 @@ default = ['^Yes\b']
 needs_permission = ['^Yes,\s*allow\b.*\bduring\s+this\s+session', '^Yes\b']
 # Trusting is the owner's: nothing is recommended or picked for them (pending.recommended null).
 needs_trust = []
-plan_review = ['^Yes\b']
 # Questions are answered by a person: no default choice.
 needs_answer = []
+
+[approve.plan]
+# What a plan's "Yes" choices mean, whatever their order; the setting approval.plan says which kind Approve picks. A
+# plan_review list under [approve.prefer] in your own file wins over it. None of these is ever picked: one that also
+# clears the context or bypasses permissions, or that says no to what it names ("without auto mode",
+# "instead of auto mode").
+auto = [
+  '(?i)^Yes\b(?!.*\b(?:clear|bypass))(?:(?!\b(?:no|not|without|never|don.t|instead\s+of|rather\s+than|skip|leave|exit|disable|turn\s+off)\b).)*\bauto(?:matic)?[-\s]+mode\b',
+  # Versions with no auto mode: the most they let it do.
+  '(?i)^Yes\b(?!.*\b(?:clear|bypass))(?:(?!\b(?:no|not|without|never|don.t|instead\s+of|rather\s+than|skip|leave|exit|disable|turn\s+off)\b).)*\bauto[- ]?accept\b',
+]
+manual = [
+  '(?i)^Yes\b(?!.*\b(?:clear|bypass))(?:(?!\b(?:no|not|without|never|don.t|instead\s+of|rather\s+than|skip)\b).)*\bmanually\s+(?:approve|accept|review)\b',
+  '(?i)^Yes\b(?!.*\b(?:clear|bypass))(?:(?!\b(?:no|not|without|never|don.t|instead\s+of|rather\s+than|skip)\b).)*\b(?:approve|accept|review)\b.*\bmanually\b',
+]
 
 [deny]
 send = [{ key = "Escape" }]
@@ -466,7 +515,16 @@ close = [{ key = "Escape" }]
 # One hint, whole: a key (an arrow or two, a named key, ctrl+<letter>, a letter or "/") then "to" and what it does.
 # The single letter ("s to use this session only") lets a short prose line read as a footer, rarely: only when
 # every "·" part of it is "<letter> to <words>" and it is the last line above blank lines and chrome.
-hints = ['(?:[↑↓←→](?:/[↑↓←→])*|(?i:enter|esc|space|tab|backspace|tab/arrow keys|arrow keys|ctrl\+[a-z])|[a-z/])[ \t]+to[ \t]+\w[\w \t/-]{0,40}']
+hints = [
+  '(?:[↑↓←→](?:/[↑↓←→])*|(?i:enter|esc|space|tab|backspace|tab/arrow keys|arrow keys|ctrl\+[a-z])|[a-z/])[ \t]+to[ \t]+\w[\w \t/-]{0,40}',
+  # Under some permissions, on two keys ("ctrl+x r"), whatever they are. Not two keys in general: the status bar has
+  # hints on two as well.
+  '\S{1,12}(?:[ \t]+\S{1,12})?[ \t]+to[ \t]+report[ \t]+unwanted[ \t]+prompt',
+]
+# A hint not named above: one or two keys, then "to" and what it does. Under a list, in a footer with one of the
+# `footer_signs`, it leaves the list its dialog's own, and is logged: a version that adds one breaks no approval.
+new_hint = '(?i)(?:(?:(?:ctrl|alt|opt|option|shift|cmd|meta|super)\+)*(?:[a-z0-9/?.]|f\d{1,2}|enter|return|esc|space|tab|backspace|delete|home|end|pgup|pgdn|up|down|left|right)|[⌃⌥⇧⌘]+\S?|[↑↓←→⏎⎋⇥](?:/[↑↓←→])*)(?:[ \t]+(?:(?:(?:ctrl|alt|opt|option|shift|cmd|meta|super)\+)*(?:[a-z0-9/?.]|f\d{1,2}|enter|return|esc|space|tab)|[⌃⌥⇧⌘]*\S))?[ \t]+to[ \t]+\w[\w \t/\x27-]{0,60}'
+footer_signs = ['(?i)tab[ \t]+to[ \t]+amend', '(?i)esc[ \t]+to[ \t]+cancel']
 # The status bar's hints, under its input box: never a footer, or the box would never be found.
 not_footer = [
   '(?i)\besc\s+to\s+inter', '(?i)\bshift\+tab\b', '(?i)\bctrl\+t\s+to\s+(?:hide|show)\b', '(?i)\bctrl\+o\s+to\s+toggle\b',
@@ -478,7 +536,9 @@ chrome = [
   '^[⏵⏸]', '(?i)\(shift\+tab\s+to\s+cycle\)', '^\?\s+for\s+shortcuts\b', '(?i)^esc\s+to\s+inter',
   '(?i)^ctrl\+t\s+to\s+(?:hide|show)\s+todos\b', '^[↑↓][ \t]*\d+[ \t]+more\b',
 ]
-bottom_lines = 6
+# What its own dialogs draw under their choices: /model's further models and its effort, /mcp's servers that cannot be
+# picked, the theme's preview.
+under_choices = ['^▸[ \t]', '^[◐◑◒◓○●][^\n]*\bto[ \t]+adjust$', '^⚠[ \t]', '^╌{8,}$', '^(?i:ctrl\+g[ \t]+to[ \t]+edit)\b']
 
 # Permission modes a session can be started in, least to most permissive (`--permission-mode`). Without
 # one, Claude Code's own settings decide (`defaultMode` in ~/.claude/settings.json).
@@ -508,6 +568,42 @@ id = "bypassPermissions"
 label = "Bypass permissions"
 args = ["--permission-mode", "bypassPermissions"]
 dangerous = true
+
+[[models]]
+id = "opus"
+label = "Opus"
+
+[[models]]
+id = "sonnet"
+label = "Sonnet"
+
+[[models]]
+id = "fable"
+label = "Fable"
+
+[[models]]
+id = "haiku"
+label = "Haiku"
+
+[[effort_levels]]
+id = "low"
+label = "Low"
+
+[[effort_levels]]
+id = "medium"
+label = "Medium"
+
+[[effort_levels]]
+id = "high"
+label = "High"
+
+[[effort_levels]]
+id = "xhigh"
+label = "XHigh"
+
+[[effort_levels]]
+id = "max"
+label = "Max"
 
 # Token usage and context pressure (tokens/): read from its transcripts (subagents' own files are not read).
 [usage]

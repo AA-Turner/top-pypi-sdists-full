@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import threading
 from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
@@ -34,9 +35,13 @@ def _utc_day_bucket(epoch_seconds: float) -> str:
 
 
 def _normalize_client_pid(client_pid: object) -> int | None:
+    if isinstance(client_pid, bool):
+        return None
+    if isinstance(client_pid, float) and not math.isfinite(client_pid):
+        return None
     try:
         pid = int(cast(Any, client_pid))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return pid if pid > 0 else None
 
@@ -131,6 +136,10 @@ class _DemandMetrics:
             self._dirty = False
             return was_dirty
 
+    def mark_dirty(self) -> None:
+        with self._lock:
+            self._dirty = True
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             if len(self._days) > session_daemon._DAEMON_METRICS_MAX_DAY_BUCKETS:
@@ -157,7 +166,7 @@ def _flush_demand_metrics_if_dirty(
     try:
         session_daemon._write_demand_metrics(server.root, server.demand_metrics)
     except Exception:
-        pass  # metrics persistence must never crash the daemon
+        server.demand_metrics.mark_dirty()  # metrics persistence must never crash the daemon
 
 
 def _read_demand_metrics_days(root: Path) -> dict[str, Any]:

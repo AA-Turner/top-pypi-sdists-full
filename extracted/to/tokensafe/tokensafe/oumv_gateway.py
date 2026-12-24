@@ -202,7 +202,9 @@ class OUMVGateway:
         """Per-workspace endpoint state: {"fe", "be", "last_scan"}."""
         key = cls._ws_key(workspace_dir)
         with cls._states_lock:
-            return cls._workspace_states.setdefault(key, {"fe": None, "be": None, "last_scan": 0.0})
+            st = cls._workspace_states.setdefault(key, {"fe": None, "be": None, "services": {}, "last_scan": 0.0})
+            st.setdefault("services", {})
+            return st
 
     @classmethod
     def _states_snapshot(cls) -> List[Tuple[str, Dict[str, Any]]]:
@@ -597,6 +599,23 @@ class OUMVGateway:
                 # A corrupt registry must be reported, never silently trusted.
                 cls._record_stale(st, None, None, f"{os.path.basename(lp)} is unreadable: {exc}")
                 continue
+            raw_services = data.get("services")
+            if isinstance(raw_services, (list, dict)):
+                iter_svcs = raw_services if isinstance(raw_services, list) else [dict(v, name=k) for k, v in raw_services.items() if isinstance(v, dict)]
+                for svc_item in iter_svcs:
+                    if not isinstance(svc_item, dict):
+                        continue
+                    s_name = str(svc_item.get("name") or "").strip()
+                    s_url = str(svc_item.get("url") or "").strip()
+                    if s_name and s_url:
+                        st.setdefault("services", {})[s_name] = {
+                            "name": s_name,
+                            "role": str(svc_item.get("role") or "backend"),
+                            "url": s_url,
+                            "authToken": svc_item.get("authToken") or svc_item.get("sessionToken"),
+                            "source": "descriptor",
+                            "workspaceRoot": str(svc_item.get("workspaceRoot") or data.get("workspaceRoot") or workspace_dir),
+                        }
             for kind, slot, default_name in (
                 ("frontend", "fe", "tokensafe-ui"),
                 ("backend", "be", "tokensafe-backend"),
@@ -1226,9 +1245,85 @@ class OUMVGateway:
         return None, raw.strip() or str(exc)
 
     @classmethod
+    def register_service(
+        cls,
+        name: str,
+        url: str,
+        role: str = "backend",
+        workspace_dir: Optional[str] = None,
+        auth_token: Optional[str] = None,
+        meta: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Registers a named service in the multi-service OUMV registry (TS-INT-01)."""
+        svc_name = str(name or "").strip()
+        if not svc_name or not url:
+            raise ValueError("service name and url are required")
+        st = cls._state_for(workspace_dir)
+        entry: Dict[str, Any] = {
+            "name": svc_name,
+            "role": role,
+            "url": url,
+            "source": "registered",
+            "workspaceRoot": cls._ws_key(workspace_dir),
+        }
+        if auth_token:
+            entry["authToken"] = auth_token
+        if meta:
+            entry["meta"] = dict(meta)
+        st.setdefault("services", {})[svc_name] = entry
+        if role == "frontend" and not st.get("fe"):
+            st["fe"] = entry
+        elif role == "backend" and not st.get("be"):
+            st["be"] = entry
+        return entry
+
+    @classmethod
+    def list_services(cls, workspace_dir: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        """Returns all known named services (fe, be, descriptor services[], env TOKENSAFE_SERVICES)."""
+        st = cls._state_for(workspace_dir)
+        svcs: Dict[str, Dict[str, Any]] = dict(st.get("services") or {})
+        if st.get("fe"):
+            svcs.setdefault(str(st["fe"].get("name") or "frontend"), st["fe"])
+        if st.get("be"):
+            svcs.setdefault(str(st["be"].get("name") or "backend"), st["be"])
+        raw_env = os.environ.get("TOKENSAFE_SERVICES", "").strip()
+        if raw_env:
+            if raw_env.startswith("[") or raw_env.startswith("{"):
+                try:
+                    parsed = json.loads(raw_env)
+                    items = parsed.items() if isinstance(parsed, dict) else [(x.get("name"), x) for x in parsed if isinstance(x, dict)]
+                    for k, v in items:
+                        if not k:
+                            continue
+                        if isinstance(v, str):
+                            svcs.setdefault(str(k), {"name": str(k), "role": "backend", "url": v, "source": "env"})
+                        elif isinstance(v, dict) and v.get("url"):
+                            svcs.setdefault(str(k), {"name": str(k), "role": str(v.get("role") or "backend"), "url": str(v["url"]), "source": "env"})
+                except ValueError:
+                    pass
+            else:
+                for part in raw_env.split(","):
+                    if "=" in part:
+                        k, v = part.split("=", 1)
+                        k, v = k.strip(), v.strip()
+                        if k and v:
+                            svcs.setdefault(k, {"name": k, "role": "backend", "url": v, "source": "env"})
+        return svcs
+
+    @classmethod
+    def get_service(cls, name: str, workspace_dir: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        return cls.list_services(workspace_dir=workspace_dir).get(name)
+
+    @classmethod
     def _resolve_client_url(cls, runtime: str = "auto", target: Optional[str] = None, workspace_dir: Optional[str] = None) -> str:
         fe, be = cls.get_endpoints(workspace_dir=workspace_dir)
 
+        if runtime and runtime.startswith("service:"):
+            svc_name = runtime.split(":", 1)[1].strip()
+            svc = cls.get_service(svc_name, workspace_dir=workspace_dir)
+            if not svc or not svc.get("url"):
+                raise RuntimeError(f"Named OUMV service '{svc_name}' not found in registry")
+            return svc["url"]
         if runtime == "frontend":
             if not fe:
                 raise RuntimeError("No active frontend runtime detected on ports 5173/3000")
@@ -2467,11 +2562,42 @@ class OUMVGateway:
         # A live verify dispatches application code (handlers, DOM actions):
         # policy applies. The static subset above executes nothing.
         cls._enforce_write_policy(workspace_dir, "verify")
+        _payload_dict = payload if isinstance(payload, dict) else {}
+        if isinstance(_payload_dict.get("chain"), list) and _payload_dict.get("chain"):
+            return cls.verify_chain(
+                steps=_payload_dict["chain"],
+                workspace_dir=workspace_dir,
+                sandbox=sandbox,
+                side_effects=_payload_dict.get("sideEffects"),
+            )
+        _expect_arg = _payload_dict.get("expect")
+        _golden_mode = _payload_dict.get("golden", "auto")
+        _strict_golden = bool(_payload_dict.get("strictGolden"))
+        _contract_schema = _payload_dict.get("contractSchema")
+        _bypass_sandbox = bool(_payload_dict.get("bypassSandbox"))
+        _side_effects = _payload_dict.get("sideEffects")
+        _sandbox_session = _payload_dict.get("sandboxSession")
+        _traceparent = _payload_dict.get("traceparent")
+        _auto_control_ab = _payload_dict.get("autoControlAb", True)
+        _internal_ab = bool(_payload_dict.get("_internalAb"))
+        _direct_url_override = _payload_dict.get("directUrl")
         params = {
             "target": target,
             "action": action,
             "payload": payload or {},
         }
+        if isinstance(_expect_arg, dict):
+            params["expect"] = _expect_arg
+        if isinstance(_contract_schema, dict):
+            params["contractSchema"] = _contract_schema
+        if _bypass_sandbox:
+            params["bypassSandbox"] = True
+        if isinstance(_side_effects, dict):
+            params["sideEffects"] = _side_effects
+        if _sandbox_session:
+            params["sandboxSession"] = str(_sandbox_session)
+        if _traceparent:
+            params["traceparent"] = str(_traceparent)
         # §4.5/§18 (revision v1.18): `verify.sandbox` is only meaningful when the
         # runtime advertises sandboxRollback. Sending it to an older runtime used
         # to execute the probe unsandboxed; refuse before the call.
@@ -2479,12 +2605,14 @@ class OUMVGateway:
             handshake = cls._handshake(url) or {}
             capabilities = handshake.get("capabilities") if isinstance(handshake, dict) else {}
             verify_caps = capabilities.get("verify") if isinstance(capabilities, dict) else {}
-            if not (isinstance(verify_caps, dict) and verify_caps.get("sandboxRollback")):
+            req_mode = str(sandbox.get("mode")).lower()
+            needed_cap = "sandboxEphemeral" if req_mode == "ephemeral" else "sandboxRollback"
+            if not (isinstance(verify_caps, dict) and verify_caps.get(needed_cap)):
                 return {
                     "status": "unsupported",
                     "code": -32006,
                     "reason": "capability_not_advertised",
-                    "message": "verify.sandboxRollback is not advertised by this runtime; the sandbox request was not sent.",
+                    "message": f"verify.{needed_cap} is not advertised by this runtime; the sandbox request was not sent.",
                 }
             params["sandbox"] = sandbox
         res = cls._rpc_call(url, "oumv/verify", params)
@@ -2554,7 +2682,277 @@ class OUMVGateway:
                     record_swallowed("oumv_gateway.verify_ledger", _exc)
                 except Exception as _ts_exc:
                     _ts_record_swallowed('oumv_gateway', _ts_exc)
+            # TS-INT-22: Explicit transportStatus vs assertionStatus separation
+            _sc = res.get("statusCode")
+            if "transportStatus" not in res:
+                res["transportStatus"] = "passed" if (isinstance(_sc, int) and _sc < 400) or (res.get("status") == "passed") else "failed"
+            _raw_body = (res.get("diff") or {}).get("responseBody") if isinstance(res.get("diff"), dict) else None
+            _parsed_body = _raw_body
+            if isinstance(_raw_body, str):
+                try:
+                    _parsed_body = json.loads(_raw_body)
+                except ValueError:
+                    pass
+            # TS-INT-10: Gateway fallback evaluation for expect assertions
+            if isinstance(_expect_arg, dict) and res.get("assertionStatus") in (None, "not_checked"):
+                try:
+                    from tokensafe.oumv_expect import evaluate_expect
+                    a_status, mismatches = evaluate_expect(
+                        _expect_arg,
+                        status_code=_sc if isinstance(_sc, int) else None,
+                        body=_parsed_body,
+                        state=res.get("diff") if isinstance(res.get("diff"), dict) else None,
+                    )
+                    res["assertionStatus"] = a_status
+                    if mismatches:
+                        res["assertionMismatches"] = mismatches
+                        res["status"] = "failed"
+                except Exception as _ts_exc:
+                    res.setdefault("adapterWarnings", []).append(f"expect evaluator warning: {_ts_exc}")
+            res.setdefault("assertionStatus", "not_checked")
+            # TS-INT-11: OpenAPI / JSON Schema response contract validation
+            if "contractValidation" not in res:
+                try:
+                    from tokensafe.oumv_contract import validate_verify_response_contract
+                    cv = validate_verify_response_contract(
+                        workspace_dir=workspace_dir or get_active_workspace() or safe_getcwd(),
+                        target=target,
+                        status_code=_sc if isinstance(_sc, int) else None,
+                        body=_parsed_body,
+                        explicit_schema=_contract_schema if isinstance(_contract_schema, dict) else None,
+                    )
+                    if cv.get("status") != "unavailable" or isinstance(_contract_schema, dict):
+                        res["contractValidation"] = cv
+                        if cv.get("status") == "failed":
+                            res["status"] = "failed"
+                except Exception as _ts_exc:
+                    res.setdefault("adapterWarnings", []).append(f"contract validation warning: {_ts_exc}")
+            # Auto-expect synthesized from route contract when caller did not supply expect
+            if _expect_arg is None and _expect_arg is not False and res.get("assertionStatus") in (None, "not_checked") and _parsed_body is not None:
+                try:
+                    from tokensafe.oumv_contract import find_route_response_schema
+                    from tokensafe.oumv_expect import evaluate_expect, synthesize_default_expect
+                    _ws_c = workspace_dir or get_active_workspace() or safe_getcwd()
+                    _rs, _rroot, _ = find_route_response_schema(_ws_c, target, _sc, explicit_schema=_contract_schema if isinstance(_contract_schema, dict) else None)
+                    _auto_exp = synthesize_default_expect(status_code=_sc if isinstance(_sc, int) else None, contract_schema=_rs, root_doc=_rroot)
+                    if _auto_exp:
+                        a_status, mismatches = evaluate_expect(_auto_exp, status_code=_sc if isinstance(_sc, int) else None, body=_parsed_body, state=res.get("diff") if isinstance(res.get("diff"), dict) else None)
+                        res["assertionStatus"] = a_status
+                        res["autoExpect"] = True
+                        if "auto-expect from route contract" not in checked:
+                            checked.append("auto-expect from route contract")
+                        if mismatches:
+                            res["assertionMismatches"] = mismatches
+                            res["status"] = "failed"
+                except Exception as _ts_exc:
+                    res.setdefault("adapterWarnings", []).append(f"auto-expect warning: {_ts_exc}")
+            # Record contract validation in scope.checked when it ran
+            if isinstance(res.get("contractValidation"), dict) and res["contractValidation"].get("status") in ("passed", "failed"):
+                if "contract validation (auto)" not in checked:
+                    checked.append("contract validation (auto)")
+            # TS-INT-12 + v2 auto-golden capture/compare
+            if _golden_mode in ("capture", "compare", "auto"):
+                try:
+                    from tokensafe.oumv_golden import capture_golden, compare_golden
+                    _ws_g = workspace_dir or get_active_workspace() or safe_getcwd()
+                    if _golden_mode == "capture":
+                        res["golden"] = capture_golden(_ws_g, target, res)
+                    elif _golden_mode == "compare":
+                        cmp_res = compare_golden(_ws_g, target, res)
+                        res["golden"] = cmp_res
+                        if cmp_res.get("baselineFound") and not cmp_res.get("matched"):
+                            res["status"] = "failed"
+                    elif _golden_mode == "auto" and res.get("mode") != "OFFLINE_STATIC_VERIFY":
+                        cmp_res = compare_golden(_ws_g, target, res)
+                        if cmp_res.get("baselineFound"):
+                            cmp_res["autoGolden"] = True
+                            res["golden"] = cmp_res
+                            if "golden structural diff (auto)" not in checked:
+                                checked.append("golden structural diff (auto)")
+                            if not cmp_res.get("matched"):
+                                res["goldenDrift"] = True
+                                if _strict_golden:
+                                    res["status"] = "failed"
+                        elif (isinstance(_sc, int) and _sc < 400) and str(res.get("status") or "").lower() != "failed":
+                            cap = capture_golden(_ws_g, target, res)
+                            cap["autoCaptured"] = True
+                            res["golden"] = cap
+                except Exception as _ts_exc:
+                    res.setdefault("adapterWarnings", []).append(f"golden snapshot warning: {_ts_exc}")
+            # v2 auto-escalation to verify_control_ab on ambiguous/sandbox failures
+            _failed_now = str(res.get("status") or "").lower() == "failed" or (isinstance(_sc, int) and _sc >= 500)
+            _ambiguous = (
+                res.get("faultOrigin") in (None, "unknown", "sandbox", "oumv_adapter")
+                or bool(res.get("adapterWarnings"))
+                or bool(sandbox)
+            )
+            if _auto_control_ab and not _internal_ab and _failed_now and _ambiguous:
+                try:
+                    parts = (target or "").strip().split(None, 1)
+                    meth = parts[0].upper() if len(parts) == 2 and parts[0].isupper() else "GET"
+                    if meth in ("GET", "HEAD") and _direct_url_override:
+                        ab = cls.verify_control_ab(target=target, direct_url=str(_direct_url_override), payload=payload, workspace_dir=workspace_dir, sandbox=sandbox, _oumv_res=res)
+                        res["controlAb"] = {k: v for k, v in ab.items() if k != "oumvResult"}
+                        if ab.get("faultOrigin"):
+                            res["faultOrigin"] = ab["faultOrigin"]
+                        if ab.get("agentGuardrail"):
+                            res["agentGuardrail"] = ab["agentGuardrail"]
+                    elif meth in ("POST", "PUT", "PATCH", "DELETE") and isinstance(sandbox, dict) and str(sandbox.get("mode") or "").lower() == "rollback":
+                        hs = cls._handshake(url) or {}
+                        vc = (hs.get("capabilities") or {}).get("verify") if isinstance(hs, dict) else {}
+                        if isinstance(vc, dict) and vc.get("sandboxEphemeral"):
+                            eph_payload = dict(_payload_dict)
+                            eph_payload["_internalAb"] = True
+                            eph_payload["autoControlAb"] = False
+                            eph_res = cls.verify(target=target, action=action, payload=eph_payload, runtime=runtime, workspace_dir=workspace_dir, sandbox={"mode": "ephemeral"})
+                            eph_ok = isinstance(eph_res, dict) and str(eph_res.get("status") or "").lower() == "passed"
+                            res["controlAb"] = {
+                                "target": target,
+                                "controlMode": "ephemeral",
+                                "rollbackStatus": res.get("status"),
+                                "ephemeralStatus": eph_res.get("status") if isinstance(eph_res, dict) else "error",
+                                "faultOrigin": "sandbox" if eph_ok else "application",
+                            }
+                            if eph_ok:
+                                res["faultOrigin"] = "sandbox"
+                                res["agentGuardrail"] = (
+                                    "Failure reproduced ONLY under rollback sandbox (ephemeral passed) — do NOT edit application business code; "
+                                    "verify with sandbox={mode:'ephemeral'} or native tests."
+                                )
+                except Exception as _ts_exc:
+                    res.setdefault("adapterWarnings", []).append(f"auto control-ab warning: {_ts_exc}")
         return res
+
+    @classmethod
+    def verify_control_ab(
+        cls,
+        target: str,
+        direct_url: Optional[str] = None,
+        payload: Optional[dict] = None,
+        workspace_dir: Optional[str] = None,
+        sandbox: Optional[dict] = None,
+        _oumv_res: Optional[dict] = None,
+    ) -> Dict[str, Any]:
+        """A/B control check comparing OUMV/sandbox verify vs direct HTTP request (TS-INT-22)."""
+        if _oumv_res is not None:
+            oumv_res = _oumv_res
+        else:
+            p = dict(payload) if isinstance(payload, dict) else {}
+            p["_internalAb"] = True
+            p["autoControlAb"] = False
+            oumv_res = cls.verify(target=target, payload=p, workspace_dir=workspace_dir, sandbox=sandbox)
+        parts = (target or "").strip().split(None, 1)
+        method = parts[0].upper() if len(parts) == 2 and parts[0].isupper() else "GET"
+        path = parts[1] if len(parts) == 2 and parts[0].isupper() else target
+        # Safe read-only bypass check
+        direct_status = None
+        direct_error = None
+        if method in ("GET", "HEAD") and direct_url:
+            try:
+                req = urllib.request.Request(direct_url.rstrip("/") + (path if path.startswith("/") else "/" + path), method=method)
+                with urllib.request.urlopen(req, timeout=5.0) as resp:
+                    direct_status = resp.status
+            except urllib.error.HTTPError as he:
+                direct_status = he.code
+            except Exception as exc:
+                direct_error = str(exc)
+
+        oumv_failed = isinstance(oumv_res, dict) and str(oumv_res.get("status") or "").lower() == "failed"
+        direct_ok = direct_status is not None and direct_status < 400
+        adapter_fault = oumv_failed and direct_ok
+        out: Dict[str, Any] = {
+            "target": target,
+            "oumvStatus": oumv_res.get("status") if isinstance(oumv_res, dict) else "error",
+            "oumvStatusCode": oumv_res.get("statusCode") if isinstance(oumv_res, dict) else None,
+            "directStatusCode": direct_status,
+            "directError": direct_error,
+            "faultOrigin": ("sandbox" if sandbox else "oumv_adapter") if adapter_fault else ("application" if oumv_failed else None),
+            "oumvResult": oumv_res,
+        }
+        if adapter_fault:
+            out["agentGuardrail"] = (
+                "Failure reproduced ONLY under OUMV adapter/sandbox — do NOT edit application business code; "
+                "verify with native tests or bypass sandbox."
+            )
+        return out
+
+    @classmethod
+    def verify_chain(
+        cls,
+        steps: List[Dict[str, Any]],
+        workspace_dir: Optional[str] = None,
+        sandbox: Optional[dict] = None,
+        side_effects: Optional[dict] = None,
+    ) -> Dict[str, Any]:
+        """Distributed cross-service verify propagating X-OUMV-Sandbox-Session and traceparent."""
+        import uuid as _uuid
+        session_id = f"oumv-{_uuid.uuid4().hex[:16]}"
+        traceparent = f"00-{_uuid.uuid4().hex}-{_uuid.uuid4().hex[:16]}-01"
+        chain_results: List[Dict[str, Any]] = []
+        merged_diffs: List[Dict[str, Any]] = []
+        merged_se: List[Dict[str, Any]] = []
+        first_fault: Optional[str] = None
+        all_passed = True
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            svc = str(step.get("service") or "").strip()
+            tgt = str(step.get("target") or "").strip()
+            if not tgt:
+                continue
+            step_payload = dict(step.get("payload") or {}) if isinstance(step.get("payload"), dict) else {}
+            step_payload["sandboxSession"] = session_id
+            step_payload["traceparent"] = traceparent
+            if isinstance(step.get("expect"), dict):
+                step_payload["expect"] = step["expect"]
+            se = step.get("sideEffects") if isinstance(step.get("sideEffects"), dict) else side_effects
+            if isinstance(se, dict):
+                step_payload["sideEffects"] = se
+            rt = f"service:{svc}" if svc else "auto"
+            sres = cls.verify(target=tgt, payload=step_payload, runtime=rt, workspace_dir=workspace_dir, sandbox=sandbox)
+            st = str(sres.get("status") or "failed").lower() if isinstance(sres, dict) else "failed"
+            if st != "passed":
+                all_passed = False
+            fo = sres.get("faultOrigin") if isinstance(sres, dict) else None
+            if fo and not first_fault:
+                first_fault = str(fo)
+            entry: Dict[str, Any] = {
+                "service": svc or "default",
+                "target": tgt,
+                "status": "passed" if st == "passed" else ("unsupported" if st == "unsupported" else "failed"),
+            }
+            if isinstance(sres, dict):
+                if isinstance(sres.get("statusCode"), int):
+                    entry["statusCode"] = sres["statusCode"]
+                if fo:
+                    entry["faultOrigin"] = fo
+                dbd = sres.get("dbDiff")
+                if isinstance(dbd, dict):
+                    entry["dbDiff"] = dbd
+                    for td in dbd.get("tableDiffs") or []:
+                        if isinstance(td, dict):
+                            prefixed = dict(td)
+                            prefixed["table"] = f"{svc}:{td.get('table')}" if svc else str(td.get("table") or "")
+                            merged_diffs.append(prefixed)
+                se_cap = sres.get("sideEffectsCaptured")
+                if isinstance(se_cap, list) and se_cap:
+                    entry["sideEffectsCaptured"] = se_cap
+                    merged_se.extend(se_cap)
+            chain_results.append(entry)
+        out: Dict[str, Any] = {
+            "status": "passed" if all_passed and chain_results else "failed",
+            "sandboxSession": session_id,
+            "traceparent": traceparent,
+            "distributedChain": chain_results,
+            "diff": {"chainSteps": len(chain_results)},
+        }
+        if merged_diffs:
+            out["dbDiff"] = {"rollback": bool(sandbox and sandbox.get("mode") == "rollback"), "tableDiffs": merged_diffs}
+        if merged_se:
+            out["sideEffectsCaptured"] = merged_se
+        if first_fault:
+            out["faultOrigin"] = first_fault
+        return out
 
     @classmethod
     def _static_verify(cls, target: str, action: str, payload: dict, workspace_dir: Optional[str], sandbox: Optional[dict]) -> Dict[str, Any]:
@@ -2718,6 +3116,19 @@ class OUMVGateway:
             except Exception as exc:
                 checks["staticSurface"] = {"status": "unavailable", "reason": str(exc)}
 
+        if isinstance(payload, dict) and payload and raw.startswith(("/", "POST ", "PUT ", "PATCH ")):
+            try:
+                from tokensafe.schema_constraints import validate_payload_against_schema
+                sc_res = validate_payload_against_schema(ws, raw, payload)
+                if sc_res.get("status") != "unavailable":
+                    checks["schemaConstraints"] = sc_res
+                    checked.append("static schema constraints")
+                    if sc_res.get("status") == "failed":
+                        for v in sc_res.get("violations", []):
+                            failures.append(f"schema constraint violation: {v.get('message')}")
+            except Exception as _ts_exc:
+                _ts_record_swallowed("oumv_gateway.schema_constraints", _ts_exc)
+
         checks["action"] = {
             "requested": action,
             "executed": False,
@@ -2793,21 +3204,33 @@ class OUMVGateway:
     # 6. Tool: oumv_graph — unified cross-stack intelligence graph (spec §11)
     @classmethod
     def graph(cls, query: str = "overview", target: Optional[str] = None, workspace_dir: Optional[str] = None) -> Any:
-        """Unified graph over static + runtime evidence, with §11.4-style queries."""
+        """Unified & federated graph over static + contract + runtime evidence."""
         fe, be = cls.get_endpoints(workspace_dir=workspace_dir)
-        from tokensafe.cross_stack import build_unified_graph, who_depends_on, impact_from_graph
+        svcs = cls.list_services(workspace_dir=workspace_dir)
+        from tokensafe.cross_stack import (
+            build_federated_graph,
+            build_unified_graph,
+            discover_federated_repos,
+            impact_from_graph,
+            who_depends_on,
+        )
 
         ws = workspace_dir or get_active_workspace()
 
         q = (query or "overview").strip()
+        if q == "federated":
+            return build_federated_graph(workspace_dir=ws, services=svcs, rpc_call=cls._rpc_call)
         if q == "who_depends_on":
-            full = build_unified_graph(workspace_dir=ws, fe=fe, be=be, rpc_call=cls._rpc_call)
+            full = build_unified_graph(workspace_dir=ws, fe=fe, be=be, services=svcs, rpc_call=cls._rpc_call)
             return who_depends_on(target or "", full)
         if q == "impact":
-            full = build_unified_graph(workspace_dir=ws, fe=fe, be=be, rpc_call=cls._rpc_call)
+            full = build_unified_graph(workspace_dir=ws, fe=fe, be=be, services=svcs, rpc_call=cls._rpc_call)
             return impact_from_graph(target or "", full)
 
-        g = build_unified_graph(workspace_dir=ws, fe=fe, be=be, rpc_call=cls._rpc_call)
+        if ws and discover_federated_repos(ws):
+            g = build_federated_graph(workspace_dir=ws, services=svcs, rpc_call=cls._rpc_call)
+        else:
+            g = build_unified_graph(workspace_dir=ws, fe=fe, be=be, services=svcs, rpc_call=cls._rpc_call)
         if target:
             t = target.lower()
             g["nodes"] = [n for n in g["nodes"] if t in str(n).lower()][:50]

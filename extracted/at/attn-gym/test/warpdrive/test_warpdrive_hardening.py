@@ -16,12 +16,14 @@ pytest.importorskip("cutlass.cute")
 
 import cutlass
 from cuda.bindings import driver as cuda
-from cutlass import cute, pipeline
+from cutlass import Int32, cute, pipeline
 from cutlass.cute.nvgpu import cpasync, tcgen05
+from kernel_ptx import compile_ptx
 
 from attn_gym.testing.warpdrive import raises_protocol
 from attn_gym.warpdrive import (
     Barriers,
+    Cluster,
     Consumer,
     CtaPair,
     Producer,
@@ -43,12 +45,15 @@ from attn_gym.warpdrive import (
 )
 from attn_gym.warpdrive.cache import compile_tvm_ffi, jit_cache, make_fake_compact_tensor
 from attn_gym.warpdrive.examples.gemm import Gemm, GemmParams
+from attn_gym.warpdrive.examples.persistent_gemm import PersistentGemm, compile_persistent_gemm
 from attn_gym.warpdrive.examples.raw_interop import (
     WORDS,
     RawInterop,
     compile_raw_interop,
     raw_interop,
 )
+from attn_gym.warpdrive.primitives.ragged_tma import descriptor_at
+from attn_gym.warpdrive.primitives.tma_tiles import TiledTma, wrap_tma
 
 TILE_ROWS = 64  # one 64x64 bf16 TMA tile per stage
 TILE_BYTES = TILE_ROWS * 64 * 2
@@ -79,7 +84,10 @@ class _TmaToy(WarpSpecialized):
     @role(warps=0)
     @cute.jit
     def load(self, ld: Producer, ctx):
-        for i in cutlass.range(ctx.n, unroll=1):
+        trips = ctx.n
+        if cutlass.const_expr(self.mode == "bulk_lane_loop"):
+            trips = ctx.n if cute.arch.lane_idx() == 0 else 0
+        for i in cutlass.range(trips, unroll=1):
             if cutlass.const_expr(self.mode == "token"):
                 token = ld.try_acquire()
                 h = ld.acquire(token=token)
@@ -87,20 +95,14 @@ class _TmaToy(WarpSpecialized):
                 h = ld.acquire()
             if cutlass.const_expr(self.mode == "opaque"):
                 # The barrier reaches the copy through a pointer the layer did not hand out.
-                bar = cute.make_ptr(
-                    cutlass.Int64, h.barrier.toint(), cute.AddressSpace.smem, assumed_align=8
-                )
-                cute.copy(
-                    ctx.tma, ctx.tg[None, i % ctx.tiles], ctx.ts[None, h.index], tma_bar_ptr=bar
-                )
+                bar = cute.make_ptr(cutlass.Int64, h.barrier.toint(), cute.AddressSpace.smem, assumed_align=8)
+                cute.copy(ctx.tma, ctx.tg[None, i % ctx.tiles], ctx.ts[None, h.index], tma_bar_ptr=bar)
             elif cutlass.const_expr(self.mode in ("half_opaque", "mixed_end")):
                 # Two copies of the tile per stage (Tma(2 x tile)); only one through h.barrier.
                 src, dst = ctx.tg[None, i % ctx.tiles], ctx.ts[None, h.index]
                 cute.copy(ctx.tma, src, dst, tma_bar_ptr=h.barrier)
                 if cutlass.const_expr(self.mode == "half_opaque"):
-                    other = cute.make_ptr(
-                        cutlass.Int64, h.barrier.toint(), cute.AddressSpace.smem, assumed_align=8
-                    )
+                    other = cute.make_ptr(cutlass.Int64, h.barrier.toint(), cute.AddressSpace.smem, assumed_align=8)
                 else:
                     other = ld.full_barrier(h.index)
                 cute.copy(ctx.tma, src, dst, tma_bar_ptr=other)
@@ -114,9 +116,7 @@ class _TmaToy(WarpSpecialized):
                     )
             elif cutlass.const_expr(self.mode == "rawptr"):
                 bar = self.barrier_ptr("ld") + h.index  # the full barrier, not handed out
-                cute.copy(
-                    ctx.tma, ctx.tg[None, i % ctx.tiles], ctx.ts[None, h.index], tma_bar_ptr=bar
-                )
+                cute.copy(ctx.tma, ctx.tg[None, i % ctx.tiles], ctx.ts[None, h.index], tma_bar_ptr=bar)
             elif cutlass.const_expr(self.mode == "bulk"):
                 # A cp.async.bulk (non-tensor) copy of the whole tile, like FA4 bwd's LSE rows;
                 # bulk copies do not elect a lane themselves.
@@ -125,15 +125,29 @@ class _TmaToy(WarpSpecialized):
             elif cutlass.const_expr(self.mode == "bulk_lane0"):
                 if cute.arch.lane_idx() == 0:  # a generic branch, not elect_one(): not counted
                     cute.copy(ctx.bulk, *self.flat(ctx, i, h), mbar_ptr=h.barrier)
-            elif cutlass.const_expr(self.mode == "bulk_direct"):
-                # Every lane of the warp issues the copy: 32 x the bytes (never launched).
+            elif cutlass.const_expr(self.mode == "bulk_shared_unknown"):
+                bar = h.barrier
+                src, dst = self.flat(ctx, i, h)
+                cute.copy(ctx.bulk, src, dst, mbar_ptr=bar)
+                cute.copy(ctx.bulk, src, dst, mbar_ptr=bar)
+                atom = ctx.bulk
+                for _ in cutlass.range(ctx.n, unroll=1):
+                    atom = cute.make_copy_atom(cpasync.CopyBulkG2SOp(), cutlass.BFloat16)
+                cute.copy(atom, src, dst, mbar_ptr=bar)
+            elif cutlass.const_expr(self.mode in ("bulk_repeat", "bulk_dynamic_repeat")):
+                trips_per_stage = cutlass.Int32(2) if cutlass.const_expr(self.mode == "bulk_repeat") else ctx.n
+                for _ in cutlass.range(trips_per_stage, unroll=1):
+                    cute.copy(ctx.bulk, *self.flat(ctx, i, h), mbar_ptr=h.barrier)
+            elif cutlass.const_expr(
+                self.mode in ("bulk_direct", "bulk_lane_loop", "bulk_twice", "bulk_empty", "bulk_exact")
+            ):
                 cute.copy(ctx.bulk, *self.flat(ctx, i, h), mbar_ptr=h.barrier)
+                if cutlass.const_expr(self.mode == "bulk_twice"):
+                    cute.copy(ctx.bulk, *self.flat(ctx, i, h), mbar_ptr=h.barrier)
             elif cutlass.const_expr(self.mode == "optout"):
                 with unchecked("tma", reason="toy: atom verified by hand"):
                     bar = h.barrier
-                cute.copy(
-                    ctx.tma, ctx.tg[None, i % ctx.tiles], ctx.ts[None, h.index], tma_bar_ptr=bar
-                )
+                cute.copy(ctx.tma, ctx.tg[None, i % ctx.tiles], ctx.ts[None, h.index], tma_bar_ptr=bar)
             else:
                 cute.copy(
                     ctx.tma,
@@ -175,9 +189,9 @@ class _TmaToy(WarpSpecialized):
             tma, 0, cute.make_layout(1), cute.group_modes(s, 0, 2), cute.group_modes(tg, 0, 2)
         )
         bulk = cute.make_copy_atom(cpasync.CopyBulkG2SOp(), cutlass.BFloat16)
-        ctx = SimpleNamespace(
-            tma=tma, tg=tgp, ts=ts, s=s, g=g, bulk=bulk, out=out, n=n, tiles=tiles, delay=delay
-        )
+        if cutlass.const_expr(self.mode in ("bulk_empty", "bulk_exact")):
+            n = cutlass.Int32(0 if self.mode == "bulk_empty" else 2)
+        ctx = SimpleNamespace(tma=tma, tg=tgp, ts=ts, s=s, g=g, bulk=bulk, out=out, n=n, tiles=tiles, delay=delay)
         self.run_roles(ctx)
 
     @cute.jit
@@ -254,20 +268,21 @@ def make_tma_toy(cluster, consumer_cta="all", group="ONE", tx=TILE_BYTES, mode="
     return cls(cluster, group, tx, mode)
 
 
-@jit_cache
-def compile_tma_toy(op):
+def tma_toy_args():
     src = make_fake_compact_tensor(cutlass.BFloat16, (cute.sym_int(divisibility=64), 64))
     out = make_fake_compact_tensor(cutlass.Float32, (cute.sym_int(),), assumed_align=4)
-    name = f"warpdrive_tma_toy_{op.key}"
-    return compile_tvm_ffi(op, src, out, cutlass.Int32(1), cutlass.Int64(0), name=name)
+    return src, out, cutlass.Int32(1), cutlass.Int64(0)
+
+
+@jit_cache
+def compile_tma_toy(op):
+    return compile_tvm_ffi(op, *tma_toy_args(), name=f"warpdrive_tma_toy_{op.key}")
 
 
 @pytest.mark.parametrize("mode", ["backedge", "zero_trip", "straight_line"])
 def test_preview_read_fenced_on_every_releasing_path(requires_blackwell, mode, tmp_path):
-    with ptx_check.capture_ptx(tmp_path):
-        compile_tma_toy.__wrapped__(_PreviewPassToy(SingleCta(), mode=mode))
-    (path,) = tmp_path.glob("*.ptx")
-    ((_, first, body, _),) = ptx_check._kernels(ptx_check.read_ptx(path))
+    ptx = compile_ptx(tmp_path, compile_tma_toy, _PreviewPassToy(SingleCta(), mode=mode))
+    ((_, first, body, _),) = ptx_check._kernels(ptx)
     code, labels = ptx_check._parse(body, first, {})
     reads = [pc for pc, ins in enumerate(code) if ins.opcode.startswith("ld.shared.")]
     # The only ordinary arrivals are the consumer's EMPTY signals. The producer arms FULL
@@ -286,7 +301,7 @@ def test_preview_read_fenced_on_every_releasing_path(requires_blackwell, mode, t
             ins = code[i]
             if ins.opcode == "fence.proxy.async.shared::cta" and not ins.guard:
                 continue
-            assert i not in releases, f"{path}:{ins.line}: unfenced read at line {code[pc].line}"
+            assert i not in releases, f"{mode} PTX line {ins.line}: unfenced read at line {code[pc].line}"
             work.extend(ptx_check._next(code, labels, i, None if ins.guard else True))
 
 
@@ -316,12 +331,10 @@ def run_tma_toy(op, n=7, tiles=3, delay=0):
     ],
     ids=["single", "pair_scoped", "pair_local", "bulk"],
 )
-def test_tma_check_accepts_matching_atoms(
-    requires_blackwell, cluster, consumer_cta, group, mode, verified
-):
+def test_tma_check_accepts_matching_atoms(requires_blackwell, cluster, consumer_cta, group, mode, verified):
     op = make_tma_toy(cluster, consumer_cta, group, mode=mode)
     with warnings.catch_warnings():
-        warnings.simplefilter("error")  # a verified kernel emits no "unverified" warning
+        warnings.simplefilter("error")
         run_tma_toy(op)
     assert f"tma       verified {verified}, {TILE_BYTES} B/stage per CTA @ " in op.describe()
 
@@ -366,6 +379,7 @@ SINGLE = {"cluster": SingleCta()}
             {**SINGLE, "tx": 2 * TILE_BYTES, "mode": "bulk"},
             rf"deliver {TILE_BYTES} bytes, but the layer arms {2 * TILE_BYTES} .*never completes",
         ),
+        ({**SINGLE, "mode": "bulk_direct"}, r"every lane issues .*bulk copy.*elect_one\(\)"),
         # Pair-scoped: the leader arms 2 x Tma(tx); each CTA must copy tx.
         (
             {**PAIR, "tx": 2 * TILE_BYTES},
@@ -378,6 +392,7 @@ SINGLE = {"cluster": SingleCta()}
         "bulk_on_pair",
         "short_tx",
         "long_tx",
+        "bulk_direct",
         "pair_tx",
     ],
 )
@@ -388,15 +403,21 @@ def test_tma_check_rejects_hanging_kernels(toy, message):
     raises_protocol(rf"(?s)test_warpdrive_hardening\.py:.*{message}", lambda: compile_tma_toy(op))
 
 
-def test_tma_check_fails_open_on_opaque_barrier(requires_blackwell):
-    """A barrier pointer not issued by the layer is unverified, not rejected.
-
-    The kernel still runs, describe() reports it unverified, and one warning is emitted.
-    """
+@pytest.mark.filterwarnings("error:warpdrive. TMA check could not verify:UserWarning")
+def test_tma_check_fails_open_on_opaque_barrier(requires_blackwell, traced_compiles):
+    """Only a fresh checked trace warns; every build retains the unverified result."""
+    compile_tma_toy.cache_clear()
     op = make_tma_toy(SingleCta(), mode="opaque")
+    run_tma_toy(op)
+    assert "tma       unverified (barrier taken at test_warpdrive_hardening.py:" in op.describe()
+
+    checked = op.with_settings(checked=True)
     with pytest.warns(UserWarning, match=r"TMA check could not verify channel\(s\) \['ld'\]"):
-        run_tma_toy(op)
-    assert "tma       unverified (barrier taken at test_warpdrive_hardening.py:" in (op.describe())
+        compile_tma_toy(checked)
+    restored = op.with_settings(checked=True)
+    compile_tma_toy(restored)
+    assert restored.checks().channels["ld"].tma == "unverified"
+    assert restored.describe() == checked.describe()
 
 
 @pytest.mark.parametrize(
@@ -406,7 +427,6 @@ def test_tma_check_fails_open_on_opaque_barrier(requires_blackwell):
         ("mixed_end", 2 * TILE_BYTES, r"bytes of ld\[i\] acquire at .*end\.full_barrier\(\)"),
         ("nested", TILE_BYTES, r"bytes of ld\[i\] acquire at .*nested loop/branch"),
         ("bulk_lane0", TILE_BYTES, r"bytes of ld\[i\] acquire at .*nested loop/branch"),
-        ("bulk_direct", TILE_BYTES, r"bulk copy at .* sits outside elect_one\(\), so every lane"),
         ("rawptr", TILE_BYTES, r"no TMA copy completes on a barrier taken from the layer"),
     ],
 )
@@ -417,10 +437,38 @@ def test_tma_check_fails_open_on_partial_accounting(mode, tx, reason):
     """
     op = make_tma_toy(SingleCta(), tx=tx, mode=mode)
     assert op.checks().channels["ld"].tma == "not checked yet"
-    with pytest.warns(UserWarning, match=r"could not verify channel\(s\) \['ld'\]"):
-        compile_tma_toy(op)
+    compile_tma_toy(op)
     assert op.checks().channels["ld"].tma == "unverified"
     assert re.search(rf"tma       unverified \(.*{reason}", op.describe()), op.describe()
+
+
+def trace_bulk_toy(op):
+    # Stop after the frontend: these toys need neither a device nor an executable.
+    cute.compile[cute.GPUArch("sm_100a")].to_precompiled_mlir(op, *tma_toy_args(), cute.runtime.make_fake_stream())
+
+
+@pytest.mark.parametrize("mode", ["bulk_twice", "bulk_repeat", "bulk_shared_unknown"])
+def test_whole_warp_bulk_bytes_add_within_one_stage(mode):
+    armed = 32 * TILE_BYTES  # each copy fits; two copies in the same stage do not
+    op = make_tma_toy(SingleCta(), mode=mode, tx=armed)
+    raises_protocol(rf"{2 * armed} bytes.*{armed} armed per CTA.*elect_one", lambda: trace_bulk_toy(op))
+
+
+@pytest.mark.parametrize(
+    "mode, armed",
+    [("bulk_empty", TILE_BYTES), ("bulk_dynamic_repeat", TILE_BYTES), ("bulk_exact", 32 * TILE_BYTES)],
+)
+def test_bulk_without_proven_overissue_is_unverified(mode, armed):
+    # bulk_exact executes twice, but arms a fresh stage for each whole-warp copy.
+    op = make_tma_toy(SingleCta(), mode=mode, tx=armed)
+    trace_bulk_toy(op)
+    assert op.checks().channels["ld"].tma == "unverified"
+
+
+def test_direct_bulk_in_lane_dependent_loop_has_unknown_issuer_count():
+    op = make_tma_toy(SingleCta(), mode="bulk_lane_loop")
+    compile_tma_toy(op)  # compile only: the checker must not infer 32 issuers from the acquire's block
+    assert op.checks().channels["ld"].tma == "unverified"
 
 
 def test_tma_opt_out_is_listed(requires_blackwell):
@@ -430,6 +478,145 @@ def test_tma_opt_out_is_listed(requires_blackwell):
     assert "Unchecked opt-outs\n  unchecked tma @ test_warpdrive_hardening.py:" in text
     assert "load: 'toy: atom verified by hand' -> ld barrier at" in text
     assert op.checks().channels["ld"].tma == "opted out"
+
+
+class OddTx(_TmaToyLeader):
+    def __init__(self):
+        super().__init__(CtaPair(), group="TWO")
+        self.ld = Ring(2, Tma(TILE_BYTES), Threads, override={"tx": 2 * TILE_BYTES + 1})
+
+
+def test_pair_tx_override_counts_the_last_byte(requires_blackwell):
+    raises_protocol("deliver 16384 bytes, but the layer arms 16385", lambda: compile_tma_toy.__wrapped__(OddTx()))
+
+
+class MissingCopy(_TmaToyAll):
+    @role(warps=0)
+    @cute.jit
+    def load(self, ld: Producer, ctx):
+        with ld.produce() as h:
+            cute.copy(ctx.tma, ctx.tg[None, 0], ctx.ts[None, h.index], tma_bar_ptr=h.barrier)
+        with ld.produce():  # arms another stage without issuing a copy
+            pass
+        return ld
+
+
+def test_one_verified_copy_does_not_cover_another_armed_stage(requires_blackwell):
+    op = MissingCopy(SingleCta()).with_settings(checked=True)
+    with pytest.warns(UserWarning, match="no TMA copy completes on a barrier taken from the layer"):
+        compile_tma_toy.__wrapped__(op)
+    assert op.checks().channels["ld"].tma == "unverified"
+
+
+class Multicast(WarpSpecialized):
+    """Rank r sends row r to both CTAs. A full replica receives two 16-byte rows."""
+
+    def __init__(self, kind: str, tx: int):
+        self.cluster = Cluster(2, 1)
+        self.kind = kind
+        self.ld = Ring(1, Tma(tx, multicast="m"), Threads)
+
+    @role(warps=0)
+    @cute.jit
+    def load(self, ld: Producer, ctx):
+        if cutlass.const_expr(self.kind == "conditional"):
+            if ctx.rank == 0:
+                ld = self.issue(ld, ctx)
+        else:
+            ld = self.issue(ld, ctx)
+        return ld
+
+    @cute.jit
+    def issue(self, ld, ctx):
+        with ld.produce() as h:
+            if cutlass.const_expr(self.kind == "bulk"):
+                atom = cute.make_copy_atom(cpasync.CopyBulkG2SMulticastOp(), Int32)
+                with cute.arch.elect_one():
+                    cute.copy(
+                        atom, ctx.src[ctx.rank, None], ctx.s[ctx.rank, None], mbar_ptr=h.barrier, mcast_mask=ctx.mask
+                    )
+            else:
+                # Compile-only override: no static evidence about a runtime descriptor pointer's box.
+                desc = None
+                if cutlass.const_expr(self.kind == "override"):
+                    desc = descriptor_at(ctx.src.iterator.toint())
+                cute.copy(ctx.atom, ctx.g, ctx.d, tma_bar_ptr=h.barrier, mcast_mask=ctx.mask, tma_desc_ptr=desc)
+        return ld
+
+    @role(warps=1)
+    @cute.jit
+    def read(self, ld: Consumer, ctx):
+        lane = cute.arch.lane_idx()
+        with ld.consume():
+            if lane < 4:
+                ctx.out[ctx.rank, lane] = ctx.s[0, lane] + ctx.s[1, lane]
+        return ld
+
+    @cute.kernel
+    def kernel(self, src, out, atom, coords):
+        smem = self.begin_roles()
+        # Tensor TMA needs a 128-byte-aligned SMEM address even for a 16-byte box.
+        s = smem.allocate_tensor(Int32, cute.make_layout((2, 4), stride=(32, 1)), 128)
+        rank = self.cluster.rank()
+        mask = self.cluster.multicast("m").mask
+        dst = cute.local_tile(s, (1, 4), (rank, 0))
+        g = cute.local_tile(coords, (1, 4), (rank, 0))
+        atom = atom.unwrap() if cutlass.const_expr(isinstance(atom, TiledTma)) else atom
+        d, g = cpasync.tma_partition(
+            atom, 0, cute.make_layout(1), cute.group_modes(dst, 0, 2), cute.group_modes(g, 0, 2)
+        )
+        self.run_roles(SimpleNamespace(src=src, out=out, s=s, rank=rank, mask=mask, atom=atom, g=g, d=d))
+
+    @cute.jit
+    def __call__(self, src: cute.Tensor, out: cute.Tensor, stream):
+        layout = cute.make_ordered_layout((1, 4), order=(1, 0))
+        op = cpasync.CopyBulkTensorTileG2SMulticastOp()
+        atom, coords = cpasync.make_tiled_tma_atom(op, src, layout, (1, 4), num_multicast=1)
+        if cutlass.const_expr(self.kind != "raw"):
+            atom = wrap_tma(atom, num_multicast=1)
+        self.kernel(src, out, atom, coords).launch(**self.launch_config(grid=(2, 1, 1)), stream=stream)
+
+
+@jit_cache
+def compile_multicast(op):
+    fake = make_fake_compact_tensor(Int32, (2, 4))
+    return compile_tvm_ffi(op, fake, fake, name=f"multicast_{op.kind}_{op.ld.producer.tx_bytes}")
+
+
+@pytest.mark.parametrize("kind", ["bulk", "tensor"])
+def test_multicast_counts_all_issuers_at_each_barrier(requires_blackwell, kind):
+    # The short transaction could publish the first half before the second lands. Never launch it.
+    raises_protocol("deliver 32 bytes, but the layer arms 16", lambda: compile_multicast(Multicast(kind, 16)))
+    op = Multicast(kind, 32)
+    src = torch.arange(8, dtype=torch.int32, device="cuda").view(2, 4)
+    out = torch.full_like(src, -1)
+    compile_multicast(op)(src, out)
+    assert op.checks().channels["ld"].tma == "verified"
+    assert torch.equal(out, (src[0] + src[1]).expand_as(out))
+
+
+@pytest.mark.parametrize("kind", ["raw", "override"])
+def test_tensor_multicast_requires_a_known_descriptor_split(requires_blackwell, kind):
+    op = Multicast(kind, 16).with_settings(checked=True)
+    with pytest.warns(UserWarning, match="unknown tensor multicast descriptor split"):
+        compile_multicast.__wrapped__(op)
+    assert op.checks().channels["ld"].tma == "unverified"
+
+
+def test_conditional_multicast_stage_cannot_assume_all_ctas_issue(requires_blackwell):
+    # Only rank 0 executes the acquire and copy. The global role placement alone would predict 32 bytes.
+    op = Multicast("conditional", 32).with_settings(checked=True)
+    with pytest.warns(UserWarning, match="conditional acquire"):
+        compile_multicast.__wrapped__(op)
+    assert op.checks().channels["ld"].tma == "unverified"
+
+
+def test_pair_gemm_multicast_descriptor_splits_the_issued_box(requires_blackwell):
+    op = PersistentGemm(cluster=Cluster(2, 2, pair=True), tile_n=256)
+    compile_persistent_gemm(op)
+    # A: 2 issuers x 8192 B per destination. B: 16384 B unicast per destination.
+    # Both destinations complete on the pair leader's single 65536-byte barrier.
+    assert op.ab.scope.tx == 65536 and op.checks().channels["ab"].tma == "verified"
 
 
 # Raw state and raw signals on managed ends
@@ -649,6 +836,8 @@ def test_pair_mask_override_wins():
         (lambda: Barriers(1, labels=("row\nbreak",)), ValueError, "1 non-empty single-line"),
         (lambda: Ring(2, Threads, Threads, override={"x": 1}), ValueError, "unknown override"),
         (lambda: _Overrides(full_counts=[1, 2, 3]).describe(), ProtocolError, "2 positive cou"),
+        (lambda: _PairMasks(full_mask=0b101).describe(), ProtocolError, "outside the cluster"),
+        (lambda: _Overrides(empty_mask=0b11).describe(), ProtocolError, "outside the cluster"),
         (lambda: unchecked("tma", reason=" ").__enter__(), ValueError, "non-empty reason"),
         (lambda: unchecked("arrivals", reason="x").__enter__(), ValueError, "unknown check"),
     ],
@@ -659,6 +848,8 @@ def test_pair_mask_override_wins():
         "multiline_label",
         "override_key",
         "override_counts",
+        "pair_full_mask_outside_cluster",
+        "local_empty_mask_outside_cluster",
         "reason",
         "check",
     ],

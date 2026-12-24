@@ -9,6 +9,7 @@ from google.protobuf.timestamp_pb2 import Timestamp
 from grpc import StatusCode
 
 from pkgs.argument_parser import CachedParser
+from pkgs.serialization_util import serialize_for_api
 from uncountable.core.environment import get_local_admin_server_port
 from uncountable.integration.queue_runner import run_blocking_operation
 from uncountable.integration.queue_runner.command_server.enqueue import (
@@ -22,6 +23,8 @@ from uncountable.integration.queue_runner.command_server.protocol.command_server
     CheckHealthResult,
     EnqueueJobRequest,
     EnqueueJobResult,
+    GetQueuedJobRequest,
+    GetQueuedJobResult,
     ListQueuedJobsRequest,
     ListQueuedJobsResult,
     ProvisionWebhookRequest,
@@ -133,6 +136,30 @@ async def serve(
                     successfully_queued=True, queued_job_uuid=response.queued_job_uuid
                 )
             return RetryJobResult(successfully_queued=False, queued_job_uuid="")
+
+        @override
+        async def GetQueuedJob(
+            self, request: GetQueuedJobRequest, context: grpc_aio.ServicerContext
+        ) -> GetQueuedJobResult:
+            queued_job = await run_blocking_operation(
+                operation=partial(datastore.get_queued_job, uuid=request.uuid)
+            )
+            if queued_job is None:
+                return GetQueuedJobResult()
+            proto_submitted_at = Timestamp()
+            proto_submitted_at.FromDatetime(queued_job.submitted_at)
+            return GetQueuedJobResult(
+                queued_job=GetQueuedJobResult.GetQueuedJobResultItem(
+                    uuid=queued_job.queued_job_uuid,
+                    job_ref_name=queued_job.job_ref_name,
+                    status=queued_job.status,
+                    serialized_payload=json.dumps(
+                        serialize_for_api(queued_job.payload)
+                    ),
+                    num_attempts=queued_job.num_attempts,
+                    submitted_at=proto_submitted_at,
+                )
+            )
 
         @override
         async def CheckHealth(

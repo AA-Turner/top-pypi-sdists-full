@@ -74,6 +74,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -88,6 +89,37 @@ VENDORED = "vendor/"
 
 #: What every in-tree translation unit must have been compiled with.
 FLAGS = ("-Wall", "-Wextra")
+
+# A translation unit that includes the shared complex product computes bytes
+# other code is held to (#3806): dp_cmul_cf32 / _cf64, and execute_many's
+# weighted gather, which must give the same bits. The header asks every file
+# that includes it to be compiled without fast math and without contraction,
+# after any -ffast-math the build adds. Nothing in the source can check that:
+# the tree's own flags leave __FAST_MATH__ undefined, so an #error on it
+# never fires. The database can, entry by entry: see exact_float_problems.
+EXACT_HEADER = "cmul_elem.h"
+#: `#include "..."` or `#include <...>`; group 1 is the included name.
+INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^">]+)[">]', re.M)
+#: Flags that turn on part of fast math. Any of them after the last
+#: -fno-fast-math makes the unit inexact again.
+FAST_MATH = (
+    "-ffast-math",
+    "-Ofast",
+    "-funsafe-math-optimizations",
+    "-fassociative-math",
+    "-freciprocal-math",
+    "-fno-signed-zeros",
+)
+
+#: The file whose lane functions GCC must copy per direction, and those
+#: functions: four floats (`_4`) and two doubles (`_2d`). See copy_problems.
+COPIES_FILE = "vendor/pocketfft/pocketfft_c99.c"
+COPIES = ("pass_all_4", "passg_4", "pass_all_2d", "passg_2d")
+#: GCC's parameter that leaves room for the copies, as GCC 10 and later name
+#: it, and as GCC 9 and older do. native/src/fft/CMakeLists.txt adds the one
+#: the compiler takes; the copies are required from GCC GROWTH_SINCE on.
+GROWTH = ("ipa-cp-unit-growth", "ipcp-unit-growth")
+GROWTH_SINCE = 10
 
 #: gcc and clang agree on the shape: `path:line:col: warning: text [-Wflag]`.
 #: The message is locale-dependent, which is why `make warnings-check` pins
@@ -180,6 +212,271 @@ def load_exempt_text(text: str) -> list[str]:
         if body:
             out.append(body)
     return out
+
+
+def _last(argv: list[str], options: tuple[str, ...]) -> str | None:
+    """The last of `options` in `argv`, read through clang-cl's `/clang:`."""
+    found = None
+    for arg in argv:
+        a = arg.removeprefix("/clang:")
+        if a in options or any(
+            o.endswith("=") and a.startswith(o) for o in options
+        ):
+            found = a
+    return found
+
+
+def _float_fault(argv: list[str]) -> str | None:
+    """Why `argv` is not exact, or None: -fno-fast-math with no fast-math
+    flag after it, and -ffp-contract=off as the last contraction flag."""
+    args = [a.removeprefix("/clang:") for a in argv]
+    if "-fno-fast-math" not in args:
+        return "no -fno-fast-math"
+    last = len(args) - 1 - args[::-1].index("-fno-fast-math")
+    after = [a for a in args[last + 1 :] if a in FAST_MATH]
+    if after:
+        return f"{after[-1]} after -fno-fast-math"
+    fc = _last(argv, ("-ffp-contract=",))
+    if fc != "-ffp-contract=off":
+        return f"last contraction flag {fc or 'absent'}, not -ffp-contract=off"
+    return None
+
+
+def exact_includers(root: Path) -> list[str]:
+    """Every C file under native/ that includes EXACT_HEADER, directly or
+    through a header under native/ that does (to any depth).
+
+    Headers are matched by file name, so a second header of the same name
+    elsewhere counts too: that over-reaches, which is the safe direction.
+    """
+    texts = {
+        p: p.read_text(encoding="utf-8", errors="replace")
+        for p in (root / "native").rglob("*")
+        if p.suffix in (".c", ".h") and p.is_file()
+    }
+    names = {EXACT_HEADER}
+    grew = True
+    while grew:
+        grew = False
+        for p, t in texts.items():
+            if p.suffix != ".h" or p.name in names:
+                continue
+            got = {Path(m).name for m in INCLUDE.findall(t)}
+            if got & names:
+                names.add(p.name)
+                grew = True
+    return sorted(
+        p.relative_to(root).as_posix()
+        for p, t in texts.items()
+        if p.suffix == ".c"
+        and {Path(m).name for m in INCLUDE.findall(t)} & names
+    )
+
+
+def _target(entry: dict) -> str:
+    """The CMake target a database entry belongs to, from its object path."""
+    m = re.search(r"CMakeFiles/([^/]+)\.dir/", entry.get("output", ""))
+    if m is None:
+        cmd = " ".join(entry.get("arguments") or [entry.get("command", "")])
+        m = re.search(r"CMakeFiles/([^/]+)\.dir/", cmd)
+    return m.group(1) if m else "?"
+
+
+def exact_float_problems(build: Path, root: Path) -> list[str]:
+    """Units including EXACT_HEADER whose float flags are not exact.
+
+    Every includer must be in the database (a unit the build never compiled
+    was not measured), and EVERY entry for it must be exact: a file built
+    into two targets (fft_wgather.c is in fft_core and in the no-vector
+    objects) has an entry per target, and each object ships.
+
+    Blind spots, by design: an include whose name a macro builds; a header
+    outside native/; a translation unit's flags set by a `#pragma` rather
+    than the command line; and the database itself (a unit built by a
+    rule CMake does not export to compile_commands.json is not seen).
+    """
+    entries = json.loads(
+        (build / "compile_commands.json").read_text(encoding="utf-8")
+    )
+    by_rel: dict[str, list[dict]] = {}
+    for e in entries:
+        f = Path(e["file"])
+        if not f.is_absolute():
+            f = Path(e["directory"]) / f
+        by_rel.setdefault(to_rel(str(f), root, build), []).append(e)
+    problems: list[str] = []
+    for rel in exact_includers(root):
+        if rel not in by_rel:
+            problems.append(f"{rel}: includes {EXACT_HEADER}, not compiled")
+            continue
+        for e in by_rel[rel]:
+            argv = e.get("arguments") or shlex.split(e["command"])
+            fault = _float_fault(argv)
+            if fault:
+                problems.append(
+                    f"{rel} [{_target(e)}]: includes {EXACT_HEADER}, "
+                    f"but {fault}"
+                )
+    return problems
+
+
+def _gcc_major(cc: str, cwd: str) -> int | None:
+    """``cc``'s GCC major version, 0 if it is not GCC, None if it won't say.
+
+    Asked of the compiler. Its name says nothing: GCC can be ``cc`` or a
+    symlink of any name, and macOS calls Clang ``gcc``. Clang also defines
+    ``__GNUC__``, so GCC is the one that defines it and not ``__clang__``,
+    which is what CMake's ``GNU`` compiler id, and so the flag this checks,
+    goes by.
+    """
+    try:
+        r = subprocess.run(
+            [cc, "-dM", "-E", "-x", "c", "-"],
+            input="",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=cwd,
+            check=False,
+        )
+    except OSError:
+        return None
+    macros = {
+        w[1]: w[2]
+        for w in (ln.split(None, 2) for ln in r.stdout.splitlines())
+        if len(w) == 3
+    }
+    if r.returncode or not macros:
+        return None
+    if "__clang__" in macros:
+        return 0
+    return int(macros.get("__GNUC__", "0"))
+
+
+def _growth_refusal(cc: str, cwd: str) -> str | None:
+    """What the GCC ``cc`` says when it refuses the parameter, else None.
+
+    By compiling: GCC 8.3 accepts any ``--param`` name at all under ``-E``.
+    """
+    cmd = [cc, f"--param={GROWTH[0]}=30", "-S", "-o", os.devnull]
+    r = subprocess.run(
+        [*cmd, "-x", "c", "-"],
+        input="",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=cwd,
+        check=False,
+    )
+    if r.returncode == 0:
+        return None
+    return r.stderr.strip() or f"exit {r.returncode}, and no message"
+
+
+def copy_problems(build: Path, root: Path) -> tuple[list[str], list[str]]:
+    """Lane functions GCC did not copy per direction, and builds excused.
+
+    The passes in COPIES_FILE take the direction as an argument, and GCC
+    compiles a copy of each for either constant until the file has grown by
+    ``ipa-cp-unit-growth``. Past that it stops and says nothing: the CF64
+    lanes (#3768) cost the CF32 ones their copies, and 13-point CF32 batches
+    ran 5% slower. So this reads the object: each function needs two
+    ``.constprop`` copies and no general body left over.
+
+    An entry built with POCKETFFT_NO_VECTORS has no lanes and is not read.
+    A tree without the file has nothing to check. One that has it and did
+    not build it with lanes, or whose object ``nm`` cannot read, was not
+    measured, which is a problem and not a pass. An entry whose compiler is
+    not GCC is not read either: see _gcc_major.
+
+    A GCC older than GROWTH_SINCE is excused, by its version and nothing
+    else; the second list says so, and the gate prints it. GCC 8.3 leaves
+    passg_4 and passg_2d general at any limit, and passg_4 on a tree without
+    the CF64 lanes too, so nothing was lost there to report. A later GCC that
+    will not compile with the parameter is a problem, whatever the reason: a
+    wrapper that is broken, or a name GCC has changed again. One that takes
+    it is judged even if the build left it out, which is a probe that broke.
+
+    It reads an optimized build, which is what ``make warnings-check`` makes.
+    At -O0, -O1, -Os or with ipa-cp off GCC makes no copies and this fails,
+    which is right. Under -flto the object holds no compiled functions, so
+    it would fail there with nothing wrong; nothing runs it on an LTO build.
+    """
+    entries = json.loads(
+        (build / "compile_commands.json").read_text(encoding="utf-8")
+    )
+    problems: list[str] = []
+    excused: list[str] = []
+    read = 0
+    for e in entries:
+        f = Path(e["file"])
+        if not f.is_absolute():
+            f = Path(e["directory"]) / f
+        if to_rel(str(f), root, build) != COPIES_FILE:
+            continue
+        argv = e.get("arguments") or shlex.split(e["command"])
+        if "-DPOCKETFFT_NO_VECTORS" in argv:
+            continue
+        read += 1
+        cc = argv[0]
+        major = _gcc_major(cc, e["directory"])
+        if major is None:
+            problems.append(
+                f"{cc}, the compiler of {COPIES_FILE}, did not answer "
+                "a macro dump (-dM -E), so whether it is GCC is unknown; "
+                "check that it runs"
+            )
+        if not major:
+            continue
+        if major < GROWTH_SINCE:
+            excused.append(
+                f"{COPIES_FILE} [{_target(e)}]: {cc} is GCC {major}, older "
+                f"than {GROWTH_SINCE}, so its lane copies are not checked"
+            )
+            continue
+        refusal = _growth_refusal(cc, e["directory"])
+        if refusal is not None:
+            problems.append(
+                f"{COPIES_FILE} [{_target(e)}]: {cc} is GCC {major} and does "
+                f"not compile with --param={GROWTH[0]}=30, which GCC "
+                f"{GROWTH_SINCE} and later must: {refusal}"
+            )
+            continue
+        chosen = [
+            a
+            for a in argv
+            if a.startswith(tuple(f"--param={n}=" for n in GROWTH))
+        ]
+        built = (
+            f"built with {chosen[-1]}"
+            if chosen
+            else "built without the growth parameter, which this GCC takes: "
+            "its probe chose none"
+        )
+        obj = Path(e["directory"]) / argv[argv.index("-o") + 1]
+        nm = subprocess.run(
+            ["nm", "--defined-only", str(obj)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        if nm.returncode:
+            problems.append(f"nm {obj}: {nm.stderr.strip()}")
+            continue
+        names = [ln.split()[-1] for ln in nm.stdout.splitlines() if ln.split()]
+        for fn in COPIES:
+            mine = [s for s in names if s == fn or s.startswith(fn + ".")]
+            copies = [s for s in mine if ".constprop." in s]
+            if len(copies) < 2 or len(copies) < len(mine):
+                problems.append(
+                    f"{COPIES_FILE} [{_target(e)}]: {fn} is not compiled "
+                    f"once per direction (found: {', '.join(mine) or 'none'})"
+                    f"; {built}; see native/src/fft/CMakeLists.txt (#3768)"
+                )
+    if not read and (root / COPIES_FILE).is_file():
+        problems.append(f"{COPIES_FILE}: no build of it with lanes")
+    return problems, excused
 
 
 def check_database(build: Path, root: Path) -> tuple[int, list[str]]:
@@ -306,6 +603,16 @@ def main() -> int:
         text = log.read_text(errors="replace")
         units, lacking = check_database(build, root)
         compiled = len(COMPILING.findall(text))
+        for problem in exact_float_problems(build, root):
+            failures.append(
+                f"  {name}: {problem}; it needs -fno-fast-math and "
+                "-ffp-contract=off after any -ffast-math (#3806)"
+            )
+        problems, excused = copy_problems(build, root)
+        failures += [f"  {name}: {p}" for p in problems]
+        # Seen on a pull request too: a check that did not run is not a pass.
+        mark = "::warning::" if os.environ.get("GITHUB_ACTIONS") else "  "
+        summary += [f"{mark}{name}: {e}" for e in excused]
         if units == 0:
             failures.append(
                 f"  {name}: no in-tree translation unit in {build}"

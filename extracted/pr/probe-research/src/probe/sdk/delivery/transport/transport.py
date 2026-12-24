@@ -31,7 +31,9 @@ from ....foundation import key_limit
 from ....foundation.safe_warn import safe_warn
 from ....foundation.tls.tls import ssl_context
 from ...agent_session import AGENT_SESSION_HEADER
+from ...keep_secrets import can_server_keep_over, get_compared_fields, get_keep_reason, note_answer, note_hidden
 from ...own_credentials import to_redacted_json
+from ....foundation.keep_secrets import KEEP_SECRETS_HEADER, format_keep_reason
 from .notices import NOTICE_WATCHER
 from .team_key import warn_if_team_default
 from ...settings.settings import Settings, stamp_token_device
@@ -153,6 +155,12 @@ else:
 
 
 class Transport(_TransportParts):
+    #: A drain's transport: the journal its answers about hidden text are recorded in, for the job to say
+    #: (`keep_secrets/notices.py`). None: said by this process.
+    hidden_secrets_dir: Any = None
+    #: (can the server keep text, when it said so): asked by a drain (`keep_secrets/notices.py`).
+    can_keep_answer: Any = None
+
     def __init__(
         self,
         settings: Settings,
@@ -290,8 +298,7 @@ class Transport(_TransportParts):
         if content is not None:
             raw_body = bytes(content)
         else:
-            # Probe's own tokens never leave in a body, while the full scrub is off (`own_credentials`).
-            raw_body = b"" if json_body is None else to_redacted_json(json_body).encode()
+            raw_body = b"" if json_body is None else self._encode_json_body(method, path, json_body)
         # Client identity: what this transport was built with, unless the caller bound a
         # per-request override. Read per request: the hosted MCP memoizes one transport per
         # token for many callers, so a construction-time identity would report the SERVER's
@@ -373,6 +380,32 @@ class Transport(_TransportParts):
                 safe_warn.warn(unstorable.describe(escaped), stacklevel=1)
         return json_body
 
+    def _encode_json_body(self, method: str, path: str, json_body: Any) -> bytes:
+        """The body's bytes. Probe's own tokens leave in none (`own_credentials`), unless this write keeps its text.
+        A text the server compares with its own (`get_compared_fields`) goes as typed: the server hides what is new
+        in it. A server from before that gets none."""
+        run = routes.classify(method, path).run
+        if get_keep_reason(run) is not None:
+            return json.dumps(json_body).encode()
+        found: list[tuple[str, tuple[str, ...]]] = []
+        text = to_redacted_json(json_body, found=found)
+        compared = get_compared_fields(method, path)
+        if any(place.removeprefix("/") in compared for place, _ in found) and can_server_keep_over(self) is not False:
+            found.clear()
+            text = to_redacted_json(json_body, found=found, as_typed=compared)
+        for place, rules in found:
+            note_hidden(place, run=run, rule=rules[0], transport=self)
+        return text.encode()
+
+    @staticmethod
+    def _get_keep_headers(method: str, path: str, *, is_ours: bool) -> dict[str, str]:
+        """`X-Probe-Keep-Secrets` on a write whose own caller asked (`sdk/keep_secrets`); never on a read, nor on a
+        request sent for someone else (the hosted MCP)."""
+        if not is_ours or method.upper() not in {"POST", "PUT", "PATCH"}:
+            return {}
+        reason = get_keep_reason(routes.classify(method, path).run)
+        return {} if reason is None else {KEEP_SECRETS_HEADER: format_keep_reason(reason)}
+
     def _get_key_limit_headers(self) -> dict[str, str]:
         """`X-Probe-Key-Limit`: a hosted caller's as it came (`{}` when they sent none), else this process's."""
         forwarded = key_limit.get_forwarded()
@@ -415,6 +448,7 @@ class Transport(_TransportParts):
             # The caller's own key limit, forwarded as it came under the hosted MCP (`foundation/key_limit`);
             # else this process's own (`Settings.key_limit`). A hosted pod never adds its own to a caller's.
             **self._get_key_limit_headers(),
+            **self._get_keep_headers(method, path, is_ours=override is None),
         }
         if has_json:
             headers["Content-Type"] = "application/json"
@@ -620,6 +654,7 @@ class Transport(_TransportParts):
             # 2xx only: a 3xx means the write did not land where we asked.
             self._auto_mark_tracking(method, path, headers.get(AGENT_SESSION_HEADER))
             if override is None:  # our own identity only (the hosted MCP serves others)
+                note_answer(self, method, path, headers, resp.headers)
                 self._send_run_note(method, path, headers.get(AGENT_SESSION_HEADER), resp)
                 if headers.get(DEVICE_HEADER):  # accepted from this computer: the stored key's owner (F1 D23)
                     stamp_token_device(headers.get("Authorization", "").removeprefix("Bearer ") or None)

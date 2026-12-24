@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: snapper-fmt
-Version: 0.13.5
+Version: 0.14.1
 Classifier: Development Status :: 4 - Beta
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Science/Research
@@ -11,7 +11,6 @@ Classifier: Topic :: Software Development :: Version Control :: Git
 License-File: LICENSE
 Summary: Semantic line break formatter for Org, LaTeX, Markdown, RST, Typst, AsciiDoc, and plaintext
 Keywords: semantic,linebreak,formatter,latex,orgmode,git,diff
-Home-Page: https://snapper.turtletech.us
 Author-email: Rohit Goswami <rgoswami@ieee.org>
 License: MIT
 Requires-Python: >=3.8
@@ -295,7 +294,7 @@ That guide covers desktop and editor MCP client configs.
 ## Pre-commit hook
 
     - repo: https://github.com/TurtleTech-ehf/snapper
-      rev: v0.13.5
+      rev: v0.14.1
       hooks:
         - id: snapper
 

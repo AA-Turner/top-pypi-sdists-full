@@ -164,6 +164,7 @@ from . import promotions as promotions_module
 from . import provenance as provenance_module
 from . import public_tools as public_tools_module
 from . import query_data as query_data_module
+from . import read_door as read_door_module
 from . import readiness as readiness_module
 from . import readings_schema as readings_schema_module
 from . import recall_request as recall_request_module
@@ -2030,9 +2031,9 @@ def op_bootstrap(
                 "identify supporting Sources/ or Evidence/ pages for `sources:`; each receives an `ingested_into:` back-reference",
                 f"run {call_text('connect_memory', {'operation': 'suggest-links'})} and, when directional meaning matters, suggest-relations on the draft",
                 (
-                    "write accepted note-level edges under `## Relations`, for example "
+                    "write accepted edges under `## Relations`, e.g. "
                     f"`- supports [[{layout_module.example_note_path('Research', 'example-target')}]]`; "
-                    "Dataview-style `supports:: [[...]]` fields are not relation syntax"
+                    "Dataview `supports:: [[...]]` is not relation syntax"
                 ),
                 f"write with create_note, {tools_text('observe_memory', 'write')}, edit_note, supersede_note, capture_source, preserve_evidence, or {tools_text('connect_memory', 'write')}",
                 (
@@ -2647,15 +2648,17 @@ def op_bootstrap(
             core_payload["due_state"] = _filter_bootstrap_payload(
                 core_payload["due_state"], active_descriptor
             )
-    # Compact sections and session carry the calling client's retained-ring advisory;
-    # the core carries only a pointer. The bootstrap contract fixes the full-detail
-    # profiles below; session already normalizes to compact.
+    # Compact sections and session carry the open core-command items and the calling client's
+    # retained-ring advisory; the core carries the items in words, else only a pointer. The
+    # bootstrap contract fixes the full-detail profiles below; session already normalizes to compact.
     latency_block = _bootstrap_latency_block(full=profile in ("full", "diagnostics"))
     if latency_block is not None and core_payload is not None:
         compact_payload = {**compact_payload, "latency": latency_block}
-        # The core carries the fact, not the figures: a client that has gone slow
-        # learns it and where the detail is, at no cost while the service is healthy.
-        core_payload["latency"] = bootstrap_core_module.LATENCY_POINTER
+        # An item says itself; a breach carries the fact and where the figures are. A healthy
+        # service pays nothing.
+        from .latency_watch import core_line
+
+        core_payload["latency"] = core_line(latency_block, bootstrap_core_module.LATENCY_POINTER)
     if section is not None:
         result = bootstrap_core_module.section_payload(compact_payload, section)
     elif session_unavailable is not None:
@@ -2723,7 +2726,7 @@ def _attach_owner_page(vault_root: Path, packet: dict) -> None:
 
 
 def _bootstrap_latency_block(*, full: bool = False) -> list[dict] | None:
-    """The calling client's recall-latency breaches, from the in-process watch only."""
+    """The open core-command items and the calling client's recall breaches, from memory only."""
     try:
         from . import latency_watch
         from .command_surface import mcp_caller_identity
@@ -2893,6 +2896,34 @@ def _store_registry_lag(vault_root: Path, restricted: bool | None = None, *, par
     if restricted is None:
         restricted = egress_module.caller_restricted(vault_root)
     return store_read.notice_for_caller(found, restricted=restricted)
+
+
+#: The stored relationships an exact unit read lists without `relationship_limit`; that option pages through more.
+_UNASKED_RELATIONSHIPS = 10
+#: What an exact unit read says when it could not tell which stored links its unit has, so none is never taken for known.
+STORED_RELATIONSHIPS_UNCHECKED = "stored links could not be checked, so this unit may have links that are not shown"
+
+
+def _unasked_stored_relationships(vault_root: Path, path: str, anchor: str | None) -> dict[str, Any]:
+    """The fields that show an exact unit read's stored relationships when it did not ask for them.
+
+    `stored_relationships` holds the first page of the links the caller may see, as `relationship_limit` serves it;
+    a unit with none adds nothing, and a link whose far end the caller may not see counts nowhere. A store that
+    cannot answer adds `stored_relationships_unchecked` instead. The listing never fails the read.
+    """
+    from . import unit_edges
+    from .vault_store import mode as store_mode
+
+    if not store_mode.store_mode_for_reads(vault_root):
+        return {}
+    try:
+        page = unit_edges.relationship_page(vault_root, path, anchor, limit=_UNASKED_RELATIONSHIPS)
+    except Exception:  # noqa: BLE001 - optional enrichment soft-fails; the read says its stored links are unknown
+        log.warning("stored relationships unavailable on a unit read", exc_info=True)
+        page = unit_edges.RelationshipPage()
+    if page.total is None:
+        return {"stored_relationships_unchecked": STORED_RELATIONSHIPS_UNCHECKED}
+    return {"stored_relationships": page.as_dict()} if page.total else {}
 
 
 def _read_with_parser_notice(vault_root: Path, result: dict[str, Any]) -> dict[str, Any]:
@@ -3719,6 +3750,8 @@ def _withheld_page_refusal(vault_root: Path, path: str, page_path: str) -> Excep
     exists and the wait ends on its own; `preview.import_finishing` keeps that notice from anyone else.
     """
     from .collection_store import preview as collection_preview
+
+    read_door_module.left_to_record(read_door_module.WITHHELD, path=page_path)
 
     finishing = collection_preview.import_finishing(vault_root, page_path)
     if finishing is not None:
@@ -9830,6 +9863,8 @@ def read_memory_stored(
                 after=after,
             )
             out["stored_relationships"] = relationship_page.as_dict()
+        elif unit.status == "found" and unit.unit is not None:
+            out.update(_unasked_stored_relationships(vault_root, page.path, unit.unit.anchor))
         if (
             unit.status == "found"
             and unit.unit is not None
@@ -10100,6 +10135,7 @@ def _show_links_by_title(vault_root: Path, result: dict) -> dict:
     visible = egress_module.visible_page_filter(vault_root)
     resolver = find_module.borrow_query_resolver(vault_root, visible, schedule_rebuild=False)
     if resolver is None:
+        read_door_module.left_to_record(read_door_module.COLD_TITLES)
         return result
 
     def shown(text: str) -> str:
@@ -11719,6 +11755,20 @@ del _titled
 _DOWNLOAD_BATCH_MAX = public_tools_module.DOWNLOAD_BATCH_MAX
 
 
+#: What a Cloud person can do about a file without a link; the skill's "Recover a stored original" says the same.
+_CLOUD_WITHOUT_LINK = ('"Export everything" under "Your data" on your Home page holds every stored original, '
+                       "when Home offers it.")
+#: What the person does with a download link, wherever it stands.
+_CLOUD_LINK_STEPS = "If it asks you to sign in, sign in; if the download does not start, open the link again."
+
+
+def _passes_egress(text: str) -> bool:
+    """Whether the output scrubber hands `text` on as it is written."""
+    from .governance import scrubber
+
+    return not scrubber.scrub_text(text)[1]
+
+
 def _download_outcome(handoffs: list[dict]) -> str:
     """One line the agent can repeat to the person: how each file opens, its proof, and every refused page."""
     ready = [h for h in handoffs if "error" not in h]
@@ -11728,23 +11778,32 @@ def _download_outcome(handoffs: list[dict]) -> str:
         f"; {len(refused)} could not be found or opened ({', '.join(refused)})." if refused else ".")]
     if later:
         lines.append(f"{len(later)} not tried yet for lack of time; ask for {', '.join(later)} again.")
+    without_link = False
     for h in ready:
         found = h.get("artifact") or {}
+        name = found.get("file_name") or h["page"]
         if h.get("link"):
-            # The link is the one way to the bytes on Cloud: it carries no command for the agent to run.
-            lines.append(
-                f"Open this link while signed in to Evermatter to download "
-                f"{found.get('file_name') or h['page']} ({found.get('size')} bytes): {h['link']} "
-                "If it asks you to sign in, sign in; if the download does not start, open the link again.")
-            continue
+            # The link carries no command: the skill's own text writes the one that fetches it.
+            line = (f"Open this link while signed in to Evermatter to download {name} ({found.get('size')} bytes): "
+                    f"{h['link']} {_CLOUD_LINK_STEPS}")
+            if _passes_egress(line):
+                lines.append(line)
+                continue
+            # The scrubber reads this line as prose and would cut the address, which the field beside it may keep.
+            if _passes_egress(h["link"]):
+                lines.append(f"The download link for {name} ({found.get('size')} bytes) is beside this line. "
+                             f"Open it while signed in to Evermatter. {_CLOUD_LINK_STEPS}")
+                continue
         if "https" in (h.get("deliveries") or {}):
             how = "opens from its link on your own device"
         elif "deliveries" in h:
             how = "is readable here"
         else:
-            how = "can be opened in the person's own client; this server offers no link for it"
-        lines.append(f"{found.get('file_name') or h['page']} {how} ({found.get('size')} bytes, "
-                     f"SHA-256 {found.get('sha256')}).")
+            how = "has no download link here"
+            without_link = True
+        lines.append(f"{name} {how} ({found.get('size')} bytes, SHA-256 {found.get('sha256')}).")
+    if without_link:
+        lines.append(_CLOUD_WITHOUT_LINK)
     return " ".join(lines)
 
 
@@ -11957,9 +12016,9 @@ def op_transfer_artifact(
 
         from . import artifact_recovery, cloud_origin, command_surface
 
-        # A person gets the signed-in route's link, which grants nothing without their own session. The reply
-        # names no command: the agent has no route to the bytes on Cloud, and no bearer link or native
-        # resource ever leaves the cell.
+        # The signed-in route's link grants nothing without the person's own session. The reply names no
+        # command: the skill's own text writes the one that fetches the link under that sign-in, and no bearer
+        # link or native resource ever leaves the cell.
         found = artifact_recovery.describe(vault_root, artifact, expected_sha256=expected_sha256)
         reply = {
             "handoff_status": "handoff_prepared",
@@ -11968,14 +12027,17 @@ def op_transfer_artifact(
         }
         app_origin = command_surface.gateway_app_origin()
         # A cell registers its gateway-proved /download only with uploads on; without it the link would be dead.
+        link = None
         if app_origin is not None and cloud_origin.upload_enabled():
-            reply["link"] = (f"{app_origin}/api/evermatter/cloud/download"
-                             f"?path={quote(found['path'], safe='')}")
+            link = f"{app_origin}/api/evermatter/cloud/download?path={quote(found['path'], safe='')}"
+            reply["link"] = link
+        # A link that the output scrubber blanks reaches nobody, so it counts as none.
+        if link is not None and _passes_egress(link):
             reply["outcome"] = (f"The original {found['path']} is kept. The person downloads it through `link` "
                                 "while signed in.")
         else:
-            reply["outcome"] = (f"The original {found['path']} is kept. The person can open it in their own client; "
-                                "this server offers no download link for it.")
+            reply["outcome"] = (f"The original {found['path']} is kept. It has no download link here. "
+                                f"{_CLOUD_WITHOUT_LINK}")
         return reply
     if hold:
         if operation != "upload" or artifact is not None or expected_sha256 is None:
@@ -12816,7 +12878,7 @@ def op_read_media(
             # The refusal names no command: the paths ride as data, and the person opens the original themselves.
             raise OpError(
                 "IMAGE_VIEW_UNAVAILABLE",
-                "images are not shown here yet. The person can open the original in their own client, "
+                "images are not shown here yet. The person can take the original from the export of their memory, "
                 "or the operator can turn images on.",
                 details={"path": asked[0]} if len(asked) == 1 else {"paths": asked},
             )
@@ -18114,9 +18176,14 @@ def invocation_issues_ticket(command: Command, kwargs: dict[str, Any]) -> bool:
     """Whether the call only issues an upload ticket, whose row lives in session-private state.
 
     It stays a write for the tool's effect and the read-only cell, but it commits no page: the file it
-    announces reaches the store on its own send. So it never waits for the store thread.
+    announces reaches the store on its own send. So it never waits for the store thread. A save that
+    carries `upload` issues the same ticket for its file. A correction first plans against the page it
+    corrects, so it keeps its place in the queue.
     """
-    return command.name == "transfer_artifact" and kwargs.get("operation", "upload") == "upload"
+    if command.name == "transfer_artifact":
+        return kwargs.get("operation", "upload") == "upload"
+    takes_upload = getattr(command, "takes_upload", False)
+    return takes_upload and kwargs.get("upload") is not None and kwargs.get("correction") is None
 
 
 def invocation_resolves_held_item(command: Command, kwargs: dict[str, Any]) -> bool:

@@ -1,0 +1,12 @@
+[package]
+name = "discord-markdown-input"
+description = "The input cursor, fuel and failure types the Discord Markdown parser is written with"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+memchr = "2.7.4"
+rustc-hash = "2.1.1"
+
+[dev-dependencies]
+discord-markdown-bytes = { path = "../bytes" }

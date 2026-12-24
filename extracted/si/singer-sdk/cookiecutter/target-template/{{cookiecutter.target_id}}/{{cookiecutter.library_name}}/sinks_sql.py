@@ -13,7 +13,7 @@ else:
     from typing_extensions import override
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
     from singer_sdk.sql.connector import FullyQualifiedName
 
@@ -32,11 +32,14 @@ class {{ cookiecutter.destination_name }}Connector(SQLConnector):
     allow_temp_tables: bool = True  # Whether temp tables are supported.
 
     @override
-    def get_sqlalchemy_url(self, config: dict) -> str:
+    def get_sqlalchemy_url(self, config: Mapping) -> str:
         """Generates a SQLAlchemy URL for {{ cookiecutter.destination_name }}.
 
         Args:
             config: The configuration for the connector.
+
+        Returns:
+            A SQLAlchemy URL string.
         """
         return super().get_sqlalchemy_url(config)
 
@@ -46,6 +49,7 @@ class {{ cookiecutter.destination_name }}Sink(SQLSink):
 
     connector_class = {{ cookiecutter.destination_name }}Connector
 
+    @override
     def setup(self) -> None:
         """Set up Sink.
 
@@ -74,6 +78,9 @@ class {{ cookiecutter.destination_name }}Sink(SQLSink):
         The default implementation uses a generic SQLAlchemy bulk insert operation.
         This method may optionally be overridden by developers in order to provide
         faster, native bulk uploads.
+
+        Returns:
+            The number of inserted records.
         """
         return super().bulk_insert_records(
             full_table_name=full_table_name,

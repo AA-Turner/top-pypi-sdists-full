@@ -1,0 +1,2 @@
+"use strict";(self.rspackChunkhome_assistant_frontend=self.rspackChunkhome_assistant_frontend||[]).push([[54534],{18693(t,e,s){s.r(e);var a=s(96250),r=s(44190),n=s(57775);class i extends r.m{static async generate(t){return{views:[{strategy:t}]}}static async getConfigElement(){return await s.e(20253).then(()=>s(51692)),document.createElement("hui-original-states-dashboard-strategy-editor")}}i.registryDependencies=[],i=a._([n.E("original-states-dashboard-strategy")],i),s.d(e,{OriginalStatesDashboardStrategy:()=>i})}}]);
+//# sourceMappingURL=54534.c2644a62925fb505.js.map

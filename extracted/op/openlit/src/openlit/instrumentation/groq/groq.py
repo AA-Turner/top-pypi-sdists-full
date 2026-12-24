@@ -9,6 +9,7 @@ from openlit.__helpers import (
     handle_exception,
     set_server_address_and_port,
     record_completion_metrics,
+    safe_detach,
 )
 from openlit.instrumentation.groq.utils import (
     process_chunk,
@@ -72,13 +73,26 @@ def chat(
             self._tbt = 0
             self._server_address = server_address
             self._server_port = server_port
+            self._streaming_response_processed = False
+            self._streaming_failed = False
 
         def __enter__(self):
             self.__wrapped__.__enter__()
             return self
 
         def __exit__(self, exc_type, exc_value, traceback):
-            self.__wrapped__.__exit__(exc_type, exc_value, traceback)
+            try:
+                self.__wrapped__.__exit__(exc_type, exc_value, traceback)
+            finally:
+                if exc_type:
+                    self._streaming_response_processed = True
+                    handle_exception(self._span, exc_value)
+                    if self._span.is_recording():
+                        self._span.end()
+                else:
+                    # A break before exhaustion never hits StopIteration, so
+                    # the span would leak without normal-exit finalization.
+                    self._finalize_streaming_span()
 
         def __iter__(self):
             return self
@@ -93,26 +107,51 @@ def chat(
                 process_chunk(self, chunk)
                 return chunk
             except StopIteration:
-                try:
-                    with tracer.start_as_current_span(
-                        self._span_name, kind=SpanKind.CLIENT
-                    ) as self._span:
-                        process_streaming_chat_response(
-                            self,
-                            pricing_info=pricing_info,
-                            environment=environment,
-                            application_name=application_name,
-                            metrics=metrics,
-                            capture_message_content=capture_message_content,
-                            disable_metrics=disable_metrics,
-                            version=version,
-                            event_provider=event_provider,
-                        )
+                self._finalize_streaming_span()
+                raise
+            except BaseException as e:
+                # A read error or Ctrl-C mid-stream never reaches
+                # StopIteration; end the span with the error instead of leaking it.
+                self._finalize_streaming_span(e)
+                raise
 
-                except Exception as e:
+        def _finalize_streaming_span(self, error=None):
+            """Complete and end the span exactly once.
+
+            Called on stream exhaustion and again from close()/manager exit;
+            the flag keeps the double call a no-op so early exits that never
+            see StopIteration still export the span instead of leaking it.
+            """
+            if self._streaming_response_processed:
+                return
+            self._streaming_response_processed = True
+            self._streaming_failed = error is not None
+            try:
+                with self._span:
+                    if error is not None:
+                        handle_exception(self._span, error)
+                    process_streaming_chat_response(
+                        self,
+                        pricing_info=pricing_info,
+                        environment=environment,
+                        application_name=application_name,
+                        metrics=metrics,
+                        capture_message_content=capture_message_content,
+                        disable_metrics=disable_metrics,
+                        version=version,
+                        event_provider=event_provider,
+                    )
+
+            except Exception as e:
+                if error is None:
                     handle_exception(self._span, e)
 
-                raise
+        def close(self):
+            """Close the wrapped stream and finalize the span if not ended."""
+            try:
+                self.__wrapped__.close()
+            finally:
+                self._finalize_streaming_span()
 
     def wrapper(wrapped, instance, args, kwargs):
         """
@@ -135,10 +174,10 @@ def chat(
                 awaited_wrapped = wrapped(*args, **kwargs)
             except Exception as e:
                 handle_exception(span, e)
-                context_api.detach(token)
+                safe_detach(token)
                 span.end()
                 raise
-            context_api.detach(token)
+            safe_detach(token)
             return TracedSyncStream(
                 awaited_wrapped, span, span_name, kwargs, server_address, server_port
             )

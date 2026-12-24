@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -1051,6 +1051,59 @@ def test_unit_cpuawkward_RegularArray_getitem_next_array_regularize_64_80():
     funcC = getattr(lib, 'awkward_RegularArray_getitem_next_array_regularize_64')
     ret_pass = funcC(toarray, fromarray, lenarray, size)
     pytest_toarray = [4, 5]
+    assert toarray[:len(pytest_toarray)] == pytest.approx(pytest_toarray)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_RegularArray_getitem_next_array_regularize_64_81():
+    toarray = [123, 123, 123, 123]
+    toarray = (ctypes.c_int64*len(toarray))(*toarray)
+    fromarray = [0, -1, 99, 1]
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenarray = 4
+    size = 3
+    funcC = getattr(lib, 'awkward_RegularArray_getitem_next_array_regularize_64')
+    assert funcC(toarray, fromarray, lenarray, size).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_RegularArray_getitem_next_array_regularize_64_82():
+    toarray = [123, 123]
+    toarray = (ctypes.c_int64*len(toarray))(*toarray)
+    fromarray = [-9223372036854775808, -1]
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenarray = 2
+    size = 3
+    funcC = getattr(lib, 'awkward_RegularArray_getitem_next_array_regularize_64')
+    assert funcC(toarray, fromarray, lenarray, size).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_RegularArray_getitem_next_array_regularize_64_83():
+    toarray = [123, 123]
+    toarray = (ctypes.c_int64*len(toarray))(*toarray)
+    fromarray = [9223372036854775807, -1]
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenarray = 2
+    size = 3
+    funcC = getattr(lib, 'awkward_RegularArray_getitem_next_array_regularize_64')
+    assert funcC(toarray, fromarray, lenarray, size).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_RegularArray_getitem_next_array_regularize_64_84():
+    toarray = [123, 123, 123, 123]
+    toarray = (ctypes.c_int64*len(toarray))(*toarray)
+    fromarray = [2, -3, 3, -1]
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenarray = 4
+    size = 3
+    funcC = getattr(lib, 'awkward_RegularArray_getitem_next_array_regularize_64')
+    assert funcC(toarray, fromarray, lenarray, size).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_RegularArray_getitem_next_array_regularize_64_85():
+    toarray = [123, 123]
+    toarray = (ctypes.c_int64*len(toarray))(*toarray)
+    fromarray = [-1, 1, 9]
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenarray = 2
+    size = 3
+    funcC = getattr(lib, 'awkward_RegularArray_getitem_next_array_regularize_64')
+    ret_pass = funcC(toarray, fromarray, lenarray, size)
+    pytest_toarray = [2, 1]
     assert toarray[:len(pytest_toarray)] == pytest.approx(pytest_toarray)
     assert not ret_pass.str
 

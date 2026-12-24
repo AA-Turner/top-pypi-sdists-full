@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cognee
-Version: 1.6.18
+Version: 1.6.19
 Summary: Cognee - is a library for enriching LLM context with a semantic layer for better understanding and reasoning.
 Project-URL: Homepage, https://www.cognee.ai
 Project-URL: Repository, https://github.com/topoteretes/cognee
@@ -81,18 +81,22 @@ Requires-Dist: adlfs<2027,>=2026.8.0; extra == 'azure'
 Requires-Dist: azure-identity<2,>=1.15.0; extra == 'azure'
 Provides-Extra: baml
 Requires-Dist: baml-py==0.206.0; extra == 'baml'
+Provides-Extra: capture-scrub
+Requires-Dist: faker<41,>=40.39.0; extra == 'capture-scrub'
+Requires-Dist: presidio-analyzer<3,>=2.2.365; extra == 'capture-scrub'
+Requires-Dist: spacy<4,>=3.8; extra == 'capture-scrub'
 Provides-Extra: codegraph
 Provides-Extra: debug
 Requires-Dist: debugpy<2.0.0,>=1.8.9; extra == 'debug'
 Provides-Extra: deepeval
-Requires-Dist: deepeval<4,>=3.0.1; extra == 'deepeval'
+Requires-Dist: deepeval<5,>=4.3.7; extra == 'deepeval'
 Provides-Extra: dev
 Requires-Dist: adlfs<2027,>=2026.8.0; extra == 'dev'
 Requires-Dist: azure-identity<2,>=1.15.0; extra == 'dev'
 Requires-Dist: coverage<8,>=7.3.2; extra == 'dev'
 Requires-Dist: deptry<0.21,>=0.20.0; extra == 'dev'
 Requires-Dist: gitpython<4,>=3.1.43; extra == 'dev'
-Requires-Dist: instructor<1.15.3,>=1.9.1; extra == 'dev'
+Requires-Dist: instructor<2,>=1.18.0; extra == 'dev'
 Requires-Dist: mkdocs-material<10,>=9.5.42; extra == 'dev'
 Requires-Dist: mkdocs-minify-plugin<0.9,>=0.8.0; extra == 'dev'
 Requires-Dist: mkdocstrings[python]<0.27,>=0.26.2; extra == 'dev'
@@ -152,13 +156,13 @@ Requires-Dist: groq<1.0.0,>=0.8.0; extra == 'groq'
 Provides-Extra: huggingface
 Requires-Dist: transformers<6,>=4.46.3; extra == 'huggingface'
 Provides-Extra: instructor
-Requires-Dist: instructor<1.15.3,>=1.9.1; extra == 'instructor'
+Requires-Dist: instructor<2,>=1.18.0; extra == 'instructor'
 Provides-Extra: langchain
 Requires-Dist: langchain-core>=1.2.5; extra == 'langchain'
 Requires-Dist: langchain-text-splitters<2,>=1.1.2; extra == 'langchain'
 Requires-Dist: langsmith<1.0.0,>=0.2.3; extra == 'langchain'
 Provides-Extra: llama-cpp
-Requires-Dist: instructor<1.15.3,>=1.9.1; extra == 'llama-cpp'
+Requires-Dist: instructor<2,>=1.18.0; extra == 'llama-cpp'
 Requires-Dist: llama-cpp-python[server]<1.0.0,>=0.3.0; extra == 'llama-cpp'
 Provides-Extra: llama-index
 Requires-Dist: llama-index-core<0.15,>=0.14.20; extra == 'llama-index'
@@ -181,8 +185,6 @@ Provides-Extra: postgres-binary
 Requires-Dist: asyncpg<1.0.0,>=0.30.0; extra == 'postgres-binary'
 Requires-Dist: pgvector<0.4,>=0.3.5; extra == 'postgres-binary'
 Requires-Dist: psycopg2-binary<3.0.0,>=2.9.10; extra == 'postgres-binary'
-Provides-Extra: posthog
-Requires-Dist: posthog<4,>=3.5.0; extra == 'posthog'
 Provides-Extra: rapidocr
 Requires-Dist: rapidocr-onnxruntime<2,>=1.3.0; extra == 'rapidocr'
 Provides-Extra: redis
@@ -197,10 +199,11 @@ Requires-Dist: playwright>=1.48.0; extra == 'scraping'
 Requires-Dist: protego>=0.1; extra == 'scraping'
 Requires-Dist: tavily-python>=0.7.12; extra == 'scraping'
 Provides-Extra: tracing
-Requires-Dist: opentelemetry-api<2,>=1.20.0; extra == 'tracing'
-Requires-Dist: opentelemetry-exporter-otlp-proto-grpc<2,>=1.20.0; extra == 'tracing'
-Requires-Dist: opentelemetry-exporter-otlp-proto-http<2,>=1.20.0; extra == 'tracing'
-Requires-Dist: opentelemetry-sdk<2,>=1.20.0; extra == 'tracing'
+Requires-Dist: opentelemetry-api<2,>=1.46.2; extra == 'tracing'
+Requires-Dist: opentelemetry-exporter-otlp-proto-grpc<2,>=1.46.2; extra == 'tracing'
+Requires-Dist: opentelemetry-exporter-otlp-proto-http<2,>=1.46.2; extra == 'tracing'
+Requires-Dist: opentelemetry-instrumentation-logging<1,>=0.67b2; extra == 'tracing'
+Requires-Dist: opentelemetry-sdk<2,>=1.46.2; extra == 'tracing'
 Provides-Extra: turso
 Requires-Dist: pyturso<0.9,>=0.8.3; extra == 'turso'
 Description-Content-Type: text/markdown

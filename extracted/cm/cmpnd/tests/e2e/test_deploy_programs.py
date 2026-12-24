@@ -221,7 +221,7 @@ class TestDeployBadImportRejected:
             # Step 1: create the deployment, declaring the ZIP's length and
             # naming its program as cmpnd.Client.deploy_program does.
             create_resp = client.post(
-                f"{config.endpoint}/api/v1/deployments",
+                config.endpoints.url("POST", "/api/v1/deployments"),
                 json={
                     "declared_content_length": len(zip_bytes),
                     "program_id": program_id_for(f"test_deploy_programs-{uuid.uuid4().hex[:8]}"),
@@ -256,7 +256,7 @@ class TestDeployBadImportRejected:
             for _ in range(30):
                 time.sleep(2)
                 poll_resp = client.get(
-                    f"{config.endpoint}/api/v1/deployments/{deployment_id}",
+                    config.endpoints.url("GET", f"/api/v1/deployments/{deployment_id}"),
                     headers=headers,
                 )
                 poll_resp.raise_for_status()
@@ -273,14 +273,14 @@ class TestDeployBadImportRejected:
                     # If it somehow returns, the tool was skipped by ReAct
                     # but the trace should show tool errors
                     trace_resp = client.post(
-                        f"{config.endpoint}/api/v1/traces/search",
+                        config.endpoints.url("POST", "/api/v1/traces/search"),
                         json={"deployment_id": deployment_id, "limit": 1},
                         headers=headers,
                     )
                     traces = trace_resp.json().get("traces", [])
                     if traces:
                         detail = client.get(
-                            f"{config.endpoint}/api/v1/traces/{traces[0]['trace_id']}",
+                            config.endpoints.url("GET", f"/api/v1/traces/{traces[0]['trace_id']}"),
                             headers=headers,
                         ).json()
                         tool_spans = [s for s in detail.get("spans", []) if s.get("span_type") == "tool"]

@@ -2,16 +2,45 @@
 //!
 //! This matches emoji sequences from [`discord_emoji`].
 
-use discord_emoji::{CODE_POINTS, MAX_CODE_POINT_LEN};
+use discord_emoji::{CODE_POINT_STARTS, CODE_POINTS, EMOJI_FIRST_CHARS, MAX_CODE_POINT_LEN};
 use icu_properties::{CodePointSetData, CodePointSetDataBorrowed, props::Emoji};
 
 use crate::{
 	Input,
+	bytes::{BitSet, ByteSet, words_for_bits},
 	error::{Fail, PResult},
 	span::Trace,
 };
 
 const EMOJI: CodePointSetDataBorrowed = CodePointSetData::new::<Emoji>();
+
+/// One bit per block of 64 Unicode code points. Most blocks contain no emoji
+/// starters, so we can skip the [`EMOJI`] range search for most non-ASCII text.
+struct EmojiBlocks(BitSet<{ words_for_bits(BLOCK_COUNT) }>);
+
+const BLOCK_SIZE: usize = 64;
+const BLOCK_COUNT: usize = char::MAX as usize / BLOCK_SIZE + 1;
+
+impl EmojiBlocks {
+	const fn new() -> Self {
+		let mut blocks = BitSet::new();
+		let mut chars = EMOJI_FIRST_CHARS;
+		while let Some((&ch, rest)) = chars.split_first() {
+			if !ch.is_ascii() {
+				blocks.insert(ch as usize / BLOCK_SIZE);
+			}
+			chars = rest;
+		}
+		Self(blocks)
+	}
+
+	/// Whether `ch` is an `Emoji=Yes` code point that an emoji could begin with.
+	fn contains(&self, ch: char) -> bool {
+		self.0.contains(ch as usize / BLOCK_SIZE) && EMOJI.contains(ch)
+	}
+}
+
+static EMOJI_BLOCKS: EmojiBlocks = EmojiBlocks::new();
 
 /// The `Emoji=Yes` code points below `0x80`: `#`, `*` and the digits.
 const ASCII_EMOJI: u128 = (1 << b'#') | (1 << b'*') | (0x3FF << b'0');
@@ -25,7 +54,10 @@ fn starts_with_emoji(input: &str) -> bool {
 	{
 		ASCII_EMOJI & (1 << first) != 0
 	} else {
-		input.chars().next().is_some_and(|ch| EMOJI.contains(ch))
+		input
+			.chars()
+			.next()
+			.is_some_and(|ch| EMOJI_BLOCKS.contains(ch))
 	}
 }
 
@@ -36,6 +68,67 @@ pub fn may_start_with(byte: u8) -> bool {
 	!byte.is_ascii() || ASCII_EMOJI & (1 << byte) != 0
 }
 
+// An emoji that begins in ASCII carries on outside it, which [`may_begin`] turns a position away
+// by.
+const _: () = {
+	let mut index = 0;
+	while index < CODE_POINT_STARTS.len() {
+		let [first, second] = CODE_POINT_STARTS[index];
+		assert!(
+			!(first.is_ascii() && second.is_ascii()),
+			"an emoji begins with two ASCII bytes"
+		);
+		index += 1;
+	}
+};
+
+/// Whether an emoji can begin `bytes`, going by its first two: the lead byte of a code point
+/// outside ASCII, or an ASCII emoji and then one. `#`, `*` and the digits are everywhere in text
+/// and nearly never a keycap, so this saves looking each of them up.
+#[must_use]
+pub fn may_begin(bytes: &[u8]) -> bool {
+	match bytes {
+		[first, ..] if !first.is_ascii() => true,
+		[first, second, ..] => ASCII_EMOJI & (1 << first) != 0 && !second.is_ascii(),
+		_ => false,
+	}
+}
+
+/// Add the bytes that a run of text has to stop at for the emoji in it to be found to `bytes`.
+///
+/// An emoji that begins outside ASCII is found at its lead byte. One that begins with `#`, `*` or
+/// a digit is a keycap, and those are everywhere in text without being one, so it is found at the
+/// lead byte of its second code point instead, which is never ASCII: text checks the character
+/// before that byte with [`begins`]. The ASCII character itself is only added for an emoji that
+/// has no such second code point, and there are none.
+pub fn insert_stop_bytes(bytes: &mut ByteSet) {
+	for [first, second] in CODE_POINT_STARTS {
+		bytes.insert(if first.is_ascii() && !second.is_ascii() {
+			second
+		} else {
+			first
+		});
+	}
+}
+
+/// Whether [`emoji`] parses at the start of `text`.
+#[must_use]
+pub fn begins(text: &str) -> bool {
+	may_begin(text.as_bytes()) && starts_with_emoji(text) && longest_code_point(text).is_some()
+}
+
+/// The length of the longest prefix of `text` that is all characters outside ASCII which begin
+/// no emoji.
+///
+/// The bytes [`insert_stop_bytes`] adds are lead bytes, and most characters that begin with one
+/// are not emoji at all: every kana shares its lead byte with a handful of emoji.
+#[must_use]
+pub fn other_script_len(text: &str) -> usize {
+	text.char_indices()
+		.find(|&(_, ch)| ch.is_ascii() || EMOJI_BLOCKS.contains(ch))
+		.map_or(text.len(), |(at, _)| at)
+}
+
 /// Parse an emoji.
 ///
 /// The produced value is guaranteed to be a valid emoji, based on [`discord_emoji`].
@@ -44,7 +137,7 @@ pub fn may_start_with(byte: u8) -> bool {
 /// If the content does not begin with a Unicode emoji.
 #[tracing::instrument(name = "emoji_parser", level = "trace", skip_all, fields(ok, output))]
 pub fn emoji<'data>(input: &mut Input<'data>) -> PResult<&'data str> {
-	if !starts_with_emoji(input) {
+	if !may_begin(input.as_bytes()) || !starts_with_emoji(input) {
 		return Err(Fail::NoMatch);
 	}
 
@@ -83,6 +176,55 @@ mod test {
 	use crate::test_utils::run;
 
 	use super::{EMOJI, emoji, starts_with_emoji};
+
+	/// Text stops for every emoji: at its lead byte, or at the lead byte of its second code
+	/// point if it begins with an ASCII one, which is then the only one before that byte.
+	#[test]
+	fn stop_bytes_find_every_emoji() {
+		let mut stops = crate::bytes::ByteSet::default();
+		super::insert_stop_bytes(&mut stops);
+
+		for code_point in &CODE_POINTS {
+			let mut chars = code_point.char_indices();
+			let (_, first) = chars.next().expect("an emoji is not empty");
+			let stop = if first.is_ascii() {
+				let (second, _) = chars.next().expect("an ASCII character is not an emoji");
+				assert_eq!(second, 1, "{code_point:?}");
+				second
+			} else {
+				0
+			};
+			assert!(
+				stops.contains(code_point.as_bytes()[stop]),
+				"{code_point:?} does not stop text at {stop}"
+			);
+		}
+	}
+
+	/// The blocks hold every character outside ASCII that an emoji begins with, so they turn
+	/// away nothing the property and the emoji themselves would not.
+	#[test]
+	fn blocks_hold_every_emoji() {
+		for code_point in &CODE_POINTS {
+			let first = code_point.chars().next().expect("an emoji is not empty");
+			if !first.is_ascii() {
+				assert_eq!(
+					super::EMOJI_BLOCKS.contains(first),
+					EMOJI.contains(first),
+					"{code_point:?}"
+				);
+			}
+		}
+		for ch in '\u{80}'..=char::MAX {
+			assert!(
+				!super::EMOJI_BLOCKS.contains(ch) || EMOJI.contains(ch),
+				"{ch:?}"
+			);
+		}
+		// and they tell the kana from the emoji that share their lead byte
+		assert!(!super::EMOJI_BLOCKS.contains('か'));
+		assert!(super::EMOJI_BLOCKS.contains('\u{3030}'));
+	}
 
 	#[test]
 	fn ascii_bitmap_matches_the_emoji_property() {

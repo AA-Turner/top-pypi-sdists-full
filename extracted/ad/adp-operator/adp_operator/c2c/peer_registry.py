@@ -947,6 +947,7 @@ class PeerRegistry:
             channel,
             route=request.get("route"),
             session_id=request.get("channel_session_id"),
+            request_id=request.get("request_id"),
         )
 
     def refresh_if_unchanged(self, peer_id: str, expected: dict[str, Any]) -> None:

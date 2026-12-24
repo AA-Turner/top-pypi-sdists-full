@@ -319,6 +319,15 @@ def add_advanced_args(arg_parser):
         help="Minimum measured alt RNA reads/fragments required for "
              "--reference-fallback rna_alt (default: 1).")
     advanced_group.add_argument(
+        "--min-proxy-expression-tpm",
+        default=None,
+        type=float,
+        help="Minimum bulk-RNA / cohort-proxy TPM required to retain and score "
+             "0-RNA-read DNA-only fallback loci (never filters RNA-backed loci). "
+             "Default: skip 0.0-TPM DNA-only loci when --gene-expression is "
+             "supplied under multiplicative expression scoring; pass 0 to "
+             "retain 0.0-TPM DNA-only loci, or a positive floor (e.g. 1.0).")
+    advanced_group.add_argument(
         "--min-flank-aa",
         default=None,
         type=int,
@@ -1145,15 +1154,9 @@ def check_args(args):
         if not (getattr(args, 'output_epitopes', None) or getattr(args, 'output_neoepitope_report', None)
                 or (getattr(args, 'output_dir', None) and not getattr(args, 'no_output_epitopes', False))):
             raise ValueError('--output-epitopes-max-rank requires --output-epitopes or --output-neoepitope-report')
-    output_files = {}
-    for flag, attr, _ in _PRIMARY_OUTPUT_FLAGS:
-        value = getattr(args, attr, None)
-        if not value or attr in ('output_dir', 'output_policy_dir'):
-            continue
-        path = os.path.realpath(value)
-        if path in output_files:
-            raise ValueError('%s and %s must use different output files' % (output_files[path], flag))
-        output_files[path] = flag
+    from .entry_point import validate_output_path_collisions
+
+    validate_output_path_collisions(args)
     policy_dir = getattr(args, 'output_policy_dir', None)
     if policy_dir and os.path.isfile(policy_dir):
         raise ValueError('--output-policy-dir must be a directory, not an existing file')
@@ -1184,9 +1187,17 @@ def check_args(args):
     gene_expr_table = None if is_cta_expr else getattr(args, 'gene_expression', None)
     ref_fallback = getattr(args, 'reference_fallback', None)
     min_rna_alt_reads = getattr(args, 'min_rna_alt_reads', None)
+    min_proxy_expression_tpm = getattr(args, 'min_proxy_expression_tpm', None)
     min_flank_aa = getattr(args, 'min_flank_aa', None)
     if min_rna_alt_reads is not None and min_rna_alt_reads < 1:
         raise ValueError(f"--min-rna-alt-reads must be a positive integer; got {min_rna_alt_reads!r}.")
+    if min_proxy_expression_tpm is not None and (
+        min_proxy_expression_tpm < 0 or min_proxy_expression_tpm != min_proxy_expression_tpm
+    ):
+        raise ValueError(
+            f"--min-proxy-expression-tpm must be a finite non-negative number; "
+            f"got {min_proxy_expression_tpm!r}."
+        )
     if min_flank_aa is not None:
         if min_flank_aa < 1:
             raise ValueError(f"--min-flank-aa must be a positive integer; got {min_flank_aa!r}.")
@@ -1413,10 +1424,11 @@ def add_external_rescoring_args(arg_parser):
                             help='Minimum supporting junction/spanning read count required to retain a fusion from --fusions.')
     arg_parser.add_argument('--fusion-padding', type=int, default=None, metavar='AA',
                             help='Optional amino-acid flank padding around the fusion junction for --fusions.')
-    arg_parser.add_argument('--nc-orf-catalog', default='bundled', metavar='CATALOG',
-                            help='ORFdata ncORF/uORF catalog passed to isovar.run_isovar '
-                                 '("bundled" default for GRCh38, "none"/"false" to disable, '
-                                 'or path to an ORFdata catalog JSON/JSON.gz).')
+    if '--nc-orf-catalog' not in arg_parser._option_string_actions:
+        arg_parser.add_argument('--nc-orf-catalog', default='bundled', metavar='CATALOG',
+                                help='ORFdata ncORF/uORF catalog passed to isovar.run_isovar '
+                                     '("bundled" default for GRCh38, "none"/"false" to disable, '
+                                     'or path to an ORFdata catalog JSON/JSON.gz).')
     arg_parser.add_argument('--output-antigens', metavar='JSON',
                             help='Experimental: export resolved source antigens and admission evidence, without predictions.')
     arg_parser.add_argument(

@@ -129,7 +129,10 @@ def sync_detailed(
     total is priced at the Live Find row and the wallet must cover all of it up front; the answer is
     `202` with a `finding` purchase. A licensed vendor is searched for this order; the purchase turns
     `ready` with only the leads delivered charged (never more than the total shown), or `failed` with an
-    `error_kind` and nothing charged.
+    `error_kind` and nothing charged. With `own_key_vendor` (a vendor connected under `/v1/leads/find-
+    keys`) the search runs on the customer's own key: the total is `0`, nothing is charged to the wallet
+    and their vendor credits pay; an unconnected vendor answers `422`
+    `refusal.leads.ownKeyNotConnected`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -180,7 +183,10 @@ def sync(
     total is priced at the Live Find row and the wallet must cover all of it up front; the answer is
     `202` with a `finding` purchase. A licensed vendor is searched for this order; the purchase turns
     `ready` with only the leads delivered charged (never more than the total shown), or `failed` with an
-    `error_kind` and nothing charged.
+    `error_kind` and nothing charged. With `own_key_vendor` (a vendor connected under `/v1/leads/find-
+    keys`) the search runs on the customer's own key: the total is `0`, nothing is charged to the wallet
+    and their vendor credits pay; an unconnected vendor answers `422`
+    `refusal.leads.ownKeyNotConnected`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -226,7 +232,10 @@ async def asyncio_detailed(
     total is priced at the Live Find row and the wallet must cover all of it up front; the answer is
     `202` with a `finding` purchase. A licensed vendor is searched for this order; the purchase turns
     `ready` with only the leads delivered charged (never more than the total shown), or `failed` with an
-    `error_kind` and nothing charged.
+    `error_kind` and nothing charged. With `own_key_vendor` (a vendor connected under `/v1/leads/find-
+    keys`) the search runs on the customer's own key: the total is `0`, nothing is charged to the wallet
+    and their vendor credits pay; an unconnected vendor answers `422`
+    `refusal.leads.ownKeyNotConnected`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -275,7 +284,10 @@ async def asyncio(
     total is priced at the Live Find row and the wallet must cover all of it up front; the answer is
     `202` with a `finding` purchase. A licensed vendor is searched for this order; the purchase turns
     `ready` with only the leads delivered charged (never more than the total shown), or `failed` with an
-    `error_kind` and nothing charged.
+    `error_kind` and nothing charged. With `own_key_vendor` (a vendor connected under `/v1/leads/find-
+    keys`) the search runs on the customer's own key: the total is `0`, nothing is charged to the wallet
+    and their vendor credits pay; an unconnected vendor answers `422`
+    `refusal.leads.ownKeyNotConnected`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

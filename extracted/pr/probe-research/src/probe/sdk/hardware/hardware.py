@@ -9,6 +9,7 @@ under async writes (a failure means the journal is broken) and posts directly un
 
 from __future__ import annotations
 
+import atexit
 import collections
 import errno
 import logging
@@ -61,18 +62,26 @@ def elect_leader(run_id: str, env=None, lock_dir: str | None = None) -> bool:
 class CollectorLock:
     """This process's hold on its machine's one collector for a run; `release` lets another process take it."""
 
-    def __init__(self, fd: int | None = None) -> None:
+    def __init__(self, fd: int | None = None, path: str | None = None) -> None:
         self._fd = fd
+        #: The file to remove on release; None: not this process's to remove.
+        self.path = path
         self._held = threading.Lock()
-        if fd is not None:
+        if fd is not None or path is not None:
             _HELD_LOCKS.add(self)
 
     def release(self) -> None:
         with self._held:
             fd, self._fd = self._fd, None
+            path, self.path = self.path, None
+        if path is not None and (_is_file_at(path, fd) if fd is not None else _is_own_pid_file(path)):
+            try:
+                os.unlink(path)  # while the flock is held: whoever opened it before sees it is gone, and opens anew
+            except OSError:
+                pass  # another user's file in a sticky /tmp, or a read-only one
+        _HELD_LOCKS.discard(self)
         if fd is None:
             return
-        _HELD_LOCKS.discard(self)
         try:
             import fcntl
 
@@ -93,6 +102,7 @@ class CollectorLock:
     def _drop_in_child(self) -> None:
         """In a forked child: close its copy of the fd; the parent keeps the lock."""
         fd, self._fd = self._fd, None
+        self.path = None
         self._held = threading.Lock()  # the parent's may have been held at fork
         if fd is not None:
             try:
@@ -133,8 +143,19 @@ def _close_fds_on(paths: set[str]) -> None:
             pass
 
 
+@atexit.register
+def _release_at_exit() -> None:
+    """A process that ends before its collector did: the thread dies with it, and so would the lock file's removal."""
+    for lock in list(_HELD_LOCKS):
+        lock.release()
+
+
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_drop_locks_in_child)
+
+
+#: Tries for a lock whose file each time went away with its last holder.
+_MAX_LOCK_TRIES = 10
 
 
 def take_collector_lock(run_id: str, env=None, lock_dir: str | None = None) -> CollectorLock | None:
@@ -142,19 +163,37 @@ def take_collector_lock(run_id: str, env=None, lock_dir: str | None = None) -> C
     rank 0 and rank-less processes race for an flock on the per-(run, host) file, so a launcher already collecting
     on this host keeps it and many joining ranks start one. The kernel drops the flock when its holder exits: a
     gone leader (a hand-off launcher, a crashed attempt) never leaves the machine dark. None: another process
-    collects. No flock (Windows): `elect_leader`, whose file outlives its holder."""
+    collects. No flock (Windows): `elect_leader`, whose file outlives a killed holder. A holder removes its file."""
     env = os.environ if env is None else env
     for var in _RANK_VARS:  # the first one set is the innermost launcher's (torchrun under Slurm), as elect_leader
         if var in env:
             if str(env[var]).strip() != "0":
                 return None
             break
+    path = os.path.join(lock_dir or tempfile.gettempdir(), f"probe-hw-{run_id}-{socket.gethostname()}.lock")
     try:
-        import fcntl
+        import fcntl  # noqa: F401 -- not on Windows
     except ImportError:
-        return CollectorLock() if elect_leader(run_id, env={}, lock_dir=lock_dir) else None
-    lock_dir = lock_dir or tempfile.gettempdir()
-    path = os.path.join(lock_dir, f"probe-hw-{run_id}-{socket.gethostname()}.lock")
+        return CollectorLock(path=path) if elect_leader(run_id, env={}, lock_dir=lock_dir) else None
+    for _ in range(_MAX_LOCK_TRIES):
+        lock = _lock_file(path)
+        if lock is None or lock._fd is None:
+            return lock
+        if _is_held_by_older_sdk(lock._fd):
+            lock.release()
+            return None
+        if _is_file_at(path, lock._fd):
+            lock.path = path
+            return lock
+        lock.release()  # its last holder removed the file between our open and our lock: it keeps nobody out
+    return None
+
+
+def _lock_file(path: str) -> CollectorLock | None:
+    """The lock on the file at ``path``, made when missing; one with no fd: collect without a lock; None: do not
+    collect."""
+    import fcntl
+
     pending = os.path.realpath(path)
     _OPENING[pending] += 1  # never a lock held across I/O: a hung mount must not stall the job's forks
     try:
@@ -181,10 +220,24 @@ def take_collector_lock(run_id: str, env=None, lock_dir: str | None = None) -> C
     except BaseException:
         lock.release()
         raise
-    if _is_held_by_older_sdk(fd):
-        lock.release()
-        return None
     return lock
+
+
+def _is_file_at(path: str, fd: int) -> bool:
+    """Does ``path`` still name the file ``fd`` is open on?"""
+    try:
+        return os.path.samestat(os.stat(path, follow_symlinks=False), os.fstat(fd))
+    except OSError:
+        return False
+
+
+def _is_own_pid_file(path: str) -> bool:
+    """Did this process's `elect_leader` write it?"""
+    try:
+        with open(path) as handle:
+            return handle.read(32).strip() == str(os.getpid())
+    except (OSError, ValueError):
+        return False
 
 
 def _open_lock_file(path: str) -> int | None:

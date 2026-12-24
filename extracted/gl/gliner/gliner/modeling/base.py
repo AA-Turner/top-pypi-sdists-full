@@ -44,7 +44,7 @@ from .outputs import (
     GLiNERRepresentationOutput,
 )
 from .scorers import Scorer
-from .span_rep import SpanRepLayer
+from .span_rep import SpanRepLayer, is_standard_span_grid
 from ..calibration import calibrated_sigmoid, apply_logit_calibration
 from .loss_functions import (
     CE_LOSS_TYPES,
@@ -63,6 +63,7 @@ ENCODER_KWARGS = (
     "pair_attention_mask",
     "token_lengths",
     "word_lengths",
+    "max_num_classes",
     "adapter_ids",
     "weight_indices",
 )
@@ -483,6 +484,7 @@ class BaseUniEncoderModel(BaseModel):
         attention_mask: torch.Tensor,
         text_lengths: torch.Tensor,
         words_mask: torch.Tensor,
+        **kwargs: Any,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Extract entity label prompts and word embeddings from token embeddings.
 
@@ -492,6 +494,8 @@ class BaseUniEncoderModel(BaseModel):
             attention_mask: Attention mask of shape (B, L).
             text_lengths: Length of each text sequence in batch.
             words_mask: Mask indicating word boundaries.
+            **kwargs: ``max_text_length``, ``prompts_mask`` and ``max_num_classes`` for
+                extract_prompt_features_and_word_embeddings.
 
         Returns:
             Tuple containing:
@@ -509,6 +513,7 @@ class BaseUniEncoderModel(BaseModel):
             words_mask,
             self.config.embed_ent_token,
             subtoken_pooling=getattr(self.config, "subtoken_pooling", "first"),
+            **kwargs,
         )
         return prompts_embedding, prompts_embedding_mask, words_embedding, mask
 
@@ -533,6 +538,10 @@ class BaseUniEncoderModel(BaseModel):
             Structured prompt and word representations.
         """
         word_lengths = kwargs.pop("word_lengths", None)
+        shape_kwargs = {key: kwargs.pop(key, None) for key in ("max_text_length", "prompts_mask", "max_num_classes")}
+        shape_kwargs = {key: value for key, value in shape_kwargs.items() if value is not None}
+        if "max_text_length" not in shape_kwargs and isinstance(word_lengths, (list, tuple)) and word_lengths:
+            shape_kwargs["max_text_length"] = max(word_lengths)
         token_embeds = self.token_rep_layer(input_ids, attention_mask, **kwargs)
 
         use_precomputed = (
@@ -541,7 +550,9 @@ class BaseUniEncoderModel(BaseModel):
         )
         if use_precomputed:
             batch_size, _, embed_dim = token_embeds.shape
-            max_text_length = text_lengths.max()
+            max_text_length = shape_kwargs.get("max_text_length")
+            if max_text_length is None:
+                max_text_length = text_lengths.max()
             words_embedding, mask = extract_word_embeddings(
                 token_embeds,
                 words_mask,
@@ -558,7 +569,7 @@ class BaseUniEncoderModel(BaseModel):
         else:
             prompts_embedding, prompts_embedding_mask, words_embedding, mask = (
                 self._extract_prompt_features_and_word_embeddings(
-                    token_embeds, input_ids, attention_mask, text_lengths, words_mask
+                    token_embeds, input_ids, attention_mask, text_lengths, words_mask, **shape_kwargs
                 )
             )
 
@@ -647,21 +658,25 @@ class UniEncoderSpanModel(BaseUniEncoderModel):
             GLiNERBaseOutput containing logits, loss, and intermediate representations.
         """
         encoder_kwargs = {key: kwargs[key] for key in ENCODER_KWARGS if key in kwargs}
+        target_W = span_idx.size(1) // self.config.max_width
 
         representations = self.get_representations(
-            input_ids, attention_mask, text_lengths, words_mask, **encoder_kwargs
+            input_ids,
+            attention_mask,
+            text_lengths,
+            words_mask,
+            max_text_length=target_W,
+            prompts_mask=kwargs.get("prompts_mask"),
+            **encoder_kwargs,
         )
         prompts_embedding = representations.prompts_embedding
         prompts_embedding_mask = representations.prompts_embedding_mask
         words_embedding = representations.words_embedding
         mask = representations.mask
 
-        target_W = span_idx.size(1) // self.config.max_width
         words_embedding, mask = self._fit_length(words_embedding, mask, target_W)
 
         span_idx = span_idx * span_mask.unsqueeze(-1)
-
-        span_rep = self.span_rep_layer(words_embedding, span_idx)
 
         target_C = prompts_embedding.size(1)
         if labels is not None:
@@ -672,7 +687,24 @@ class UniEncoderSpanModel(BaseUniEncoderModel):
         )
 
         prompts_embedding = self.prompt_rep_layer(prompts_embedding)
-        scores = torch.einsum("BLKD,BCD->BLKC", span_rep, prompts_embedding)
+
+        use_standard_grid = kwargs.pop("is_standard_span_grid", None)
+        if not return_embeddings and self.span_rep_layer.can_score_directly(
+            prompts_embedding, words_embedding, span_idx
+        ):
+            if use_standard_grid is None:
+                use_standard_grid = is_standard_span_grid(span_idx, span_mask, self.config.max_width, seq_len=target_W)
+            span_rep = None
+            scores = self.span_rep_layer.score_spans(
+                words_embedding,
+                span_idx,
+                prompts_embedding,
+                span_mask=span_mask,
+                is_standard_grid=bool(use_standard_grid),
+            )
+        else:
+            span_rep = self.span_rep_layer(words_embedding, span_idx)
+            scores = torch.einsum("BLKD,BCD->BLKC", span_rep, prompts_embedding)
 
         loss = None
         if labels is not None:
@@ -1003,6 +1035,7 @@ class StreamingSpanModel(UniEncoderSpanModel):
             Structured prompt, word, and cache representations.
         """
         word_lengths = kwargs.pop("word_lengths", None)
+        kwargs.pop("max_num_classes", None)
         past_word_length = kwargs.pop("past_word_length", None)
         label_attention_mask = kwargs.pop("label_mask", label_attention_mask)
         if input_ids is None or attention_mask is None:
@@ -1294,10 +1327,16 @@ class UniEncoderTokenModel(BaseUniEncoderModel):
                 context_encoder_config=getattr(config, "span_encoder_config", None),
             )
 
-    def get_span_representations(self, scores, span_idx, span_mask, words_embedding, labels, threshold):
+    def get_span_representations(
+        self, scores, span_idx, span_mask, words_embedding, labels, threshold, words_mask=None, prompts_mask=None
+    ):
         if span_idx is None:
             span_idx, span_mask = extract_spans_from_tokens(
-                apply_logit_calibration(scores, self.config), labels, threshold
+                apply_logit_calibration(scores, self.config),
+                labels,
+                threshold,
+                word_mask=words_mask,
+                class_mask=prompts_mask,
             )
             span_idx = span_idx * span_mask.unsqueeze(-1).long()
 
@@ -1378,11 +1417,18 @@ class UniEncoderTokenModel(BaseUniEncoderModel):
             )
 
         # Shape: (batch_size, seq_len, num_classes, 3), 3 - start, end, inside
-        scores = self.scorer(words_embedding, prompts_embedding)
+        scores = self.scorer(words_embedding, prompts_embedding, token_mask=mask, label_mask=prompts_embedding_mask)
 
         if getattr(self.config, "represent_spans", False):
             span_rep, span_idx, span_mask = self.get_span_representations(
-                scores, span_idx, span_mask, words_embedding, labels, threshold
+                scores,
+                span_idx,
+                span_mask,
+                words_embedding,
+                labels,
+                threshold,
+                words_mask=mask,
+                prompts_mask=prompts_embedding_mask,
             )
             span_logits = torch.einsum("BND,BCD->BNC", span_rep, prompts_embedding)
         else:
@@ -1585,9 +1631,8 @@ class BaseBiEncoderModel(BaseModel):
         Returns:
             Structured label and word representations.
         """
-        # word_lengths is only consumed by the RNN path; drop it here so it does
-        # not leak into the label encoder's forward as an unexpected kwarg.
-        kwargs.pop("word_lengths", None)
+        word_lengths = kwargs.pop("word_lengths", None)
+        kwargs.pop("max_num_classes", None)
 
         if labels_embeds is not None:
             token_embeds = self.token_rep_layer.encode_text(input_ids, attention_mask, **kwargs)
@@ -1597,7 +1642,9 @@ class BaseBiEncoderModel(BaseModel):
             )
 
         batch_size, _, embed_dim = token_embeds.shape  # batch size, seq length, embed dim
-        max_text_length = text_lengths.max()
+        max_text_length = (
+            max(word_lengths) if isinstance(word_lengths, (list, tuple)) and word_lengths else text_lengths.max()
+        )
 
         words_embedding, mask = extract_word_embeddings(
             token_embeds,
@@ -1754,8 +1801,6 @@ class BiEncoderSpanModel(BaseBiEncoderModel):
 
         span_idx = span_idx * span_mask.unsqueeze(-1)
 
-        span_rep = self.span_rep_layer(words_embedding, span_idx)
-
         target_C = prompts_embedding.size(1)
         if labels is not None:
             target_C = max(target_C, labels.size(-1))
@@ -1766,7 +1811,23 @@ class BiEncoderSpanModel(BaseBiEncoderModel):
 
         prompts_embedding = self.prompt_rep_layer(prompts_embedding)
 
-        scores = torch.einsum("BLKD,BCD->BLKC", span_rep, prompts_embedding)
+        use_standard_grid = kwargs.pop("is_standard_span_grid", None)
+        if not return_embeddings and self.span_rep_layer.can_score_directly(
+            prompts_embedding, words_embedding, span_idx
+        ):
+            if use_standard_grid is None:
+                use_standard_grid = is_standard_span_grid(span_idx, span_mask, self.config.max_width, seq_len=target_W)
+            span_rep = None
+            scores = self.span_rep_layer.score_spans(
+                words_embedding,
+                span_idx,
+                prompts_embedding,
+                span_mask=span_mask,
+                is_standard_grid=bool(use_standard_grid),
+            )
+        else:
+            span_rep = self.span_rep_layer(words_embedding, span_idx)
+            scores = torch.einsum("BLKD,BCD->BLKC", span_rep, prompts_embedding)
 
         loss = None
         if labels is not None:
@@ -1982,11 +2043,18 @@ class BiEncoderTokenModel(BaseBiEncoderModel, UniEncoderTokenModel):
                 prompts_embedding, prompts_embedding_mask, target_C
             )
 
-        scores = self.scorer(words_embedding, prompts_embedding)
+        scores = self.scorer(words_embedding, prompts_embedding, token_mask=mask, label_mask=prompts_embedding_mask)
 
         if getattr(self.config, "represent_spans", False):
             span_rep, span_idx, span_mask = self.get_span_representations(
-                scores, span_idx, span_mask, words_embedding, labels, threshold
+                scores,
+                span_idx,
+                span_mask,
+                words_embedding,
+                labels,
+                threshold,
+                words_mask=mask,
+                prompts_mask=prompts_embedding_mask,
             )
             span_logits = torch.einsum("BND,BCD->BNC", span_rep, prompts_embedding)
         else:
@@ -2075,31 +2143,25 @@ class UniEncoderSpanDecoderModel(UniEncoderSpanModel):
                 - sel_idx: LongTensor of shape (B, M) with original column indices
                   (-1 for padding positions).
         """
-        B, N, D = representations.shape
+        B, _, D = representations.shape
         lengths = rep_mask.sum(dim=-1)
 
-        # Determining ``max_len`` via ``lengths.max().item()`` forces a GPU→CPU sync.
-        # Under ``torch.compile`` with ``capture_scalar_outputs=True`` the ``.item()``
-        # is traced symbolically; in eager execution we fall back to the upper bound
-        # ``N`` so we never block. The mask-based scatter below is correct either way —
-        # padding positions stay zero and are flagged by ``target_mask``/``sel_idx``.
-        if torch.compiler.is_compiling():
-            max_len = lengths.max().item()
-        else:
-            max_len = N
+        # ``N`` is every candidate span (words * max_width), and the decoder input is
+        # allocated per kept row, so padding to ``N`` costs gigabytes per batch. Trimming
+        # to the longest row is worth the one GPU→CPU sync it takes.
+        max_len = int(lengths.max().item())
 
         target_rep = representations.new_zeros(B, max_len, D)
         target_mask = rep_mask.new_zeros(B, max_len)
         sel_idx = rep_mask.new_full((B, max_len), -1)
 
         keep = rep_mask.bool()
-        if keep.any():
-            new_col_idx = (rep_mask.cumsum(dim=1) - 1)[keep]
-            batch_idx, old_col_idx = torch.where(keep)
+        new_col_idx = (rep_mask.cumsum(dim=1) - 1)[keep]
+        batch_idx, old_col_idx = torch.where(keep)
 
-            target_rep[batch_idx, new_col_idx] = representations[batch_idx, old_col_idx]
-            target_mask[batch_idx, new_col_idx] = 1
-            sel_idx[batch_idx, new_col_idx] = old_col_idx
+        target_rep[batch_idx, new_col_idx] = representations[batch_idx, old_col_idx]
+        target_mask[batch_idx, new_col_idx] = 1
+        sel_idx[batch_idx, new_col_idx] = old_col_idx
 
         return target_rep, target_mask, sel_idx
 
@@ -2207,12 +2269,17 @@ class UniEncoderSpanDecoderModel(UniEncoderSpanModel):
             **kwargs: Additional generation arguments.
 
         Returns:
-            Generated token IDs of shape (M, L).
+            Generated token IDs of shape (M, L), or (0, 0) if no span is selected.
         """
-        span_tokens, _ = self.get_raw_decoder_inputs(decoder_embedding, decoder_embedding_mask)
+        span_tokens, span_tokens_mask = self.get_raw_decoder_inputs(decoder_embedding, decoder_embedding_mask)
+        if span_tokens.size(0) == 0:
+            return torch.empty(0, 0, dtype=torch.long, device=span_tokens.device)
+
+        # Spans are left-padded to the longest one, so the decoder needs the mask to
+        # ignore the padding.
         results = self.decoder.generate_from_embeds(
             span_tokens,
-            attention_mask=None,
+            attention_mask=span_tokens_mask,
             max_new_tokens=max_new_tokens,
             eos_token_id=eos_token_id,
             pad_token_id=pad_token_id,
@@ -2312,6 +2379,10 @@ class UniEncoderSpanDecoderModel(UniEncoderSpanModel):
             decoder_words_mask.unsqueeze(1) <= span_end.unsqueeze(-1)
         )
 
+        # Padding slots have ``sel_idx == -1``, which maps to a bogus word range that can
+        # cover every padding token of the text and inflate ``max_tokens``.
+        token_in_span = token_in_span & span_msk.bool()
+
         tokens_per_span = token_in_span.sum(-1)
         max_tokens = int(tokens_per_span.max())
 
@@ -2401,8 +2472,6 @@ class UniEncoderSpanDecoderModel(UniEncoderSpanModel):
 
         span_idx = span_idx * span_mask.unsqueeze(-1)
 
-        span_rep = self.span_rep_layer(words_embedding, span_idx)
-
         target_C = prompts_embedding.size(1)
         if labels is not None:
             target_C = max(target_C, labels.size(-1))
@@ -2413,7 +2482,25 @@ class UniEncoderSpanDecoderModel(UniEncoderSpanModel):
 
         prompts_embedding = self.prompt_rep_layer(prompts_embedding)
 
-        scores = torch.einsum("BLKD,BCD->BLKC", span_rep, prompts_embedding)
+        use_standard_grid = kwargs.pop("is_standard_span_grid", None)
+        if (
+            not return_embeddings
+            and not hasattr(self, "decoder")
+            and self.span_rep_layer.can_score_directly(prompts_embedding, words_embedding, span_idx)
+        ):
+            if use_standard_grid is None:
+                use_standard_grid = is_standard_span_grid(span_idx, span_mask, self.config.max_width, seq_len=target_W)
+            span_rep = None
+            scores = self.span_rep_layer.score_spans(
+                words_embedding,
+                span_idx,
+                prompts_embedding,
+                span_mask=span_mask,
+                is_standard_grid=bool(use_standard_grid),
+            )
+        else:
+            span_rep = self.span_rep_layer(words_embedding, span_idx)
+            scores = torch.einsum("BLKD,BCD->BLKC", span_rep, prompts_embedding)
 
         decoder_embedding = decoder_mask = decoder_loss = decoder_span_idx = None
         if hasattr(self, "decoder"):
@@ -2700,6 +2787,10 @@ class UniEncoderTokenDecoderModel(UniEncoderTokenModel, UniEncoderSpanDecoderMod
             decoder_words_mask.unsqueeze(1) <= span_end.unsqueeze(-1)
         )
 
+        # Padding slots have ``sel_idx == -1``, which maps to a bogus word range that can
+        # cover every padding token of the text and inflate ``max_tokens``.
+        token_in_span = token_in_span & span_msk.bool()
+
         tokens_per_span = token_in_span.sum(-1)
         max_tokens = int(tokens_per_span.max())
 
@@ -2798,11 +2889,18 @@ class UniEncoderTokenDecoderModel(UniEncoderTokenModel, UniEncoderSpanDecoderMod
             )
 
         # Token-level classification: (B, W, C, 3)
-        scores = self.scorer(words_embedding, prompts_embedding)
+        scores = self.scorer(words_embedding, prompts_embedding, token_mask=mask, label_mask=prompts_embedding_mask)
 
         # Get span representations and logits if represent_spans is enabled
         span_rep, span_idx, span_mask = self.get_span_representations(
-            scores, span_idx, span_mask, words_embedding, labels, threshold
+            scores,
+            span_idx,
+            span_mask,
+            words_embedding,
+            labels,
+            threshold,
+            words_mask=mask,
+            prompts_mask=prompts_embedding_mask,
         )
         span_logits = torch.einsum("BND,BCD->BNC", span_rep, prompts_embedding)
 
@@ -3179,8 +3277,11 @@ class UniEncoderSpanRelexModel(UniEncoderSpanModel):
         """
         encoder_kwargs = {key: kwargs[key] for key in ENCODER_KWARGS if key in kwargs}
         word_lengths = encoder_kwargs.pop("word_lengths", None)
+        max_num_classes = encoder_kwargs.pop("max_num_classes", None)
 
         token_embeds = self.token_rep_layer(input_ids, attention_mask, **encoder_kwargs)
+
+        max_text_length = max(word_lengths) if isinstance(word_lengths, (list, tuple)) and word_lengths else None
 
         use_precomputed = (
             getattr(self.config, "precomputed_prompts_mode", False)
@@ -3188,7 +3289,8 @@ class UniEncoderSpanRelexModel(UniEncoderSpanModel):
         )
         if use_precomputed:
             batch_size_e, _, embed_dim_e = token_embeds.shape
-            max_text_length = text_lengths.max()
+            if max_text_length is None:
+                max_text_length = text_lengths.max()
             words_embedding, mask = extract_word_embeddings(
                 token_embeds,
                 words_mask,
@@ -3205,7 +3307,13 @@ class UniEncoderSpanRelexModel(UniEncoderSpanModel):
         else:
             prompts_embedding, prompts_embedding_mask, words_embedding, mask = (
                 self._extract_prompt_features_and_word_embeddings(
-                    token_embeds, input_ids, attention_mask, text_lengths, words_mask
+                    token_embeds,
+                    input_ids,
+                    attention_mask,
+                    text_lengths,
+                    words_mask,
+                    max_text_length=max_text_length,
+                    max_num_classes=max_num_classes,
                 )
             )
 
@@ -3648,7 +3756,7 @@ class UniEncoderTokenRelexModel(UniEncoderSpanRelexModel):
         return_embeddings: bool = False,
         prompts_mask: torch.Tensor | None = None,
     ):
-        scores = self.scorer(words_embeddings, prompts_embeddings)
+        scores = self.scorer(words_embeddings, prompts_embeddings, token_mask=words_mask, label_mask=prompts_mask)
 
         if span_idx is None:
             span_idx, span_mask = extract_spans_from_tokens(

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -22,11 +22,20 @@ class EmailMarketingColdImportCreate:
         attested (bool): Must be true; confirms the attestation statement shown by the overview.
         leads (list[EmailMarketingColdLeadRow]):
         source_name (str | Unset):
+        share_to_pool (bool | Unset): CB-D3: share these business contacts with the shared lead pool. Off unless the
+            customer ticks it; needs `pool_basis_attested` (else 400 coldPoolBasis). The pool never shows which customer
+            shared a contact. Default: False.
+        pool_basis_attested (bool | Unset): Must be true with `share_to_pool`; confirms the overview's
+            `pool_attestation`. Default: False.
+        pool_labels (list[str] | Unset): Up to five labels for the shared contacts (stored lower-case, de-duplicated).
     """
 
     attested: bool
     leads: list[EmailMarketingColdLeadRow]
     source_name: str | Unset = UNSET
+    share_to_pool: bool | Unset = False
+    pool_basis_attested: bool | Unset = False
+    pool_labels: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -39,6 +48,14 @@ class EmailMarketingColdImportCreate:
 
         source_name = self.source_name
 
+        share_to_pool = self.share_to_pool
+
+        pool_basis_attested = self.pool_basis_attested
+
+        pool_labels: list[str] | Unset = UNSET
+        if not isinstance(self.pool_labels, Unset):
+            pool_labels = self.pool_labels
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -49,6 +66,12 @@ class EmailMarketingColdImportCreate:
         )
         if source_name is not UNSET:
             field_dict["source_name"] = source_name
+        if share_to_pool is not UNSET:
+            field_dict["share_to_pool"] = share_to_pool
+        if pool_basis_attested is not UNSET:
+            field_dict["pool_basis_attested"] = pool_basis_attested
+        if pool_labels is not UNSET:
+            field_dict["pool_labels"] = pool_labels
 
         return field_dict
 
@@ -68,10 +91,19 @@ class EmailMarketingColdImportCreate:
 
         source_name = d.pop("source_name", UNSET)
 
+        share_to_pool = d.pop("share_to_pool", UNSET)
+
+        pool_basis_attested = d.pop("pool_basis_attested", UNSET)
+
+        pool_labels = cast(list[str], d.pop("pool_labels", UNSET))
+
         email_marketing_cold_import_create = cls(
             attested=attested,
             leads=leads,
             source_name=source_name,
+            share_to_pool=share_to_pool,
+            pool_basis_attested=pool_basis_attested,
+            pool_labels=pool_labels,
         )
 
         email_marketing_cold_import_create.additional_properties = d

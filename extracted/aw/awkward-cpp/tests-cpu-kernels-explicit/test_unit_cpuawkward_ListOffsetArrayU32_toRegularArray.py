@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -116,6 +116,69 @@ def test_unit_cpuawkward_ListOffsetArrayU32_toRegularArray_9():
     funcC = getattr(lib, 'awkward_ListOffsetArrayU32_toRegularArray')
     ret_pass = funcC(size, fromoffsets, offsetslength)
     pytest_size = [5]
+    assert size[:len(pytest_size)] == pytest.approx(pytest_size)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArrayU32_toRegularArray_10():
+    size = [123]
+    size = (ctypes.c_int64*len(size))(*size)
+    fromoffsets = [4, 3, 2]
+    fromoffsets = (ctypes.c_uint32*len(fromoffsets))(*fromoffsets)
+    offsetslength = 3
+    funcC = getattr(lib, 'awkward_ListOffsetArrayU32_toRegularArray')
+    assert funcC(size, fromoffsets, offsetslength).str.decode('utf-8') == "offsets must be monotonically increasing"
+
+def test_unit_cpuawkward_ListOffsetArrayU32_toRegularArray_11():
+    size = [123]
+    size = (ctypes.c_int64*len(size))(*size)
+    fromoffsets = [0, 2, 5, 4]
+    fromoffsets = (ctypes.c_uint32*len(fromoffsets))(*fromoffsets)
+    offsetslength = 4
+    funcC = getattr(lib, 'awkward_ListOffsetArrayU32_toRegularArray')
+    assert funcC(size, fromoffsets, offsetslength).str.decode('utf-8') == "cannot convert to RegularArray because subarray lengths are not regular"
+
+def test_unit_cpuawkward_ListOffsetArrayU32_toRegularArray_12():
+    size = [123]
+    size = (ctypes.c_int64*len(size))(*size)
+    fromoffsets = [3, 5, 4]
+    fromoffsets = (ctypes.c_uint32*len(fromoffsets))(*fromoffsets)
+    offsetslength = 3
+    funcC = getattr(lib, 'awkward_ListOffsetArrayU32_toRegularArray')
+    assert funcC(size, fromoffsets, offsetslength).str.decode('utf-8') == "offsets must be monotonically increasing"
+
+def test_unit_cpuawkward_ListOffsetArrayU32_toRegularArray_13():
+    size = [123]
+    size = (ctypes.c_int64*len(size))(*size)
+    fromoffsets = [0, 0, 0]
+    fromoffsets = (ctypes.c_uint32*len(fromoffsets))(*fromoffsets)
+    offsetslength = 3
+    funcC = getattr(lib, 'awkward_ListOffsetArrayU32_toRegularArray')
+    ret_pass = funcC(size, fromoffsets, offsetslength)
+    pytest_size = [0]
+    assert size[:len(pytest_size)] == pytest.approx(pytest_size)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArrayU32_toRegularArray_14():
+    size = [123]
+    size = (ctypes.c_int64*len(size))(*size)
+    fromoffsets = [2147483648, 2147483650, 2147483652]
+    fromoffsets = (ctypes.c_uint32*len(fromoffsets))(*fromoffsets)
+    offsetslength = 3
+    funcC = getattr(lib, 'awkward_ListOffsetArrayU32_toRegularArray')
+    ret_pass = funcC(size, fromoffsets, offsetslength)
+    pytest_size = [2]
+    assert size[:len(pytest_size)] == pytest.approx(pytest_size)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListOffsetArrayU32_toRegularArray_15():
+    size = [123]
+    size = (ctypes.c_int64*len(size))(*size)
+    fromoffsets = [0, 2, 4, 6]
+    fromoffsets = (ctypes.c_uint32*len(fromoffsets))(*fromoffsets)
+    offsetslength = 4
+    funcC = getattr(lib, 'awkward_ListOffsetArrayU32_toRegularArray')
+    ret_pass = funcC(size, fromoffsets, offsetslength)
+    pytest_size = [2]
     assert size[:len(pytest_size)] == pytest.approx(pytest_size)
     assert not ret_pass.str
 

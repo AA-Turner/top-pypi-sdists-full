@@ -116,7 +116,7 @@ from sqlbuild.executor.janitor.models import (
     JanitorRelationKey,
 )
 from sqlbuild.executor.load.models import LoadExecutionResult
-from sqlbuild.executor.loads.types import TableHeard
+from sqlbuild.executor.loads.types import SqlloadWindow, TableHeard
 from sqlbuild.executor.python_nodes.models import (
     PythonCheckExecutionResult,
     PythonNodeExecutionResult,
@@ -3124,7 +3124,7 @@ class LocalFilesystemComputeLogStorage:
         root: Path | None = None,
         retention_count: int | None = 20,
     ) -> None: ...
-    def attach_recall(self, recall: RecallLifecycleSink) -> None: ...
+    def attach_output_sink(self, sink: RecallLifecycleSink) -> None: ...
     @property
     def root(self) -> Path: ...
     def start_capture(self, metadata: CaptureMetadata) -> None: ...
@@ -4168,7 +4168,7 @@ def run_sqlload_project(
     *,
     project: str,
     sessions: dict[str, dict[str, object]],
-    plan: tuple[list[str], list[str], tuple[bool, bool]],
+    plan: tuple[list[str], list[str], tuple[tuple[bool, bool], SqlloadWindow]],
     hooks: tuple[
         Callable[[int], None] | None,
         TableHeard | None,
@@ -4195,12 +4195,12 @@ def run_sqlload_loader(
 def sqlload_sink_collisions(
     *,
     sinks: list[tuple[tuple[str, str | None], str, dict[str, dict[str, object]]]],
-) -> list[tuple[str, str, str]]: ...
+) -> list[tuple[tuple[str, str], str, tuple[tuple[str, str], tuple[str, str]] | None]]: ...
 def plan_sqlload_project(
     *,
     project: str,
     sessions: dict[str, dict[str, object]],
-    plan: tuple[list[str], list[str], tuple[bool, bool]],
+    plan: tuple[list[str], list[str], tuple[tuple[bool, bool], SqlloadWindow]],
 ) -> str: ...
 def resolve_adapter(*, adapter_name: str, project_dir: Path | None = None) -> BaseAdapter: ...
 
@@ -12505,6 +12505,8 @@ class DefaultsConfig(NativeRecord):
     cursor_watermark_mode: str | None
     cursor_format: str | None
     merge_exclude_columns: tuple[str, ...]
+    newest_by: str | tuple[str, ...] | None
+    on_duplicate_keys: str | None
     full_refresh: bool | None
     append_cursor_inclusive: object | None
     cursor_start: object | None
@@ -12546,6 +12548,8 @@ class DefaultsConfig(NativeRecord):
         cursor_watermark_mode: str | None = ...,
         cursor_format: str | None = ...,
         merge_exclude_columns: tuple[str, ...] = ...,
+        newest_by: str | tuple[str, ...] | None = ...,
+        on_duplicate_keys: str | None = ...,
         full_refresh: bool | None = ...,
         append_cursor_inclusive: object | None = ...,
         cursor_start: object | None = ...,
@@ -14338,6 +14342,7 @@ class ModelPlanEntry(NativeRecord):
     unique_key: tuple[str, ...]
     replace_key: tuple[str, ...]
     merge_exclude_columns: tuple[str, ...]
+    newest_by: tuple[str, ...]
     declared_primary_key: tuple[str, ...]
     declared_foreign_keys: tuple[tuple[tuple[str, ...], str, tuple[str, ...]], ...]
     table_comment: str | None
@@ -14445,6 +14450,7 @@ class ModelPlanEntry(NativeRecord):
         unique_key: tuple[str, ...] = ...,
         replace_key: tuple[str, ...] = ...,
         merge_exclude_columns: tuple[str, ...] = ...,
+        newest_by: tuple[str, ...] = ...,
         declared_primary_key: tuple[str, ...] = ...,
         declared_foreign_keys: tuple[tuple[tuple[str, ...], str, tuple[str, ...]], ...] = ...,
         table_comment: str | None = ...,
@@ -14564,6 +14570,7 @@ class LoadPlanEntry(NativeRecord):
     plan_ready: bool
     python_deps: tuple[str, ...]
     privilege_refusal: PlanWarning | None
+    cursor: bool
     def __init__(
         self,
         key: CompiledObjectKey,
@@ -14576,6 +14583,7 @@ class LoadPlanEntry(NativeRecord):
         plan_ready: bool = ...,
         python_deps: tuple[str, ...] = ...,
         privilege_refusal: PlanWarning | None = ...,
+        cursor: bool = ...,
     ) -> None: ...
 
 class SinkPlanEntry(NativeRecord):
@@ -14591,6 +14599,8 @@ class SinkPlanEntry(NativeRecord):
     reload: bool
     explicit: bool
     privilege_refusal: PlanWarning | None
+    windowed: bool
+    window: str | None
     def __init__(
         self,
         key: CompiledObjectKey,
@@ -14603,6 +14613,8 @@ class SinkPlanEntry(NativeRecord):
         reload: bool = ...,
         explicit: bool = ...,
         privilege_refusal: PlanWarning | None = ...,
+        windowed: bool = ...,
+        window: str | None = ...,
     ) -> None: ...
 
 class SourceLoadPlanEntry(NativeRecord):

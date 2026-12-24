@@ -34,23 +34,23 @@ import torch
 import triton
 import triton.language as tl
 
-from attn_gym._backends.cute.utils import initialized_cuda_device
+from attn_gym._backends.device import initialized_cuda_device
+from attn_gym._backends.triton.utils import launch_addressed, offset_strides
 from attn_gym._cu_seqlens import validate_cu_seqlens
 from attn_gym.linear._delta_rule.triton.chunk_scheduler import assert_packed_offsets
 from attn_gym.linear._delta_rule.wd_support import HEAD_DIMS
-from attn_gym.utils import cdiv, fork_join_streams
+from attn_gym.utils import cdiv, fork_join_streams, next_power_of_2
 
 from .. import (
     gdn_bprop_summary,
     gdn_summary,
     gdn_tinv,
     kda_bprop_summary,
-    kda_common,
     kda_summary,
     piece_chain,
 )
-from ..work_tables import WORK_ITEM_FIELDS
-from .plan import SummaryCost, _num_sm, int32, summary_span
+from ..common import COMPUTE_END, GDN_B_T, KDA_B_T, WORK_ITEM_FIELDS, chunk_series_rows
+from .plan import SummaryCost, _num_sm, int32, summary_span, work_item_table
 
 # Staged tensors: natural-log FP32 gate (per channel for KDA, per head for GDN), FP32
 # post-sigmoid beta, normalized keys.
@@ -79,9 +79,10 @@ def _select_summary_work(
     start at zero, never decrease, and end within the ``tokens`` packed tokens, so the summary
     kernels never address through them.
     """
-    seq = tl.program_id(0)
-    head = tl.program_id(1)
-    start, stop = tl.load(cu + seq), tl.load(cu + seq + 1)
+    seq = tl.program_id(0).to(tl.int64)
+    head = tl.program_id(1).to(tl.int64)
+    start = tl.load(cu + seq).to(tl.int64)
+    stop = tl.load(cu + seq + 1).to(tl.int64)
     assert_packed_offsets(start, stop, seq, tokens, True)
     bound = tl.arange(0, ROW_BLOCK)
     lo = tl.load(bounds + 2 * bound, bound < rows, other=-1)
@@ -95,7 +96,7 @@ def _select_summary_work(
     row = tl.where(fields == 6, start, tl.where(fields == 7, stop, row))
     tl.store(work + (seq * HEADS + head) * FIELDS + fields, row, fields < FIELDS)
     if (seq == 0) & (head == 0):
-        tl.store(count, tl.num_programs(0) * HEADS)
+        tl.store(count, tl.num_programs(0).to(tl.int64) * HEADS)
 
 
 @triton.jit(debug=True, do_not_specialize=["sequences", "rows", "tokens", "span", "capacity"])
@@ -136,10 +137,12 @@ def _plan_summary_pieces(
     hi = tl.load(bounds + 2 * bound + 1, bound < rows, other=-1)
     pieces = tl.arange(0, PIECE_BLOCK)
     fields = tl.arange(0, 16)
-    piece = 0
-    item = 0
-    for seq in range(sequences):
-        start, stop = tl.load(cu + seq), tl.load(cu + seq + 1)
+    piece = tl.zeros((), tl.int64)
+    item = tl.zeros((), tl.int64)
+    span = span.to(tl.int64)
+    for seq in range(tl.full((), 0, tl.int64), sequences):
+        start = tl.load(cu + seq).to(tl.int64)
+        stop = tl.load(cu + seq + 1).to(tl.int64)
         # Before any store: a later sequence's check would come after this one's writes.
         assert_packed_offsets(start, stop, seq, tokens, True)
         matched = tl.sum(((lo == start) & (hi == stop) & (lo < hi)).to(tl.int32), 0) > 0
@@ -192,6 +195,7 @@ def _gather_summary_rows(
     V: tl.constexpr,
     K: tl.constexpr,
     BLOCK: tl.constexpr,
+    USE_INT64_OFFSETS: tl.constexpr,
 ):
     """Map each subsequence bound to its summary, or synthesize the empty identity.
 
@@ -200,7 +204,11 @@ def _gather_summary_rows(
     ``attn_gym.linear.kda.stages``) is filled with NaN so the mistake surfaces at the first
     compose instead of silently using another subsequence's map.
     """
+    map_strides = offset_strides((HEADS, (V + K) * K), USE_INT64_OFFSETS)
     row, head, block = tl.program_id(0), tl.program_id(1), tl.program_id(2)
+    if USE_INT64_OFFSETS:
+        row = row.to(tl.int64)
+        block = block.to(tl.int64)
     start, stop = tl.load(bounds + row * 2), tl.load(bounds + row * 2 + 1)
     seqs = tl.arange(0, SEQ_BLOCK)
     lo = tl.load(cu + seqs, seqs < sequences, other=-1)
@@ -209,13 +217,13 @@ def _gather_summary_rows(
     seq = tl.max(tl.where(matches, seqs, 0), 0)
     offsets = block * BLOCK + tl.arange(0, BLOCK)
     inside = offsets < (V + K) * K
-    value = tl.load(maps + (seq * HEADS + head) * ((V + K) * K) + offsets, inside)
+    value = tl.load(maps + (seq * map_strides[0] + head) * map_strides[1] + offsets, inside)
     # [0; I]: diagonal ones live only in the lower K rows.
     identity = (offsets // K == V + offsets % K).to(tl.float32)
     value = tl.where(start == stop, identity, value)
     valid = (start == stop) | (tl.sum(matches.to(tl.int32), 0) > 0)
     value = tl.where(valid, value, float("nan"))
-    tl.store(output + (row * HEADS + head) * ((V + K) * K) + offsets, value, inside)
+    tl.store(output + (row * map_strides[0] + head) * map_strides[1] + offsets, value, inside)
 
 
 @triton.jit(do_not_specialize=["sequences", "heads"])
@@ -234,7 +242,8 @@ def _prefix_adjoint_products(
     """``entry[j] <- C_j @ A_<j^T`` in place, in 3xTF32, for every planned piece ``j`` that does
     not start its sequence (``main_rows``, the ``piece_chain`` table), ``A_<j`` being
     ``prefix[j, :, V:]``. ``SEQ_BLOCK`` is :func:`split_sequence_block`."""
-    piece, head = tl.program_id(0), tl.program_id(1)
+    # piece * heads indexes the piece table, which can pass INT32_MAX rows.
+    piece, head = tl.program_id(0).to(tl.int64), tl.program_id(1)
     rows = tl.program_id(2) * BM + tl.arange(0, BM)
     cols = tl.arange(0, K)
     seqs = tl.arange(0, SEQ_BLOCK)
@@ -256,9 +265,7 @@ def _prefix_adjoint_products(
 
 
 @triton.jit(do_not_specialize=["heads"])
-def _sum_piece_cotangents(
-    entry, main_rows, maps, heads, V: tl.constexpr, K: tl.constexpr, BLOCK: tl.constexpr
-):
+def _sum_piece_cotangents(entry, main_rows, maps, heads, V: tl.constexpr, K: tl.constexpr, BLOCK: tl.constexpr):
     """``maps[s, h, :V]`` = the sum of ``entry`` over sequence ``s``'s pieces, in piece order."""
     seq, head = tl.program_id(0), tl.program_id(1)
     offsets = tl.program_id(2) * BLOCK + tl.arange(0, BLOCK)
@@ -274,14 +281,12 @@ def split_sequence_block(sequences: int, device) -> int:
     """The power of two covering any split plan's ``sequences``, one per device so the per-piece
     kernels compile once: a split plan has at most half an SM count of them (NOTE [Summary split
     cost])."""
-    block = triton.next_power_of_2(_num_sm(device) // 2)
+    block = next_power_of_2(_num_sm(device) // 2)
     assert sequences <= block, "a split plan has at most half an SM count of sequences"
     return block
 
 
-def _prefix_adjoint(
-    entry: torch.Tensor, prefix: torch.Tensor, main_rows: torch.Tensor, maps: torch.Tensor
-) -> None:
+def _prefix_adjoint(entry: torch.Tensor, prefix: torch.Tensor, main_rows: torch.Tensor, maps: torch.Tensor) -> None:
     """Each sequence's ``C = C_0 + sum_{j>0} C_j @ A_<j^T`` into ``maps[:, :, :V]`` from the
     pieces' entry cotangents ``entry`` (overwritten) and the forward's ``prefix`` maps: the
     products in parallel, then their sum in piece order (NOTE [Reverse maps are the forward's
@@ -299,9 +304,7 @@ def _prefix_adjoint(
     )
 
 
-def _summary_rows(
-    maps: torch.Tensor, cu_seqlens: torch.Tensor, bounds: torch.Tensor | None
-) -> torch.Tensor:
+def _summary_rows(maps: torch.Tensor, cu_seqlens: torch.Tensor, bounds: torch.Tensor | None) -> torch.Tensor:
     """Gather selected sequence maps into bound order after the native kernels finish."""
     if bounds is None:
         return maps
@@ -309,14 +312,15 @@ def _summary_rows(
     selected = torch.empty(bounds.shape[0], heads, rows, k, device=maps.device, dtype=maps.dtype)
     if bounds.shape[0]:
         block = 1024
-        _gather_summary_rows[(bounds.shape[0], heads, cdiv(rows * k, block))](
+        launch_addressed(
+            _gather_summary_rows[(bounds.shape[0], heads, cdiv(rows * k, block))],
             maps,
             cu_seqlens,
             bounds,
             selected,
             sequences,
             heads,
-            triton.next_power_of_2(sequences),
+            next_power_of_2(sequences),
             rows - k,
             k,
             block,
@@ -344,7 +348,7 @@ class _Launch:
     def selected_chunks(self) -> torch.Tensor:
         """Each map row's chunk count, zero for an unselected sequence or an unselected or
         unused piece: its first head's work item ``compute_end``."""
-        return self.work_items.view(self.map_rows, -1, WORK_ITEM_FIELDS)[:, 0, 5]
+        return self.work_items.view(self.map_rows, -1, WORK_ITEM_FIELDS)[:, 0, COMPUTE_END]
 
     @classmethod
     def prepare(
@@ -363,13 +367,11 @@ class _Launch:
         device = cu_seqlens.device
         sequences = cu_seqlens.shape[0] - 1
         rows = 0 if bounds is None else bounds.shape[0]
-        row_block = max(1, triton.next_power_of_2(rows))
+        row_block = max(1, next_power_of_2(rows))
         span = summary_span(tokens, sequences, heads, device, b_t=chunk, cost=cost) if cost else 0
         work_count = int32(1, device)
         if not span:
-            work_items = torch.empty(
-                sequences * heads, WORK_ITEM_FIELDS, dtype=torch.int32, device=device
-            )
+            work_items = work_item_table(sequences * heads, device)
             _select_summary_work[(sequences, heads)](
                 cu_seqlens,
                 work_count if bounds is None else bounds,
@@ -387,9 +389,7 @@ class _Launch:
         capacity = cls.capacity(tokens, sequences, chunk, span)
         cu_pieces = int32(capacity + 1, device)
         main_rows = int32(sequences + 1, device)
-        work_items = torch.empty(
-            capacity * heads, WORK_ITEM_FIELDS, dtype=torch.int32, device=device
-        )
+        work_items = work_item_table(capacity * heads, device)
         _plan_summary_pieces[(1,)](
             cu_seqlens,
             work_count if bounds is None else bounds,
@@ -404,7 +404,7 @@ class _Launch:
             capacity,
             heads,
             row_block,
-            triton.next_power_of_2(per_sequence),
+            next_power_of_2(per_sequence),
             WORK_ITEM_FIELDS,
             chunk,
             destinations,
@@ -566,7 +566,7 @@ def validate_bounds(bounds: torch.Tensor | None, device: torch.device) -> None:
 def _identity_maps(sequences: int, heads: int, v: int, k: int, device) -> torch.Tensor:
     """``[0; I]`` per sequence/head: every map of a call that launches no kernel."""
     maps = torch.zeros(sequences, heads, v + k, k, dtype=torch.float32, device=device)
-    maps[:, :, v:].diagonal(dim1=-2, dim2=-1).fill_(1)
+    maps.narrow(2, v, k).diagonal(dim1=-2, dim2=-1).fill_(1)
     return maps
 
 
@@ -607,7 +607,7 @@ class _ForwardMaps(NamedTuple):
         chain_rows = CHAIN_ROWS if fastmath else FP32_CHAIN_ROWS
         maps = _fp32(sequences, heads, dim_v + dim_k, dim_k, device=device)
         if not launch.split:
-            return cls(maps[:, :, :dim_v], maps[:, :, dim_v:], maps, chain_rows)
+            return cls(maps.narrow(2, 0, dim_v), maps.narrow(2, dim_v, dim_k), maps, chain_rows)
         bias = _fp32(launch.map_rows, heads, dim_v, dim_k, device=device)
         transition = _fp32(launch.map_rows, heads, dim_k, dim_k, device=device)
         return cls(bias, transition, maps, chain_rows)
@@ -678,7 +678,7 @@ def _reverse_maps(
         prefix = _fp32(launch.map_rows, heads, rows, dim_k, device=device)
     else:
         # The reverse kernels write C for every work item, zero for an empty one.
-        entry, prefix = maps[:, :, :dim_v], None
+        entry, prefix = maps.narrow(2, 0, dim_v), None
     suffix = None if local is None else _fp32(launch.map_rows, heads, rows, dim_k, device=device)
     summarized, composed = torch.cuda.Event(), torch.cuda.Event()
 
@@ -706,7 +706,7 @@ def _reverse_maps(
 
     # The side stream's work is queued first, so its events are recorded before the waits.
     fork_join_streams(torch.cuda.current_stream(device), _side_stream(device), side, current)
-    maps[:, :, dim_v:].copy_(forward.maps[:, :, dim_v:].transpose(-1, -2))
+    maps.narrow(2, dim_v, dim_k).copy_(forward.maps.narrow(2, dim_v, dim_k).transpose(-1, -2))
     return maps, suffix
 
 
@@ -741,12 +741,11 @@ def build_state_summaries(
             maps = _identity_maps(sequences, heads, dim_v, dim_k, k.device)
             return _summary_rows(maps, cu_seqlens, bounds)
         cost = None if batch_invariant else KDA_SUMMARY_COST
-        launch = _Launch.prepare(cu_seqlens, k.shape[1], heads, bounds, kda_common.B_T, cost)
-        forward = _ForwardMaps.allocate(
-            launch, sequences, heads, dim_v, dim_k, k.device, fastmath=fastmath
-        )
+        launch = _Launch.prepare(cu_seqlens, k.shape[1], heads, bounds, KDA_B_T, cost)
+        forward = _ForwardMaps.allocate(launch, sequences, heads, dim_v, dim_k, k.device, fastmath=fastmath)
         _forward_summary(
-            k[0], v[0], gate[0], beta[0], forward.bias, forward.transition, launch,
+            k.select(0, 0), v.select(0, 0), gate.select(0, 0), beta.select(0, 0),
+            forward.bias, forward.transition, launch,
             fastmath=fastmath, intra_chunk_dtypes=intra_chunk_dtypes,
         )  # fmt: skip
         forward.compose(launch)
@@ -795,12 +794,15 @@ def build_state_grad_summaries(
             raise ValueError("the identity reverse probe requires V == K")
         split = transpose_forward_transition and not batch_invariant
         cost = KDA_SUMMARY_COST if split else None
-        launch = _Launch.prepare(cu_seqlens, q.shape[1], heads, bounds, kda_common.B_T, cost)
-        operands = (q[0], k[0], gate[0], beta[0])
+        launch = _Launch.prepare(cu_seqlens, q.shape[1], heads, bounds, KDA_B_T, cost)
+        q, k, gate, beta, d_output = (t.select(0, 0) for t in (q, k, gate, beta, d_output))
 
         def reverse(entry: torch.Tensor, d_out: torch.Tensor, exit_cotangent=None) -> None:
             _reverse_summary(
-                *operands,
+                q,
+                k,
+                gate,
+                beta,
                 d_out,
                 cu_seqlens,
                 scale,
@@ -812,29 +814,23 @@ def build_state_grad_summaries(
             )
 
         if transpose_forward_transition:
-            forward = _ForwardMaps.allocate(
-                launch, sequences, heads, dim_v, dim_k, q.device, fastmath=fastmath
-            )
+            forward = _ForwardMaps.allocate(launch, sequences, heads, dim_v, dim_k, q.device, fastmath=fastmath)
 
             def forward_summary(bias: torch.Tensor, transition: torch.Tensor) -> None:
                 _forward_summary(
-                    k[0], v[0], gate[0], beta[0], bias, transition, launch, fastmath=fastmath,
+                    k, v.select(0, 0), gate, beta, bias, transition, launch, fastmath=fastmath,
                     intra_chunk_dtypes=intra_chunk_dtypes,
                 )  # fmt: skip
 
-            maps, _ = _reverse_maps(
-                launch, forward, forward_summary, lambda entry: reverse(entry, d_output[0])
-            )
+            maps, _ = _reverse_maps(launch, forward, forward_summary, lambda entry: reverse(entry, d_output))
         else:
             # An empty item passes its exit cotangent through: C = 0 and R = I.
             maps = _fp32(sequences, heads, dim_v + dim_k, dim_k, device=q.device)
-            reverse(maps[:, :, :dim_v], d_output[0])
+            reverse(maps.narrow(2, 0, dim_v), d_output)
             identity = (
-                torch.eye(dim_k, dtype=torch.float32, device=q.device)
-                .expand(sequences, heads, -1, -1)
-                .contiguous()
+                torch.eye(dim_k, dtype=torch.float32, device=q.device).expand(sequences, heads, -1, -1).contiguous()
             )
-            reverse(maps[:, :, dim_v:], torch.zeros_like(d_output[0]), identity)
+            reverse(maps.narrow(2, dim_v, dim_k), torch.zeros_like(d_output), identity)
         return _summary_rows(maps, cu_seqlens, bounds)
 
 
@@ -863,12 +859,10 @@ def _gdn_tinv(
     sequence's first that many: the rest of a rank's documents would cost up to ~45% of a
     summary launch (NOTE [Summary-only chunk inverses])."""
     tokens, heads = gate.shape
-    rows = gdn_tinv.tinv_rows(tokens, cu_seqlens.shape[0] - 1)
-    tinv = torch.empty(rows, heads, gdn_tinv.B_T, gdn_tinv.B_T, dtype=k.dtype, device=k.device)
+    rows = chunk_series_rows(tokens, cu_seqlens.shape[0] - 1, GDN_B_T)
+    tinv = torch.empty(rows, heads, GDN_B_T, GDN_B_T, dtype=k.dtype, device=k.device)
     row_table = int32(rows * 4, k.device).view(rows, 4)
-    gdn_tinv.gdn_tinv(
-        k, gate, beta, cu_seqlens, tinv, row_table, int32(1, k.device), chunk_limits=chunk_limits
-    )
+    gdn_tinv.gdn_tinv(k, gate, beta, cu_seqlens, tinv, row_table, int32(1, k.device), chunk_limits=chunk_limits)
     return tinv
 
 
@@ -881,7 +875,7 @@ def _gdn_launch(
     cost: SummaryCost | None,
 ) -> tuple[_Launch, torch.Tensor]:
     """The selected work and the chunk inverses of its sequences or pieces."""
-    launch = _Launch.prepare(cu_seqlens, k.shape[0], gate.shape[1], bounds, gdn_summary.B_T, cost)
+    launch = _Launch.prepare(cu_seqlens, k.shape[0], gate.shape[1], bounds, GDN_B_T, cost)
     cu = launch.cu_pieces if launch.split else cu_seqlens
     tinv = _gdn_tinv(k, gate, beta, cu, launch.selected_chunks)
     return launch, tinv
@@ -910,7 +904,7 @@ def build_gdn_state_summaries(
         if not _launches(k.shape[1], bounds):
             maps = _identity_maps(sequences, heads, dim_v, dim_k, k.device)
             return _summary_rows(maps, cu_seqlens, bounds)
-        k, v, gate, beta = k[0], v[0], gate[0], beta[0]
+        k, v, gate, beta = (t.select(0, 0) for t in (k, v, gate, beta))
         cost = None if batch_invariant else GDN_SUMMARY_COST
         launch, tinv = _gdn_launch(k, gate, beta, cu_seqlens, bounds, cost)
         forward = _ForwardMaps.allocate(launch, sequences, heads, dim_v, dim_k, k.device)
@@ -954,7 +948,7 @@ def build_gdn_state_grad_summaries(
         if not _launches(q.shape[1], bounds):
             maps = _identity_maps(sequences, heads, dim_v, dim_k, q.device)
             return _summary_rows(maps, cu_seqlens, bounds)
-        q, k, v, gate, beta, d_output = (t[0] for t in (q, k, v, gate, beta, d_output))
+        q, k, v, gate, beta, d_output = (t.select(0, 0) for t in (q, k, v, gate, beta, d_output))
         cost = None if batch_invariant else GDN_SUMMARY_COST
         launch, tinv = _gdn_launch(k, gate, beta, cu_seqlens, bounds, cost)
         items = (launch.work_items, launch.work_count)
@@ -964,9 +958,7 @@ def build_gdn_state_grad_summaries(
             gdn_summary.gdn_summary(k, v, gate, tinv, bias, transition, *items)
 
         def reverse_summary(entry: torch.Tensor) -> None:
-            gdn_bprop_summary.gdn_bprop_summary(
-                q, k, gate, d_output, tinv, entry, *items, scale=scale
-            )
+            gdn_bprop_summary.gdn_bprop_summary(q, k, gate, d_output, tinv, entry, *items, scale=scale)
 
         maps, _ = _reverse_maps(launch, forward, forward_summary, reverse_summary)
         return _summary_rows(maps, cu_seqlens, bounds)

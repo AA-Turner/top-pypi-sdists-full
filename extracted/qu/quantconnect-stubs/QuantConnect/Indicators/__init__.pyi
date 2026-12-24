@@ -269,7 +269,7 @@ class RateOfChange(QuantConnect.Indicators.WindowIndicator[QuantConnect.Indicato
         """
         Creates a new RateOfChange indicator with the specified period
         
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         """
         ...
 
@@ -279,7 +279,7 @@ class RateOfChange(QuantConnect.Indicators.WindowIndicator[QuantConnect.Indicato
         Creates a new RateOfChange indicator with the specified period
         
         :param name: The name of this indicator
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         """
         ...
 
@@ -317,7 +317,7 @@ class Indicator(QuantConnect.Indicators.IndicatorBase[QuantConnect.Indicators.In
 
 class Identity(QuantConnect.Indicators.Indicator, QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider):
     """
-    Represents an indicator that is a ready after ingesting a single sample and
+    Represents an indicator that is ready after ingesting a single sample and
         always returns the same value as it is given.
     """
 
@@ -663,8 +663,8 @@ class ForceIndex(QuantConnect.Indicators.TradeBarIndicator, QuantConnect.Indicat
         """
         Creates a new ForceIndex indicator using the specified period and moving average type
         
-        :param period: The smoothing period used to smooth the instantenous force index values
-        :param moving_average_type: The type of smoothing used to smooth the instantenous force index values
+        :param period: The smoothing period used to smooth the instantaneous force index values
+        :param moving_average_type: The type of smoothing used to smooth the instantaneous force index values
         """
         ...
 
@@ -1008,7 +1008,7 @@ class MovingAverageConvergenceDivergence(QuantConnect.Indicators.Indicator, Quan
     def histogram(self) -> QuantConnect.Indicators.IndicatorBase[QuantConnect.Indicators.IndicatorDataPoint]:
         """
         Developed by Thomas Aspray in 1986, the MACD-Histogram measures the distance between MACD and its signal line,
-        is an oscillator that fluctuates above and below the zero line.
+        and is an oscillator that fluctuates above and below the zero line.
         Bullish or bearish divergences in the MACD-Histogram can alert chartists to an imminent signal line crossover in MACD.
         """
         ...
@@ -1235,7 +1235,7 @@ class MoneyFlowIndex(QuantConnect.Indicators.TradeBarIndicator, QuantConnect.Ind
 
     @property
     def previous_typical_price(self) -> float:
-        """The current and previous typical price is used to determine positive or negative money flow"""
+        """The current and previous typical prices are used to determine positive or negative money flow"""
         ...
 
     @property
@@ -1530,7 +1530,7 @@ class NewHighsNewLowsVolume(QuantConnect.Indicators.NewHighsNewLows[QuantConnect
         ...
 
     def reset(self) -> None:
-        """Resets tracked assets to its initial state"""
+        """Resets tracked assets to their initial state"""
         ...
 
 
@@ -1792,7 +1792,7 @@ class CoppockCurve(QuantConnect.Indicators.IndicatorBase[QuantConnect.Indicators
 
 
 class AccelerationBands(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.Market.IBaseDataBar], QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider):
-    """The Acceleration Bands created by Price Headley plots upper and lower envelope bands around a moving average."""
+    """The Acceleration Bands created by Price Headley plot upper and lower envelope bands around a moving average."""
 
     @property
     def moving_average_type(self) -> QuantConnect.Indicators.MovingAverageType:
@@ -1830,7 +1830,7 @@ class AccelerationBands(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.
         Initializes a new instance of the AccelerationBands class.
         
         :param name: The name of this indicator.
-        :param period: The period of the three moving average (middle, upper and lower band).
+        :param period: The period of the three moving averages (middle, upper and lower band).
         :param width: A coefficient specifying the distance between the middle band and upper or lower bands.
         :param moving_average_type: Type of the moving average.
         """
@@ -1841,7 +1841,7 @@ class AccelerationBands(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.
         """
         Initializes a new instance of the AccelerationBands class.
         
-        :param period: The period of the three moving average (middle, upper and lower band).
+        :param period: The period of the three moving averages (middle, upper and lower band).
         :param width: A coefficient specifying the distance between the middle band and upper or lower bands.
         :param moving_average_type: Type of the moving average.
         """
@@ -1852,7 +1852,7 @@ class AccelerationBands(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.
         """
         Initializes a new instance of the AccelerationBands class.
         
-        :param period: The period of the three moving average (middle, upper and lower band).
+        :param period: The period of the three moving averages (middle, upper and lower band).
         """
         ...
 
@@ -2063,7 +2063,7 @@ class ZigZag(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicators.IIndi
 
 class InternalBarStrength(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider):
     """
-    The InternalBarStrenght indicator is a measure of the relative position of a period's closing price
+    The InternalBarStrength indicator is a measure of the relative position of a period's closing price
     to the same period's high and low.
     The IBS can be interpreted to predict a bullish signal when displaying a low value and a bearish signal when presenting a high value.
     """
@@ -2081,7 +2081,7 @@ class InternalBarStrength(QuantConnect.Indicators.BarIndicator, QuantConnect.Ind
     @overload
     def __init__(self, name: str) -> None:
         """
-        Creates a new InternalBarStrenght indicator using the specified period and moving average type
+        Creates a new InternalBarStrength indicator using the specified period and moving average type
         
         :param name: The name of this indicator
         """
@@ -2089,7 +2089,7 @@ class InternalBarStrength(QuantConnect.Indicators.BarIndicator, QuantConnect.Ind
 
     @overload
     def __init__(self) -> None:
-        """Creates a new InternalBarStrenght indicator using the specified period and moving average type"""
+        """Creates a new InternalBarStrength indicator using the specified period and moving average type"""
         ...
 
     def compute_next_value(self, input: QuantConnect.Data.Market.IBaseDataBar) -> float:
@@ -2125,7 +2125,7 @@ class MultiSymbolIndicator(typing.Generic[QuantConnect_Indicators_MultiSymbolInd
         def data_points(self) -> QuantConnect.Indicators.RollingWindow[QuantConnect_Indicators_MultiSymbolIndicator_TInput]:
             """
             Data points for the symbol.
-            This only hold the data points that have been used to calculate the indicator,
+            This only holds the data points that have been used to calculate the indicator,
             which are those that had matching end times for every symbol.
             """
             ...
@@ -2380,8 +2380,8 @@ class AroonOscillator(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicat
         """
         Creates a new AroonOscillator from the specified up/down periods.
         
-        :param up_period: The lookback period to determine the highest high for the AroonDown
-        :param down_period: The lookback period to determine the lowest low for the AroonUp
+        :param up_period: The lookback period to determine the highest high for the AroonUp
+        :param down_period: The lookback period to determine the lowest low for the AroonDown
         """
         ...
 
@@ -2391,8 +2391,8 @@ class AroonOscillator(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicat
         Creates a new AroonOscillator from the specified up/down periods.
         
         :param name: The name of this indicator
-        :param up_period: The lookback period to determine the highest high for the AroonDown
-        :param down_period: The lookback period to determine the lowest low for the AroonUp
+        :param up_period: The lookback period to determine the highest high for the AroonUp
+        :param down_period: The lookback period to determine the lowest low for the AroonDown
         """
         ...
 
@@ -2416,7 +2416,7 @@ class AroonOscillator(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicat
 class DerivativeOscillator(QuantConnect.Indicators.Indicator, QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider):
     """
     Represents the Derivative Oscillator Indicator, utilizing
-    a moving average convergence-divergence (MACD) histogram to a double-smoothed relative strength index (RSI).
+    a moving average convergence-divergence (MACD) histogram of a double-smoothed relative strength index (RSI).
     """
 
     @property
@@ -2769,8 +2769,8 @@ class Correlation(QuantConnect.Indicators.DualSymbolIndicator[QuantConnect.Data.
 
     def compute_indicator(self) -> float:
         """
-        Computes the correlation value using symbols values
-        correlation values assign into _correlation property
+        Computes the correlation value using symbols' values
+        correlation values are assigned into _correlation property
         
         
         This Class is protected.
@@ -2859,7 +2859,7 @@ class AverageTrueRange(QuantConnect.Indicators.BarIndicator, QuantConnect.Indica
     """
     The AverageTrueRange indicator is a measure of volatility introduced by Welles Wilder in his
     book: New Concepts in Technical Trading Systems. This indicator computes the TrueRange and then
-    smoothes the TrueRange over a given period.
+    smooths the TrueRange over a given period.
     
     TrueRange is defined as the maximum of the following:
       High - Low
@@ -2941,7 +2941,7 @@ class Momentum(QuantConnect.Indicators.WindowIndicator[QuantConnect.Indicators.I
         """
         Creates a new Momentum indicator with the specified period
         
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         """
         ...
 
@@ -2951,7 +2951,7 @@ class Momentum(QuantConnect.Indicators.WindowIndicator[QuantConnect.Indicators.I
         Creates a new Momentum indicator with the specified period
         
         :param name: The name of this indicator
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         """
         ...
 
@@ -3027,7 +3027,7 @@ class MassIndex(QuantConnect.Indicators.TradeBarIndicator, QuantConnect.Indicato
         Initializes a new instance of the MassIndex class.
         
         :param name: The name for this instance.
-        :param ema_period: The period used by both EMA.
+        :param ema_period: The period used by both EMAs.
         :param sum_period: The sum period.
         """
         ...
@@ -3037,7 +3037,7 @@ class MassIndex(QuantConnect.Indicators.TradeBarIndicator, QuantConnect.Indicato
         """
         Initializes a new instance of the MassIndex class.
         
-        :param ema_period: The period used by both EMA.
+        :param ema_period: The period used by both EMAs.
         :param sum_period: The sum period.
         """
         ...
@@ -3295,7 +3295,7 @@ class OptionIndicatorBase(QuantConnect.Indicators.MultiSymbolIndicator[QuantConn
 
 
 class ImpliedVolatility(QuantConnect.Indicators.OptionIndicatorBase):
-    """Implied Volatility indicator that calculate the IV of an option using Black-Scholes Model"""
+    """Implied Volatility indicator that calculates the IV of an option using Black-Scholes Model"""
 
     @property
     def theoretical_price(self) -> QuantConnect.Indicators.IndicatorBase[QuantConnect.Indicators.IndicatorDataPoint]:
@@ -3616,7 +3616,7 @@ class OptionGreeksIndicatorBase(QuantConnect.Indicators.OptionIndicatorBase, met
 
 
 class Vega(QuantConnect.Indicators.OptionGreeksIndicatorBase):
-    """Option Vega indicator that calculate the Vega of an option"""
+    """Option Vega indicator that calculates the Vega of an option"""
 
     @overload
     def __init__(self, name: str, option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], risk_free_rate_model: typing.Any, dividend_yield_model: typing.Any, mirror_option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security] = None, option_model: typing.Optional[QuantConnect.Indicators.OptionPricingModelType] = None, iv_model: typing.Optional[QuantConnect.Indicators.OptionPricingModelType] = None) -> None:
@@ -3978,7 +3978,7 @@ class NewHighsNewLows(typing.Generic[QuantConnect_Indicators_NewHighsNewLows_T],
 class FunctionalIndicator(typing.Generic[QuantConnect_Indicators_FunctionalIndicator_T], QuantConnect.Indicators.IndicatorBase[QuantConnect_Indicators_FunctionalIndicator_T]):
     """
     The functional indicator is used to lift any function into an indicator. This can be very useful
-    when trying to combine output of several indicators, or for expression a mathematical equation
+    when trying to combine output of several indicators, or for expressing a mathematical equation
     """
 
     @property
@@ -4028,7 +4028,7 @@ class FunctionalIndicator(typing.Generic[QuantConnect_Indicators_FunctionalIndic
 
 class LinearWeightedMovingAverage(QuantConnect.Indicators.WindowIndicator[QuantConnect.Indicators.IndicatorDataPoint], QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider):
     """
-    Represents the traditional Weighted Moving Average indicator. The weight are linearly
+    Represents the traditional Weighted Moving Average indicator. The weights are linearly
     distributed according to the number of periods in the indicator.
     
     For example, a 4 period indicator will have a numerator of (4 * window<0>) + (3 * window<1>) + (2 * window<2>) + window<3>
@@ -4157,7 +4157,7 @@ class PivotPointsHighLow(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data
         """
         Creates a new instance of PivotPointsHighLow indicator with an equal high and low length
         
-        :param surrounding_bars_count: The length parameter here defines the number of surrounding bars that we compare against the current bar high and lows for the max/min
+        :param surrounding_bars_count: The length parameter here defines the number of surrounding bars that we compare against the current bar high and low for the max/min
         :param last_stored_values: The number of last stored indicator values
         """
         ...
@@ -4309,7 +4309,7 @@ class KeltnerChannels(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicat
         Initializes a new instance of the KeltnerChannels class
         
         :param period: The period of the average true range and moving average (middle band)
-        :param k: The number of multiplies specifying the distance between the middle band and upper or lower bands
+        :param k: The number of multiples specifying the distance between the middle band and upper or lower bands
         :param moving_average_type: The type of moving average to be used
         """
         ...
@@ -4567,7 +4567,7 @@ class IchimokuKinkoHyo(QuantConnect.Indicators.BarIndicator, QuantConnect.Indica
 
     @property
     def is_ready(self) -> bool:
-        """Returns true if all of the sub-components of the Ichimoku indicator is ready"""
+        """Returns true if all of the sub-components of the Ichimoku indicator are ready"""
         ...
 
     @property
@@ -5152,7 +5152,7 @@ class MarketProfile(QuantConnect.Indicators.TradeBarIndicator, QuantConnect.Indi
 
     def __init__(self, name: str, period: int, value_area_volume_percentage: float = 0.70, price_range_round_off: float = 0.05) -> None:
         """
-        Creates a new MarkProfile indicator with the specified period
+        Creates a new MarketProfile indicator with the specified period
         
         
         This Class is protected.
@@ -5161,7 +5161,7 @@ class MarketProfile(QuantConnect.Indicators.TradeBarIndicator, QuantConnect.Indi
         :param period: The period of this indicator
         :param value_area_volume_percentage: The percentage of volume contained in the value area
         :param price_range_round_off: How many digits you want to round and the precision.
-        i.e 0.01 round to two digits exactly. 0.05 by default.
+        i.e 0.01 rounds to two digits exactly. 0.05 by default.
         """
         ...
 
@@ -5185,7 +5185,7 @@ class MarketProfile(QuantConnect.Indicators.TradeBarIndicator, QuantConnect.Indi
         This Class is protected.
         
         :param input: Data
-        :returns: The Volume value it's going to be used.
+        :returns: The Volume value that's going to be used.
         """
         ...
 
@@ -5210,7 +5210,7 @@ class VolumeProfile(QuantConnect.Indicators.MarketProfile):
         :param period: The period of this indicator
         :param value_area_volume_percentage: The percentage of volume contained in the value area
         :param price_range_round_off: How many digits you want to round and the precision.
-        i.e 0.01 round to two digits exactly.
+        i.e 0.01 rounds to two digits exactly.
         """
         ...
 
@@ -5673,7 +5673,7 @@ class FisherTransform(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicat
     """
     The Fisher transform is a mathematical process which is used to convert any data set to a modified
     data set whose Probability Distribution Function is approximately Gaussian. Once the Fisher transform
-    is computed, the transformed data can then be analyzed in terms of it's deviation from the mean.
+    is computed, the transformed data can then be analyzed in terms of its deviation from the mean.
     
     The equation is y = .5 * ln < 1 + x / 1 - x > where
     x is the input
@@ -5880,8 +5880,8 @@ class AverageDirectionalIndex(QuantConnect.Indicators.BarIndicator, QuantConnect
     This indicator computes Average Directional Index which measures trend strength without regard to trend direction.
     Firstly, it calculates the Directional Movement and the True Range value, and then the values are accumulated and smoothed
     using a custom smoothing method proposed by Wilder. For an n period smoothing, 1/n of each period's value is added to the total period.
-    From these accumulated values we are therefore able to derived the 'Positive Directional Index' (+DI) and 'Negative Directional Index' (-DI)
-    which is used to calculate the Average Directional Index.
+    From these accumulated values we are therefore able to derive the 'Positive Directional Index' (+DI) and 'Negative Directional Index' (-DI)
+    which are used to calculate the Average Directional Index.
     Computation source:
     https://stockcharts.com/school/doku.php?id=chart_school:technical_indicators:average_directional_index_adx
     """
@@ -6003,7 +6003,7 @@ class AverageDirectionalMovementIndexRating(QuantConnect.Indicators.BarIndicator
 class RelativeStrengthIndex(QuantConnect.Indicators.Indicator, QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider):
     """
     Represents the  Relative Strength Index (RSI) developed by K. Welles Wilder.
-    You can optionally specified a different moving average type to be used in the computation
+    You can optionally specify a different moving average type to be used in the computation
     """
 
     @property
@@ -6264,7 +6264,7 @@ class CompositeIndicator(QuantConnect.Indicators.IndicatorBase[QuantConnect.Indi
         
         :param left: The left indicator
         :param right: The right indicator
-        :returns: And indicator result representing the composition of the two indicators.
+        :returns: An indicator result representing the composition of the two indicators.
         """
         ...
 
@@ -6714,7 +6714,7 @@ class IndicatorBase(typing.Generic[QuantConnect_Indicators_IndicatorBase_T], Qua
         """
         Creates a new ExponentialMovingAverage indicator with the specified period and smoothing_factor from the left indicator
         
-        :param period: The period of the ExponentialMovingAverage indicators
+        :param period: The period of the ExponentialMovingAverage indicator
         :param smoothing_factor: The percentage of data from the previous value to be carried into the next value
         :param wait_for_first_to_ready: True to only send updates to the second if left.IsReady returns true, false to always send updates
         :returns: A reference to the ExponentialMovingAverage indicator to allow for method chaining.
@@ -6883,29 +6883,29 @@ class IndicatorBase(typing.Generic[QuantConnect_Indicators_IndicatorBase_T], Qua
         """
         Creates a new CompositeIndicator such that the result will be the product of the left and the constant
         
-        :param constant: The constant value to multiple by
-        :returns: The product of the left to the right indicators.
+        :param constant: The constant value to multiply by
+        :returns: The product of the left and the right indicators.
         """
         ...
 
     @overload
     def times(self, right: QuantConnect.Indicators.IndicatorBase) -> QuantConnect.Indicators.CompositeIndicator:
         """
-        Creates a new CompositeIndicator such that the result will be the product of the left to the right
+        Creates a new CompositeIndicator such that the result will be the product of the left and the right
         
         :param right: The right indicator
-        :returns: The product of the left to the right indicators.
+        :returns: The product of the left and the right indicators.
         """
         ...
 
     @overload
     def times(self, right: QuantConnect.Indicators.IndicatorBase, name: str) -> QuantConnect.Indicators.CompositeIndicator:
         """
-        Creates a new CompositeIndicator such that the result will be the product of the left to the right
+        Creates a new CompositeIndicator such that the result will be the product of the left and the right
         
         :param right: The right indicator
         :param name: The name of this indicator
-        :returns: The product of the left to the right indicators.
+        :returns: The product of the left and the right indicators.
         """
         ...
 
@@ -6963,11 +6963,11 @@ class IndicatorBase(typing.Generic[QuantConnect_Indicators_IndicatorBase_T], Qua
 
     def weighted_by(self, weight: QuantConnect.Indicators.IndicatorBase, period: int) -> QuantConnect.Indicators.CompositeIndicator:
         """
-        Creates a new CompositeIndicator such that the result will be average of a first indicator weighted by a second one
+        Creates a new CompositeIndicator such that the result will be the average of a first indicator weighted by a second one
         
         :param weight: Indicator that provides the average weights
         :param period: Average period
-        :returns: Indicator that results of the average of first by weights given by second.
+        :returns: Indicator that results from the average of first by weights given by second.
         """
         ...
 
@@ -7025,7 +7025,7 @@ class WilderMovingAverage(QuantConnect.Indicators.Indicator, QuantConnect.Indica
 
 
 class Theta(QuantConnect.Indicators.OptionGreeksIndicatorBase):
-    """Option Theta indicator that calculate the theta of an option"""
+    """Option Theta indicator that calculates the theta of an option"""
 
     @overload
     def __init__(self, name: str, option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], risk_free_rate_model: typing.Any, dividend_yield_model: typing.Any, mirror_option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security] = None, option_model: typing.Optional[QuantConnect.Indicators.OptionPricingModelType] = None, iv_model: typing.Optional[QuantConnect.Indicators.OptionPricingModelType] = None) -> None:
@@ -7363,7 +7363,7 @@ class EaseOfMovementValue(QuantConnect.Indicators.TradeBarIndicator, QuantConnec
         """
         Initializes a new instance of the EaseOfMovement class using the specified period
         
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         :param scale: The size of the number outputted by EMV
         """
         ...
@@ -7374,7 +7374,7 @@ class EaseOfMovementValue(QuantConnect.Indicators.TradeBarIndicator, QuantConnec
         Creates a new EaseOfMovement indicator with the specified period
         
         :param name: The name of this indicator
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         :param scale: The size of the number outputted by EMV
         """
         ...
@@ -7412,7 +7412,7 @@ class TimeProfile(QuantConnect.Indicators.MarketProfile):
         :param period: The period of this indicator
         :param value_area_volume_percentage: The percentage of volume contained in the value area
         :param price_range_round_off: How many digits you want to round and the precision.
-        i.e 0.01 round to two digits exactly.
+        i.e 0.01 rounds to two digits exactly.
         """
         ...
 
@@ -7764,7 +7764,7 @@ class HurstExponent(QuantConnect.Indicators.Indicator, QuantConnect.Indicators.I
         ...
 
     def reset(self) -> None:
-        """Resets the indicator to its initial state. This clears all internal data and resets"""
+        """Resets the indicator to its initial state. This clears all internal data"""
         ...
 
 
@@ -7998,7 +7998,7 @@ class IndicatorBasedOptionPriceModel(QuantConnect.Securities.Option.OptionPriceM
 
 
 class Rho(QuantConnect.Indicators.OptionGreeksIndicatorBase):
-    """Option Rho indicator that calculate the rho of an option"""
+    """Option Rho indicator that calculates the rho of an option"""
 
     @overload
     def __init__(self, name: str, option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], risk_free_rate_model: typing.Any, dividend_yield_model: typing.Any, mirror_option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security] = None, option_model: typing.Optional[QuantConnect.Indicators.OptionPricingModelType] = None, iv_model: typing.Optional[QuantConnect.Indicators.OptionPricingModelType] = None) -> None:
@@ -8156,7 +8156,7 @@ class Rho(QuantConnect.Indicators.OptionGreeksIndicatorBase):
 
 
 class Delta(QuantConnect.Indicators.OptionGreeksIndicatorBase):
-    """Option Delta indicator that calculate the delta of an option"""
+    """Option Delta indicator that calculates the delta of an option"""
 
     @overload
     def __init__(self, name: str, option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], risk_free_rate_model: typing.Any, dividend_yield_model: typing.Any, mirror_option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security] = None, option_model: typing.Optional[QuantConnect.Indicators.OptionPricingModelType] = None, iv_model: typing.Optional[QuantConnect.Indicators.OptionPricingModelType] = None) -> None:
@@ -8463,7 +8463,7 @@ class McGinleyDynamic(QuantConnect.Indicators.WindowIndicator[QuantConnect.Indic
 
 class WindowIdentity(QuantConnect.Indicators.WindowIndicator[QuantConnect.Indicators.IndicatorDataPoint]):
     """
-    Represents an indicator that is a ready after ingesting enough samples (# samples > period)
+    Represents an indicator that is ready after ingesting enough samples (# samples > period)
     and always returns the same value as it is given.
     """
 
@@ -8595,7 +8595,7 @@ class AugenPriceSpike(QuantConnect.Indicators.Indicator, QuantConnect.Indicators
         """
         Initializes a new instance of the AugenPriceSpike class using the specified period
         
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         """
         ...
 
@@ -8666,8 +8666,8 @@ class Stochastic(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicators.I
         
         :param name: The name of this indicator.
         :param period: The period given to calculate the Fast %K
-        :param k_period: The K period given to calculated the Slow %K
-        :param d_period: The D period given to calculated the Slow %D
+        :param k_period: The K period given to calculate the Slow %K
+        :param d_period: The D period given to calculate the Slow %D
         """
         ...
 
@@ -8677,8 +8677,8 @@ class Stochastic(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicators.I
         Creates a new Stochastic indicator from the specified inputs.
         
         :param period: The period given to calculate the Fast %K
-        :param k_period: The K period given to calculated the Slow %K
-        :param d_period: The D period given to calculated the Slow %D
+        :param k_period: The K period given to calculate the Slow %K
+        :param d_period: The D period given to calculate the Slow %D
         """
         ...
 
@@ -8753,7 +8753,7 @@ class VolumeWeightedMovingAverage(QuantConnect.Indicators.TradeBarIndicator, Qua
 
 class AdvanceDeclineDifference(QuantConnect.Indicators.AdvanceDeclineIndicator):
     """
-    The Advance Decline Difference compute the difference between the number of stocks
+    The Advance Decline Difference computes the difference between the number of stocks
     that closed higher and the number of stocks that closed lower than their previous day's closing prices.
     """
 
@@ -8904,7 +8904,7 @@ class MidPrice(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicators.IIn
 
 
 class Gamma(QuantConnect.Indicators.OptionGreeksIndicatorBase):
-    """Option Gamma indicator that calculate the gamma of an option"""
+    """Option Gamma indicator that calculates the gamma of an option"""
 
     @overload
     def __init__(self, name: str, option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], risk_free_rate_model: typing.Any, dividend_yield_model: typing.Any, mirror_option: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security] = None, option_model: typing.Optional[QuantConnect.Indicators.OptionPricingModelType] = None, iv_model: typing.Optional[QuantConnect.Indicators.OptionPricingModelType] = None) -> None:
@@ -9346,7 +9346,7 @@ class MovingAverageTypeExtensions(System.Object):
 
 class ChandeKrollStop(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider):
     """
-    This indicator computes the short stop and lower stop values of the Chande Kroll Stop Indicator.
+    This indicator computes the short stop and long stop values of the Chande Kroll Stop Indicator.
     It is used to determine the optimal placement of a stop-loss order.
     """
 
@@ -9376,7 +9376,7 @@ class ChandeKrollStop(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicat
         Initializes a new instance of the ChandeKrollStop class.
         
         :param atr_period: The period over which to compute the average true range.
-        :param atr_mult: The ATR multiplier to be used to compute stops distance.
+        :param atr_mult: The ATR multiplier to be used to compute stops' distance.
         :param period: The period over which to compute the max of high stop and min of low stop.
         :param moving_average_type: The type of smoothing used to smooth the true range values
         """
@@ -9389,7 +9389,7 @@ class ChandeKrollStop(QuantConnect.Indicators.BarIndicator, QuantConnect.Indicat
         
         :param name: The name.
         :param atr_period: The period over which to compute the average true range.
-        :param atr_mult: The ATR multiplier to be used to compute stops distance.
+        :param atr_mult: The ATR multiplier to be used to compute stops' distance.
         :param period: The period over which to compute the max of high stop and min of low stop.
         :param moving_average_type: The type of smoothing used to smooth the true range values
         """
@@ -9683,7 +9683,7 @@ class RateOfChangePercent(QuantConnect.Indicators.RateOfChange):
         """
         Creates a new RateOfChangePercent indicator with the specified period
         
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         """
         ...
 
@@ -9693,7 +9693,7 @@ class RateOfChangePercent(QuantConnect.Indicators.RateOfChange):
         Creates a new RateOfChangePercent indicator with the specified period
         
         :param name: The name of this indicator
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         """
         ...
 
@@ -9716,7 +9716,7 @@ class MomentumPercent(QuantConnect.Indicators.RateOfChangePercent):
     This indicator computes the n-period percentage rate of change in a value using the following:
     100 * (value_0 - value_n) / value_n
     
-    This indicator yields the same results of RateOfChangePercent
+    This indicator yields the same results as RateOfChangePercent
     """
 
     @overload
@@ -9724,7 +9724,7 @@ class MomentumPercent(QuantConnect.Indicators.RateOfChangePercent):
         """
         Creates a new MomentumPercent indicator with the specified period
         
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         """
         ...
 
@@ -9734,7 +9734,7 @@ class MomentumPercent(QuantConnect.Indicators.RateOfChangePercent):
         Creates a new MomentumPercent indicator with the specified period
         
         :param name: The name of this indicator
-        :param period: The period over which to perform to computation
+        :param period: The period over which to perform the computation
         """
         ...
 
@@ -9880,9 +9880,9 @@ class ChaikinOscillator(QuantConnect.Indicators.AccumulationDistributionOscillat
 
 class ArnaudLegouxMovingAverage(QuantConnect.Indicators.WindowIndicator[QuantConnect.Indicators.IndicatorDataPoint], QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider):
     """
-    Smooth and high sensitive moving Average. This moving average reduce lag of the information
-    but still being smooth to reduce noises.
-    Is a weighted moving average, which weights have a Normal shape;
+    Smooth and highly sensitive moving Average. This moving average reduces lag of the information
+    while still being smooth to reduce noise.
+    Is a weighted moving average, whose weights have a Normal shape;
     the parameters Sigma and Offset affect the kurtosis and skewness of the weights respectively.
     Source: https://www.cjournal.cz/files/308.pdf
     """
@@ -10008,7 +10008,7 @@ class ChandeMomentumOscillator(QuantConnect.Indicators.WindowIndicator[QuantConn
 
 
 class SwissArmyKnifeTool(IntEnum):
-    """The tools of the Swiss Army Knife. Some of the tools lend well to chaining with the "Of" Method, others may be treated as moving averages"""
+    """The tools of the Swiss Army Knife. Some of the tools lend themselves well to chaining with the "Of" Method, others may be treated as moving averages"""
 
     GAUSS = 0
     """Two Pole Gaussian Filter (0)"""
@@ -10308,12 +10308,12 @@ class AwesomeOscillator(QuantConnect.Indicators.BarIndicator, QuantConnect.Indic
 
     @property
     def slow_ao(self) -> QuantConnect.Indicators.IndicatorBase[QuantConnect.Indicators.IndicatorDataPoint]:
-        """Gets the indicators slow period moving average."""
+        """Gets the indicator's slow period moving average."""
         ...
 
     @property
     def fast_ao(self) -> QuantConnect.Indicators.IndicatorBase[QuantConnect.Indicators.IndicatorDataPoint]:
-        """Gets the indicators fast period moving average."""
+        """Gets the indicator's fast period moving average."""
         ...
 
     @property
@@ -10368,7 +10368,7 @@ class AwesomeOscillator(QuantConnect.Indicators.BarIndicator, QuantConnect.Indic
 
 class FilteredIdentity(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.IBaseData]):
     """
-    Represents an indicator that is a ready after ingesting a single sample and
+    Represents an indicator that is ready after ingesting a single sample and
     always returns the same value as it is given if it passes a filter condition
     """
 
@@ -10383,7 +10383,7 @@ class FilteredIdentity(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.I
         Initializes a new instance of the FilteredIdentity indicator with the specified name
         
         :param name: The name of the indicator
-        :param filter: Filters the IBaseData send into the indicator, if null defaults to true (x => true) which means no filter
+        :param filter: Filters the IBaseData sent into the indicator, if null defaults to true (x => true) which means no filter
         """
         ...
 
@@ -10392,7 +10392,7 @@ class FilteredIdentity(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.I
         """
         Initializes a new instance of the FilteredIdentity indicator with the specified name
         
-        :param filter: Filters the IBaseData send into the indicator, if null defaults to true (x => true) which means no filter
+        :param filter: Filters the IBaseData sent into the indicator, if null defaults to true (x => true) which means no filter
         """
         ...
 
@@ -10402,7 +10402,7 @@ class FilteredIdentity(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.I
         Initializes a new instance of the FilteredIdentity indicator with the specified name
         
         :param name: The name of the indicator
-        :param filter: Filters the IBaseData send into the indicator, if null defaults to true (x => true) which means no filter
+        :param filter: Filters the IBaseData sent into the indicator, if null defaults to true (x => true) which means no filter
         """
         ...
 
@@ -10411,7 +10411,7 @@ class FilteredIdentity(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.I
         """
         Initializes a new instance of the FilteredIdentity indicator with the specified name
         
-        :param filter: Filters the IBaseData send into the indicator, if null defaults to true (x => true) which means no filter
+        :param filter: Filters the IBaseData sent into the indicator, if null defaults to true (x => true) which means no filter
         """
         ...
 
@@ -10430,8 +10430,8 @@ class FilteredIdentity(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.I
 
 class Beta(QuantConnect.Indicators.DualSymbolIndicator[QuantConnect.Data.Market.IBaseDataBar]):
     """
-    In technical analysis Beta indicator is used to measure volatility or risk of a target (ETF) relative to the overall
-    risk (volatility) of the reference (market indexes). The Beta indicators compares target's price movement to the
+    In technical analysis the Beta indicator is used to measure volatility or risk of a target (ETF) relative to the overall
+    risk (volatility) of the reference (market indexes). The Beta indicator compares the target's price movement to the
     movements of the indexes over the same period of time.
     
     It is common practice to use the SPX index as a benchmark of the overall reference market when it comes to Beta
@@ -10661,7 +10661,7 @@ class MesaAdaptiveMovingAverage(QuantConnect.Indicators.BarIndicator, QuantConne
 class ZeroLagExponentialMovingAverage(QuantConnect.Indicators.WindowIndicator[QuantConnect.Indicators.IndicatorDataPoint], QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider):
     """
     Represents the zero lag moving average indicator (ZLEMA)
-    ie a technical indicator that aims is to eliminate the inherent lag associated to all trend
+    ie a technical indicator that aims to eliminate the inherent lag associated with all trend
     following indicators which average a price over time.
     """
 
@@ -10713,7 +10713,7 @@ class ZeroLagExponentialMovingAverage(QuantConnect.Indicators.WindowIndicator[Qu
 
 
 class TimeSeriesIndicator(QuantConnect.Indicators.IndicatorBase[QuantConnect.Indicators.IndicatorDataPoint], QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider, metaclass=abc.ABCMeta):
-    """The base class for any Time Series-type indicator, containing methods common to most of such models."""
+    """The base class for any Time Series-type indicator, containing methods common to most such models."""
 
     @property
     def _diff_heads(self) -> typing.List[float]:
@@ -10969,7 +10969,7 @@ class PythonIndicator(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.IB
 class McClellanSummationIndex(QuantConnect.Indicators.TradeBarIndicator, QuantConnect.Indicators.IIndicatorWarmUpPeriodProvider):
     """
     The McClellan Summation Index (MSI) is a market breadth indicator that is based on the rolling average of difference
-    between the number of advancing and declining issues on a stock exchange. It is generally considered as is
+    between the number of advancing and declining issues on a stock exchange. It is generally considered as
     a long-term version of the mc_clellan_oscillator
     """
 
@@ -11175,7 +11175,7 @@ class _Typed_IndicatorExtensions_Of(typing.Generic[QuantConnect_Indicators_Indic
         to first.DataConsolidated
         
         :param second: The indicator that receives data from the first
-        :param first: The indicator that sends data via DataConsolidated even to the second
+        :param first: The indicator that sends data via DataConsolidated event to the second
         :param wait_for_first_to_ready: True to only send updates to the second if first.IsReady returns true, false to always send updates to second
         :returns: The reference to the second indicator to allow for method chaining.
         """
@@ -11192,7 +11192,7 @@ class _IndicatorExtensions_Of:
         to first.DataConsolidated
         
         :param second: The indicator that receives data from the first
-        :param first: The indicator that sends data via DataConsolidated even to the second
+        :param first: The indicator that sends data via DataConsolidated event to the second
         :param wait_for_first_to_ready: True to only send updates to the second if first.IsReady returns true, false to always send updates to second
         :returns: The reference to the second indicator to allow for method chaining.
         """
@@ -11214,7 +11214,7 @@ class IndicatorExtensions(System.Object):
         Creates a new ExponentialMovingAverage indicator with the specified period and smoothing_factor from the left indicator
         
         :param left: The ExponentialMovingAverage indicator will be created using the data from left
-        :param period: The period of the ExponentialMovingAverage indicators
+        :param period: The period of the ExponentialMovingAverage indicator
         :param smoothing_factor: The percentage of data from the previous value to be carried into the next value
         :param wait_for_first_to_ready: True to only send updates to the second if left.IsReady returns true, false to always send updates
         :returns: A reference to the ExponentialMovingAverage indicator to allow for method chaining.
@@ -11228,7 +11228,7 @@ class IndicatorExtensions(System.Object):
         Creates a new ExponentialMovingAverage indicator with the specified period and smoothing_factor from the left indicator
         
         :param left: The ExponentialMovingAverage indicator will be created using the data from left
-        :param period: The period of the ExponentialMovingAverage indicators
+        :param period: The period of the ExponentialMovingAverage indicator
         :param smoothing_factor: The percentage of data from the previous value to be carried into the next value
         :param wait_for_first_to_ready: True to only send updates to the second if left.IsReady returns true, false to always send updates
         :returns: A reference to the ExponentialMovingAverage indicator to allow for method chaining.
@@ -11506,8 +11506,8 @@ class IndicatorExtensions(System.Object):
         Creates a new CompositeIndicator such that the result will be the product of the left and the constant
         
         :param left: The left indicator
-        :param constant: The constant value to multiple by
-        :returns: The product of the left to the right indicators.
+        :param constant: The constant value to multiply by
+        :returns: The product of the left and the right indicators.
         """
         ...
 
@@ -11515,12 +11515,12 @@ class IndicatorExtensions(System.Object):
     @overload
     def times(left: typing.Any, right: typing.Any, name: str = None) -> QuantConnect.Indicators.CompositeIndicator:
         """
-        Creates a new CompositeIndicator such that the result will be the product of the left to the right
+        Creates a new CompositeIndicator such that the result will be the product of the left and the right
         
         :param left: The left indicator
         :param right: The right indicator
         :param name: The name of this indicator
-        :returns: The product of the left to the right indicators.
+        :returns: The product of the left and the right indicators.
         """
         ...
 
@@ -11531,8 +11531,8 @@ class IndicatorExtensions(System.Object):
         Creates a new CompositeIndicator such that the result will be the product of the left and the constant
         
         :param left: The left indicator
-        :param constant: The constant value to multiple by
-        :returns: The product of the left to the right indicators.
+        :param constant: The constant value to multiply by
+        :returns: The product of the left and the right indicators.
         """
         ...
 
@@ -11540,11 +11540,11 @@ class IndicatorExtensions(System.Object):
     @overload
     def times(left: QuantConnect.Indicators.IndicatorBase, right: QuantConnect.Indicators.IndicatorBase) -> QuantConnect.Indicators.CompositeIndicator:
         """
-        Creates a new CompositeIndicator such that the result will be the product of the left to the right
+        Creates a new CompositeIndicator such that the result will be the product of the left and the right
         
         :param left: The left indicator
         :param right: The right indicator
-        :returns: The product of the left to the right indicators.
+        :returns: The product of the left and the right indicators.
         """
         ...
 
@@ -11552,12 +11552,12 @@ class IndicatorExtensions(System.Object):
     @overload
     def times(left: QuantConnect.Indicators.IndicatorBase, right: QuantConnect.Indicators.IndicatorBase, name: str) -> QuantConnect.Indicators.CompositeIndicator:
         """
-        Creates a new CompositeIndicator such that the result will be the product of the left to the right
+        Creates a new CompositeIndicator such that the result will be the product of the left and the right
         
         :param left: The left indicator
         :param right: The right indicator
         :param name: The name of this indicator
-        :returns: The product of the left to the right indicators.
+        :returns: The product of the left and the right indicators.
         """
         ...
 
@@ -11578,12 +11578,12 @@ class IndicatorExtensions(System.Object):
     @overload
     def weighted_by(value: typing.Any, weight: typing.Any, period: int) -> QuantConnect.Indicators.CompositeIndicator:
         """
-        Creates a new CompositeIndicator such that the result will be average of a first indicator weighted by a second one
+        Creates a new CompositeIndicator such that the result will be the average of a first indicator weighted by a second one
         
         :param value: Indicator that will be averaged
         :param weight: Indicator that provides the average weights
         :param period: Average period
-        :returns: Indicator that results of the average of first by weights given by second.
+        :returns: Indicator that results from the average of first by weights given by second.
         """
         ...
 
@@ -11591,18 +11591,18 @@ class IndicatorExtensions(System.Object):
     @overload
     def weighted_by(value: QuantConnect.Indicators.IndicatorBase, weight: QuantConnect.Indicators.IndicatorBase, period: int) -> QuantConnect.Indicators.CompositeIndicator:
         """
-        Creates a new CompositeIndicator such that the result will be average of a first indicator weighted by a second one
+        Creates a new CompositeIndicator such that the result will be the average of a first indicator weighted by a second one
         
         :param value: Indicator that will be averaged
         :param weight: Indicator that provides the average weights
         :param period: Average period
-        :returns: Indicator that results of the average of first by weights given by second.
+        :returns: Indicator that results from the average of first by weights given by second.
         """
         ...
 
 
 class ResetCompositeIndicator(QuantConnect.Indicators.CompositeIndicator):
-    """Class that extends CompositeIndicator to execute a given action once is reset"""
+    """Class that extends CompositeIndicator to execute a given action once it is reset"""
 
     @overload
     def __init__(self, left: QuantConnect.Indicators.IndicatorBase, right: QuantConnect.Indicators.IndicatorBase, composer: typing.Callable[[QuantConnect.Indicators.IndicatorBase, QuantConnect.Indicators.IndicatorBase], QuantConnect.Indicators.IndicatorResult], extra_reset_action: typing.Callable[[], typing.Any]) -> None:
@@ -12347,7 +12347,7 @@ class IntradayVwap(QuantConnect.Indicators.IndicatorBase[QuantConnect.Data.BaseD
         """
         Computes the next value of this indicator from the given state.
         NOTE: This must be overridden since it's abstract in the base, but
-        will never be invoked since we've override the validate method above.
+        will never be invoked since we've overridden the validate method above.
         
         
         This Class is protected.
@@ -12506,7 +12506,7 @@ class WindowIndicator(typing.Generic[QuantConnect_Indicators_WindowIndicator_T],
 
     @property
     def warm_up_period(self) -> int:
-        """Required period, in data points, to the indicator to be ready and fully initialized"""
+        """Required period, in data points, for the indicator to be ready and fully initialized"""
         ...
 
     def __init__(self, name: str, period: int) -> None:
@@ -12642,7 +12642,7 @@ class RollingWindow(typing.Generic[QuantConnect_Indicators_RollingWindow_T], Sys
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 
@@ -12759,11 +12759,11 @@ class IndicatorDataPoints(QuantConnect.Data.DynamicData):
 
 
 class InternalIndicatorValues(System.Object, typing.Iterable[QuantConnect.Indicators.IndicatorDataPoint]):
-    """Internal carrier of an indicator values by property name"""
+    """Internal carrier of an indicator's values by property name"""
 
     @property
     def name(self) -> str:
-        """The name of the values associated to this dto"""
+        """The name of the values associated with this dto"""
         ...
 
     @property

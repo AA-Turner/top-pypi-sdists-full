@@ -21,10 +21,10 @@ use crate::plan_output::_helpers::values::{
 };
 use crate::plan_output::constants::CHANGED_KEY;
 use crate::plan_output::main::format_plan_json::format_plan_json;
+use dagnet_python::bindings::models::KeywordArguments;
 use sqlbuild_core::plan_display::constants::SYNCED_COPY_KEY;
 use sqlbuild_core::plan_display::main::diff_line_stats::diff_line_stats;
 use sqlbuild_core::plan_display::models::DiffStats;
-use sqlbuild_python_base::boundary::models::KeywordArguments;
 use sqlbuild_python_base::python_entry;
 use sqlbuild_python_base::records::main::fields::field::field as native_field;
 use sqlbuild_python_front::cursor::main::scalars::sentinel_to_token::sentinel_to_token;
@@ -387,6 +387,10 @@ pub(crate) fn sink_json<'py>(entry: &Bound<'py, PyAny>) -> PyResult<Bound<'py, P
     let reason: Bound<'py, PyAny> = native_field(entry, "reason")?;
     if !reason.is_none() {
         sink.set_item("reason", reason)?;
+    }
+    let window: Bound<'py, PyAny> = native_field(entry, "window")?;
+    if !window.is_none() {
+        sink.set_item("window", window)?;
     }
     Ok(sink.into_any())
 }

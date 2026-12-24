@@ -1,4 +1,4 @@
-"""Static checks of a kernel's PTX: tcgen05 thread-sync fences, the teardown drain, bulk copies.
+"""Static checks of a kernel's PTX: tcgen05 thread-sync fences, teardown, bulk copies and barrier scope.
 
 Besides the standard memory-consistency mechanisms, PTX orders an asynchronous tcgen05
 operation (``mma``, ``cp``, ``shift``, ``ld``, ``st``) of one thread against another thread's
@@ -24,8 +24,9 @@ path through code that never runs on one thread (for example from one role's bod
 another's) counts too, and a guarded instruction may or may not run: a guarded fence, commit or
 wait completes nothing. A ``tcgen05`` instruction other than the fences, ``commit``, the waits
 and allocation counts as an asynchronous operation, one a commit fences only if it is an
-``mma``, ``cp`` or ``shift``. Calls (other than to ``__assertfail``, which
-does not return) and indirect branches raise ``ValueError``: the check has no call summaries.
+``mma``, ``cp`` or ``shift``. Only two calls have summaries: ``__assertfail`` does not return,
+and ``cudaGraphSetConditional`` returns without affecting the checked operations. Other calls
+and indirect branches raise ``ValueError``.
 So does a module it cannot split into kernels: an unparsed function header, unbalanced braces,
 or no ``.entry`` with a body. Kernels are found independent of line layout.
 Acquire loads (flag spins) are not waits here, and only the teardown's completion of TMEM loads
@@ -54,6 +55,11 @@ crosses roles and pairs a store with a skipped wait. A condition on anything els
 ``elect.sync``, a predicate register written twice) is taken both ways. A kernel without a
 one-dimensional ``.reqntid`` is checked on every path.
 
+``check_cluster_arrivals`` reports ``cluster-arrive`` for mismatched remote scopes or a
+mixed restricted handoff (including local arrivals), ``cluster-fence`` for a relaxed cluster arrival or wait missing its
+restricted fence, and ``cluster-store`` for a remote arrival reachable from this lane's
+unfenced SMEM store, even if both sides use CTA scope.
+
 ``capture_ptx`` dumps the PTX of the CuTeDSL compiles inside a block.
 """
 
@@ -61,7 +67,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -69,7 +75,7 @@ from pathlib import Path
 
 from attn_gym.warpdrive._copy_drain import UNCHECKED_COPY_DRAIN_FILE
 
-RULES = ("after", "before", "drain", "copy-drain", "proxy", "exit")
+RULES = ("after", "before", "drain", "copy-drain", "proxy", "exit", "cluster-arrive", "cluster-fence", "cluster-store")
 
 _SYNCHRONOUS = tuple(
     f"tcgen05.{name}"
@@ -96,32 +102,28 @@ _SIGNALS = (
 )
 _BARRIER_ARRIVE = re.compile(r"^(?:bar|barrier)(?:\.cta)?\.arrive\b")
 _BARRIER_SYNC = re.compile(r"^(?:bar|barrier)(?:\.cta)?\.(?:sync|red)\b")
-_RELEASE = re.compile(r"^(?:st|red|atom)\..*\.release\b|^(?:st|red|atom)\.release\b")
+_RELEASE = re.compile(r"^(?:st|red|atom)\.(?:\S*\.)?(?:release|acq_rel)\b")
 _COMMITTED = ("tcgen05.mma", "tcgen05.cp", "tcgen05.shift")  # what a tcgen05.commit tracks
 _NORETURN = ("__assertfail",)  # a failed device assert traps
+_TRANSPARENT_CALLS = ("cudaGraphSetConditional",)  # return without affecting the checked operations
 _LABEL = re.compile(r"^([A-Za-z_$][\w$]*):(?!:)\s*(.*)$")
 _LINE_END = re.compile(r"^(?:[A-Za-z_$][\w$]*:(?!:)\s*$|\.file\b)")
 _UINT = r"(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[0-7]*|[1-9]\d*)"
 _POSITION = rf"({_UINT}U?)\s+({_UINT}U?)\s+({_UINT}U?)"
-_INLINED_AT = (
-    rf"\s*,\s*function_name\s+[\w.$%]+(?:\s*\+\s*{_UINT}U?)?\s*,\s*inlined_at\s+{_POSITION}"
-)
+_INLINED_AT = rf"\s*,\s*function_name\s+[\w.$%]+(?:\s*\+\s*{_UINT}U?)?\s*,\s*inlined_at\s+{_POSITION}"
 # Also match a bare directive name so unsupported operands raise rather than hiding code.
-_LOC = re.compile(
-    rf"(?<![\w$.])\.(loc(?:_intermediate)?)\b(?:\s+{_POSITION}(?:{_INLINED_AT})?(?![\w$]|\s*,))?"
-)
+_LOC = re.compile(rf"(?<![\w$.])\.(loc(?:_intermediate)?)\b(?:\s+{_POSITION}(?:{_INLINED_AT})?(?![\w$]|\s*,))?")
 
 # The next statement may start on this line. Reject unknown operands rather than letting
 # them masquerade as an opcode and absorb the instruction that follows them.
-_AFTER_LOC = re.compile(
-    r"[ \t]*(?:$|[;{}@.]|[\w$]+[.:]|\w+\s*;|(?:bra|call|pmevent)\s)", re.MULTILINE
-)
+_AFTER_LOC = re.compile(r"[ \t]*(?:$|[;{}@.]|[\w$]+[.:]|\w+\s*;|(?:bra|call|pmevent)\s)", re.MULTILINE)
 
 
 @dataclass(frozen=True)
 class Finding:
     """``rule`` (one of ``RULES``) reported at PTX line ``line`` (``text``), reached from the
-    operation at ``origin`` (``origin_text``). ``source``/``origin_source``: the ``file:line``
+    operation at ``origin`` (``origin_text``), or paired with it for ``cluster-arrive``.
+    ``source``/``origin_source``: the ``file:line``
     of each from the PTX ``.loc`` directives (compile with ``CUTE_DSL_LINEINFO=1``), else ""."""
 
     kernel: str
@@ -135,21 +137,24 @@ class Finding:
 
     def describe(self) -> str:
         what = {
-            "after": "tcgen05 operation after a synchronization without "
-            "tcgen05.fence::after_thread_sync",
+            "after": "tcgen05 operation after a synchronization without tcgen05.fence::after_thread_sync",
             "before": "signal after a tcgen05 operation without tcgen05.fence::before_thread_sync",
             "drain": "TMEM teardown rendezvous with an uncompleted tcgen05.ld/st",
             "copy-drain": "TMEM teardown or exit reachable from tcgen05.cp without a recognized "
             "completion handoff; check the copy's commit and who waits before deallocation",
-            "proxy": "bulk copy reads shared memory after this thread's store without "
-            "fence.proxy.async",
-            "exit": "return while a bulk copy may still read shared memory (no commit_group "
-            "and wait_group 0)",
+            "cluster-arrive": "arrival and wait have incompatible memory scopes or ordering",
+            "cluster-store": "remote arrival after this lane's shared store without a lane fence or cluster release",
+            "cluster-fence": "relaxed cluster arrival or wait missing its restricted fence",
+            "proxy": "bulk copy reads shared memory after this thread's store without fence.proxy.async",
+            "exit": "return while a bulk copy may still read shared memory (no commit_group and wait_group 0)",
         }[self.rule]
         here = f" ({self.source})" if self.source else ""
+        if self.rule == "cluster-fence":
+            return f"{self.kernel}: {what}: line {self.line}{here} `{self.text[:80]}`"
         there = f" ({self.origin_source})" if self.origin_source else ""
+        relation = "wait at" if self.rule == "cluster-arrive" else "reached from"
         return (
-            f"{self.kernel}: {what}: line {self.line}{here} `{self.text[:80]}`, reached from "
+            f"{self.kernel}: {what}: line {self.line}{here} `{self.text[:80]}`, {relation} "
             f"line {self.origin}{there} `{self.origin_text[:80]}`"
         )
 
@@ -287,11 +292,7 @@ def _integer(text: str) -> int | None:
 def _end_location(match: re.Match[str]) -> str:
     """Terminate a primary location (or discard an intermediate one), preserving PTX lines."""
     intermediate = match[1] == "loc_intermediate"
-    if (
-        match[2] is None
-        or (intermediate and match[5])
-        or not _AFTER_LOC.match(match.string, match.end())
-    ):
+    if match[2] is None or (intermediate and match[5]) or not _AFTER_LOC.match(match.string, match.end()):
         fragment = match.string[match.start() : match.start() + 80]
         raise ValueError(f"unparsed PTX .{match[1]} directive: {fragment!r}")
     newlines = "\n" * match[0].count("\n")
@@ -315,7 +316,7 @@ def _operands(text: str) -> tuple[str, ...]:
 
 
 def _parse(body: list[str], first: int, files: dict[str, str]):
-    """The instructions and labels of a kernel body. Raises for a call or an indirect branch."""
+    """The instructions and labels of a kernel body. Raises for unknown calls or indirect branches."""
     instrs, labels, source = [], {}, ""
     unchecked_copy_drain = False
     for number, kind, text, scopes in _statements(body, first):
@@ -326,9 +327,7 @@ def _parse(body: list[str], first: int, files: dict[str, str]):
             _, file, line, column = text.split()
             path = files.get(file, file)
             source = f"{path.rsplit('/', 1)[-1]}:{line}"
-            unchecked_copy_drain = (
-                path == UNCHECKED_COPY_DRAIN_FILE and line != "0" and column == "1"
-            )
+            unchecked_copy_drain = path == UNCHECKED_COPY_DRAIN_FILE and line != "0" and column == "1"
             continue
         if text.startswith("."):  # a declaration (.reg, .shared, .pragma, ...)
             continue
@@ -337,11 +336,7 @@ def _parse(body: list[str], first: int, files: dict[str, str]):
             negated, predicate, text = _GUARD.match(text + " ").groups()
             guard, text = (predicate, not negated), text.strip()
         opcode = text.split(None, 1)[0] if text else ""
-        instrs.append(
-            _Instr(
-                number, text, opcode, _operands(text), guard, scopes, source, unchecked_copy_drain
-            )
-        )
+        instrs.append(_Instr(number, text, opcode, _operands(text), guard, scopes, source, unchecked_copy_drain))
         # A waiver needs its own .loc on the copy; ordinary source attribution can carry on.
         unchecked_copy_drain = False
     last = instrs[-1] if instrs else None
@@ -369,8 +364,12 @@ def _next(instrs, labels, i: int, runs: bool | None) -> list[int]:
         if index is None:
             raise ValueError(f"PTX line {ins.line}: branch to unknown label {target!r}")
         return nxt if runs is False else [index] if runs else [index, *nxt]
-    if op.startswith("call") and _callee(ins) not in _NORETURN:
-        raise ValueError(f"PTX line {ins.line}: calls are not supported (no call summaries)")
+    if op.startswith("call"):
+        callee = _callee(ins)
+        if callee in _TRANSPARENT_CALLS:
+            return nxt
+        if callee not in _NORETURN:
+            raise ValueError(f"PTX line {ins.line}: calls are not supported without a call summary")
     if op.startswith("brx"):
         raise ValueError(f"PTX line {ins.line}: indirect branches are not supported")
     if op in (*_RETURNS, "trap") or op.startswith("call"):
@@ -403,10 +402,7 @@ def _transfer(ins: _Instr, index: int, state: tuple, *, teardown_barrier) -> tup
     is_async = op.startswith("tcgen05.") and not op.startswith(_SYNCHRONOUS)
     is_sync = _BARRIER_SYNC.match(op) is not None
     signals = (
-        is_sync
-        or op.startswith(_SIGNALS)
-        or _BARRIER_ARRIVE.match(op) is not None
-        or _RELEASE.match(op) is not None
+        is_sync or op.startswith(_SIGNALS) or _BARRIER_ARRIVE.match(op) is not None or _RELEASE.match(op) is not None
     )
     if (is_async or op.startswith("tcgen05.dealloc")) and state[_SYNCED] is not None:
         broken.append(("after", state[_SYNCED]))
@@ -441,9 +437,7 @@ def _transfer(ins: _Instr, index: int, state: tuple, *, teardown_barrier) -> tup
 def _join(a: tuple | None, b: tuple) -> tuple:
     if a is None:
         return b
-    return tuple(
-        x if y is None else y if x is None else min(x, y) for x, y in zip(a, b, strict=True)
-    )
+    return tuple(x if y is None else y if x is None else min(x, y) for x, y in zip(a, b, strict=True))
 
 
 def _may_analysis(instrs, labels, decided: dict[int, bool], transfer, flags: int) -> dict:
@@ -474,9 +468,7 @@ def _findings(name: str, instrs, found: dict) -> list[Finding]:
     findings = []
     for (i, rule), origin in sorted(found.items()):
         ins, src = instrs[i], instrs[origin]
-        findings.append(
-            Finding(name, rule, ins.line, ins.text, src.line, src.text, ins.source, src.source)
-        )
+        findings.append(Finding(name, rule, ins.line, ins.text, src.line, src.text, ins.source, src.source))
     return findings
 
 
@@ -503,9 +495,7 @@ def check_tcgen05_sync(ptx: str, *, teardown_barrier: int | None = None) -> list
         instrs, labels = _parse(body, first, files)
         if instrs:
             found = _may_analysis(instrs, labels, {}, transfer, 5)
-            if teardown_barrier is not None and any(
-                i.opcode.startswith("tcgen05.cp.") for i in instrs
-            ):
+            if teardown_barrier is not None and any(i.opcode.startswith("tcgen05.cp.") for i in instrs):
                 found.update(_copy_drains(instrs, labels, directives, teardown_barrier))
             findings += _findings(name, instrs, found)
     return findings
@@ -565,6 +555,11 @@ def _evaluate(ins: _Instr, values: dict, special: dict) -> tuple[int, ...] | Non
         return special.get(o) or (known if literal is None else (literal,) * 32)
 
     args = [operand(o) for o in ins.operands[1:]]
+    if ins.opcode in ("or.pred", "and.pred"):
+        # A warp excluded by its role guard cannot enter even when the CTA rank is unknown.
+        decisive = (int(ins.opcode == "or.pred"),) * 32
+        if decisive in args:
+            return decisive
     if not typed or not args or any(a is None for a in args):
         return None
     bits = int(typed.group(2) or 1)
@@ -706,9 +701,10 @@ class _BarrierAddress:
     pointer: str
     offset: int
     family: tuple[str, int, bool] | None
+    mapped: bool
 
 
-def _barrier_addresses(instrs, accesses: dict[int, str]) -> dict[int, _BarrierAddress]:
+def _barrier_addresses(instrs, accesses: dict[int, str], *, across_ctas: bool = False) -> dict[int, _BarrierAddress]:
     """Match direct addresses and the same SMEM ring base + literal offset + 8*stage.
 
     A ring family can identify a *possible* peer handoff, not a matching stage or phase.
@@ -722,7 +718,10 @@ def _barrier_addresses(instrs, accesses: dict[int, str]) -> dict[int, _BarrierAd
     def parts(reg, seen):
         op = definitions.get(reg)
         if not op or reg in seen:
-            return reg, 0, ""
+            return reg, 0, "", False
+        if across_ctas and op.opcode.startswith("mapa."):
+            root, offset, index, _ = parts(op.operands[1], seen | {reg})
+            return root, offset, index, True
         if op.opcode in ("add.s32", "add.u32", "add.s64", "add.u64"):
             a, b = op.operands[1:]
             for base, displacement in ((a, b), (b, a)):
@@ -730,25 +729,137 @@ def _barrier_addresses(instrs, accesses: dict[int, str]) -> dict[int, _BarrierAd
                 stage = definitions.get(displacement)
                 indexed = stage and stage.opcode == "shl.b32" and stage.operands[-1] == "3"
                 if delta is not None or indexed:
-                    root, offset, index = parts(base, seen | {reg})
+                    root, offset, index, mapped = parts(base, seen | {reg})
                     if delta is not None:
-                        return root, offset + delta, index
+                        return root, offset + delta, index, mapped
                     if not index:
-                        return root, offset, stage.operands[1]
-        return reg, 0, ""
+                        return root, offset, stage.operands[1], mapped
+        return reg, 0, "", False
 
     addresses = {}
     for i, operand in accesses.items():
         address = re.fullmatch(r"\[(%r(?:d)?\d+|\d+)(?:\s*\+\s*(\d+))?\]", operand)
         if address:
-            base, offset, stage = parts(address[1], set())
+            base, offset, stage, mapped = parts(address[1], set())
             displacement = int(address[2] or 0)
             # Without reaching definitions a register assigned in two roles is not a common
             # base. Leave other address spellings (e.g. inline-asm locals) unrecognized.
             stable = base not in definitions or definitions[base] is not None
             family = (base, offset + displacement, bool(stage)) if stable else None
-            addresses[i] = _BarrierAddress(address[1], displacement, family)
+            addresses[i] = _BarrierAddress(address[1], displacement, family, mapped)
     return addresses
+
+
+# Register arithmetic can be scheduled into the release pattern, but control flow,
+# memory operations and other synchronizations delimit it.
+_RELEASE_BOUNDARY = re.compile(
+    r"(?:bra|brx|call|ret|exit|trap|ld\w*|st\w*|atom|red|cp|multimem|prefetch\w*|su(?:ld|st|red)|tex|tld4|"
+    r"tcgen05|wgmma|bar|barrier|mbarrier|membar|fence|griddepcontrol)\b"
+)
+
+
+def _restricted_release(instrs, entries: set[int], i: int) -> bool:
+    """Look past register and peer-address setup, but never across a branch target."""
+    while i > 0 and i not in entries:
+        i -= 1
+        ins = instrs[i]
+        if ins.opcode == "fence.release.sync_restrict::shared::cta.cluster":
+            return ins.guard is None
+        if _RELEASE_BOUNDARY.match(ins.opcode):
+            return False
+    return False
+
+
+def _cluster_transfer(ins: _Instr, index: int, state: tuple, *, remote: set[int]) -> tuple[tuple, list]:
+    """Track stores by the arriving lane. A warp election or barrier is not a lane fence."""
+    op = ins.opcode
+    if (
+        op.startswith(
+            (
+                "membar.",
+                "fence.acq_rel.",
+                "fence.sc.",
+                "fence.release.sync_restrict::shared::cta.",
+                "fence.proxy.async.shared::",
+                "fence.proxy.async::generic.release.sync_restrict::shared::cta.cluster",
+                "mbarrier.arrive.release.cluster.",
+                "mbarrier.arrive_drop.release.cluster.",
+            )
+        )
+        or op == "fence.proxy.async"
+    ):
+        return (None,), []
+    if _SHARED_STORE.match(op):
+        return (index,), []
+    if index in remote and state[0] is not None:
+        return state, [("cluster-store", state[0])]
+    return state, []
+
+
+def check_cluster_arrivals(ptx: str, *, count_only_offsets: Collection[int] = ()) -> list[Finding]:
+    """Check restricted fence pairs, remote arrival scopes and per-lane store ordering.
+
+    ``count_only_offsets`` lists SMEM byte offsets of barriers known not to publish the
+    lane's SMEM stores. Each literal offset exempts the store check on any base register
+    and indexing mode (including a whole dynamically indexed ring), never scope or fence pairing.
+    Like ``check_bulk_copies``, this sees neither other lanes' stores nor generic addresses
+    for stores. It does not establish proxy ordering for an MMA or identify payloads.
+
+    ``.shared::cluster`` selects the address space, not the release scope (default CTA).
+    Match barrier families across roles via ``mapa`` and SMEM offsets, not ranks or phases.
+    Both addresses must have the same base, literal offset and indexing mode; a fixed stage
+    does not match a dynamic stage, and unresolved aliases are not checked.
+    """
+    files, findings = _files(ptx), []
+    for name, first, body, directives in _kernels(ptx):
+        instrs, labels = _parse(body, first, files)
+        entries = set(labels.values())
+        waits, arrivals, found = {}, {}, {}
+        for i, ins in enumerate(instrs):
+            op = ins.opcode
+            if op.startswith(("mbarrier.try_wait.", "mbarrier.test_wait.")):
+                waits[i] = ins.operands[1]
+                if ".relaxed.cluster." in op and (
+                    i + 1 == len(instrs)
+                    or instrs[i + 1].guard is not None
+                    or instrs[i + 1].opcode != "fence.acquire.sync_restrict::shared::cluster.cluster"
+                ):
+                    found[i, "cluster-fence"] = i
+            elif op.startswith(("mbarrier.arrive.", "mbarrier.arrive_drop.")):
+                arrivals[i] = ins.operands[1]
+                if ".relaxed.cluster." in op and not _restricted_release(instrs, entries, i):
+                    found[i, "cluster-fence"] = i
+        addresses = _barrier_addresses(instrs, waits | arrivals, across_ctas=True)
+        by_family = {}
+        for i in waits:
+            if (addr := addresses.get(i)) and addr.family is not None:
+                by_family.setdefault(addr.family, []).append(i)
+        remote = set()
+        for i in arrivals:
+            op, addr = instrs[i].opcode, addresses.get(i)
+            # An expect_tx arm precedes the st.async payload and cannot publish it (PTX §8.8).
+            publishes = ".expect_tx." not in op and (
+                ".shared::cluster." in op or ".multicast" in op or (addr and addr.mapped)
+            )
+            if addr and addr.family is not None:
+                for j in by_family.get(addr.family, ()):
+                    wait = instrs[j].opcode
+                    # All RMWs on a restricted handoff must agree, even a local arrival.
+                    if (".relaxed.cluster." in wait and ".relaxed.cluster." not in op) or (
+                        (publishes or ".relaxed.cluster." in op) and (".cluster." in op) != (".cluster." in wait)
+                    ):
+                        found[i, "cluster-arrive"] = j
+                        break
+                if addr.family[1] in count_only_offsets:
+                    continue
+            if publishes:
+                remote.add(i)
+        if remote:
+            transfer = partial(_cluster_transfer, remote=remote)
+            for decided in _threads(instrs, labels, directives):
+                found.update(_may_analysis(instrs, labels, decided, transfer, 1))
+        findings += _findings(name, instrs, found)
+    return findings
 
 
 def _publication_waits(instrs, labels, waits: dict) -> set[int]:
@@ -867,42 +978,33 @@ def _copy_drains(instrs, labels, directives, teardown):
     """Look for a thread path from `tcgen05.cp` to teardown that can bypass every witnessed
     commit. A later MMA, fence, unrelated wait, or wait::ld/st is not a completion witness.
 
-    A commit is a candidate when the issuer subsequently spin-waits on its barrier or another
-    participant can wait on its ring before teardown. This is a diagnostic, not proof of a
-    matched epoch: peer path feasibility, dynamic slots, parity and indirect handoffs are not
-    proved. The check does not depend on a copy atom, scale layout or loop trip count.
+    A commit in the copy's CTA group is a candidate when the issuer subsequently spin-waits
+    on its barrier or another participant can wait on its ring before teardown. This is a
+    diagnostic, not proof of a matched epoch: peer path feasibility, dynamic slots, parity
+    and indirect handoffs are not proved. The check does not depend on a copy atom, scale
+    layout or loop trip count.
     """
-    ends = {
-        i
-        for i, ins in enumerate(instrs)
-        if _BARRIER_SYNC.match(ins.opcode) and _first_int(ins) == teardown
-    }
+    ends = {i for i, ins in enumerate(instrs) if _BARRIER_SYNC.match(ins.opcode) and _first_int(ins) == teardown}
     if not ends:
         return {}
     waits = _barrier_addresses(
         instrs,
         {i: ins.operands[1] for i, ins in enumerate(instrs) if _blocking_wait(instrs, labels, i)},
     )
-    commits = _barrier_addresses(
-        instrs,
-        {
-            i: ins.operands[0]
-            for i, ins in enumerate(instrs)
-            if ins.opcode
-            in (
-                "tcgen05.commit.cta_group::1.mbarrier::arrive::one.b64",
-                "tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64",
-            )
-        },
-    )
+    # A wait on the right barrier cannot make a commit track the wrong CTA group.
+    commits_by_group = {}
+    for group in ("cta_group::1", "cta_group::2"):
+        commit = f"tcgen05.commit.{group}.mbarrier::arrive::one"
+        forms = (f"{commit}.b64", f"{commit}.shared::cluster.b64")
+        commits_by_group[group] = _barrier_addresses(
+            instrs, {i: ins.operands[0] for i, ins in enumerate(instrs) if ins.opcode in forms}
+        )
     publications = _publication_waits(instrs, labels, waits)
     copies = {i for i, ins in enumerate(instrs) if ins.opcode.startswith("tcgen05.cp.")}
     # Exclude a uniquely attributed origin *before* findings at a common sink are merged.
     # Missing or ambiguous attribution leaves the copy checked.
     sites = Counter(instrs[i].source for i in copies)
-    copies = {
-        i for i in copies if not instrs[i].unchecked_copy_drain or sites[instrs[i].source] != 1
-    }
+    copies = {i for i in copies if not instrs[i].unchecked_copy_drain or sites[instrs[i].source] != 1}
     stops = ends.union(i for i, ins in enumerate(instrs) if ins.opcode in _RETURNS)
     # A commit tracks only its issuing thread's operations. Repeated full-mask elect.sync
     # picks the same leader; neither lane zero nor any other lane is specified by PTX.
@@ -912,9 +1014,7 @@ def _copy_drains(instrs, labels, directives, teardown):
         possible_issues, possible_waits = set(), []
         for leader in leaders:
             predecessors = {}
-            paths, arrivals = _copy_paths(
-                instrs, labels, decided, stops, leader, predecessors=predecessors
-            )
+            paths, arrivals = _copy_paths(instrs, labels, decided, stops, leader, predecessors=predecessors)
             # A peer which returns without reaching teardown cannot order deallocation.
             toward = ends.intersection(arrivals)
             work = list(toward)
@@ -923,9 +1023,7 @@ def _copy_drains(instrs, labels, directives, teardown):
                 toward.update(earlier)
                 work.extend(earlier)
             possible_issues.update(copies.intersection(paths))
-            possible_waits.append(
-                {waits[i].family for i in toward & publications if waits[i].family is not None}
-            )
+            possible_waits.append({waits[i].family for i in toward & publications if waits[i].family is not None})
             participants.append((decided, leader, paths))
         # The two election alternatives need not represent distinct threads. Require that
         # a peer class cannot issue the copy and can observe the commit in either alternative.
@@ -937,9 +1035,7 @@ def _copy_drains(instrs, labels, directives, teardown):
                 continue
             # Only a distinct participant can be the peer witness: a wait by the issuer
             # *before* this copy (e.g. its acquire of an initially empty stage) cannot count.
-            peers = {
-                a for issues, observers in peer_groups if origin not in issues for a in observers
-            }
+            peers = {a for issues, observers in peer_groups if origin not in issues for a in observers}
             known = paths[origin]
             if guard := instrs[origin].guard:
                 if (guard[0], not guard[1]) in known:
@@ -953,7 +1049,7 @@ def _copy_drains(instrs, labels, directives, teardown):
                 leader,
                 start=origin + 1,
                 known=known,
-                commits=commits,
+                commits=commits_by_group.get(instrs[origin].opcode.split(".")[2], {}),
                 waits=waits,
                 peer_waits=peers,
             )
@@ -966,12 +1062,8 @@ def _copy_drains(instrs, labels, directives, teardown):
 # ---- bulk copies out of shared memory --------------------------------------------------
 
 # The CTA's shared memory is the second, source, state space of the copy.
-_READS_SHARED = re.compile(
-    r"cp(?:\.reduce)?\.async\.bulk\..*(?:global|shared::cluster)\.shared::cta"
-)
-_SHARED_STORE = re.compile(
-    r"stmatrix\.|(?:st|atom|red)\.(?:(?!async\.)[\w:]+\.)*?shared(?:::\w+)?(?:\.|$)"
-)
+_READS_SHARED = re.compile(r"cp(?:\.reduce)?\.async\.bulk\..*(?:global|shared::cluster)\.shared::cta")
+_SHARED_STORE = re.compile(r"stmatrix\.|(?:st|atom|red)\.(?:(?!async\.)[\w:]+\.)*?shared(?:::\w+)?(?:\.|$)")
 # The earliest shared store since a proxy fence, bulk read since a commit, and committed bulk
 # read since a wait for every group.
 _WRITTEN, _ISSUED, _GROUPED = range(3)

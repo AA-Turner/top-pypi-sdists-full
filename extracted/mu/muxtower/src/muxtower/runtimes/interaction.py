@@ -9,17 +9,18 @@ only, each a hint pattern of its own, joined by "·", none of them `not_footer` 
 bar under an agent's input box ("⏵⏵ auto mode on (shift+tab to cycle)", "esc to interrupt") is never one, or the
 box would never be found and every send would fail.
 
-Only the bottom counts: a footer, then nothing below it but blank and `chrome` lines, within `bottom_lines`. A
+Only the bottom counts: a footer, then nothing below it but blank and `chrome` lines. A
 reply quoting a footer sits above the input box (never read as a dialog: `Runtime.dialog_lines`), or above other
 output; the agent's transcript view ends with its own status line, which is no chrome."""
 
 import logging
-from typing import Annotated
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from muxtower.matching import TIMED_OUT
-from muxtower.runtimes.kinds import MERGE_SET
+from muxtower.runtimes.cells import cells
+from muxtower.runtimes.kinds import ATOMIC, MERGE_SET
 from muxtower.runtimes.patterns import ScreenPattern
 
 logger = logging.getLogger("muxtower.runtimes")
@@ -40,9 +41,23 @@ class InteractionConfig(BaseModel):
     # Lines that may sit under a footer and leave it live, searched in the trimmed line: the status bar, a scroll
     # hint, a count of background tasks. Never a footer themselves.
     chrome: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
-    # How far up from the screen's last line a footer, or the end of a list of choices under its cursor, may sit,
-    # with only blank lines, `chrome` and (for the list) a footer below it.
-    bottom_lines: int = Field(default=6, ge=1, le=40)
+    # Lines a dialog of its own draws under its choices, searched in the trimmed line (a preview, a setting beside the
+    # list), each with the rest of its paragraph. A list with anything else under it but blank lines, `chrome` and a
+    # footer is one the dialog only quotes.
+    under_choices: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
+    # A hint not in `hints`, by its shape alone (keys, "to", words), and the hints that say whose footer it stands in:
+    # under a list, a footer with one of those may hold hints not known yet, which are logged. Never under an input box,
+    # where the status bar has hints of its own.
+    new_hint: Annotated[str | None, ATOMIC] = None
+    footer_signs: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _counted_lines(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "bottom_lines" in data:  # from when it counted lines
+            logger.info("interaction: bottom_lines does nothing: a footer has only blank lines and chrome under it")
+            data = {key: value for key, value in data.items() if key != "bottom_lines"}
+        return data
 
 
 def _compiled(runtime: str, field: str, patterns: list[str]) -> list[ScreenPattern]:
@@ -72,6 +87,9 @@ class Interaction:
         self.hints = _compiled(runtime, "hints", config.hints)
         self.not_footer = _compiled(runtime, "not_footer", config.not_footer)
         self.chrome = _compiled(runtime, "chrome", config.chrome)
+        self.under_choices = _compiled(runtime, "under_choices", config.under_choices)
+        self.new_hint = _compiled(runtime, "new_hint", [config.new_hint] if config.new_hint else [])
+        self.footer_signs = _compiled(runtime, "footer_signs", config.footer_signs)
 
     @property
     def declared(self) -> bool:
@@ -80,6 +98,17 @@ class Interaction:
     def is_chrome(self, line: str) -> bool:
         text = line.strip()
         return bool(text) and len(text) <= MAX_FOOTER_CHARS and _any(self.chrome, text)
+
+    def without_own(self, lines: list[str]) -> list[str]:
+        """`lines`, from under a list, without what a dialog of its own draws there: each `under_choices` line and the
+        rest of its paragraph (it wraps in a narrow pane)."""
+        kept: list[str] = []
+        own = False
+        for line in lines:
+            own = bool(line.strip()) and (own or _any(self.under_choices, line.strip()))
+            if not own:
+                kept.append(line)
+        return kept
 
     def is_footer(self, line: str) -> bool:
         """Key hints only, joined by "·": each part a whole hint, none `not_footer`, the line no chrome."""
@@ -90,6 +119,39 @@ class Interaction:
         if any(not part for part in parts):
             return False
         return all(_any(self.hints, part, whole=True) and not _any(self.not_footer, part) for part in parts)
+
+    def wraps(self, lines: list[str], at: int, widest: int) -> bool:
+        """Whether the footer at line `at` goes on in the next: broken at a "·", or in a hint whose next word had no
+        room left in a pane at least `widest` wide. Words after a footer sign are not its own, however full its line."""
+        dot, line, below = HINT_SEPARATOR.strip(), lines[at].strip(), lines[at + 1].strip()
+        if line.endswith(dot) or below.startswith(dot):
+            return True
+        if _any(self.footer_signs, line.split(HINT_SEPARATOR)[-1].strip(), whole=True):
+            return False
+        return cells(lines[at].rstrip()) + 1 + cells(below.split()[0]) >= widest
+
+    def new_hints(self, under: list[str], widest: int) -> list[str]:
+        """The hints not known yet of the footer that is all there is under a list (`under`), but for blank lines and
+        chrome: one line, or two when wrapped (`wraps`). None there: no such footer, or it has none."""
+        rows = [i for i, line in enumerate(under) if line.strip() and not self.is_chrome(line)]
+        if not self.new_hint or len(rows) not in (1, 2):
+            return []
+        if len(rows) == 2 and (rows[1] != rows[0] + 1 or not self.wraps(under, rows[0], widest)):
+            return []
+        text = " ".join(under[i].strip() for i in rows)
+        parts = [part.strip() for part in text.split(HINT_SEPARATOR)] if len(text) <= MAX_FOOTER_CHARS else []
+        new = [part for part in parts if not _any(self.hints, part, whole=True)]
+        if any(_any(self.not_footer, part) for part in parts) or not all(
+            _any(self.new_hint, p, whole=True) for p in new
+        ):
+            return []
+        return new if any(_any(self.footer_signs, part, whole=True) for part in parts) else []
+
+    def ends_in_footer(self, lines: list[str], widest: int) -> bool:
+        """The last line, or the last two, are a footer, with hints not known yet or without."""
+        last = len(lines) - 1
+        starts = [at for at in (last, last - 1) if at >= 0 and lines[at].strip()]
+        return any(self.footer_ends(lines, at) == last or bool(self.new_hints(lines[at:], widest)) for at in starts)
 
     def footer_ends(self, lines: list[str], at: int) -> int | None:
         """The last line of a footer starting at `at`: that line alone, or it and the next joined (a footer the
@@ -105,18 +167,14 @@ class Interaction:
         return None
 
     def quiet_below(self, lines: list[str], after: int) -> bool:
-        """Only blank lines and chrome below line `after`, and it within `bottom_lines` of the end."""
-        below = lines[after + 1 :]
-        if len([line for line in below if line.strip()]) > self.config.bottom_lines:
-            return False
-        return all(not line.strip() or self.is_chrome(line) for line in below)
+        """Only blank lines and chrome below line `after`."""
+        return all(not line.strip() or self.is_chrome(line) for line in lines[after + 1 :])
 
     def footer_line(self, lines: list[str]) -> int | None:
         """The first line of the live footer at the bottom of `lines`, or None."""
         if not self.hints:
             return None
-        start = max(0, len(lines) - self.config.bottom_lines - 2)
-        for at in range(len(lines) - 1, start - 1, -1):
+        for at in range(len(lines) - 1, -1, -1):
             if not lines[at].strip() or self.is_chrome(lines[at]):
                 continue
             if self.is_footer(lines[at]):
@@ -150,9 +208,9 @@ class Interaction:
     def ends_at_bottom(self, lines: list[str], last: int) -> bool:
         """A block of choices ending at line `last` is the live one: below it only blank lines, chrome and a
         footer, the footer right under the block (blank and chrome lines between: a scroll hint, "↑ 4 more
-        lines"), within `bottom_lines`."""
+        lines")."""
         rest = [i for i in range(last + 1, len(lines)) if lines[i].strip() and not self.is_chrome(lines[i])]
         if not rest:
             return self.quiet_below(lines, last)
         end = self.footer_ends(lines, rest[0])
-        return end is not None and rest[0] - last <= self.config.bottom_lines and self.quiet_below(lines, end)
+        return end is not None and self.quiet_below(lines, end)

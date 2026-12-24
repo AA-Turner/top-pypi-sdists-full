@@ -35,7 +35,7 @@ class TestCreateWorkspaceDto(unittest.TestCase):
         model = CreateWorkspaceDto()
         if include_optional:
             return CreateWorkspaceDto(
-                name = 'Q!&h808cmu-h<I {ljZ4 }uC8@bSc 3y 06oM,.kL/B1hvznd_e Uamzj Tbm^ytbwVRN ^j:l&@ A05q6Q6I.ng_}aXG#hb,Y\'Pnp@ )dq9a){*CY2Kiq9NM<hh$a{r/SZUzF#Pr-!E*7IljQ5{PM z@,nj$iO=yFDamA%a0 d@w >OOnIc;vT ;RKUE_}nD@qM<Am,a+:Lh5,9_cn b@0',
+                name = 'h-r*L7LnPhUO HH5gEuX+{dZdg$f)X!hYHVZH\'vnOCYYSyAE&:lm+\'T}UQK4HJ_!}B}amIBArS=st_HE ZpNT q9SK3sRcOy@H^.E>k#QWdUT(f9ZlZF DM(HLCK#x=y^ruT,$&&aEBPn&;OuP<9^ mYkHUU_Drmx}W7t7q%hlX*kf\')ZbeHfC,k;K,)TpSwu*>@PL;L3p{ >&K<H,SR0H<>0',
                 description = '',
                 integration_ids = [
                     ''
@@ -44,7 +44,7 @@ class TestCreateWorkspaceDto(unittest.TestCase):
             )
         else:
             return CreateWorkspaceDto(
-                name = 'Q!&h808cmu-h<I {ljZ4 }uC8@bSc 3y 06oM,.kL/B1hvznd_e Uamzj Tbm^ytbwVRN ^j:l&@ A05q6Q6I.ng_}aXG#hb,Y\'Pnp@ )dq9a){*CY2Kiq9NM<hh$a{r/SZUzF#Pr-!E*7IljQ5{PM z@,nj$iO=yFDamA%a0 d@w >OOnIc;vT ;RKUE_}nD@qM<Am,a+:Lh5,9_cn b@0',
+                name = 'h-r*L7LnPhUO HH5gEuX+{dZdg$f)X!hYHVZH\'vnOCYYSyAE&:lm+\'T}UQK4HJ_!}B}amIBArS=st_HE ZpNT q9SK3sRcOy@H^.E>k#QWdUT(f9ZlZF DM(HLCK#x=y^ruT,$&&aEBPn&;OuP<9^ mYkHUU_Drmx}W7t7q%hlX*kf\')ZbeHfC,k;K,)TpSwu*>@PL;L3p{ >&K<H,SR0H<>0',
         )
         """
 

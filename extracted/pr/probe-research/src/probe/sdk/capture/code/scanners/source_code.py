@@ -23,6 +23,8 @@ _SOURCE_SUFFIXES = (
     ".go", ".rs", ".java", ".kt", ".scala", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp",
     ".cu", ".cuh", ".swift", ".rb", ".php", ".lua", ".jl", ".r", ".cs",
 )
+#: A withheld entry names at most this many lines a credential was found on (never the values, D4).
+WITHHELD_LINES_MAX = 20
 #: The shared rules, picked once: every rule with decoding, or the quick check past FULL_SCAN_MAX_BYTES.
 _FULL_SCANNER = get_scanner(ScanDepth.FULL)
 _QUICK_SCANNER = get_scanner(ScanDepth.QUICK)
@@ -538,13 +540,37 @@ def _notebook_rules(raw: bytes | bytearray, deadline: float | None = None) -> se
     return _counted_rules(code, findings, True, deadline)
 
 
-def find_vendor_shapes(raw: bytes | bytearray, codec: str | None = None) -> set[str]:
+def find_vendor_shapes(
+    raw: bytes | bytearray, codec: str | None = None, *, lines: set[int] | None = None, is_text_known: bool = False
+) -> set[str]:
     """Rule names of the vendor-shaped credentials in ``raw`` (`VendorScanner`), in each
-    text view. A scanner failure is a finding (``inspection-failed``)."""
+    text view. A scanner failure is a finding (``inspection-failed``). ``lines``, when given, gets the
+    1-based line of each hit in readable text (binary bytes have no lines). ``is_text_known``: ``raw`` is a piece of
+    a text, whose cut edge may not read as UTF-8."""
+    rules: set[str] = set()
     try:
-        return {f.rule for text, _ in _text_views(raw, codec) for f in _VENDOR_SCANNER.scan(text)}
+        views = _text_views(raw, codec)
+        for text, is_text in views:
+            hits = _VENDOR_SCANNER.scan(text)
+            rules.update(found.rule for found in hits)
+            if lines is not None and (is_text or (is_text_known and len(views) == 1)):
+                lines |= _find_first_lines(text, [found.start for found in hits])
     except Exception:  # noqa: BLE001 -- fail closed: unscanned bytes stay home
         return {"inspection-failed"}
+    return rules
+
+
+def _find_first_lines(text: str, starts: list[int]) -> set[int]:
+    """The 1-based lines of the first `WITHHELD_LINES_MAX` hits, in one pass over ``text``: a log can hold thousands."""
+    found: set[int] = set()
+    line, read_to = 1, 0
+    for start in sorted(starts):
+        line += text.count("\n", read_to, start)
+        read_to = start
+        found.add(line)
+        if len(found) == WITHHELD_LINES_MAX:
+            break
+    return found
 
 
 def credential_rules(
@@ -568,7 +594,7 @@ def credential_rules(
     are one case or read as words; decoding (base64, escapes) above
     FULL_SCAN_MAX_BYTES; and the scanner residuals listed in agent/TODOS.md (all-letter values under camelCase
     keys, owner-less `*_key` names, URL passwords with `/`). Compressed archives
-    are opened separately (``_archive_rules``); a notebook's code cells are read
+    are opened separately (``scan_archive``); a notebook's code cells are read
     again, JSON-decoded, as Python source (``_notebook_rules``).
 
     A source file gets every rule too, read as code (``_counted_rules``, #2000).
@@ -598,22 +624,24 @@ def credential_rules(
 
 
 def _chunk_rules(
-    chunk: bytes | bytearray, name: str, codec: str | None = None, *, is_vendor_only: bool = False
+    chunk: bytes | bytearray, name: str, codec: str | None = None, *, is_vendor_only: bool = False,
+    lines: set[int] | None = None,
 ) -> set[str]:
     """One window of a big file: the quick check over a latin-1 view (length-
     preserving, so lowering it is cheap; every rule's shape is ASCII), plus a
     UTF-16 view when the file is UTF-16 (windows stay on even byte offsets), read
-    as code in a source file. ``is_vendor_only`` (the output sweep): the vendor-shaped rules only."""
+    as code in a source file. ``is_vendor_only`` (the output sweep): the vendor-shaped rules only. ``lines``, given
+    for a window of text, gets each hit's 1-based line in the window."""
     code = name.lower().endswith(_SOURCE_SUFFIXES)
     if is_vendor_only:
-        return find_vendor_shapes(chunk, codec)
+        return find_vendor_shapes(chunk, codec, lines=lines, is_text_known=True)
     views = [(chunk.decode("latin-1"), code)]
     if codec:
         views.insert(0, (bytes(chunk).decode(codec, "replace"), code))
     rules: set[str] = set()
     try:
-        for text, source in views:
-            rules |= _counted_rules(text, _QUICK_SCANNER.scan(text), source)
+        for at, (text, source) in enumerate(views):
+            rules |= _counted_rules(text, _QUICK_SCANNER.scan(text), source, lines=None if at else lines)
     except Exception:  # noqa: BLE001 -- fail closed
         return {"inspection-failed"}
     return rules

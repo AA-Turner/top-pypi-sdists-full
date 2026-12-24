@@ -29,6 +29,7 @@ mapping, cluster and stage counts are compile-time choices.
 """
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import cutlass
 import cutlass.utils.blackwell_helpers as sm100_utils
@@ -70,20 +71,140 @@ from attn_gym.warpdrive import (
 from attn_gym.warpdrive.cache import compile_tvm_ffi, jit_cache, make_fake_compact_tensor
 from attn_gym.warpdrive.compat import LayoutEnum
 from attn_gym.warpdrive.examples.gemm import check_gemm_args
-from attn_gym.warpdrive.examples.tma_tiles import tma_partition_tiles
+from attn_gym.warpdrive.primitives.tma_tiles import tma_partition_tiles, wrap_tma
 
 CTA_TILE_M, TILE_K = 128, 64  # per-CTA output rows and K step; tile N is a constructor argument
 EPI_TILE_NS = (16, 32, 64)  # TMA store box widths: 32 B to 128 B bf16 rows, up to the SW128 atom
 MAX_C_STAGES = 8  # bounds the cp.async.bulk.wait_group immediate and epilogue SMEM
 PAST_EDGE = (
-    "a ragged last cluster tile's extra MMA tiles fall past the edge, where TMA loads zeros "
-    "and clips the stores"
+    "a ragged last cluster tile's extra MMA tiles fall past the edge, where TMA loads zeros and clips the stores"
 )
 
 
 def default_tile_n(cluster) -> int:
     """Return the default tile width: 224 for one CTA pair, 256 otherwise."""
     return 224 if cluster.size == cluster.pair_size == 2 else 256
+
+
+@cute.jit
+def accumulate_tiles(params, *, ab: Consumer, acc: Producer, work: WorkCursor, tmem: Tmem):
+    """The MMA role: accumulate each work item's K tiles into the next accumulator stage.
+
+    ``params`` supplies ``tiled_mma``, ``acc_layout``, ``num_k_tiles`` and the ``tCrA``/``tCrB``
+    stage fragments; ``grouped_gemm.py`` shares it.
+    """
+    tiled_mma = params.tiled_mma
+    tCtAcc = cute.make_tensor(tmem.ptr("acc"), params.acc_layout)
+    ab = ab.views(A=params.tCrA, B=params.tCrB)
+    while work.valid:
+        with acc.produce() as a:
+            tiled_mma.set(tcgen05.Field.ACCUMULATE, False)
+            for k in cutlass.range(params.num_k_tiles, unroll=1):
+                with ab.consume() as s:
+                    for kb in cutlass.range_constexpr(cute.size(params.tCrA.tensor, mode=[2])):
+                        cute.gemm(
+                            tiled_mma,
+                            tCtAcc[None, None, None, a.index],
+                            s.view("A", None, None, kb),
+                            s.view("B", None, None, kb),
+                            tCtAcc[None, None, None, a.index],
+                        )
+                        tiled_mma.set(tcgen05.Field.ACCUMULATE, True)
+        work.advance()
+    return ab, acc, work
+
+
+class SubtileStore(NamedTuple):
+    """An epilogue thread's TMEM -> registers -> swizzled SMEM -> TMA path per ``epi_tile``."""
+
+    t2r: cute.TiledCopy
+    tTR_tAcc: cute.Tensor  # accumulator subtiles: (..., SUB, STAGE)
+    tTR_rAcc: cute.Tensor
+    r2s: cute.TiledCopy
+    tRS_rC: cute.Tensor
+    tRS_sC: cute.Tensor  # the c_stages SMEM buffers
+    tma_c: cute.CopyAtom
+    bSG_sC: cute.Tensor
+
+
+def partition_subtile_store(op, params, tmem: Tmem, tidx, thr_mma, mC: cute.Tensor):
+    """Return this thread's ``SubtileStore`` and the TMA partition of ``mC``'s MMA tiles.
+
+    ``op`` is the kernel: the CUTLASS epilogue helpers read its dtypes, tile and layout.
+    The global partition is (TMA, EPI_M, EPI_N, m_tiles, n_tiles).
+    """
+    tAcc = transform_partitioned_tensor_layout(cute.make_tensor(tmem.ptr("acc"), params.acc_layout))
+    # (MMA, MMA_M, MMA_N, m_tiles, n_tiles) -> ((M), (N), m_tiles, n_tiles)
+    gC = transform_partitioned_tensor_layout(
+        thr_mma.partition_C(cute.local_tile(mC, op.mma_tile, (None, None, None), proj=(1, 1, None)))
+    )
+    gC_l = cute.make_tensor(gC.iterator, cute.append(gC.layout, cute.make_layout(1)))
+    t2r, tTR_tAcc, tTR_rAcc = epilogue_tmem_copy_and_partition(op, tidx, tAcc, gC_l, params.epi_tile, op.cluster.pair)
+    tTR_rC = cute.make_rmem_tensor(tTR_rAcc.shape, op.dtype)
+    r2s, tRS_rC, tRS_sC = epilogue_smem_copy_and_partition(op, t2r, tTR_rC, tidx, params.sC)
+    bSG_sC, bSG_gC = tma_partition_tiles(params.tma_c, params.sC, cute.flat_divide(gC, params.epi_tile), tile_rank=2)
+    tTR_tAcc = cute.group_modes(tTR_tAcc, 3, cute.rank(tTR_tAcc) - 1)  # (..., SUB, STAGE)
+    store = SubtileStore(t2r, tTR_tAcc, tTR_rAcc, r2s, tRS_rC, tRS_sC, params.tma_c, bSG_sC)
+    return store, bSG_gC
+
+
+@cute.jit
+def store_subtiles(
+    op,
+    store: SubtileStore,
+    a,
+    dst,
+    first,
+    warp,
+    *,
+    early_release: cutlass.Constexpr = False,
+    coalesce_fences: cutlass.Constexpr = False,
+    desc=None,
+):
+    """Store and release accumulator stage ``a`` to ``dst`` (TMA, SUB) through the SMEM buffers.
+
+    ``first`` is the buffer of the tile's first subtile; return the next tile's.
+    ``desc``: a descriptor pointer to store through (a ``ragged_tma.segment_descriptors``
+    entry); None stores through ``store.tma_c``'s own.
+    The release follows the last subtile's TMEM load with ``early_release`` (see
+    ``PersistentGemm.epilogue``), otherwise the last store issue.
+    """
+    subtiles = cute.size(store.tTR_tAcc, mode=[3])
+    # Continue buffer rotation across tiles when subtiles is not divisible by c_stages
+    # (e.g. tile_n=224 has 7 subtiles at epi_tile_n=32).
+    rotate = subtiles % op.c_stages != 0
+    for i in cutlass.range_constexpr(subtiles):
+        buf = (first + i) % op.c_stages if rotate else i % op.c_stages
+        cute.copy(store.t2r, store.tTR_tAcc[None, None, None, i, a.index], store.tTR_rAcc)
+        if cutlass.const_expr(early_release and i == subtiles - 1):
+            a.release()
+        store.tRS_rC.store(store.r2s.retile(store.tTR_rAcc).load().to(op.dtype))
+        cute.copy(store.r2s, store.tRS_rC, store.tRS_sC[None, None, None, buf])
+        cute.arch.fence_view_async_shared()  # st.shared -> TMA store
+        # All epilogue threads reach both syncs convergently. Nothing between them touches
+        # TMEM, so the persistent GEMM coalesces the pair's fences: the first sync's before
+        # fence orders this subtile's loads, and the second's after fence orders the next.
+        op.epi_sync.sync(
+            aligned=True,
+            skip_fence="after" if coalesce_fences else None,
+            reason="no tcgen05 op before the next sync, whose after fence covers it",
+        )
+        if warp == 0:
+            cute.copy(store.tma_c, store.bSG_sC[None, buf], dst[None, i], tma_desc_ptr=desc)
+            cute.arch.cp_async_bulk_commit_group()
+            # Buffer `buf` is rewritten c_stages subtiles later; keep at most
+            # c_stages - 1 stores still reading SMEM.
+            cute.arch.cp_async_bulk_wait_group(op.c_stages - 1, read=True)
+        op.epi_sync.sync(
+            aligned=True,
+            skip_fence="before" if coalesce_fences else None,
+            reason="no tcgen05 op since the previous sync's before fence",
+        )
+    if cutlass.const_expr(not early_release):
+        a.release()
+    if cutlass.const_expr(rotate):
+        first = (first + subtiles) % op.c_stages
+    return first
 
 
 @dataclass(frozen=True)
@@ -146,9 +267,7 @@ class PersistentGemm(WarpSpecialized):
         if epi_tile_n not in EPI_TILE_NS:
             raise ValueError(f"epi_tile_n must be one of {EPI_TILE_NS}, got {epi_tile_n}")
         if tile_n % epi_tile_n or not 0 < tile_n <= 256:
-            raise ValueError(
-                f"tile_n must be a multiple of epi_tile_n={epi_tile_n} in (0, 256], got {tile_n}"
-            )
+            raise ValueError(f"tile_n must be a multiple of epi_tile_n={epi_tile_n} in (0, 256], got {tile_n}")
         if not 1 <= c_stages <= MAX_C_STAGES:
             raise ValueError(f"c_stages must be in [1, {MAX_C_STAGES}], got {c_stages}")
         self.tile_n = tile_n
@@ -184,18 +303,14 @@ class PersistentGemm(WarpSpecialized):
                     "needs a power-of-two count of MMA tiles along each cluster mode"
                 )
         multicast = "n" * (self.pairs_mn[1] > 1) + "m" * (self.pairs_mn[0] > 1)
-        self.ab = Ring(
-            ab_stages, Tma(stage_bytes, multicast=multicast), Umma, buffer={"A": a, "B": b}
-        )
+        self.ab = Ring(ab_stages, Tma(stage_bytes, multicast=multicast), Umma, buffer={"A": a, "B": b})
         # The epilogue's loads complete before the MMA role overwrites the stage for the next tile.
         self.acc = Ring(acc_stages, Umma, Threads, release_fence="tmem_load")
         # The 4 epilogue warps meet before warp 0 stores a staged subtile and before any warp
         # rewrites it.
         self.epi_sync = NamedBarrier(threads=128)
         self.tmem_plan = TmemPlan().region("acc", cta_tile[1], acc_stages)
-        self.work = WorkStream(
-            mapping=mapping or Raster(swizzle=8), schedule=schedule or StaticPersistent()
-        )
+        self.work = WorkStream(mapping=mapping or Raster(swizzle=8), schedule=schedule or StaticPersistent())
         self.trace_protocol = trace
 
     def get_name(self) -> str:
@@ -238,26 +353,8 @@ class PersistentGemm(WarpSpecialized):
         work: WorkCursor,
         tmem: Tmem,
     ):
-        tiled_mma = params.tiled_mma
-        tCtAcc = cute.make_tensor(tmem.ptr("acc"), params.acc_layout)
         tmem.skip_teardown_drain(reason="the MMA warp issues no tcgen05.ld or tcgen05.st")
-        ab = ab.views(A=params.tCrA, B=params.tCrB)
-        while work.valid:
-            with acc.produce() as a:
-                tiled_mma.set(tcgen05.Field.ACCUMULATE, False)
-                for k in cutlass.range(params.num_k_tiles, unroll=1):
-                    with ab.consume() as s:
-                        for kb in cutlass.range_constexpr(cute.size(params.tCrA.tensor, mode=[2])):
-                            cute.gemm(
-                                tiled_mma,
-                                tCtAcc[None, None, None, a.index],
-                                s.view("A", None, None, kb),
-                                s.view("B", None, None, kb),
-                                tCtAcc[None, None, None, a.index],
-                            )
-                            tiled_mma.set(tcgen05.Field.ACCUMULATE, True)
-            work.advance()
-        return ab, acc, work
+        return accumulate_tiles(params, ab=ab, acc=acc, work=work, tmem=tmem)
 
     @role(warps=range(4), regs=160)
     @cute.jit
@@ -277,75 +374,28 @@ class PersistentGemm(WarpSpecialized):
         load, so the next MMA can overlap that subtile's staging and store.
         """
         if cutlass.const_expr(me.warps != 4):
-            raise ProtocolError(
-                f"epilogue: the TMEM load covers 128 rows with 4 warps, got {me.warps}"
-            )
+            raise ProtocolError(f"epilogue: the TMEM load covers 128 rows with 4 warps, got {me.warps}")
         tidx = me.tmem_row
         warp = me.warp
         # This CTA's rows of the tile.
         thr_mma = params.tiled_mma.get_slice(self.cluster.coords(self.cluster.rank())[0])
-        tAcc = transform_partitioned_tensor_layout(
-            cute.make_tensor(tmem.ptr("acc"), params.acc_layout)
-        )
-        # (MMA, MMA_M, MMA_N, m_tiles, n_tiles) -> ((M), (N), m_tiles, n_tiles)
-        gC = transform_partitioned_tensor_layout(
-            thr_mma.partition_C(
-                cute.local_tile(
-                    params.mC_tma, self.mma_tile, (None, None, None), proj=(1, 1, None)
-                )
-            )
-        )
-        gC_l = cute.make_tensor(gC.iterator, cute.append(gC.layout, cute.make_layout(1)))
-        t2r, tTR_tAcc, tTR_rAcc = epilogue_tmem_copy_and_partition(
-            self, tidx, tAcc, gC_l, params.epi_tile, self.cluster.pair
-        )
-        tTR_rC = cute.make_rmem_tensor(tTR_rAcc.shape, self.dtype)
-        r2s, tRS_rC, tRS_sC = epilogue_smem_copy_and_partition(self, t2r, tTR_rC, tidx, params.sC)
-        bSG_sC, bSG_gC = tma_partition_tiles(
-            params.tma_c, params.sC, cute.flat_divide(gC, params.epi_tile), tile_rank=2
-        )
-        tTR_tAcc = cute.group_modes(tTR_tAcc, 3, cute.rank(tTR_tAcc) - 1)  # (..., SUB, STAGE)
-        subtiles = cute.size(tTR_tAcc, mode=[3])
-        # Continue buffer rotation across tiles when subtiles is not divisible by c_stages
-        # (e.g. tile_n=224 has 7 subtiles at epi_tile_n=32).
-        rotate = subtiles % self.c_stages != 0
+        store, bSG_gC = partition_subtile_store(self, params, tmem, tidx, thr_mma, params.mC_tma)
         first = Int32(0)  # the buffer of this tile's first subtile
         while work.valid:
             m, n = self.mma_tile_mn(params, work.item)
             with unchecked("bounds", reason=PAST_EDGE):
                 dst = cute.group_modes(bSG_gC[None, None, None, m, n], 1, 3)  # (TMA, SUB)
             a = acc.wait()
-            for i in cutlass.range_constexpr(subtiles):
-                buf = (first + i) % self.c_stages if rotate else i % self.c_stages
-                cute.copy(t2r, tTR_tAcc[None, None, None, i, a.index], tTR_rAcc)
-                if cutlass.const_expr(self.early_release and i == subtiles - 1):
-                    a.release()
-                tRS_rC.store(r2s.retile(tTR_rAcc).load().to(self.dtype))
-                cute.copy(r2s, tRS_rC, tRS_sC[None, None, None, buf])
-                cute.arch.fence_view_async_shared()  # st.shared -> TMA store
-                # All epilogue threads reach both syncs convergently, allowing aligned=True.
-                # Nothing between them touches TMEM: the first sync's before fence orders this
-                # subtile's loads for both, and the second's after fence orders the next loads.
-                self.epi_sync.sync(
-                    aligned=True,
-                    skip_fence="after",
-                    reason="no tcgen05 op before the next sync, whose after fence covers it",
-                )
-                if warp == 0:
-                    cute.copy(params.tma_c, bSG_sC[None, buf], dst[None, i])
-                    cute.arch.cp_async_bulk_commit_group()
-                    # Buffer `buf` is rewritten c_stages subtiles later; keep at most
-                    # c_stages - 1 stores still reading SMEM.
-                    cute.arch.cp_async_bulk_wait_group(self.c_stages - 1, read=True)
-                self.epi_sync.sync(
-                    aligned=True,
-                    skip_fence="before",
-                    reason="no tcgen05 op since the previous sync's before fence",
-                )
-            if cutlass.const_expr(not self.early_release):
-                a.release()
-            if cutlass.const_expr(rotate):
-                first = (first + subtiles) % self.c_stages
+            first = store_subtiles(
+                self,
+                store,
+                a,
+                dst,
+                first,
+                warp,
+                early_release=self.early_release,
+                coalesce_fences=True,
+            )
             work.advance()
         if warp == 0:
             cute.arch.cp_async_bulk_wait_group(0, read=True)
@@ -362,9 +412,7 @@ class PersistentGemm(WarpSpecialized):
         return m, n
 
     @cute.kernel
-    def kernel(
-        self, tiled_mma, tma_a, mA, tma_b, mB, tma_c, mC_tma, a_layout, b_layout, c_layout, bound
-    ):
+    def kernel(self, tiled_mma, tma_a, mA, tma_b, mB, tma_c, mC_tma, a_layout, b_layout, c_layout, bound):
         self.begin_roles(work=bound, layouts={"A": a_layout, "B": b_layout, "C": c_layout})
         sA, sB, sC = self.buffer("A"), self.buffer("B"), self.buffer("C")
         mma_rank, pair_m, pair_n = self.cluster.coords(self.cluster.rank())
@@ -376,8 +424,8 @@ class PersistentGemm(WarpSpecialized):
         acc_staged = tiled_mma.make_fragment_C(cute.append(acc_shape, self.acc_stages))
         params = PersistentGemmParams(
             tiled_mma=tiled_mma,
-            tma_a=tma_a,
-            tma_b=tma_b,
+            tma_a=tma_a.unwrap(),
+            tma_b=tma_b.unwrap(),
             tile_m=pair_m,
             tile_n=pair_n,
             **loads,
@@ -399,20 +447,8 @@ class PersistentGemm(WarpSpecialized):
         """
         thr_mma = tiled_mma.get_slice(mma_rank)
         share_a, share_b = self.cluster.multicast("n"), self.cluster.multicast("m")
-        tAsA, tAgA = cpasync.tma_partition(
-            tma_a,
-            share_a.coord,
-            share_a.layout,
-            cute.group_modes(sA, 0, 3),
-            cute.group_modes(thr_mma.partition_A(gA), 0, 3),
-        )
-        tBsB, tBgB = cpasync.tma_partition(
-            tma_b,
-            share_b.coord,
-            share_b.layout,
-            cute.group_modes(sB, 0, 3),
-            cute.group_modes(thr_mma.partition_B(gB), 0, 3),
-        )
+        tAsA, tAgA = tma_partition_tiles(tma_a, sA, thr_mma.partition_A(gA), multicast=share_a)
+        tBsB, tBgB = tma_partition_tiles(tma_b, sB, thr_mma.partition_B(gB), multicast=share_b)
         return {
             "mcast_a": share_a.mask,
             "mcast_b": share_b.mask,
@@ -470,9 +506,9 @@ class PersistentGemm(WarpSpecialized):
             tiled_mma,
             vmnk,
         )
-        c_layout = sm100_utils.make_smem_layout_epi(
-            self.dtype, self.c_layout, self.epi_tile, self.c_stages
-        )
+        tma_a = wrap_tma(tma_a, self.pairs_mn[1])
+        tma_b = wrap_tma(tma_b, self.pairs_mn[0])
+        c_layout = sm100_utils.make_smem_layout_epi(self.dtype, self.c_layout, self.epi_tile, self.c_stages)
         tma_c, mC_tma = cpasync.make_tiled_tma_atom(
             cpasync.CopyBulkTensorTileS2GOp(), c, cute.select(c_layout, mode=[0, 1]), self.epi_tile
         )
@@ -482,9 +518,9 @@ class PersistentGemm(WarpSpecialized):
         m_tiles, n_tiles = cute.ceil_div(c.layout.shape, cluster_tile)
         bound = self.work.bind((m_tiles, n_tiles, 1), workspace, max_ctas)
         self.kernel.set_name_prefix(self.get_name())
-        self.kernel(
-            tiled_mma, tma_a, mA, tma_b, mB, tma_c, mC_tma, a_layout, b_layout, c_layout, bound
-        ).launch(**self.launch_config(bound), stream=stream)
+        self.kernel(tiled_mma, tma_a, mA, tma_b, mB, tma_c, mC_tma, a_layout, b_layout, c_layout, bound).launch(
+            **self.launch_config(bound), stream=stream
+        )
 
 
 @jit_cache(uncached=lambda op: op.trace_protocol)
@@ -534,9 +570,7 @@ def persistent_gemm(
         return out.zero_()
     if tile_n is None:
         tile_n = default_tile_n(cluster or SingleCta())
-    op = PersistentGemm.get_or_build(
-        schedule=schedule, mapping=mapping, cluster=cluster, tile_n=tile_n, **config
-    )
+    op = PersistentGemm.get_or_build(schedule=schedule, mapping=mapping, cluster=cluster, tile_n=tile_n, **config)
     fn = compile_persistent_gemm(op)
     workspace, sms = op.work.launch_args(a.device)
     fn(a, b, out, workspace, max_ctas or sms)

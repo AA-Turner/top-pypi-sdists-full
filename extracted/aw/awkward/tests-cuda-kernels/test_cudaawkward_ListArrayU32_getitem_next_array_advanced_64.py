@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -19,6 +19,26 @@ from awkward._backends.cupy import CupyBackend
 
 cupy_backend = CupyBackend.instance()
 
+def _checked_kernel(kernel):
+    def checked(*args):
+        error = kernel(*args)
+        if error is not None and error.str is not None:
+            if (error.filename or b"").startswith(b"(cuda.compute:"):
+                raise ValueError(cupy_backend.format_kernel_error(error))
+            message = error.str.decode(errors="surrogateescape")
+            raise ValueError(f"{message} in compiled CUDA code ({kernel.key[0]})")
+        return error
+    return checked
+
+
+def _cuda_error_pattern(message, name):
+    if name in ('awkward_ListArray_getitem_jagged_apply', 'awkward_ListArray_getitem_jagged_expand', 'awkward_ListArray_getitem_next_array', 'awkward_ListArray_getitem_next_array_advanced', 'awkward_ListArray_getitem_next_at', 'awkward_ListArray_validity'):
+        return ("^" + re.escape(message)
+                + r"(?: while attempting to get index -?[0-9]+)?"
+                + re.escape(f" (in compiled code: cuda.compute: {name})") + "$")
+    return "^" + re.escape(f"{message} in compiled CUDA code ({name})") + "$"
+
+
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_1():
     tocarry = cupy.array([123, 123], dtype=cupy.int64)
     toadvanced = cupy.array([123, 123], dtype=cupy.int64)
@@ -29,6 +49,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_1():
     lenstarts = 3
     lencontent = 3
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_2():
     tocarry = cupy.array([123, 123], dtype=cupy.int64)
@@ -40,6 +61,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_2():
     lenstarts = 3
     lencontent = 3
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_3():
     tocarry = cupy.array([123, 123], dtype=cupy.int64)
@@ -51,6 +73,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_3():
     lenstarts = 3
     lencontent = 3
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_4():
     tocarry = cupy.array([123, 123], dtype=cupy.int64)
@@ -62,6 +85,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_4():
     lenstarts = 3
     lencontent = 3
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_5():
     tocarry = cupy.array([123, 123], dtype=cupy.int64)
@@ -73,6 +97,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_5():
     lenstarts = 3
     lencontent = 3
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_6():
     tocarry = cupy.array([123, 123], dtype=cupy.int64)
@@ -84,6 +109,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_6():
     lenstarts = 3
     lencontent = 3
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_7():
     tocarry = cupy.array([123, 123], dtype=cupy.int64)
@@ -95,6 +121,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_7():
     lenstarts = 3
     lencontent = 3
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_8():
     tocarry = cupy.array([123, 123], dtype=cupy.int64)
@@ -106,6 +133,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_8():
     lenstarts = 3
     lencontent = 3
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_9():
     tocarry = cupy.array([123, 123], dtype=cupy.int64)
@@ -117,6 +145,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_9():
     lenstarts = 3
     lencontent = 3
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_10():
     tocarry = cupy.array([123, 123, 123], dtype=cupy.int64)
@@ -128,6 +157,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_10():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -149,6 +179,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_11():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -170,6 +201,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_12():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -191,6 +223,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_13():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -212,6 +245,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_14():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -233,6 +267,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_15():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -254,6 +289,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_16():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_17():
     tocarry = cupy.array([123, 123, 123], dtype=cupy.int64)
@@ -265,6 +301,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_17():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -286,6 +323,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_18():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -307,6 +345,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_19():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -328,6 +367,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_20():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -349,6 +389,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_21():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -370,6 +411,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_22():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -391,6 +433,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_23():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -412,6 +455,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_24():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -433,6 +477,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_25():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -454,6 +499,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_26():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -475,6 +521,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_27():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -496,6 +543,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_28():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -517,6 +565,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_29():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -538,6 +587,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_30():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -559,6 +609,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_31():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -580,6 +631,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_32():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -601,6 +653,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_33():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -622,6 +675,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_34():
     lenstarts = 3
     lencontent = 10
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -643,6 +697,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_35():
     lenstarts = 3
     lencontent = 6
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_36():
     tocarry = cupy.array([123], dtype=cupy.int64)
@@ -654,6 +709,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_36():
     lenstarts = 3
     lencontent = 6
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_37():
     tocarry = cupy.array([123, 123, 123], dtype=cupy.int64)
@@ -665,6 +721,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_37():
     lenstarts = 3
     lencontent = 6
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -686,6 +743,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_38():
     lenstarts = 3
     lencontent = 6
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 
 def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_39():
     tocarry = cupy.array([123, 123, 123], dtype=cupy.int64)
@@ -697,6 +755,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_39():
     lenstarts = 3
     lencontent = 6
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -718,6 +777,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_40():
     lenstarts = 3
     lencontent = 6
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -739,6 +799,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_41():
     lenstarts = 3
     lencontent = 6
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -760,6 +821,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_42():
     lenstarts = 3
     lencontent = 6
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:
@@ -781,6 +843,7 @@ def test_cudaawkward_ListArrayU32_getitem_next_array_advanced_64_43():
     lenstarts = 3
     lencontent = 6
     funcC = cupy_backend['awkward_ListArray_getitem_next_array_advanced', cupy.int64, cupy.int64, cupy.uint32, cupy.uint32, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent)
 
     try:

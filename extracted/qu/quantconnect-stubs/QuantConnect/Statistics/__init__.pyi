@@ -46,7 +46,7 @@ class FillMatchingMethod(IntEnum):
     """First In First Out fill matching method (0)"""
 
     LIFO = 1
-    """Last In Last Out fill matching method (1)"""
+    """Last In First Out fill matching method (1)"""
 
 
 class Trade(System.Object):
@@ -326,7 +326,7 @@ class TradeStatistics(System.Object):
 
     @property
     def average_loss(self) -> float:
-        """The average loss for all winning trades (as symbol currency)"""
+        """The average loss for all losing trades (as symbol currency)"""
         ...
 
     @average_loss.setter
@@ -734,7 +734,7 @@ class PortfolioStatistics(System.Object):
 
     @property
     def alpha(self) -> float:
-        """Algorithm "Alpha" statistic - abnormal returns over the risk free rate and the relationshio (beta) with the benchmark returns."""
+        """Algorithm "Alpha" statistic - abnormal returns over the risk free rate and the relationship (beta) with the benchmark returns."""
         ...
 
     @alpha.setter
@@ -748,6 +748,15 @@ class PortfolioStatistics(System.Object):
 
     @beta.setter
     def beta(self, value: float) -> None:
+        ...
+
+    @property
+    def benchmark_correlation(self) -> float:
+        """Pearson correlation between the algorithm and benchmark daily returns"""
+        ...
+
+    @benchmark_correlation.setter
+    def benchmark_correlation(self, value: float) -> None:
         ...
 
     @property
@@ -1013,7 +1022,7 @@ class PerformanceMetrics(System.Object):
     """PerformanceMetrics contains the names of the various performance metrics used for evaluation purposes."""
 
     ALPHA: str = "Alpha"
-    """Algorithm "Alpha" statistic - abnormal returns over the risk free rate and the relationshio (beta) with the benchmark returns."""
+    """Algorithm "Alpha" statistic - abnormal returns over the risk free rate and the relationship (beta) with the benchmark returns."""
 
     ANNUAL_STANDARD_DEVIATION: str = "Annual Standard Deviation"
     """Annualized standard deviation"""
@@ -1026,6 +1035,9 @@ class PerformanceMetrics(System.Object):
 
     AVERAGE_WIN: str = "Average Win"
     """The average rate of return for trades with positive profit loss"""
+
+    BENCHMARK_CORRELATION: str = "Benchmark Correlation"
+    """Pearson correlation between the algorithm and benchmark daily returns"""
 
     BETA: str = "Beta"
     """Algorithm "beta" statistic - the covariance between the algorithm and benchmark performance, divided by benchmark's variance"""
@@ -1174,7 +1186,7 @@ class Statistics(System.Object):
         Annualized downside standard deviation
         
         :param performance: Collection of double values for daily performance
-        :param trading_days_per_year: Number of trading days for the assets in portfolio to get annualize standard deviation.
+        :param trading_days_per_year: Number of trading days for the assets in portfolio to get annualized standard deviation.
         :param minimum_acceptable_return: Minimum acceptable return
         :returns: Value for annual downside standard deviation.
         """
@@ -1209,7 +1221,7 @@ class Statistics(System.Object):
         Annualized standard deviation
         
         :param performance: Collection of double values for daily performance
-        :param trading_days_per_year: Number of trading days for the assets in portfolio to get annualize standard deviation.
+        :param trading_days_per_year: Number of trading days for the assets in portfolio to get annualized standard deviation.
         :returns: Value for annual standard deviation.
         """
         ...
@@ -1256,7 +1268,7 @@ class Statistics(System.Object):
         
         :param current: Current value
         :param high: Latest maximum
-        :param rounding_decimals: Digits to round the result too
+        :param rounding_decimals: Digits to round the result to
         :returns: Drawdown percentage.
         """
         ...

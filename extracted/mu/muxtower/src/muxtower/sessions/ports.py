@@ -49,6 +49,9 @@ class SessionRecord:
     named_at: datetime | None = None  # when muxtower named it (at launch, or renamed)
     agent_name: str | None = None  # the name a person gave it on the agent's side, as last seen (`naming.py`)
     agent_name_at: datetime | None = None  # when muxtower saw that name change to it (None: not known)
+    # No agent runs there, only its CLI's sign-in, which waits for the owner's code (`sessions/login.py`). Not told by
+    # `launch_args`, which keeps options alone.
+    login_terminal: bool = False
     launch_args: list[str] | None = None  # the agent's options it was started with (no prompt): to start it again
     agent_id: str | None = None  # the agent's own id for its conversation (Claude Code's session, Codex's thread)
     server_id: str | None = None  # the tmux server it ran in (`TmuxPort.server_id`)
@@ -58,8 +61,21 @@ class SessionRecord:
     # When its own transcript first held a message to its agent, written after it started: its agent got past its
     # trust dialog (`teamtrust/conversed.py`). Written only by `note_conversed`.
     conversed_at: datetime | None = None
+    # The process its agent runs as (`left_running.py`). Written only by `note_agent_process`.
+    agent_process: str | None = None
     # Seeded on insert, then advanced only by observed activity, never by an upsert of stale metadata.
     activity_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class EndingAgent:
+    """An agent to be gone after its session was archived (`left_running.py`), kept until its processes are gone."""
+
+    session_id: str
+    agent_id: str | None  # its conversation
+    runtime: str
+    process: str  # those it runs as (`left_running.dump_all`)
+    grace_seconds: float
 
 
 class SessionRepository(Protocol):
@@ -78,6 +94,10 @@ class SessionRepository(Protocol):
     def remote_ids(self) -> dict[str, str]: ...
     def note_agent_ids(self, session_id: str, agent_ids: Iterable[str]) -> None: ...
     def note_conversed(self, session_id: str, at: datetime) -> None: ...
+    def note_agent_process(self, session_id: str, process: str | None) -> None: ...
+    def add_ending(self, ending: EndingAgent) -> None: ...
+    def endings(self) -> tuple[EndingAgent, ...]: ...
+    def drop_ending(self, session_id: str, process: str) -> None: ...
     def agent_ids(self) -> dict[str, str]: ...
     def agent_ids_of(self, session_id: str) -> builtins.list[str]: ...
 
@@ -210,7 +230,7 @@ class HeadlessStarter(Protocol):
     headless: bool
     takes_images: bool  # its messages can carry pictures
 
-    def start(self, cwd: str, name: str | None) -> Session: ...
+    def start(self, cwd: str, name: str | None, *, model: str | None = None, effort: str | None = None) -> Session: ...
 
 
 class SessionSourcePort(Protocol):
@@ -248,6 +268,15 @@ class SessionSourcePort(Protocol):
         ...
 
 
+@runtime_checkable
+class SparingSource(Protocol):
+    """A source whose sessions' agents can outlive their terminal (a node's, `Session.terminal_closed`)."""
+
+    def archive_for_agent(self, session_id: str) -> None:
+        """`archive`, asked by an agent: Conflict when it would stop one that still runs so (the owner's call)."""
+        ...
+
+
 class LoopedSource(SessionSourcePort, Protocol):
     """A source that keeps itself fresh in a loop of its own (`app.py` runs it): the agent's app-server
     sources (`builders.py` build_sources)."""
@@ -281,7 +310,7 @@ class PaneInputSource(Protocol):
 class FreshStarting(Protocol):
     """A source whose sessions start fresh where they run (a node's daemon: `sessions/fresh_start.py`)."""
 
-    def fresh_start(self, session_id: str, message: str, check_only: bool) -> str:
+    def fresh_start(self, session_id: str, message: str, check_only: bool, box_unseen_ok: bool = False) -> str:
         """The handover as it is (or would be) sent, `{role}` already filled in; Conflict when it cannot now."""
         ...
 

@@ -1,0 +1,2 @@
+export const __rspack_esm_ids=[21665];export const __webpack_modules__={50744(i,r,o){o.r(r);var e=o(96250),t=o(44190),s=o(80056),n=o(10113);class c extends t.W{setConfig(i){if(!i)throw new Error("Error in card configuration.");this._config=i}render(){return this._config?t.q`<div style=${this._config.style?(0,n.W)(this._config.style):""};></div>`:t.$}}c.styles=t.A`div{background-color:var(--entities-divider-color,var(--divider-color));height:1px}`,e._([s.w()],c.prototype,"_config",void 0),c=e._([s.E("hui-divider-row")],c)}};
+//# sourceMappingURL=21665.311ee36eab536d4a.js.map

@@ -198,7 +198,7 @@ class Greeks(System.Object):
         Gets the delta.
         
         Delta measures the rate of change of the option value with respect to changes in
-        the underlying asset'sprice. (∂V/∂S)
+        the underlying asset's price. (∂V/∂S)
         """
         ...
 
@@ -212,7 +212,7 @@ class Greeks(System.Object):
         Gets the gamma.
         
         Gamma measures the rate of change of Delta with respect to changes in
-        the underlying asset'sprice. (∂²V/∂S²)
+        the underlying asset's price. (∂²V/∂S²)
         """
         ...
 
@@ -784,7 +784,7 @@ class _Typed_TradeBar_ParseForex(typing.Generic[QuantConnect_Data_Market_TradeBa
         
         :param config: Symbols, Resolution, DataType,
         :param line: Line from the data file requested
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -799,7 +799,7 @@ class _TradeBar_ParseForex:
         
         :param config: Symbols, Resolution, DataType,
         :param line: Line from the data file requested
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -810,7 +810,7 @@ class _TradeBar_ParseForex:
         
         :param config: Symbols, Resolution, DataType,
         :param stream_reader: The data stream of the requested file
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -828,7 +828,7 @@ class _Typed_TradeBar_ParseCrypto(typing.Generic[QuantConnect_Data_Market_TradeB
         
         :param config: Symbols, Resolution, DataType,
         :param line: Line from the data file requested
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -843,7 +843,7 @@ class _TradeBar_ParseCrypto:
         
         :param config: Symbols, Resolution, DataType,
         :param line: Line from the data file requested
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -854,7 +854,7 @@ class _TradeBar_ParseCrypto:
         
         :param config: Symbols, Resolution, DataType,
         :param stream_reader: The data stream of the requested file
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -872,7 +872,7 @@ class _Typed_TradeBar_ParseCfd(typing.Generic[QuantConnect_Data_Market_TradeBar_
         
         :param config: Symbols, Resolution, DataType,
         :param line: Line from the data file requested
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -887,7 +887,7 @@ class _TradeBar_ParseCfd:
         
         :param config: Symbols, Resolution, DataType,
         :param line: Line from the data file requested
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -898,7 +898,7 @@ class _TradeBar_ParseCfd:
         
         :param config: Symbols, Resolution, DataType,
         :param stream_reader: The data stream of the requested file
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -916,7 +916,7 @@ class _Typed_TradeBar_ParseOption(typing.Generic[QuantConnect_Data_Market_TradeB
         
         :param config: Symbols, Resolution, DataType,
         :param line: Line from the data file requested
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -927,7 +927,7 @@ class _Typed_TradeBar_ParseOption(typing.Generic[QuantConnect_Data_Market_TradeB
         
         :param config: Symbols, Resolution, DataType,
         :param stream_reader: The data stream of the requested file
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -942,7 +942,7 @@ class _TradeBar_ParseOption:
         
         :param config: Symbols, Resolution, DataType,
         :param line: Line from the data file requested
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -953,7 +953,7 @@ class _TradeBar_ParseOption:
         
         :param config: Symbols, Resolution, DataType,
         :param stream_reader: The data stream of the requested file
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -971,7 +971,7 @@ class _Typed_TradeBar_ParseFuture(typing.Generic[QuantConnect_Data_Market_TradeB
         
         :param config: Symbols, Resolution, DataType,
         :param stream_reader: The data stream of the requested file
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -982,7 +982,7 @@ class _Typed_TradeBar_ParseFuture(typing.Generic[QuantConnect_Data_Market_TradeB
         
         :param config: Symbols, Resolution, DataType,
         :param line: Line from the data file requested
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -997,7 +997,7 @@ class _TradeBar_ParseFuture:
         
         :param config: Symbols, Resolution, DataType,
         :param line: Line from the data file requested
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -1008,7 +1008,7 @@ class _TradeBar_ParseFuture:
         
         :param config: Symbols, Resolution, DataType,
         :param stream_reader: The data stream of the requested file
-        :param date: The base data used to compute the time of the bar since the line specifies a milliseconds since midnight
+        :param date: The base date used to compute the time of the bar since the line specifies the milliseconds since midnight
         """
         ...
 
@@ -1346,7 +1346,7 @@ class Tick(QuantConnect.Data.BaseData):
     @overload
     def __init__(self, time: typing.Union[datetime.datetime, datetime.date], symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], bid: float, ask: float) -> None:
         """
-        Constructor for a FOREX tick where there is no last sale price. The volume in FX is so high its rare to find FX trade data.
+        Constructor for a FOREX tick where there is no last sale price. The volume in FX is so high it's rare to find FX trade data.
         To fake this the tick contains bid-ask prices and the last price is the midpoint.
         
         :param time: Full date and time
@@ -1387,8 +1387,8 @@ class Tick(QuantConnect.Data.BaseData):
         
         :param time: Full date and time
         :param symbol: Underlying equity security symbol
-        :param sale_condition: The ticks sale condition
-        :param exchange: The ticks exchange
+        :param sale_condition: The tick's sale condition
+        :param exchange: The tick's exchange
         :param quantity: The quantity traded
         :param price: The price of the trade
         """
@@ -1401,8 +1401,8 @@ class Tick(QuantConnect.Data.BaseData):
         
         :param time: Full date and time
         :param symbol: Underlying equity security symbol
-        :param sale_condition: The ticks sale condition
-        :param exchange: The ticks exchange
+        :param sale_condition: The tick's sale condition
+        :param exchange: The tick's exchange
         :param quantity: The quantity traded
         :param price: The price of the trade
         """
@@ -1415,8 +1415,8 @@ class Tick(QuantConnect.Data.BaseData):
         
         :param time: Full date and time
         :param symbol: Underlying equity security symbol
-        :param sale_condition: The ticks sale condition
-        :param exchange: The ticks exchange
+        :param sale_condition: The tick's sale condition
+        :param exchange: The tick's exchange
         :param bid_size: The bid size
         :param bid_price: The bid price
         :param ask_size: The ask size
@@ -1445,8 +1445,8 @@ class Tick(QuantConnect.Data.BaseData):
         
         :param time: Full date and time
         :param symbol: Underlying equity security symbol
-        :param sale_condition: The ticks sale condition
-        :param exchange: The ticks exchange
+        :param sale_condition: The tick's sale condition
+        :param exchange: The tick's exchange
         :param bid_size: The bid size
         :param bid_price: The bid price
         :param ask_size: The ask size
@@ -1495,7 +1495,7 @@ class Tick(QuantConnect.Data.BaseData):
         Parse a tick data line from quantconnect zip source files.
         
         :param reader: The source stream reader
-        :param date: Base date for the tick (ticks date is stored as int milliseconds since midnight)
+        :param date: Base date for the tick (the tick's date is stored as int milliseconds since midnight)
         :param config: Subscription configuration object
         """
         ...
@@ -1506,7 +1506,7 @@ class Tick(QuantConnect.Data.BaseData):
         Parse a tick data line from quantconnect zip source files.
         
         :param line: CSV source line of the compressed source
-        :param date: Base date for the tick (ticks date is stored as int milliseconds since midnight)
+        :param date: Base date for the tick (the tick's date is stored as int milliseconds since midnight)
         :param config: Subscription configuration object
         """
         ...
@@ -1637,7 +1637,7 @@ class Bar(System.Object, QuantConnect.Data.Market.IBar):
     @overload
     def __init__(self, open: float, high: float, low: float, close: float) -> None:
         """
-        Initializer to setup a bar with a given information.
+        Initializer to set up a bar with given information.
         
         :param open: Decimal Opening Price
         :param high: Decimal High Price of this bar
@@ -1754,9 +1754,9 @@ class QuoteBar(QuantConnect.Data.BaseData, QuantConnect.Data.Market.IBaseDataBar
         
         :param time: DateTime Timestamp of the bar
         :param symbol: Market MarketType Symbol
-        :param bid: Bid OLHC bar
+        :param bid: Bid OHLC bar
         :param last_bid_size: Last bid size of the period
-        :param ask: Ask OLHC bar
+        :param ask: Ask OHLC bar
         :param last_ask_size: Last ask size of the period
         :param period: The period of this bar, specify null for default of 1 minute
         """
@@ -1782,7 +1782,7 @@ class QuoteBar(QuantConnect.Data.BaseData, QuantConnect.Data.Market.IBaseDataBar
 
     def collapse(self) -> QuantConnect.Data.Market.TradeBar:
         """
-        Collapses QuoteBars into TradeBars object when
+        Collapses QuoteBars into a TradeBars object when
          algorithm requires FX data, but calls OnData(TradeBars)
         TODO: (2017) Remove this method in favor of using OnData(Slice)
         
@@ -2754,7 +2754,7 @@ class RangeBar(QuantConnect.Data.Market.TradeBar):
         
         :param time: The current time
         :param current_value: The current value
-        :param volume_since_last_update: The volume since the last update called on this instance
+        :param volume_since_last_update: The volume since the last update call on this instance
         """
         ...
 
@@ -3856,7 +3856,7 @@ class Dividend(QuantConnect.Data.BaseData):
     @staticmethod
     def compute_distribution(close: float, price_factor_ratio: float, decimal_places: int) -> float:
         """
-        Computes the price factor ratio given the previous day's closing price and the p
+        Computes the distribution given the previous day's closing price and the price factor ratio
         
         :param close: Previous day's closing price
         :param price_factor_ratio: Price factor ratio pf_i/pf_i+1
@@ -4118,7 +4118,7 @@ class RenkoBar(QuantConnect.Data.Market.BaseRenkoBar):
         
         :param time: The current time
         :param current_value: The current value
-        :param volume_since_last_update: The volume since the last update called on this instance
+        :param volume_since_last_update: The volume since the last update call on this instance
         :returns: True if this bar BaseRenkoBar.is_closed.
         """
         ...

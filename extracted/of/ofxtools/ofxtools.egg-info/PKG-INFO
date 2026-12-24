@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ofxtools
-Version: 1.2.0
+Version: 1.2.1
 Summary: Library for working with Open Financial Exchange (OFX) data
 Author-email: Christopher Singley <csingley@gmail.com>
 License-Expression: GPL-3.0-only
@@ -36,8 +36,8 @@ Requires-Dist: pytest; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"
 Requires-Dist: coverage; extra == "dev"
 Requires-Dist: coveralls; extra == "dev"
-Requires-Dist: mypy; extra == "dev"
-Requires-Dist: ruff; extra == "dev"
+Requires-Dist: mypy==2.5.0; extra == "dev"
+Requires-Dist: ruff==0.17.8; extra == "dev"
 Requires-Dist: ipdb; extra == "dev"
 Requires-Dist: types-pytz; extra == "dev"
 Requires-Dist: types-requests; extra == "dev"

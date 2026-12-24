@@ -141,6 +141,27 @@ class TestAlgebra(unittest.TestCase):
               [-9, 18, -9]]]
         )
 
+        # N-D stacks that are not square
+        self.assertEqual(
+            alg.cross([[[1, 2, 3]], [[4, 5, 6]]], [7, 8, 9]),
+            [[[-6, 12, -6]], [[-3, 6, -3]]]
+        )
+
+        self.assertEqual(
+            alg.cross([7, 8, 9], [[[1, 2, 3], [4, 5, 6], [7, 8, 9]]]),
+            [[[6, -12, 6], [3, -6, 3], [0, 0, 0]]]
+        )
+
+        self.assertEqual(
+            alg.cross([[[[1, 2, 3]], [[4, 5, 6]]]], [7, 8, 9]),
+            [[[[-6, 12, -6]], [[-3, 6, -3]]]]
+        )
+
+        self.assertEqual(
+            alg.cross([[[1, 2], [3, 4], [5, 6]]], [1, 1]),
+            [[-1, -1, -1]]
+        )
+
         self.assertEqual(
             alg.cross(
                 [1, 2, 3],
@@ -601,6 +622,12 @@ class TestAlgebra(unittest.TestCase):
              (4, 0), (5, 0), (4, 1), (5, 1), (4, -1), (5, -1)]
         )
 
+        # Simple broadcast of arrays with 2 or fewer dimensions
+        b = alg.broadcast([[0, 1], [2, 3]], [4, 5])
+        self.assertEqual(next(b), (0, 4))
+        b.reset()
+        self.assertEqual(list(b), [(0, 4), (1, 5), (2, 4), (3, 5)])
+
     def test_broadcast(self):
         """Test broadcast."""
 
@@ -675,6 +702,28 @@ class TestAlgebra(unittest.TestCase):
         )
         self.assertEqual(b.shape, (2, 3))
 
+        # Zero is a value like any other and not a missing array
+        b = alg.broadcast([1, 2], 0)
+        self.assertEqual(
+            list(b),
+            [(1, 0), (2, 0)]
+        )
+        self.assertEqual(b.shape, (2,))
+
+        b = alg.broadcast(1, 0.0)
+        self.assertEqual(
+            list(b),
+            [(1, 0.0)]
+        )
+        self.assertEqual(b.shape, ())
+
+        b = alg.broadcast(0)
+        self.assertEqual(
+            list(b),
+            [(0,)]
+        )
+        self.assertEqual(b.shape, ())
+
         b = alg.broadcast([[1, 2], [3, 4]], 5)
         self.assertEqual(
             list(b),
@@ -703,9 +752,34 @@ class TestAlgebra(unittest.TestCase):
         )
         self.assertEqual(b.shape, (2, 2))
 
+        # Three dimensional arrays that must each expand a different dimension
+        b = alg.broadcast([[[1]], [[2]]], [[[3, 4], [5, 6]]])
+        self.assertEqual(
+            list(b),
+            [(1, 3), (1, 4), (1, 5), (1, 6), (2, 3), (2, 4), (2, 5), (2, 6)]
+        )
+        self.assertEqual(b.shape, (2, 2, 2))
+
         # Can't find common shape between two arrays that have no dimensions that are 1
         with self.assertRaises(ValueError):
             list(alg.broadcast([[3, 3], [3, 3]], [[3, 3, 3], [3, 3, 3]]))
+
+    def test_broadcast_math(self):
+        """Test element-wise math on N-D arrays with the same number of dimensions but different shapes."""
+
+        self.assertEqual(
+            alg.add([[[1]], [[2]]], [[[1, 2]]]),
+            [[[2, 3]], [[3, 4]]]
+        )
+
+        self.assertEqual(
+            alg.multiply([[[1], [2]]], [[[1, 2, 3], [4, 5, 6]]]),
+            [[[1, 2, 3], [8, 10, 12]]]
+        )
+
+        # Shapes are incompatible, even if they have the same total
+        with self.assertRaises(ValueError):
+            alg.add([[[1, 2, 3], [4, 5, 6]]], [[[1, 2], [3, 4], [5, 6]]])
 
     def test_broacast_to(self):
         """Test broadcasting to."""
@@ -724,6 +798,28 @@ class TestAlgebra(unittest.TestCase):
             alg.broadcast_to(3, ()),
             3
         )
+
+        # Expand multiple dimensions
+        self.assertEqual(
+            alg.broadcast_to([[[1]], [[2]]], (2, 2, 3)),
+            [[[1, 1, 1], [1, 1, 1]], [[2, 2, 2], [2, 2, 2]]]
+        )
+
+        # Expand an outer and an inner dimension
+        self.assertEqual(
+            alg.broadcast_to([[[1], [2]]], (2, 2, 2)),
+            [[[1, 1], [2, 2]], [[1, 1], [2, 2]]]
+        )
+
+        # Dimensions of 1 can broadcast to 0
+        self.assertEqual(alg.broadcast_to([1], (3, 0)), [[], [], []])
+        self.assertEqual(alg.broadcast_to([[1], [2]], (2, 0)), [[], []])
+        self.assertEqual(alg.broadcast_to([1, 2], (0, 2)), [])
+        self.assertEqual(alg.broadcast_to([1], (0,)), [])
+
+        # Dimensions greater than 1 cannot broadcast to 0
+        with self.assertRaises(ValueError):
+            alg.broadcast_to([1, 2], (3, 0))
 
         with self.assertRaises(ValueError):
             alg.broadcast_to([1, 2, 3], ())
@@ -1158,6 +1254,33 @@ class TestAlgebra(unittest.TestCase):
               [4, 5, 6, 7]]]
         )
 
+        # Empty dimensions in any position
+        self.assertEqual(alg.full((3, 0, 1), 5), [[], [], []])
+        self.assertEqual(alg.full((2, 0, 2), 5), [[], []])
+        self.assertEqual(alg.full((3, 1, 0), 5), [[[]], [[]], [[]]])
+        self.assertEqual(alg.full((0, 3), 5), [])
+        self.assertEqual(alg.full((0, 3, 2, 1), [1]), [])
+
+        # Extra leading dimensions of 1 are dropped
+        self.assertEqual(
+            alg.full((2, 3), [[[[5]]]]),
+            [[5, 5, 5], [5, 5, 5]]
+        )
+
+        self.assertEqual(
+            alg.full((2, 3), [[[1, 2, 3]]]),
+            [[1, 2, 3], [1, 2, 3]]
+        )
+
+        self.assertEqual(
+            alg.full((2,), [[1, 2]]),
+            [1, 2]
+        )
+
+        # Extra leading dimensions that are not 1 cannot be dropped
+        with self.assertRaises(ValueError):
+            alg.full((2, 3), [[[1, 2, 3]], [[4, 5, 6]]])
+
     def test_fill_diagonal(self):
         """Test filling  a diagonal."""
 
@@ -1198,6 +1321,21 @@ class TestAlgebra(unittest.TestCase):
              [0.0, 0.0, 0.0],
              [3.0, 0.0, 0.0],
              [0.0, 3.0, 0.0]]
+        )
+
+        # The row that is skipped before wrapping does not use up a value
+        m1 = alg.zeros((8, 3))
+        alg.fill_diagonal(m1, [1, 2, 3, 4], wrap=True)
+        self.assertEqual(
+            m1,
+            [[1, 0.0, 0.0],
+             [0.0, 2, 0.0],
+             [0.0, 0.0, 3],
+             [0.0, 0.0, 0.0],
+             [4, 0.0, 0.0],
+             [0.0, 1, 0.0],
+             [0.0, 0.0, 2],
+             [0.0, 0.0, 0.0]]
         )
 
         m1 = alg.zeros((3, 3, 3))
@@ -2357,6 +2495,12 @@ class TestAlgebra(unittest.TestCase):
             [1.0, 2.0]
         )
 
+        # All inputs are scalars
+        fma = alg.vectorize(lambda x, y, z: x * y + z)
+        self.assertEqual(fma(2, 3, 4), 10)
+        self.assertEqual(log(100, 10), 2.0)
+        self.assertEqual(fma([1, 2], 3, 4), [7, 10])
+
         # No arguments sanity check (don't do this in the real world :))
         pi = alg.vectorize(lambda: math.pi)
         self.assertEqual(pi(), math.pi)
@@ -2539,6 +2683,11 @@ class TestAlgebra(unittest.TestCase):
         self.assertEqual(
             alg.linspace([[0, 1], [2, 3]], [[4, 5], [6, 7]], 3),
             [[[0.0, 1.0], [2.0, 3.0]], [[2.0, 3.0], [4.0, 5.0]], [[4.0, 5.0], [6.0, 7.0]]]
+        )
+
+        self.assertEqual(
+            alg.linspace([[2, 4], [6, 8]], 0, 3),
+            [[[2.0, 4.0], [6.0, 8.0]], [[1.0, 2.0], [3.0, 4.0]], [[0.0, 0.0], [0.0, 0.0]]]
         )
 
         self.assertEqual(
@@ -3010,6 +3159,17 @@ class TestAlgebra(unittest.TestCase):
         m =  [[2, 4, 5, 6], [0, 0, 0, 0], [1, -4, 0, 3], [2, 9, 9, 2]]
         l, u = alg.lu(m, permute_l=True)
         self.assertEqual(m, alg.dot(l, u))
+
+        # tall
+        m = [[1, 2], [4, 5], [7, 9]]
+        l, u = alg.lu(m, permute_l=True)
+        self.assertTrue(alg.allclose(alg.dot(l, u), m, abs_tol=1e-12))
+
+        # wide
+        m = [[1, 2, 3, 4], [5, 6, 7, 9]]
+        l, u = alg.lu(m, permute_l=True)
+        self.assertEqual((alg.shape(l), alg.shape(u)), ((2, 2), (2, 4)))
+        self.assertTrue(alg.allclose(alg.dot(l, u), m, abs_tol=1e-12))
 
         self.assertEqual(alg.lu([[], []]), ([], [[], []], []))
 
@@ -3614,7 +3774,8 @@ class TestAlgebra(unittest.TestCase):
         self.assertEqual(
             r,
             ([[-10.295630140986997, -8.93582993368683],
-              [0.2098543380329, -1.775089686812025]],
+              [0.2098543380329, -1.775089686812025],
+              [0.6295630140987, -0.9583311255359329]],
              [1.3885143449429056, 1.0425362362747328])
         )
 
@@ -3783,11 +3944,56 @@ class TestAlgebra(unittest.TestCase):
 
             # Raw mode returns the same `R` values on and above the diagonal
             h, tau = alg.qr(a, mode='raw')
+            self.assertEqual(alg.shape(h), (rows, cols))
             self.assertEqual(len(tau), k)
             r = alg.qr(a)[1]
             for i in range(k):
                 for j in range(i, cols):
                     self.assertEqual(h[i][j], r[i][j])
+
+            # Applying the reflections `I - tau * w * w^T` in reverse to `R` reproduces the input
+            result = [[h[i][j] if i <= j else 0.0 for j in range(cols)] for i in range(rows)]
+            for i in reversed(range(k)):
+                w = [0.0] * i + [1.0] + [h[j][i] for j in range(i + 1, rows)]
+                result = alg.subtract(result, alg.outer(alg.multiply(w, tau[i]), alg.matmul(w, result)))
+            self.assertTrue(alg.allclose(result, a, abs_tol=1e-12))
+
+    def test_qr_zero_pivot(self):
+        """Test QR decomposition when a pivot is zero, but the values below it are not."""
+
+        for a in (
+            [[0, 9], [-1, 3]],
+            [[0, 1, 2], [3, 4, 5], [6, 7, 9]],
+            [[1, 2, 3], [0, 0, 4], [0, 5, 6]],
+            [[0, 7], [-3, 1], [9, -2]],
+            [[0, -9, 0], [-3, 3, 6]]
+        ):
+            for mode in ('reduced', 'complete'):
+                q, r = alg.qr(a, mode=mode)
+                self.assertTrue(alg.allclose(alg.matmul(alg.transpose(q), q), alg.eye(len(q[0])), abs_tol=1e-12))
+                self.assertTrue(alg.allclose(alg.matmul(q, r), a, abs_tol=1e-12))
+
+        self.assertEqual(alg.qr([[0, 1], [2, 0]], mode='raw'), ([[-2.0, 0.0], [1.0, -1.0]], [1.0, 0.0]))
+
+    def test_qr_raw_zero_column(self):
+        """Test that no reflection is stored when a column is all zeros."""
+
+        self.assertEqual(alg.qr([[0, 1], [0, 2]], mode='raw'), ([[0.0, 1.0], [0.0, 2.0]], [0.0, 0.0]))
+
+    def test_qr_raw_batch(self):
+        """Test that batched QR in raw mode returns stacked `h` and `tau`."""
+
+        import random
+
+        rnd = random.Random(7)
+        for rows, cols in ((3, 3), (5, 2), (2, 5)):
+            a = [[[[rnd.uniform(-5, 5) for _ in range(cols)] for _ in range(rows)] for _ in range(3)] for _ in range(2)]
+            h, tau = alg.qr(a, mode='raw')
+            self.assertEqual(alg.shape(h), (2, 3, rows, cols))
+            self.assertEqual(alg.shape(tau), (2, 3, min(rows, cols)))
+            for i in range(2):
+                for j in range(3):
+                    self.assertEqual((h[i][j], tau[i][j]), alg.qr(a[i][j], mode='raw'))
 
     def test_qr_batch(self):
         """Test that batched QR matches decomposing each matrix on its own."""

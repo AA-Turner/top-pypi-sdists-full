@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import torch
 
-from attn_gym._backends.cute.utils import initialized_cuda_device
+from attn_gym._backends.device import initialized_cuda_device
 from attn_gym.linear._delta_rule.validation import resolve_scale
 from attn_gym.linear._delta_rule.warpdrive.drivers.gdn import gdn_backward
 
@@ -25,6 +25,7 @@ def chunk_gdn_bwd_warpdrive_packed(
     scale: float | None = None,
     split: bool = False,
     batch_invariant: bool = False,
+    entry_states: torch.Tensor | None = None,
 ) -> tuple[
     torch.Tensor,
     torch.Tensor,
@@ -38,6 +39,7 @@ def chunk_gdn_bwd_warpdrive_packed(
     Few (sequence, head) tiles run as an exact piece chain when it pays. ``split`` enables
     the approximate forgetting-horizon work table instead and requires a no-state call.
     ``batch_invariant`` instead scans whole sequences regardless of the other sequences packed.
+    ``entry_states`` is the buffer the forward was given (``gdn_forward``).
     ``dgate`` is zero past ``cu_seqlens[-1]``; the other token gradients are unspecified there.
     """
     if split and (initial_state is not None or d_final_state is not None):
@@ -54,18 +56,19 @@ def chunk_gdn_bwd_warpdrive_packed(
         if k.shape != q.shape or heads % key_heads:
             raise ValueError("k must match q and value heads must be divisible by query heads")
         *gradients, d_initial_state = gdn_backward(
-            q[0],
-            k[0],
-            value[0],
-            gate[0],
-            beta[0],
-            d_output[0],
+            q.select(0, 0),
+            k.select(0, 0),
+            value.select(0, 0),
+            gate.select(0, 0),
+            beta.select(0, 0),
+            d_output.select(0, 0),
             cu_seqlens,
             scale=scale,
             initial_state=initial_state,
             d_final_state=d_final_state,
             split=split,
             batch_invariant=batch_invariant,
+            entry_states=entry_states,
         )
         return (*(gradient.unsqueeze(0) for gradient in gradients), d_initial_state)
 

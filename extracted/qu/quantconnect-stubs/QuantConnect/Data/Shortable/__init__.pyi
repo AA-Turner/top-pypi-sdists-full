@@ -25,7 +25,7 @@ class NullShortableProvider(System.Object, QuantConnect.Interfaces.IShortablePro
         
         :param symbol: Symbol to lookup fee rate
         :param local_time: Time of the algorithm
-        :returns: zero indicating that it is does have borrowing costs.
+        :returns: zero indicating that it does not have borrowing costs.
         """
         ...
 
@@ -36,7 +36,7 @@ class NullShortableProvider(System.Object, QuantConnect.Interfaces.IShortablePro
         
         :param symbol: Symbol to lookup rebate rate
         :param local_time: Time of the algorithm
-        :returns: zero indicating that it is does have borrowing costs.
+        :returns: zero indicating that it does not have borrowing costs.
         """
         ...
 
@@ -68,7 +68,7 @@ class ShortableProviderPythonWrapper(QuantConnect.Python.BasePythonWrapper[Quant
         
         :param symbol: Symbol to lookup fee rate
         :param local_time: Time of the algorithm
-        :returns: zero indicating that it is does have borrowing costs.
+        :returns: The fee rate from the python custom shortable provider.
         """
         ...
 
@@ -79,7 +79,7 @@ class ShortableProviderPythonWrapper(QuantConnect.Python.BasePythonWrapper[Quant
         
         :param symbol: Symbol to lookup rebate rate
         :param local_time: Time of the algorithm
-        :returns: zero indicating that it is does have borrowing costs.
+        :returns: The rebate rate from the python custom shortable provider.
         """
         ...
 

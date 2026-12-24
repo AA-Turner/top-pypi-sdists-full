@@ -70,7 +70,7 @@ class SecretBackendRootCertArgs:
         :param pulumi.Input[_builtins.str] backend: The PKI secret backend the resource belongs to.
         :param pulumi.Input[_builtins.str] common_name: CN of intermediate to create
         :param pulumi.Input[_builtins.str] type: Type of intermediate to create. Must be either \\"exported\\", \\"internal\\"
-               or \\"kms\\"
+               or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] alt_names: List of alternative names
         :param pulumi.Input[_builtins.str] country: The country
         :param pulumi.Input[_builtins.bool] exclude_cn_from_sans: Flag to exclude CN from SANs
@@ -88,14 +88,14 @@ class SecretBackendRootCertArgs:
         :param pulumi.Input[_builtins.str] key_name: When a new key is created with this request, optionally specifies
                the name for this. The global ref `default` may not be used as a name.
         :param pulumi.Input[_builtins.str] key_ref: Specifies the key (either default, by name, or by identifier) to use
-               for generating this request. Only suitable for `type=existing` requests.
+               for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         :param pulumi.Input[_builtins.str] key_type: The desired key type
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] key_usages: Specifies the allowed key usage constraints for the certificate. This list of key usages will be added to the existing set of key usages (`CRLSign`, `CertSign`) on the generated certificate. Defaults to `["CRLSign", "CertSign"]` for root CA certificates. Requires Vault 1.19.2+.
         :param pulumi.Input[_builtins.str] locality: The locality
         :param pulumi.Input[_builtins.str] managed_key_id: The ID of the previously configured managed key. This field is
-               required if `type` is `kms` and it conflicts with `managed_key_name`
+               required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] managed_key_name: The name of the previously configured managed key. This field is
-               required if `type` is `kms`  and it conflicts with `managed_key_id`
+               required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.int] max_path_length: The maximum path length to encode in the generated certificate
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
@@ -241,7 +241,7 @@ class SecretBackendRootCertArgs:
     def type(self) -> pulumi.Input[_builtins.str]:
         """
         Type of intermediate to create. Must be either \\"exported\\", \\"internal\\"
-        or \\"kms\\"
+        or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         """
         return pulumi.get(self, "type")
 
@@ -424,7 +424,7 @@ class SecretBackendRootCertArgs:
     def key_ref(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         Specifies the key (either default, by name, or by identifier) to use
-        for generating this request. Only suitable for `type=existing` requests.
+        for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         """
         return pulumi.get(self, "key_ref")
 
@@ -473,7 +473,7 @@ class SecretBackendRootCertArgs:
     def managed_key_id(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The ID of the previously configured managed key. This field is
-        required if `type` is `kms` and it conflicts with `managed_key_name`
+        required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_id")
 
@@ -486,7 +486,7 @@ class SecretBackendRootCertArgs:
     def managed_key_name(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The name of the previously configured managed key. This field is
-        required if `type` is `kms`  and it conflicts with `managed_key_id`
+        required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_name")
 
@@ -843,14 +843,14 @@ class _SecretBackendRootCertState:
         :param pulumi.Input[_builtins.str] key_name: When a new key is created with this request, optionally specifies
                the name for this. The global ref `default` may not be used as a name.
         :param pulumi.Input[_builtins.str] key_ref: Specifies the key (either default, by name, or by identifier) to use
-               for generating this request. Only suitable for `type=existing` requests.
+               for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         :param pulumi.Input[_builtins.str] key_type: The desired key type
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] key_usages: Specifies the allowed key usage constraints for the certificate. This list of key usages will be added to the existing set of key usages (`CRLSign`, `CertSign`) on the generated certificate. Defaults to `["CRLSign", "CertSign"]` for root CA certificates. Requires Vault 1.19.2+.
         :param pulumi.Input[_builtins.str] locality: The locality
         :param pulumi.Input[_builtins.str] managed_key_id: The ID of the previously configured managed key. This field is
-               required if `type` is `kms` and it conflicts with `managed_key_name`
+               required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] managed_key_name: The name of the previously configured managed key. This field is
-               required if `type` is `kms`  and it conflicts with `managed_key_id`
+               required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.int] max_path_length: The maximum path length to encode in the generated certificate
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
@@ -878,7 +878,7 @@ class _SecretBackendRootCertState:
         :param pulumi.Input[_builtins.str] street_address: The street address
         :param pulumi.Input[_builtins.str] ttl: Time to live
         :param pulumi.Input[_builtins.str] type: Type of intermediate to create. Must be either \\"exported\\", \\"internal\\"
-               or \\"kms\\"
+               or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] uri_sans: List of alternative URIs
         :param pulumi.Input[_builtins.bool] use_pss: When `true`, uses PSS (Probabilistic Signature Scheme) for RSA signatures instead of PKCS#1 v1.5. PSS provides enhanced security but may have compatibility issues with older systems. Only applicable to RSA keys; ignored for ECDSA/Ed25519 keys. Defaults to `false`. Requires Vault 1.18.0+.
         """
@@ -1230,7 +1230,7 @@ class _SecretBackendRootCertState:
     def key_ref(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         Specifies the key (either default, by name, or by identifier) to use
-        for generating this request. Only suitable for `type=existing` requests.
+        for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         """
         return pulumi.get(self, "key_ref")
 
@@ -1279,7 +1279,7 @@ class _SecretBackendRootCertState:
     def managed_key_id(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The ID of the previously configured managed key. This field is
-        required if `type` is `kms` and it conflicts with `managed_key_name`
+        required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_id")
 
@@ -1292,7 +1292,7 @@ class _SecretBackendRootCertState:
     def managed_key_name(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         The name of the previously configured managed key. This field is
-        required if `type` is `kms`  and it conflicts with `managed_key_id`
+        required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_name")
 
@@ -1562,7 +1562,7 @@ class _SecretBackendRootCertState:
     def type(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
         Type of intermediate to create. Must be either \\"exported\\", \\"internal\\"
-        or \\"kms\\"
+        or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         """
         return pulumi.get(self, "type")
 
@@ -1704,14 +1704,14 @@ class SecretBackendRootCert(pulumi.CustomResource):
         :param pulumi.Input[_builtins.str] key_name: When a new key is created with this request, optionally specifies
                the name for this. The global ref `default` may not be used as a name.
         :param pulumi.Input[_builtins.str] key_ref: Specifies the key (either default, by name, or by identifier) to use
-               for generating this request. Only suitable for `type=existing` requests.
+               for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         :param pulumi.Input[_builtins.str] key_type: The desired key type
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] key_usages: Specifies the allowed key usage constraints for the certificate. This list of key usages will be added to the existing set of key usages (`CRLSign`, `CertSign`) on the generated certificate. Defaults to `["CRLSign", "CertSign"]` for root CA certificates. Requires Vault 1.19.2+.
         :param pulumi.Input[_builtins.str] locality: The locality
         :param pulumi.Input[_builtins.str] managed_key_id: The ID of the previously configured managed key. This field is
-               required if `type` is `kms` and it conflicts with `managed_key_name`
+               required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] managed_key_name: The name of the previously configured managed key. This field is
-               required if `type` is `kms`  and it conflicts with `managed_key_id`
+               required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.int] max_path_length: The maximum path length to encode in the generated certificate
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
@@ -1738,7 +1738,7 @@ class SecretBackendRootCert(pulumi.CustomResource):
         :param pulumi.Input[_builtins.str] street_address: The street address
         :param pulumi.Input[_builtins.str] ttl: Time to live
         :param pulumi.Input[_builtins.str] type: Type of intermediate to create. Must be either \\"exported\\", \\"internal\\"
-               or \\"kms\\"
+               or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] uri_sans: List of alternative URIs
         :param pulumi.Input[_builtins.bool] use_pss: When `true`, uses PSS (Probabilistic Signature Scheme) for RSA signatures instead of PKCS#1 v1.5. PSS provides enhanced security but may have compatibility issues with older systems. Only applicable to RSA keys; ignored for ECDSA/Ed25519 keys. Defaults to `false`. Requires Vault 1.18.0+.
         """
@@ -1999,14 +1999,14 @@ class SecretBackendRootCert(pulumi.CustomResource):
         :param pulumi.Input[_builtins.str] key_name: When a new key is created with this request, optionally specifies
                the name for this. The global ref `default` may not be used as a name.
         :param pulumi.Input[_builtins.str] key_ref: Specifies the key (either default, by name, or by identifier) to use
-               for generating this request. Only suitable for `type=existing` requests.
+               for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         :param pulumi.Input[_builtins.str] key_type: The desired key type
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] key_usages: Specifies the allowed key usage constraints for the certificate. This list of key usages will be added to the existing set of key usages (`CRLSign`, `CertSign`) on the generated certificate. Defaults to `["CRLSign", "CertSign"]` for root CA certificates. Requires Vault 1.19.2+.
         :param pulumi.Input[_builtins.str] locality: The locality
         :param pulumi.Input[_builtins.str] managed_key_id: The ID of the previously configured managed key. This field is
-               required if `type` is `kms` and it conflicts with `managed_key_name`
+               required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.str] managed_key_name: The name of the previously configured managed key. This field is
-               required if `type` is `kms`  and it conflicts with `managed_key_id`
+               required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         :param pulumi.Input[_builtins.int] max_path_length: The maximum path length to encode in the generated certificate
         :param pulumi.Input[_builtins.str] namespace: The namespace to provision the resource in.
                The value should not contain leading or trailing forward slashes.
@@ -2034,7 +2034,7 @@ class SecretBackendRootCert(pulumi.CustomResource):
         :param pulumi.Input[_builtins.str] street_address: The street address
         :param pulumi.Input[_builtins.str] ttl: Time to live
         :param pulumi.Input[_builtins.str] type: Type of intermediate to create. Must be either \\"exported\\", \\"internal\\"
-               or \\"kms\\"
+               or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] uri_sans: List of alternative URIs
         :param pulumi.Input[_builtins.bool] use_pss: When `true`, uses PSS (Probabilistic Signature Scheme) for RSA signatures instead of PKCS#1 v1.5. PSS provides enhanced security but may have compatibility issues with older systems. Only applicable to RSA keys; ignored for ECDSA/Ed25519 keys. Defaults to `false`. Requires Vault 1.18.0+.
         """
@@ -2093,6 +2093,112 @@ class SecretBackendRootCert(pulumi.CustomResource):
         __props__.__dict__["uri_sans"] = uri_sans
         __props__.__dict__["use_pss"] = use_pss
         return SecretBackendRootCert(resource_name, opts=opts, __props__=__props__)
+
+    @staticmethod
+    def exists(id: pulumi.Input[str],
+            opts: Optional[pulumi.ResourceOptions] = None,
+            alt_names: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            backend: pulumi.Input[Optional[_builtins.str]] = None,
+            certificate: pulumi.Input[Optional[_builtins.str]] = None,
+            common_name: pulumi.Input[Optional[_builtins.str]] = None,
+            country: pulumi.Input[Optional[_builtins.str]] = None,
+            exclude_cn_from_sans: pulumi.Input[Optional[_builtins.bool]] = None,
+            excluded_dns_domains: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            excluded_email_addresses: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            excluded_ip_ranges: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            excluded_uri_domains: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            format: pulumi.Input[Optional[_builtins.str]] = None,
+            ip_sans: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            issuer_id: pulumi.Input[Optional[_builtins.str]] = None,
+            issuer_name: pulumi.Input[Optional[_builtins.str]] = None,
+            issuing_ca: pulumi.Input[Optional[_builtins.str]] = None,
+            jks_password: pulumi.Input[Optional[_builtins.str]] = None,
+            jks_private_key_alias: pulumi.Input[Optional[_builtins.str]] = None,
+            key_bits: pulumi.Input[Optional[_builtins.int]] = None,
+            key_id: pulumi.Input[Optional[_builtins.str]] = None,
+            key_name: pulumi.Input[Optional[_builtins.str]] = None,
+            key_ref: pulumi.Input[Optional[_builtins.str]] = None,
+            key_type: pulumi.Input[Optional[_builtins.str]] = None,
+            key_usages: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            locality: pulumi.Input[Optional[_builtins.str]] = None,
+            managed_key_id: pulumi.Input[Optional[_builtins.str]] = None,
+            managed_key_name: pulumi.Input[Optional[_builtins.str]] = None,
+            max_path_length: pulumi.Input[Optional[_builtins.int]] = None,
+            namespace: pulumi.Input[Optional[_builtins.str]] = None,
+            not_after: pulumi.Input[Optional[_builtins.str]] = None,
+            not_before_duration: pulumi.Input[Optional[_builtins.str]] = None,
+            organization: pulumi.Input[Optional[_builtins.str]] = None,
+            other_sans: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            ou: pulumi.Input[Optional[_builtins.str]] = None,
+            parameter_set: pulumi.Input[Optional[_builtins.str]] = None,
+            permitted_dns_domains: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            permitted_email_addresses: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            permitted_ip_ranges: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            permitted_uri_domains: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            pkcs12_encoder: pulumi.Input[Optional[_builtins.str]] = None,
+            pkcs12_password: pulumi.Input[Optional[_builtins.str]] = None,
+            postal_code: pulumi.Input[Optional[_builtins.str]] = None,
+            private_key_format: pulumi.Input[Optional[_builtins.str]] = None,
+            province: pulumi.Input[Optional[_builtins.str]] = None,
+            serial_number: pulumi.Input[Optional[_builtins.str]] = None,
+            signature_bits: pulumi.Input[Optional[_builtins.int]] = None,
+            street_address: pulumi.Input[Optional[_builtins.str]] = None,
+            ttl: pulumi.Input[Optional[_builtins.str]] = None,
+            type: pulumi.Input[Optional[_builtins.str]] = None,
+            uri_sans: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
+            use_pss: pulumi.Input[Optional[_builtins.bool]] = None) -> pulumi.Output[bool]:
+        __props__: dict = {}
+        __props__["altNames"] = alt_names
+        __props__["backend"] = backend
+        __props__["certificate"] = certificate
+        __props__["commonName"] = common_name
+        __props__["country"] = country
+        __props__["excludeCnFromSans"] = exclude_cn_from_sans
+        __props__["excludedDnsDomains"] = excluded_dns_domains
+        __props__["excludedEmailAddresses"] = excluded_email_addresses
+        __props__["excludedIpRanges"] = excluded_ip_ranges
+        __props__["excludedUriDomains"] = excluded_uri_domains
+        __props__["format"] = format
+        __props__["ipSans"] = ip_sans
+        __props__["issuerId"] = issuer_id
+        __props__["issuerName"] = issuer_name
+        __props__["issuingCa"] = issuing_ca
+        __props__["jksPassword"] = jks_password
+        __props__["jksPrivateKeyAlias"] = jks_private_key_alias
+        __props__["keyBits"] = key_bits
+        __props__["keyId"] = key_id
+        __props__["keyName"] = key_name
+        __props__["keyRef"] = key_ref
+        __props__["keyType"] = key_type
+        __props__["keyUsages"] = key_usages
+        __props__["locality"] = locality
+        __props__["managedKeyId"] = managed_key_id
+        __props__["managedKeyName"] = managed_key_name
+        __props__["maxPathLength"] = max_path_length
+        __props__["namespace"] = namespace
+        __props__["notAfter"] = not_after
+        __props__["notBeforeDuration"] = not_before_duration
+        __props__["organization"] = organization
+        __props__["otherSans"] = other_sans
+        __props__["ou"] = ou
+        __props__["parameterSet"] = parameter_set
+        __props__["permittedDnsDomains"] = permitted_dns_domains
+        __props__["permittedEmailAddresses"] = permitted_email_addresses
+        __props__["permittedIpRanges"] = permitted_ip_ranges
+        __props__["permittedUriDomains"] = permitted_uri_domains
+        __props__["pkcs12Encoder"] = pkcs12_encoder
+        __props__["pkcs12Password"] = pkcs12_password
+        __props__["postalCode"] = postal_code
+        __props__["privateKeyFormat"] = private_key_format
+        __props__["province"] = province
+        __props__["serialNumber"] = serial_number
+        __props__["signatureBits"] = signature_bits
+        __props__["streetAddress"] = street_address
+        __props__["ttl"] = ttl
+        __props__["type"] = type
+        __props__["uriSans"] = uri_sans
+        __props__["usePss"] = use_pss
+        return pulumi.runtime.exists_resource(None, 'vault:pkiSecret/secretBackendRootCert:SecretBackendRootCert', id, __props__, opts or pulumi.ResourceOptions())
 
     @_builtins.property
     @pulumi.getter(name="altNames")
@@ -2261,7 +2367,7 @@ class SecretBackendRootCert(pulumi.CustomResource):
     def key_ref(self) -> pulumi.Output[_builtins.str]:
         """
         Specifies the key (either default, by name, or by identifier) to use
-        for generating this request. Only suitable for `type=existing` requests.
+        for generating this request. Only suitable for `type=existing` requests, otherwise a warning is shown.
         """
         return pulumi.get(self, "key_ref")
 
@@ -2294,7 +2400,7 @@ class SecretBackendRootCert(pulumi.CustomResource):
     def managed_key_id(self) -> pulumi.Output[_builtins.str]:
         """
         The ID of the previously configured managed key. This field is
-        required if `type` is `kms` and it conflicts with `managed_key_name`
+        required if `type` is `kms` and it conflicts with `managed_key_name`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_id")
 
@@ -2303,7 +2409,7 @@ class SecretBackendRootCert(pulumi.CustomResource):
     def managed_key_name(self) -> pulumi.Output[_builtins.str]:
         """
         The name of the previously configured managed key. This field is
-        required if `type` is `kms`  and it conflicts with `managed_key_id`
+        required if `type` is `kms`  and it conflicts with `managed_key_id`. This field is ignored if `type` is not `kms` and a warning is shown.
         """
         return pulumi.get(self, "managed_key_name")
 
@@ -2485,7 +2591,7 @@ class SecretBackendRootCert(pulumi.CustomResource):
     def type(self) -> pulumi.Output[_builtins.str]:
         """
         Type of intermediate to create. Must be either \\"exported\\", \\"internal\\"
-        or \\"kms\\"
+        or \\"kms\\". Note that `managed_key_id` and `managed_key_name` are only supported when `type` is `"kms"`.
         """
         return pulumi.get(self, "type")
 

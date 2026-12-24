@@ -6,6 +6,8 @@ from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
 from ..types.default_visibility import DefaultVisibility
 from ..types.presence_resolve_response_out import PresenceResolveResponseOut
+from ..types.presence_roster_request_in import PresenceRosterRequestIn
+from ..types.presence_roster_response_out import PresenceRosterResponseOut
 from ..types.presence_token_response_out import PresenceTokenResponseOut
 from ..types.update_workspace_disclaimer_in import UpdateWorkspaceDisclaimerIn
 from ..types.update_workspace_tool_registry_tool_in import UpdateWorkspaceToolRegistryToolIn
@@ -215,7 +217,7 @@ class WorkspacesClient:
         self, workspace_id: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> PresenceTokenResponseOut:
         """
-        Admin only. Mint a short-lived, read-only Keryx token for a workspace's live presence feed (the awareness room the People page renders). The token is bound to the calling user, so Keryx narrows every frame to the documents that user may open; it can never publish presence or write document content. Requires the presence roster to be enabled for the deployment and opted in for the workspace. Computer-asset sandbox credentials are refused: call with the viewing user's own token.
+        Retired: this operation mints nothing and always answers 410 Gone. Read the roster with POST /api/v0/workspaces/{workspace_id}/presence/roster instead, which Athena answers itself, with no realtime connection to keep. It used to mint a read-only token for a workspace's live presence feed; Athena no longer serves that feed to anything but itself.
 
         Parameters
         ----------
@@ -257,7 +259,7 @@ class WorkspacesClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> PresenceResolveResponseOut:
         """
-        Admin only. Resolve the guids a presence feed carries into display titles, asset kinds, and project membership, and optionally list the projects and members of the workspace. Every id is checked against the calling user's own read permission as an ordinary member; anything the caller could not open is omitted rather than reported. Same gates as the presence-token mint.
+        Admin only. Resolve the guids a presence feed carries into display titles, asset kinds, and project membership, and optionally list the projects and members of the workspace. Every id is checked against the calling user's own read permission as an ordinary member; anything the caller could not open is omitted rather than reported. Computer-asset sandbox credentials are refused: call with the viewing user's own token. Requires the presence roster to be enabled for the deployment and opted in for the workspace.
 
         Parameters
         ----------
@@ -313,6 +315,50 @@ class WorkspacesClient:
             session_ids=session_ids,
             request_options=request_options,
         )
+        return _response.data
+
+    def get_presence_roster(
+        self,
+        workspace_id: str,
+        *,
+        request: typing.Optional[PresenceRosterRequestIn] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PresenceRosterResponseOut:
+        """
+        Admin only: call with the viewing user's own session token, which an app served from a computer receives for its viewer when that viewer created the computer, or with an admin's own API key or personal token, which reads the roster that admin reads signed in. The key of someone who is not an admin, a device key, a computer-asset sandbox credential and the scoped credential such an app receives for any other viewer are refused. Read one page of who is online in a workspace, active first and then by name, each with the places of theirs the caller may open: a document the caller may not open is absent, or shown only as a project that contains it. Names, emails and avatars come from the member directory; a person who appears offline is absent, and one set Away is listed with no places. The same answer as the People page in Athena. Requires the presence roster to be enabled for the deployment and opted in for the workspace. Poll it; a few seconds apart is enough.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace whose presence feed to read.
+
+        request : typing.Optional[PresenceRosterRequestIn]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PresenceRosterResponseOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena, PresenceRosterRequestIn
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.workspaces.get_presence_roster(
+            workspace_id="workspace_9ec609ea-ee1a-48b6-9e61-d73d9dfbb651",
+            request=PresenceRosterRequestIn(
+                limit=100,
+                offset=0,
+            ),
+        )
+        """
+        _response = self._raw_client.get_presence_roster(workspace_id, request=request, request_options=request_options)
         return _response.data
 
     def get_tool_registry(
@@ -403,10 +449,11 @@ class WorkspacesClient:
         workspace_id: str,
         *,
         days: typing.Optional[int] = None,
+        gateway_attribution: typing.Optional[bool] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> WorkspaceUsageResponseOut:
         """
-        Aggregate LLM token usage (and cost) for one workspace over the last `days` days: workspace totals plus per-member, per-day and per-Computer breakdowns. Token counters are summed from each session's usage ledger; dry-run (test) sessions are reported separately and excluded from the totals. Requires workspace owner or manager (or Athena admin) permissions — the same gate as the in-app Usage page.
+        Aggregate LLM token usage (and cost) for one workspace over the last `days` days: workspace totals plus per-member, per-day and per-Computer breakdowns. Token counters are summed from each session's usage ledger; dry-run (test) sessions are reported separately and excluded from the totals. A Computer's LLM gateway usage counts under the Computer's owner. With `gateway_attribution=true`, the calls a Computer's app attributed to a session count in `per_user` under the member who started that session instead (a member with no session of their own in the window has `session_count` 0), `active_users` counts the `per_user` rows returned, and `gateway_attribution` says whether that covers the whole window. Costs and tokens, in total and in the per-day and per-Computer breakdowns, are the same either way; the option reads the calls of up to 100 Computer usage sessions and takes longer. Requires workspace owner or manager (or Athena admin) permissions — the same gate as the in-app Usage page.
 
         Parameters
         ----------
@@ -414,6 +461,9 @@ class WorkspacesClient:
 
         days : typing.Optional[int]
             Reporting window in days, ending now (1-365)
+
+        gateway_attribution : typing.Optional[bool]
+            Count a Computer's LLM gateway calls that its app attributed to a session under that session's member in `per_user`
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -434,9 +484,12 @@ class WorkspacesClient:
         client.workspaces.get_usage(
             workspace_id="workspace_id",
             days=30,
+            gateway_attribution=True,
         )
         """
-        _response = self._raw_client.get_usage(workspace_id, days=days, request_options=request_options)
+        _response = self._raw_client.get_usage(
+            workspace_id, days=days, gateway_attribution=gateway_attribution, request_options=request_options
+        )
         return _response.data
 
     def list_usage_sessions(
@@ -448,10 +501,11 @@ class WorkspacesClient:
         days: typing.Optional[int] = None,
         cursor: typing.Optional[str] = None,
         limit: typing.Optional[int] = None,
+        gateway_attribution: typing.Optional[bool] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> WorkspaceUsageSessionsResponseOut:
         """
-        Per-session LLM token usage for one workspace — the same rows as the workspace usage CSV export, as JSON. Each session yields one row per provider/model/status combination with its token breakdown and billed cost; dry-run (test) sessions are excluded. Pick the window with `from`/`to` (UTC dates, inclusive, at most 365 days) or a rolling `days`. Pages are keyset-paginated newest first: `limit` counts sessions, and `next_cursor` is returned while more sessions remain. Requires workspace owner or manager (or Athena admin) permissions.
+        Per-session LLM token usage for one workspace — the same rows as the workspace usage CSV export, as JSON. Each session yields one row per provider/model/status combination with its token breakdown and billed cost; dry-run (test) sessions are excluded. A Computer's LLM gateway usage is listed under the Computer's usage session for the day of the call. With `gateway_attribution=true`, the calls a Computer's app attributed to a session are listed under that session instead: those rows carry its id, creation time, member and origin, are marked `gateway_attributed`, and name the Computer usage session in `ledger_session_id`. They stay on the page of that usage session, so with the option on a session's rows can sit on several pages, a provider/model/status combination can repeat for a session, `session_created_at` can be earlier than the window, and the rows of Computer usage sessions no longer add up to the usage report's `computer_cost_usd` (group by `ledger_session_id` to get the default rows back). Every summed column is the same either way. Pick the window with `from`/`to` (UTC dates, inclusive, at most 365 days) or a rolling `days`. Pages are keyset-paginated newest first: `limit` counts sessions, and `next_cursor` is returned while more sessions remain. Requires workspace owner or manager (or Athena admin) permissions.
 
         Parameters
         ----------
@@ -473,6 +527,9 @@ class WorkspacesClient:
         limit : typing.Optional[int]
             Maximum sessions per page (each may yield several rows)
 
+        gateway_attribution : typing.Optional[bool]
+            List a Computer's LLM gateway calls that its app attributed to a session under that session, and mark every row with `ledger_session_id` and `gateway_attributed`
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
 
@@ -493,10 +550,18 @@ class WorkspacesClient:
             workspace_id="workspace_eb171baf",
             days=30,
             limit=100,
+            gateway_attribution=True,
         )
         """
         _response = self._raw_client.list_usage_sessions(
-            workspace_id, from_=from_, to=to, days=days, cursor=cursor, limit=limit, request_options=request_options
+            workspace_id,
+            from_=from_,
+            to=to,
+            days=days,
+            cursor=cursor,
+            limit=limit,
+            gateway_attribution=gateway_attribution,
+            request_options=request_options,
         )
         return _response.data
 
@@ -729,7 +794,7 @@ class AsyncWorkspacesClient:
         self, workspace_id: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> PresenceTokenResponseOut:
         """
-        Admin only. Mint a short-lived, read-only Keryx token for a workspace's live presence feed (the awareness room the People page renders). The token is bound to the calling user, so Keryx narrows every frame to the documents that user may open; it can never publish presence or write document content. Requires the presence roster to be enabled for the deployment and opted in for the workspace. Computer-asset sandbox credentials are refused: call with the viewing user's own token.
+        Retired: this operation mints nothing and always answers 410 Gone. Read the roster with POST /api/v0/workspaces/{workspace_id}/presence/roster instead, which Athena answers itself, with no realtime connection to keep. It used to mint a read-only token for a workspace's live presence feed; Athena no longer serves that feed to anything but itself.
 
         Parameters
         ----------
@@ -779,7 +844,7 @@ class AsyncWorkspacesClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> PresenceResolveResponseOut:
         """
-        Admin only. Resolve the guids a presence feed carries into display titles, asset kinds, and project membership, and optionally list the projects and members of the workspace. Every id is checked against the calling user's own read permission as an ordinary member; anything the caller could not open is omitted rather than reported. Same gates as the presence-token mint.
+        Admin only. Resolve the guids a presence feed carries into display titles, asset kinds, and project membership, and optionally list the projects and members of the workspace. Every id is checked against the calling user's own read permission as an ordinary member; anything the caller could not open is omitted rather than reported. Computer-asset sandbox credentials are refused: call with the viewing user's own token. Requires the presence roster to be enabled for the deployment and opted in for the workspace.
 
         Parameters
         ----------
@@ -842,6 +907,60 @@ class AsyncWorkspacesClient:
             project_ids=project_ids,
             session_ids=session_ids,
             request_options=request_options,
+        )
+        return _response.data
+
+    async def get_presence_roster(
+        self,
+        workspace_id: str,
+        *,
+        request: typing.Optional[PresenceRosterRequestIn] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PresenceRosterResponseOut:
+        """
+        Admin only: call with the viewing user's own session token, which an app served from a computer receives for its viewer when that viewer created the computer, or with an admin's own API key or personal token, which reads the roster that admin reads signed in. The key of someone who is not an admin, a device key, a computer-asset sandbox credential and the scoped credential such an app receives for any other viewer are refused. Read one page of who is online in a workspace, active first and then by name, each with the places of theirs the caller may open: a document the caller may not open is absent, or shown only as a project that contains it. Names, emails and avatars come from the member directory; a person who appears offline is absent, and one set Away is listed with no places. The same answer as the People page in Athena. Requires the presence roster to be enabled for the deployment and opted in for the workspace. Poll it; a few seconds apart is enough.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace whose presence feed to read.
+
+        request : typing.Optional[PresenceRosterRequestIn]
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PresenceRosterResponseOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena, PresenceRosterRequestIn
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.workspaces.get_presence_roster(
+                workspace_id="workspace_9ec609ea-ee1a-48b6-9e61-d73d9dfbb651",
+                request=PresenceRosterRequestIn(
+                    limit=100,
+                    offset=0,
+                ),
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_presence_roster(
+            workspace_id, request=request, request_options=request_options
         )
         return _response.data
 
@@ -949,10 +1068,11 @@ class AsyncWorkspacesClient:
         workspace_id: str,
         *,
         days: typing.Optional[int] = None,
+        gateway_attribution: typing.Optional[bool] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> WorkspaceUsageResponseOut:
         """
-        Aggregate LLM token usage (and cost) for one workspace over the last `days` days: workspace totals plus per-member, per-day and per-Computer breakdowns. Token counters are summed from each session's usage ledger; dry-run (test) sessions are reported separately and excluded from the totals. Requires workspace owner or manager (or Athena admin) permissions — the same gate as the in-app Usage page.
+        Aggregate LLM token usage (and cost) for one workspace over the last `days` days: workspace totals plus per-member, per-day and per-Computer breakdowns. Token counters are summed from each session's usage ledger; dry-run (test) sessions are reported separately and excluded from the totals. A Computer's LLM gateway usage counts under the Computer's owner. With `gateway_attribution=true`, the calls a Computer's app attributed to a session count in `per_user` under the member who started that session instead (a member with no session of their own in the window has `session_count` 0), `active_users` counts the `per_user` rows returned, and `gateway_attribution` says whether that covers the whole window. Costs and tokens, in total and in the per-day and per-Computer breakdowns, are the same either way; the option reads the calls of up to 100 Computer usage sessions and takes longer. Requires workspace owner or manager (or Athena admin) permissions — the same gate as the in-app Usage page.
 
         Parameters
         ----------
@@ -960,6 +1080,9 @@ class AsyncWorkspacesClient:
 
         days : typing.Optional[int]
             Reporting window in days, ending now (1-365)
+
+        gateway_attribution : typing.Optional[bool]
+            Count a Computer's LLM gateway calls that its app attributed to a session under that session's member in `per_user`
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -985,12 +1108,15 @@ class AsyncWorkspacesClient:
             await client.workspaces.get_usage(
                 workspace_id="workspace_id",
                 days=30,
+                gateway_attribution=True,
             )
 
 
         asyncio.run(main())
         """
-        _response = await self._raw_client.get_usage(workspace_id, days=days, request_options=request_options)
+        _response = await self._raw_client.get_usage(
+            workspace_id, days=days, gateway_attribution=gateway_attribution, request_options=request_options
+        )
         return _response.data
 
     async def list_usage_sessions(
@@ -1002,10 +1128,11 @@ class AsyncWorkspacesClient:
         days: typing.Optional[int] = None,
         cursor: typing.Optional[str] = None,
         limit: typing.Optional[int] = None,
+        gateway_attribution: typing.Optional[bool] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> WorkspaceUsageSessionsResponseOut:
         """
-        Per-session LLM token usage for one workspace — the same rows as the workspace usage CSV export, as JSON. Each session yields one row per provider/model/status combination with its token breakdown and billed cost; dry-run (test) sessions are excluded. Pick the window with `from`/`to` (UTC dates, inclusive, at most 365 days) or a rolling `days`. Pages are keyset-paginated newest first: `limit` counts sessions, and `next_cursor` is returned while more sessions remain. Requires workspace owner or manager (or Athena admin) permissions.
+        Per-session LLM token usage for one workspace — the same rows as the workspace usage CSV export, as JSON. Each session yields one row per provider/model/status combination with its token breakdown and billed cost; dry-run (test) sessions are excluded. A Computer's LLM gateway usage is listed under the Computer's usage session for the day of the call. With `gateway_attribution=true`, the calls a Computer's app attributed to a session are listed under that session instead: those rows carry its id, creation time, member and origin, are marked `gateway_attributed`, and name the Computer usage session in `ledger_session_id`. They stay on the page of that usage session, so with the option on a session's rows can sit on several pages, a provider/model/status combination can repeat for a session, `session_created_at` can be earlier than the window, and the rows of Computer usage sessions no longer add up to the usage report's `computer_cost_usd` (group by `ledger_session_id` to get the default rows back). Every summed column is the same either way. Pick the window with `from`/`to` (UTC dates, inclusive, at most 365 days) or a rolling `days`. Pages are keyset-paginated newest first: `limit` counts sessions, and `next_cursor` is returned while more sessions remain. Requires workspace owner or manager (or Athena admin) permissions.
 
         Parameters
         ----------
@@ -1026,6 +1153,9 @@ class AsyncWorkspacesClient:
 
         limit : typing.Optional[int]
             Maximum sessions per page (each may yield several rows)
+
+        gateway_attribution : typing.Optional[bool]
+            List a Computer's LLM gateway calls that its app attributed to a session under that session, and mark every row with `ledger_session_id` and `gateway_attributed`
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1052,12 +1182,20 @@ class AsyncWorkspacesClient:
                 workspace_id="workspace_eb171baf",
                 days=30,
                 limit=100,
+                gateway_attribution=True,
             )
 
 
         asyncio.run(main())
         """
         _response = await self._raw_client.list_usage_sessions(
-            workspace_id, from_=from_, to=to, days=days, cursor=cursor, limit=limit, request_options=request_options
+            workspace_id,
+            from_=from_,
+            to=to,
+            days=days,
+            cursor=cursor,
+            limit=limit,
+            gateway_attribution=gateway_attribution,
+            request_options=request_options,
         )
         return _response.data

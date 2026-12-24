@@ -78,12 +78,14 @@ THE SAFETY STOPS:
   ``$TMPDIR`` stand-ins) and pseudo-filesystems (``/proc`` ...). In the home
   directory every top-level dot-entry (``.kube``, ``.docker``, ``.config`` ...)
   is tool state, not output.
-* Credential-shaped NAMES (``.env``, ``*.pem``, ``*credentials*``, ``.pgpass``)
-  are never read. CONTENT goes through the gate: a text credential is redacted
-  and the file uploaded, as ``log_artifact`` does; a credential the gate could
-  not redact (inside a zip, a checkpoint, non-UTF-8 bytes) skips the file with
-  one warning naming it. A ``field-name`` hit (``cookie =``) never skips. The
-  bytes uploaded are exactly the bytes inspected.
+* A file that may hold a key is HELD, never dropped silently and never the
+  whole upload: a credential-shaped NAME (``.env``, ``*.pem``, ``.pgpass``,
+  never read), a vendor-shaped key in its bytes or in an archive's members, a
+  key in its path, or ``PROBE_ARTIFACT_OPAQUE_POLICY=block``. Each is named with
+  its rule and line in one warning and in a row with no bytes
+  (``probe/held/outputs/...``). ``PROBE_KEEP_SECRETS`` sends them; so does
+  ``probe run allow-file`` afterwards (:mod:`probe.sdk.held_files`). The bytes
+  uploaded are exactly the bytes inspected.
 * A folder too big to list at open (:data:`MAX_BASELINE_ENTRIES` files or
   :data:`OPEN_WALK_SECONDS`) is a workspace, not a run folder, and so is ``/``:
   output files are not captured, naming ``outputs=``. The log still is.
@@ -152,7 +154,10 @@ from probe.sdk.capture.outputs.log import (
     reserve_log_path,
     warn_log_unsaved,
 )
+from probe.sdk.capture.outputs.held_outputs import HeldOutputsMixin
 from probe.sdk.capture.outputs.queue import OutputQueueMixin
+from probe.sdk.capture.outputs.plan import RecoveryPlanMixin, SweepPlan
+from probe.sdk.capture.outputs.unfinished import SweepRowsMixin
 from probe.sdk.capture.outputs.sweep import BUDGET_ENV, OutputSweepMixin, _walk, _warn_unreachable_patterns
 
 CAPTURE_ENV = _early.OUTPUTS_ENV
@@ -233,6 +238,9 @@ class OutputCapture(
     LogTeeMixin,
     OutputSweepMixin,
     OutputQueueMixin,
+    HeldOutputsMixin,
+    RecoveryPlanMixin,
+    SweepRowsMixin,
 ):
     """One run's capture window. Holds the client (or, in a recovery, just the
     journal) and the run id -- never the Run handle, so an abandoned handle
@@ -287,6 +295,23 @@ class OutputCapture(
         self._streamer: _logstream.LogStreamer | None = None
         self._log_done = False
         self._sweep_done = False
+        #: `finalize` left the record to `end_window`.
+        self.is_record_kept = False
+        #: A recovery's: the only files it may send. None: the log only.
+        self._plan: SweepPlan | None = None
+        #: A recovery's: the dead job's folder, held open since it died.
+        self._folder_fd: int | None = None
+        #: `FolderRules.describe` as the window opened.
+        self._listing: dict | None = None
+        #: What a recovery could not send, masked, and why nobody can say what that is.
+        self._missing: list[str] = []
+        self._unlisted_because: str | None = None
+        #: What the sweep sent for the run's reason: masked name to why. A recovery that only had to send adds nothing.
+        self._kept: dict[str, str] = {}
+        #: The sweep ended with a file neither queued nor named, or its end could not be queued.
+        self._has_left = False
+        self._is_sweep_said = False
+        self._sweep_file_count = 0
         self._lock = threading.Lock()
         #: One window's name in the registry. Unique per window, not per
         #: process: a Client.run window and an execute() window of the same
@@ -384,14 +409,9 @@ class OutputCapture(
             return
         if not os.path.isdir(self.root):
             return
-        baseline, cut = _walk(
-            self.root,
-            self._excluded,
-            MAX_BASELINE_ENTRIES,
-            deadline=time.monotonic() + OPEN_WALK_SECONDS,
-            skip_hidden_top=self._is_home,
-            ignore=self.ignore,
-        )
+        rules = self._get_rules(self.ignore)
+        baseline, cut = _walk(rules, MAX_BASELINE_ENTRIES, deadline=time.monotonic() + OPEN_WALK_SECONDS)
+        self._listing = rules.describe()
         if cut:
             self.sweeps = False
             _diagnostics.warn(
@@ -472,13 +492,16 @@ class OutputCapture(
         log_stats: dict | None = None,
         budget: float | None = None,
         should_sweep: bool = True,
+        should_keep_record: bool = False,
     ) -> dict | None:
         """Queue the log, then sweep and queue the outputs, within ``budget``
         seconds (default :func:`close_budget`). Idempotent per part (the log
         and the sweep each retry on a later call if they failed); never raises
         except KeyboardInterrupt. Returns a summary, or None when already done.
         ``should_sweep=False`` (S6b: the output folder stopped answering) queues the log and closes the sweep
-        uncaptured, said in one warning: no later call would come, and a sweep at exit could hang on that folder."""
+        uncaptured, said in one warning: no later call would come, and a sweep at exit could hang on that folder.
+        ``should_keep_record``: the caller still sends what this queued, and calls `end_window` after that; a process
+        killed in between is recovered too."""
         if os.getpid() != self.pid or not self._lock.acquire(blocking=False):
             return None  # a forked copy, or another thread is closing this window
         try:
@@ -486,7 +509,28 @@ class OutputCapture(
                 return None
             return self._finalize(log_path, log_stats, budget, should_sweep)
         finally:
+            is_done = self._log_done and self._sweep_done
+            if not self.recovery:
+                if not is_done or self._has_left:
+                    # A recovery finishes it when this process ends, which is then no death.
+                    self._rewrite_record(is_close_over=True, is_planned=self._sweep_done)
+                elif should_keep_record and self._helper_pid is not None:
+                    self.is_record_kept = True
+                    self._rewrite_record(is_swept=True)
+                else:
+                    self._unregister()
             self._lock.release()
+
+    @property
+    def is_unswept(self) -> bool:
+        """Whether this window still has to look for the run's output files."""
+        return bool(self.sweeps) and not self._sweep_done
+
+    def end_window(self) -> None:
+        """What `finalize` queued is sent, or is the outbox's: nothing is left for a recovery."""
+        if os.getpid() == self.pid and self.is_record_kept:
+            self.is_record_kept = False
+            self._unregister()
 
     def release_console(self) -> None:
         """Hand back the process's console tee and this window's live slot: this machine's own work, never the
@@ -554,7 +598,9 @@ class OutputCapture(
                         f"probe: outputs in {self.root} were not captured for run {self.run_id}: "
                         "the folder did not answer when the run closed"
                     )
-                elif shared:
+                elif self.recovery and self._plan is None:
+                    self._has_left = True  # nobody can say which files were the job's
+                elif shared and not self.recovery:
                     summary["skipped_shared_folder"] = shared
                     _warn_shared(self.run_id, shared, self.root)
                 else:
@@ -567,7 +613,5 @@ class OutputCapture(
                     f"probe: output capture for run {self.run_id} stopped early "
                     f"({type(exc).__name__}): {exc}"
                 )
-        if self._log_done and self._sweep_done:
-            self._unregister()
         return summary
 from probe.sdk.capture.outputs.recovery import _recover_stale_logs  # noqa: E402 -- pieces need each other; the front door loads this one first

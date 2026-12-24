@@ -196,6 +196,80 @@ def test_groups_and_versions_follow_the_resolved_platform(tmp_path: Path) -> Non
         assert active[0]["groups"] == ["dev"]
 
 
+@pytest.mark.parametrize("mixed", [False, True])
+def test_pdm_refuses_graalpy_targets(tmp_path: Path, *, mixed: bool) -> None:
+    implementations = ("cpython", "graalpy") if mixed else ("graalpy",)
+    targets = {}
+    for implementation in implementations:
+        target = ResolveTarget.for_declared(
+            python_version="3.13",
+            spec=PlatformSpec("linux_x86_64"),
+            implementation=implementation,
+            multi_implementation=mixed,
+        )
+        targets[target.label] = TargetLock(target, {})
+
+    with pytest.raises(LockValidationError, match="GraalPy"):
+        write_pdm_lock(LockInput(targets=targets), {}, project_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("fallback", "supported"),
+    [
+        (None, False),
+        ("cp312-cp312-linux_loongarch64", False),
+        ("cp313-cp313-linux_loongarch64", True),
+        ("py3-none-any", True),
+        ("cp313-cp313-manylinux_2_36_loongarch64.linux_loongarch64", True),
+        ("sdist", True),
+    ],
+)
+def test_pdm_loongarch_needs_an_installable_artifact(
+    tmp_path: Path, fallback: str | None, *, supported: bool
+) -> None:
+    target = ResolveTarget.for_declared(
+        python_version="3.13",
+        spec=PlatformSpec("linux_loongarch64", runs_on_libc=(2, 39)),
+    )
+    tags = ["cp313-cp313-manylinux_2_36_loongarch64"]
+    sdist = None
+    if fallback == "sdist":
+        sdist = SdistArtifact(
+            "demo-1.tar.gz", "https://example.org/demo-1.tar.gz", _DIGEST
+        )
+    elif fallback:
+        tags.append(fallback)
+
+    wheels = tuple(
+        WheelArtifact(
+            f"demo-1-{tag}.whl", f"https://example.org/demo-1-{tag}.whl", _DIGEST
+        )
+        for tag in tags
+    )
+    pin = IndexPin("demo", "1", "https://example.org/simple", sdist, wheels)
+    lock = LockInput(targets={target.label: TargetLock(target, {"demo": pin})})
+
+    if supported:
+        result = tomli.loads(write_pdm_lock(lock, {}, project_dir=tmp_path))
+        assert (
+            result["metadata"]["targets"][0]["platform"] == "manylinux_2_39_loongarch64"
+        )
+    else:
+        with pytest.raises(LockValidationError, match="demo.*pylock"):
+            write_pdm_lock(lock, {}, project_dir=tmp_path)
+
+
+def test_pdm_refuses_android_targets(tmp_path: Path) -> None:
+    target = ResolveTarget.for_declared(
+        python_version="3.13",
+        spec=PlatformSpec("android_arm64_v8a", android_api_level=24),
+    )
+    lock = LockInput(targets={target.label: TargetLock(target, {})})
+
+    with pytest.raises(LockValidationError, match="Android"):
+        write_pdm_lock(lock, {}, project_dir=tmp_path)
+
+
 def test_pdm_refuses_colliding_groups_and_unsupported_digests(tmp_path: Path) -> None:
     with pytest.raises(LockValidationError, match="distinct names"):
         write_pdm_lock(
@@ -240,6 +314,18 @@ def test_host_platform_uses_native_installer_names(
     result = tomli.loads(write_pdm_lock(lock, {}, project_dir=tmp_path))
     assert result["metadata"]["targets"][0]["platform"] == expected
     assert result["package"][0]["groups"] == ["default"]
+
+
+@pytest.mark.parametrize("platform", ["windows_x86", "windows_x86_on_amd64"])
+def test_declared_win32_uses_pdm_x86_platform(tmp_path: Path, platform: str) -> None:
+    target = ResolveTarget.for_declared(
+        python_version="3.13", spec=PlatformSpec(platform)
+    )
+    lock = LockInput(targets={target.label: TargetLock(target, {})})
+
+    result = tomli.loads(write_pdm_lock(lock, {}, project_dir=tmp_path))
+
+    assert result["metadata"]["targets"][0]["platform"] == "windows_x86"
 
 
 def test_declared_macos_and_patch_target(tmp_path: Path) -> None:

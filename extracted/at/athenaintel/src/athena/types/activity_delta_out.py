@@ -13,7 +13,7 @@ class ActivityDeltaOut(UniversalBaseModel):
 
     delta: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = pydantic.Field(default=None)
     """
-    The change itself. Always carries kind, type, summary, totals, and coverage; typed detail (cell_changes, slide_changes, inserted_text, ...) varies by kind. Null when error is set.
+    The change itself. Always carries kind, type, summary, totals, and coverage; typed detail (cell_changes, slide_changes, inserted_text, ...) varies by kind. A spreadsheet's cell_changes carry each cell's old_value and new_value and, when the cell links before or after the change, old_hyperlink and new_hyperlink (a URL, or #Sheet!A1 for a place in the workbook). Null when error is set.
     """
 
     error: typing.Optional[str] = pydantic.Field(default=None)

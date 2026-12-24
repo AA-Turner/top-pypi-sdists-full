@@ -377,7 +377,7 @@ def excluded(path: str) -> bool:
         # (`PROBE_OUTBOX_DIR`, `XDG_STATE_HOME`, a HOME that cannot be written):
         # the parts above only know the default `~/.local/state/probe`.
         return True
-    from ..code.sources.directory import SKIP_DIRS
+    from ..code.code import SKIP_DIRS
     from ..code.code import _skip_reason
 
     parts = path.split("/")

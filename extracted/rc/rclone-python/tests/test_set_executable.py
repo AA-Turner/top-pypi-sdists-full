@@ -1,78 +1,19 @@
+from pathlib import Path
+import shutil
+import subprocess
 import pytest
-import platform
-import zipfile
-import tarfile
-import urllib.request
-import os
 from unittest.mock import patch, MagicMock
 from rclone_python import rclone, utils
 
 
 @pytest.fixture(scope="module")
 def CUSTOM_PATH(tmp_path_factory):
-    """Download and extract rclone binary to a temporary directory."""
-    # Create a temporary directory for the rclone binary
-    temp_dir = tmp_path_factory.mktemp("rclone_bin")
+    """Copy the installed rclone binary to a custom location outside of PATH.
+    The path contains a space to check that it is quoted correctly."""
+    installed = shutil.which("rclone")
+    assert installed is not None, "rclone must be installed to run the tests"
 
-    # Determine platform and architecture
-    system = platform.system().lower()
-    machine = platform.machine().lower()
-
-    # Map architecture names
-    if machine in ("x86_64", "amd64"):
-        arch = "amd64"
-    elif machine in ("aarch64", "arm64"):
-        arch = "arm64"
-    elif machine in ("i386", "i686", "x86"):
-        arch = "386"
-    else:
-        arch = "amd64"  # Default to amd64
-
-    # Determine download URL and file extension
-    if system == "windows":
-        os_name = "windows"
-        ext = "zip"
-        exe_name = "rclone.exe"
-    elif system == "darwin":
-        os_name = "osx"
-        ext = "zip"
-        exe_name = "rclone"
-    else:
-        os_name = "linux"
-        ext = "zip"
-        exe_name = "rclone"
-
-    # Download URL for latest stable version
-    download_url = f"https://downloads.rclone.org/rclone-current-{os_name}-{arch}.{ext}"
-    archive_path = temp_dir / f"rclone.{ext}"
-
-    # Download the archive
-    print(f"Downloading rclone from {download_url}...")
-    urllib.request.urlretrieve(download_url, archive_path)
-
-    # Extract the archive
-    print(f"Extracting rclone to {temp_dir}...")
-    if ext == "zip":
-        with zipfile.ZipFile(archive_path, "r") as zip_ref:
-            zip_ref.extractall(temp_dir)
-    else:
-        with tarfile.open(archive_path, "r:gz") as tar_ref:
-            tar_ref.extractall(temp_dir)
-
-    # Find the extracted rclone binary
-    # The archive extracts to a folder like "rclone-v1.xx.x-os-arch"
-    for item in temp_dir.iterdir():
-        if item.is_dir() and item.name.startswith("rclone"):
-            binary_path = item / exe_name
-            if binary_path.exists():
-                # Make executable on Unix systems
-                if system != "windows":
-                    os.chmod(binary_path, 0o755)
-                print(f"Rclone binary available at: {binary_path}")
-                yield str(binary_path)
-                return
-
-    raise FileNotFoundError("Could not find rclone binary in extracted archive")
+    return shutil.copy(installed, tmp_path_factory.mktemp("rclone bin"))
 
 
 @pytest.fixture(autouse=True)
@@ -165,3 +106,57 @@ def test_executable_used_in_command(CUSTOM_PATH):
 
         # Verify the custom executable is in the command
         assert CUSTOM_PATH in executed_command
+
+
+@pytest.fixture
+def custom_config(tmp_path):
+    """Use a config file with a space in its path that contains a single local remote."""
+    config_file = tmp_path / "my rclone.conf"
+    config_file.write_text("[my_local]\ntype = local\n")
+    utils.Config().config_path = config_file
+
+
+def test_set_config_file_after_other_calls(tmp_path):
+    """Test that the config file can be set and changed at any time, not only by the first call."""
+    config_files = []
+    for name in ("first", "second"):
+        config_file = tmp_path / f"{name}.conf"
+        config_file.write_text(f"[{name}]\ntype = local\n")
+        config_files.append(config_file)
+
+    # both calls already create the shared Config object
+    rclone.set_executable_file("rclone", validate=False)
+    rclone.version()
+
+    rclone.set_config_file(config_files[0])
+    assert rclone.get_remotes() == ["first:"]
+
+    rclone.set_config_file(config_files[1])
+    assert rclone.get_remotes() == ["second:"]
+
+
+def test_command_with_spaces_in_paths(CUSTOM_PATH, custom_config):
+    """Test that regular commands work if the executable and config paths contain spaces."""
+    rclone.set_executable_file(CUSTOM_PATH)
+
+    assert rclone.get_remotes() == ["my_local:"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [rclone.copy, rclone.copyto, rclone.sync, rclone.move, rclone.moveto],
+)
+def test_transfer_with_custom_executable(CUSTOM_PATH, custom_config, tmp_path, command):
+    """Test that transfers use the custom executable and work with spaces in paths."""
+    rclone.set_executable_file(CUSTOM_PATH)
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "file.txt").write_text("some text")
+    destination = tmp_path / "destination"
+
+    with patch.object(utils.subprocess, "Popen", wraps=subprocess.Popen) as popen_spy:
+        command(f"my_local:{source}", destination, show_progress=False)
+
+    assert popen_spy.call_args[1]["args"].startswith(f'"{CUSTOM_PATH}" ')
+    assert Path(destination, "file.txt").read_text() == "some text"

@@ -572,6 +572,16 @@ class TestGenericRustParity:
             ),
             (dispatch.crossed_above_1d, nb.crossed_above_1d_nb, (a_1d, np.array([0.0, 2.0, 2.0, 5.0, 1.0]), 0)),
             (dispatch.crossed_above, nb.crossed_above_nb, (a, np.full(a.shape, 2.0), 0)),
+            (
+                dispatch.crossed_above_1d,
+                nb.crossed_above_1d_nb,
+                (np.array([1.0, 3.0, 2.0, 3.0, 3.0]), np.full(5, 2.0), 0),
+            ),
+            (
+                dispatch.crossed_above,
+                nb.crossed_above_nb,
+                (np.array([[1.0], [3.0], [2.0], [3.0], [3.0]]), np.full((5, 1), 2.0), 0),
+            ),
         ]
         for dispatch_func, nb_func, args in cases:
             np.testing.assert_allclose(dispatch_func(*args, engine="rust"), nb_func(*args), equal_nan=True)
@@ -644,6 +654,24 @@ class TestGenericRustParity:
         ]
         for dispatch_func, nb_func, args in empty_col_cases:
             np.testing.assert_allclose(dispatch_func(*args, engine="rust"), nb_func(*args), equal_nan=True)
+
+        empty_1d = np.empty(0, dtype=np.float64)
+        for dispatch_func, nb_func in (
+            (dispatch.bfill_1d, nb.bfill_1d_nb),
+            (dispatch.ffill_1d, nb.ffill_1d_nb),
+        ):
+            np.testing.assert_array_equal(dispatch_func(empty_1d, engine="rust"), nb_func(empty_1d))
+
+        for empty_rows in (
+            np.empty((0, 3), dtype=np.float64, order="C"),
+            np.empty((0, 3), dtype=np.float64, order="F"),
+            np.empty((0, 0), dtype=np.float64, order="C"),
+        ):
+            for dispatch_func, nb_func in (
+                (dispatch.bfill, nb.bfill_nb),
+                (dispatch.ffill, nb.ffill_nb),
+            ):
+                np.testing.assert_array_equal(dispatch_func(empty_rows, engine="rust"), nb_func(empty_rows))
 
     def test_record_outputs_match_numba(self):
         ts = np.array(
@@ -773,6 +801,41 @@ class TestGenericRustParity:
             dispatch.rolling_std(base, window, window, 1, engine="rust"),
             nb.rolling_std_nb(base, window, window, 1),
         )
+
+    def test_rust_expanding_std_and_nanstd_stability(self):
+        # Large level with small spread: the sum-of-squares formula cancels catastrophically here.
+        flat = np.full(20, 50000.1)
+        np.testing.assert_allclose(dispatch.expanding_std_1d(flat, 1, 0, engine="rust"), np.zeros(20), atol=1e-9)
+
+        rng = np.random.default_rng(42)
+        a_1d = 1e8 + rng.normal(0, 0.01, 5000)
+        a_1d[::37] = np.nan
+        expected_1d = pd.Series(a_1d).expanding(min_periods=10).std(ddof=1).to_numpy()
+        np.testing.assert_allclose(
+            dispatch.expanding_std_1d(a_1d, 10, 1, engine="rust"),
+            expected_1d,
+            atol=1e-12,
+            rtol=0,
+            equal_nan=True,
+        )
+
+        base = np.column_stack((a_1d, a_1d[::-1]))
+        expected = pd.DataFrame(base).expanding(min_periods=10).std(ddof=1).to_numpy()
+        expected_nanstd = np.nanstd(base, axis=0, ddof=1)
+        for a in (np.ascontiguousarray(base), np.asfortranarray(base)):
+            np.testing.assert_allclose(
+                dispatch.expanding_std(a, 10, 1, engine="rust"),
+                expected,
+                atol=1e-12,
+                rtol=0,
+                equal_nan=True,
+            )
+            np.testing.assert_allclose(
+                dispatch.nanstd(a, 1, engine="rust"),
+                expected_nanstd,
+                atol=1e-12,
+                rtol=0,
+            )
 
     def test_dispatch_drawdown_helpers_broadcast(self):
         peak = np.array([10.0, 8.0, 12.0])
@@ -1739,6 +1802,22 @@ class TestLabelsRustParity:
             labels_dispatch.future_std_apply(a, 3, True, 1, adjust, ddof, engine="rust"), expected
         )
 
+    def test_future_std_stability(self):
+        rng = np.random.default_rng(42)
+        close_1d = 1e8 + rng.normal(0, 0.01, 5000)
+        close_1d[::37] = np.nan
+        close_1d[1000:1010] = 1e8
+        base = np.column_stack((close_1d, close_1d[::-1]))
+        for close in (np.ascontiguousarray(base), np.asfortranarray(base)):
+            for wait in (0, 1):
+                np.testing.assert_allclose(
+                    labels_dispatch.future_std_apply(close, 5, False, wait, False, 1, engine="rust"),
+                    labels_nb.future_std_apply_nb(close, 5, False, wait, False, 1),
+                    atol=1e-12,
+                    rtol=0,
+                    equal_nan=True,
+                )
+
     def test_dispatch_matches_numba(self):
         close_c = np.array(
             [
@@ -2249,6 +2328,22 @@ class TestPortfolioRustParity:
             filled[records["col"]] = records["size"]
             np.testing.assert_array_equal(filled, expected)
 
+    def test_from_orders_size_granularity_insufficient_cash_parity(self):
+        # Cash below one lot is rejected by both engines instead of filling a zero-size order
+        kwargs = dict(
+            close=pd.Series([30.0, 30.0, 30.0]),
+            size=np.inf,
+            init_cash=100.0,
+            fixed_fees=1.0,
+            size_granularity=1.0,
+            min_size=0.0,
+            log=True,
+        )
+        pf_numba = vbt.Portfolio.from_orders(engine="numba", **kwargs)
+        pf_rust = vbt.Portfolio.from_orders(engine="rust", **kwargs)
+        record_arrays_close(pf_rust.order_records, pf_numba.order_records)
+        record_arrays_close(pf_rust.log_records, pf_numba.log_records)
+
     def test_from_orders_error_parity(self):
         price = pd.Series([1.0, 2.0, 3.0, 4.0, 5.0])
         size = pd.Series([1.0, -1.0, np.nan, 1.0, -1.0])
@@ -2722,6 +2817,36 @@ class TestPortfolioRustParity:
         assert len(rust) == len(numba)
         for field in ["id", "col", "size", "entry_idx", "entry_price", "exit_idx", "exit_price", "pnl", "direction"]:
             np.testing.assert_allclose(rust[field], numba[field], err_msg=f"positions mismatch: {field}")
+
+    def test_get_positions_unsorted_cols_parity(self):
+        or_nb, _ = self._run_sim("numba")
+        col_map = records_nb.col_map_nb(or_nb["col"], self.target_shape[1])
+        trades = portfolio_nb.get_entry_trades_nb(or_nb, self.close, col_map)
+        # Reorder trades chronologically across columns while preserving ascending id per column.
+        order = np.argsort(trades["entry_idx"], kind="stable")
+        unsorted_trades = trades[order].copy()
+        assert not records_nb.is_col_sorted_nb(unsorted_trades["col"])
+        trade_col_map = records_nb.col_map_nb(unsorted_trades["col"], self.target_shape[1])
+        rust = portfolio_dispatch.get_positions(unsorted_trades, trade_col_map, engine="rust")
+        numba = portfolio_nb.get_positions_nb(unsorted_trades, trade_col_map)
+        assert len(rust) == len(numba)
+        for field in trades.dtype.names:
+            np.testing.assert_allclose(rust[field], numba[field], err_msg=f"unsorted positions mismatch: {field}")
+
+        # Also check non-monotonic raw indices referenced by col_map.
+        reversed_trades = trades[::-1].copy()
+        rev_col_idxs = (len(trades) - 1 - records_nb.col_map_nb(trades["col"], self.target_shape[1])[0]).astype(
+            np.int64
+        )
+        rev_col_lens = records_nb.col_map_nb(trades["col"], self.target_shape[1])[1]
+        rev_col_map = (rev_col_idxs, rev_col_lens)
+        rust_rev = portfolio_dispatch.get_positions(reversed_trades, rev_col_map, engine="rust")
+        numba_rev = portfolio_nb.get_positions_nb(reversed_trades, rev_col_map)
+        assert len(rust_rev) == len(numba_rev)
+        for field in trades.dtype.names:
+            np.testing.assert_allclose(
+                rust_rev[field], numba_rev[field], err_msg=f"non-monotonic positions mismatch: {field}"
+            )
 
     def test_grouped_functions_parity(self):
         a = np.random.rand(5, 3).astype(np.float64)

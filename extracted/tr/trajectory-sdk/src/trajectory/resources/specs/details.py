@@ -35,11 +35,11 @@ class Details(APIResource):
     """Get Spec Details
 
     Args:
-      include_tasks: Include every task; listBenchmarkSpecTasks pages them.
+      include_tasks: Include every task; listSpecTasks pages them.
 
-      include_tools: Include every bound tool; listBenchmarkSpecTools pages them.
+      include_tools: Include every bound tool; listSpecTools pages them.
 
-      include_runtimes: Include every task runtime; listBenchmarkSpecRuntimes pages them.
+      include_runtimes: Include every task runtime; listSpecRuntimes pages them.
 
       extra_headers: Send extra headers
 

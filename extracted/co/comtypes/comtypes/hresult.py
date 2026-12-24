@@ -16,10 +16,13 @@ E_POINTER = -2147467261  # 0x80004003L
 E_FAIL = -2147467259  # 0x80004005L
 E_INVALIDARG = -2147024809  # 0x80070057L
 E_OUTOFMEMORY = -2147024882  # 0x8007000EL
+E_ACCESSDENIED = -2147024891  # 0x80070005L
 
 CLASS_E_NOAGGREGATION = -2147221232  # 0x80040110L
 CLASS_E_CLASSNOTAVAILABLE = -2147221231  # 0x80040111L
 
+CO_E_OBJISREG = -2147220996  # 0x800401FCL
+CO_E_OBJNOTREG = -2147220997  # 0x800401FBL
 CO_E_CLASSSTRING = -2147221005  # 0x800401F3L
 
 # connection point error codes
@@ -78,7 +81,16 @@ def HRESULT_FROM_WIN32(x: int) -> int:
     """Converts a system error code to an HRESULT value."""
     # make signed
     x = c_long(x).value
-    if x < 0:
+    # Match the Windows macro:
+    #   (HRESULT)(x) <= 0 ? (HRESULT)(x) : ...
+    # so that `0` maps to `S_OK` (0).
+    if x <= 0:
+        # Keep `0` as `0`.
+        # Converting `0` to `-2147024896` would make the resulting `COMError`
+        # text (`FormatError(-2147024896)`) evaluate to 'The operation
+        # completed successfully', which is misleading.
+        # When catching errors, callers should take care not to accidentally
+        # suppress exceptions by using an error code of `0`.
         return x
     # 0x80000000 | FACILITY_WIN32 << 16 | x & 0xFFFF
     return c_long(0x80070000 | (x & 0xFFFF)).value

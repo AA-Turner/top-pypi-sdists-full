@@ -67,6 +67,7 @@ def _load_inline_rule_specs(
     import yaml
 
     from tensor_grep.backends.ast_backend import normalize_ast_language
+    from tensor_grep.cli.ast_workflow_rules import _reject_constrained_rule
     from tensor_grep.cli.ast_workflows import _extract_rule_member_patterns
 
     class _NoAliasSafeLoader(yaml.SafeLoader):
@@ -106,12 +107,11 @@ def _load_inline_rule_specs(
             for rule_index, item in enumerate(raw_rules, start=1):
                 if not isinstance(item, dict):
                     continue
-                # M16 F2: composite (multi-pattern any-of) rules are carried by
-                # the SAME member extraction the project-config path uses, so
-                # `--rule`/`--inline-rules` no longer silently drop rule.any /
-                # pattern-list members. pattern = FIRST member; patterns = ALL.
                 member_patterns = _extract_rule_member_patterns(item)
                 if not member_patterns:
+                    _reject_constrained_rule(
+                        item, str(item.get("id") or f"inline-rule-{document_index}-{rule_index}")
+                    )
                     continue
                 spec = {
                     "id": str(item.get("id") or f"inline-rule-{document_index}-{rule_index}"),
@@ -123,9 +123,7 @@ def _load_inline_rule_specs(
                         or "python"
                     ),
                 }
-                # `engine` is carried VERBATIM: the per-rule router reads
-                # `rule.get("engine") == "regex"` to skip AST backend selection, and
-                # dropping it here silently routed every inline rule through AST.
+                # Preserve `engine` verbatim so regex rules skip AST backend selection.
                 for metadata_key in ("severity", "message", "engine"):
                     if item.get(metadata_key) is not None:
                         spec[metadata_key] = str(item[metadata_key])
@@ -138,6 +136,9 @@ def _load_inline_rule_specs(
 
         member_patterns = _extract_rule_member_patterns(payload)
         if not member_patterns:
+            _reject_constrained_rule(
+                payload, str(payload.get("id") or f"inline-rule-{document_index}")
+            )
             continue
         spec = {
             "id": str(payload.get("id") or f"inline-rule-{document_index}"),
@@ -511,7 +512,7 @@ def _apply_ruleset_baseline(
         current_fingerprints = set(matched_fingerprints)
         for finding in findings:
             if cast(int, finding["matches"]) <= 0:
-                finding["status"] = "clear"
+                finding["status"] = "incomplete" if payload.get("partial") else "clear"
                 continue
             finding["status"] = (
                 "existing" if cast(str, finding["fingerprint"]) in baseline_fingerprints else "new"
@@ -528,7 +529,7 @@ def _apply_ruleset_baseline(
     else:
         for finding in findings:
             if cast(int, finding["matches"]) <= 0:
-                finding["status"] = "clear"
+                finding["status"] = "incomplete" if payload.get("partial") else "clear"
             else:
                 finding["status"] = "new"
     if write_baseline_path is not None:
@@ -1301,12 +1302,7 @@ def _run_ast_scan_payload(
             try:
                 lines = split_physical_lines(_read_physical_text(Path(current_file)))
             except OSError as exc:
-                # Task #299. Skipping here is correct -- an unreadable file cannot be scanned --
-                # but doing it SILENTLY made the payload claim a completeness it never had: the
-                # rule contributes no findings for this file, and `tg scan --ruleset` reports the
-                # result with no marker. A security ruleset then reads as "no violations" for a
-                # file nobody opened, and a CI gate keyed on the exit code passes. Record so the
-                # payload can say which files were never examined.
+                # Record unreadable files so the payload does not report them as clean.
                 scan_unreadable.record(exc)
                 continue
             for line_number, line_text in enumerate(lines, start=1):
@@ -1401,6 +1397,16 @@ def _run_ast_scan_payload(
             else 0
         )
         distinct_unreadable = list(dict.fromkeys(scanner_samples + scan_unreadable.sample))
+        prior_discovery_warning = (
+            payload.get("remediation")
+            if prepared_scope is not None
+            and scanner is not None
+            and (
+                getattr(scanner, "scan_truncated", False)
+                or getattr(scanner, "gitignore_truncated", False)
+            )
+            else None
+        )
         payload["unreadable_paths"] = {
             "count": scan_unreadable.count + discovery_failures,
             "sample": distinct_unreadable,
@@ -1419,6 +1425,16 @@ def _run_ast_scan_payload(
                 " AST rules skip files that are not valid UTF-8; re-encode them or cover them "
                 "with a regex rule."
             )
+        if isinstance(prior_discovery_warning, str) and prior_discovery_warning:
+            payload["remediation"] = (
+                f"{payload['remediation']} Additionally, {prior_discovery_warning}"
+            )
+    if (proj_inc := project_cfg.get("scanner_incompleteness")) is not None:
+        from tensor_grep.cli.incompleteness import apply_scanner_incompleteness_tuple
+
+        apply_scanner_incompleteness_tuple(
+            scan_result, payload, proj_inc, project_cfg.get("scanner_unreadable_paths")
+        )
     _stamp_ast_scan_incompleteness(payload, scan_result)
     from tensor_grep.cli.ast_taint import attach_taint_findings_to_scan_payload
 
@@ -1468,30 +1484,12 @@ def _select_ast_backend_for_pattern(
     pattern: str,
     backend_cache: dict[tuple[str | None, str, bool, bool], "ComputeBackend"] | None = None,
 ) -> "ComputeBackend":
-    """Thin forwarding shim onto `cli.ast_workflows._select_ast_backend_for_pattern` -- the
-    single implementation `tg run` and `tg scan`'s rule loop now share.
-
-    This used to be an independently hand-maintained near-duplicate of the ast_workflows.py
-    function, and the two drifted: this copy silently dropped the `requires_ast_grep_wrapper`
-    fail-closed guard (ast_selector/ast_strictness/ast_stdin/glob), so a native-shaped pattern
-    (e.g. a bare identifier) combined with a wrapper-only knob would fall through to the native
-    tree-sitter backend -- which has no concept of those knobs and would silently ignore them --
-    instead of refusing per the Backend Fail-Closed Contract. See
-    `tests/unit/test_ast_workflows.py`'s Invariant C family for the behavior this pins.
-
-    The import stays function-local (not hoisted to module scope) deliberately: hoisting it
-    would eagerly pull in `tensor_grep.backends.ast_backend` -> `tensor_grep.core.config` on
-    every `tg` invocation, including `--help`, which is exactly the module-level import cost
-    this file's imports already avoid (see the `tensor_grep.io.scan_limits` comment above).
-    """
+    """Forward to `cli.ast_workflows._select_ast_backend_for_pattern` (lazy import avoids
+    eagerly loading `ast_backend`/`core.config` on every `tg` invocation)."""
     from tensor_grep.cli.ast_workflows import (
         _select_ast_backend_for_pattern as _select_ast_backend_for_pattern_impl,
     )
 
-    # String forward-reference form: "ComputeBackend" is only bound under TYPE_CHECKING in this
-    # module (see the import block above), so the bare-name form `cast(ComputeBackend, ...)`
-    # would raise NameError at runtime the moment this line executed -- mypy resolves the string
-    # the same way it resolves any other forward reference, with no runtime name lookup.
     return cast(
         "ComputeBackend",
         _select_ast_backend_for_pattern_impl(base_config, pattern, backend_cache),

@@ -12,6 +12,25 @@ class SaveAssetRequestOut(UniversalBaseModel):
     """
 
     asset_id: str
+    file_size: typing.Optional[int] = pydantic.Field(default=None)
+    """
+    Size in bytes of the file received
+    """
+
+    parent_folder_id: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Folder the asset was filed into
+    """
+
+    sha256: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Lowercase hex SHA-256 of the file received, to check the upload without downloading it again; null when it was not computed
+    """
+
+    workspace_id: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Workspace the asset was saved into
+    """
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow", frozen=True)  # type: ignore # Pydantic v2

@@ -5,6 +5,7 @@ import os
 import socket
 import threading
 import time
+from itertools import chain
 from typing import Optional
 
 from adp_operator.c2c.operator_executor import OperatorExecutor
@@ -24,8 +25,7 @@ from adp_operator.c2c.socket_channel import read_json_response_line
 from adp_operator.c2c.state import RuntimeState
 
 
-def resolve_advertise_ip(network: Optional[str]) -> Optional[str]:
-    """Choose the local address used to reach the broadcast network."""
+def _fixed_advertise_ip(network: Optional[str]) -> Optional[str]:
     if c2c_debug_local_only() or (network and network.startswith("127.")):
         return "127.0.0.1"
     configured = os.getenv("C2C_ADVERTISE_IP") or os.getenv("POD_IP")
@@ -34,6 +34,10 @@ def resolve_advertise_ip(network: Optional[str]) -> Optional[str]:
         if address.is_unspecified or address.is_multicast or str(address) == "255.255.255.255":
             raise ValueError("C2C_ADVERTISE_IP 必须是可连接的 IPv4 地址")
         return str(address)
+    return None
+
+
+def _broadcast_source_ip(network: Optional[str]) -> Optional[str]:
     target = (
         str(ipaddress.IPv4Network(network, strict=False).broadcast_address)
         if network else "255.255.255.255"
@@ -45,10 +49,26 @@ def resolve_advertise_ip(network: Optional[str]) -> Optional[str]:
             address = probe.getsockname()[0]
         if address != "0.0.0.0":
             return address
-    except OSError as error:
-        logging.warning("[广播] 无法确定通告地址，回退到 UDP 源地址: %s", error)
+    except OSError:
+        # 网卡切换期间可能暂时没有路由，避免每个应答都记录一次异常。
+        return None
     return None
 
+
+def resolve_advertise_ip(network: Optional[str]) -> Optional[str]:
+    return _fixed_advertise_ip(network) or _broadcast_source_ip(network)
+
+
+def _refresh_advertise_ip(state: RuntimeState, network: Optional[str]) -> None:
+    # UDP connect 只查询系统选路，不向网络发送探测包。断网时退回报文源地址。
+    address = resolve_advertise_ip(network)
+    previous = state.advertise_ip
+    if address != previous:
+        state.advertise_ip = address
+        logging.info(
+            "[广播] 通告地址变更: node_id=%s instance_id=%s old=%s new=%s",
+            *state.identity(), previous, address,
+        )
 
 
 def broadcast_announce(
@@ -62,49 +82,36 @@ def broadcast_announce(
     executor: Optional[OperatorExecutor],
     registry: PeerRegistry,
 ) -> None:
-    local_only = c2c_debug_local_only()
-    if local_only or (network and network.startswith("127.")):
-        targets = [
-            ("127.0.0.1", BROADCAST_BASE_PORT + offset)
-            for offset in range(BROADCAST_PORT_RANGE)
-        ]
-        logging.info(
-            "[广播] %s → 127.0.0.1:%s~%s",
-            "调试隔离" if local_only else "同机模式",
-            BROADCAST_BASE_PORT,
-            BROADCAST_BASE_PORT + BROADCAST_PORT_RANGE - 1,
-        )
+    local_only = c2c_debug_local_only() or (network or "").startswith("127.")
+    if local_only:
+        broadcast_address = "127.0.0.1"
+    elif network:
+        broadcast_address = str(ipaddress.IPv4Network(network, strict=False).broadcast_address)
     else:
-        broadcast_address = (
-            str(ipaddress.IPv4Network(network, strict=False).broadcast_address)
-            if network
-            else "<broadcast>"
-        )
-        targets = [
-            (broadcast_address, BROADCAST_BASE_PORT + offset)
-            for offset in range(BROADCAST_PORT_RANGE)
-        ]
-        local_ip = None
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-                probe.connect((broadcast_address, BROADCAST_BASE_PORT))
-                local_ip = probe.getsockname()[0]
-        except OSError as error:
-            logging.warning("[广播] 无法确定本机发送地址: %s", error)
-        if local_ip and local_ip != "0.0.0.0":
-            targets.extend(
-                (local_ip, BROADCAST_BASE_PORT + offset)
-                for offset in range(BROADCAST_PORT_RANGE)
-            )
-        logging.info(
-            "[广播] 网络模式 → %s，同机 → %s",
-            broadcast_address, local_ip or "未确定",
-        )
-
-    _do_broadcast(
-        send_socket, targets, operator_name, state, executor, registry
+        broadcast_address = "<broadcast>"
+    targets = [
+        (broadcast_address, BROADCAST_BASE_PORT + offset)
+        for offset in range(BROADCAST_PORT_RANGE)
+    ]
+    logging.info(
+        "[广播] %s → %s", "同机模式" if local_only else "网络模式", broadcast_address
     )
+
+    def send_announce() -> None:
+        _refresh_advertise_ip(state, network)
+        message = _announce_message(state, operator_name, executor, registry)
+        destinations = targets
+        # 同机补发也必须跟随网卡变化。显式通告地址可能是映射地址。
+        if not local_only:
+            local_ip = (
+                _broadcast_source_ip(network)
+                if _fixed_advertise_ip(network) else message["advertise_ip"]
+            )
+            if local_ip:
+                destinations = chain(targets, ((local_ip, port) for _, port in targets))
+        _send_datagram(send_socket, destinations, message)
+
+    send_announce()
     is_bridge = registry.is_bridge()
     startup_remaining = 2
     retry_delay = BROADCAST_INTERVAL
@@ -118,10 +125,7 @@ def broadcast_announce(
             state.identity_changed.clear()
         if runtime_changed or time.monotonic() >= next_broadcast:
             observer_recovery = not registry.observer_topology_stable()
-            _do_broadcast(
-                send_socket, targets, operator_name, state, executor,
-                registry,
-            )
+            send_announce()
             if startup_remaining > 0:
                 startup_remaining -= 1
             if is_bridge and startup_remaining == 0:
@@ -133,17 +137,6 @@ def broadcast_announce(
             else:
                 retry_delay = BROADCAST_INTERVAL
             next_broadcast = time.monotonic() + retry_delay
-
-def _do_broadcast(
-    send_socket: socket.socket,
-    targets: list[tuple[str, int]],
-    operator_name: Optional[str],
-    state: RuntimeState,
-    executor: Optional[OperatorExecutor],
-    registry: PeerRegistry,
-) -> None:
-    message = _announce_message(state, operator_name, executor, registry)
-    _send_datagram(send_socket, targets, message)
 
 
 def _announce_message(
@@ -251,6 +244,7 @@ def listen_broadcast(
     stop_event: threading.Event,
     executor: Optional[OperatorExecutor],
     event_bus,
+    network: Optional[str] = None,
 ) -> None:
     local_only = c2c_debug_local_only()
     receive_socket.settimeout(1.0)
@@ -393,13 +387,19 @@ def listen_broadcast(
             elif not previous.get("reverse") and (
                 previous["ip"], previous["port"], previous["broadcast_port"]
             ) != (peer_ip, peer["port"], peer["broadcast_port"]):
-                logging.info("[刷新] %s @ %s:%s", peer_id, peer_ip, peer["port"])
+                logging.info(
+                    "[刷新] 直连地址变更: node_id=%s instance_id=%s "
+                    "old=%s:%s new=%s:%s udp=%s->%s",
+                    peer_id, peer_instance_id, previous["ip"], previous["port"],
+                    peer_ip, peer["port"], previous["broadcast_port"], peer["broadcast_port"],
+                )
             # UDP 回包本身不可靠，不能只在首次看见节点时应答一次。主动
             # announce 每次都请求应答；应答包显式关闭 reply_requested，避免
             # 两端把单播应答继续互相应答形成回声环。
             if message.get("reply_requested", True):
                 broadcast_port = peer.get("broadcast_port")
                 if isinstance(broadcast_port, int) and 0 < broadcast_port <= 65535:
+                    _refresh_advertise_ip(state, network)
                     _send_datagram(
                         receive_socket,
                         [(peer_ip, broadcast_port)],

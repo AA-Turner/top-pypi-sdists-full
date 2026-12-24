@@ -129,11 +129,15 @@ pub struct PositionalCli {
     pub count_matches: bool,
 
     /// Show line numbers
-    #[arg(short = 'n', long)]
+    #[arg(short = 'n', long, overrides_with = "line_number")]
     pub line_number: bool,
 
     /// Suppress line numbers
-    #[arg(short = 'N', long = "no-line-number")]
+    #[arg(
+        short = 'N',
+        long = "no-line-number",
+        overrides_with = "no_line_number"
+    )]
     pub no_line_number: bool,
 
     /// Show column numbers
@@ -252,19 +256,19 @@ pub struct SearchArgs {
     pub ignore_case: bool,
 
     /// Fixed string matching (disable regex)
-    #[arg(short = 'F', long)]
+    #[arg(short = 'F', long, overrides_with = "fixed_strings")]
     pub fixed_strings: bool,
 
     /// Disable fixed-string mode; useful for rg config overrides.
-    #[arg(long = "no-fixed-strings")]
+    #[arg(long = "no-fixed-strings", overrides_with = "no_fixed_strings")]
     pub no_fixed_strings: bool,
 
     /// Invert match (select non-matching lines)
-    #[arg(short = 'v', long)]
+    #[arg(short = 'v', long, overrides_with = "invert_match")]
     pub invert_match: bool,
 
     /// Disable inverted matching; useful for rg config overrides.
-    #[arg(long = "no-invert-match")]
+    #[arg(long = "no-invert-match", overrides_with = "no_invert_match")]
     pub no_invert_match: bool,
 
     /// Count matching lines
@@ -276,19 +280,23 @@ pub struct SearchArgs {
     pub count_matches: bool,
 
     /// Show line numbers
-    #[arg(short = 'n', long)]
+    #[arg(short = 'n', long, overrides_with = "line_number")]
     pub line_number: bool,
 
     /// Suppress line numbers
-    #[arg(short = 'N', long = "no-line-number")]
+    #[arg(
+        short = 'N',
+        long = "no-line-number",
+        overrides_with = "no_line_number"
+    )]
     pub no_line_number: bool,
 
     /// Show column numbers
-    #[arg(long)]
+    #[arg(long, overrides_with = "column")]
     pub column: bool,
 
     /// Do not show column numbers; useful for rg config overrides.
-    #[arg(long = "no-column")]
+    #[arg(long = "no-column", overrides_with = "no_column")]
     pub no_column: bool,
 
     /// Replace matches in emitted output (ripgrep-style)
@@ -296,7 +304,7 @@ pub struct SearchArgs {
     pub replace: Option<String>,
 
     /// Output format. `rg` is handled by the native front door; other formats stay on Python.
-    #[arg(long = "format")]
+    #[arg(long = "format", overrides_with = "format")]
     pub format: Option<String>,
 
     /// Sort results by field (for rg-compatible passthrough output)
@@ -360,11 +368,11 @@ pub struct SearchArgs {
     pub globs: Vec<String>,
 
     /// Ignore .gitignore / ignore files
-    #[arg(long = "no-ignore")]
+    #[arg(long = "no-ignore", overrides_with = "no_ignore")]
     pub no_ignore: bool,
 
     /// Respect .gitignore / ignore files. This is the default; accepted for rg CLI compatibility.
-    #[arg(long = "ignore")]
+    #[arg(long = "ignore", overrides_with = "ignore")]
     pub ignore: bool,
 
     /// Don't respect .ignore or .rgignore files
@@ -388,11 +396,11 @@ pub struct SearchArgs {
     pub no_ignore_parent: bool,
 
     /// Search hidden files and directories
-    #[arg(short = '.', long)]
+    #[arg(short = '.', long, overrides_with = "hidden")]
     pub hidden: bool,
 
     /// Do not search hidden files and directories. This is the default; accepted for rg CLI compatibility.
-    #[arg(long = "no-hidden")]
+    #[arg(long = "no-hidden", overrides_with = "no_hidden")]
     pub no_hidden: bool,
 
     /// Follow symbolic links

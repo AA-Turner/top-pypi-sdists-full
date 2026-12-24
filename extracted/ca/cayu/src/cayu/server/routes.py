@@ -209,7 +209,7 @@ from cayu.server._http_json import (
 )
 from cayu.server._inbox_access import InboxAccessGate
 from cayu.server._inbox_cursor import InboxCursorSeal, share_inbox_cursor_seal
-from cayu.server._inbox_reliance import with_approver_access
+from cayu.server._inbox_reliance import conflict_detail, with_approver_access
 from cayu.server._inbox_routes import register_inbox_routes
 from cayu.server._judge_calibration_routes import register_judge_calibration_routes
 from cayu.server._kept_knowledge import (
@@ -371,7 +371,7 @@ from cayu.server.evals_registry import (
     resolved_evals_runtime,
 )
 from cayu.server.evals_worker import EvalRunCoordinator
-from cayu.server.inbox import InboxAccess, InboxItemKind
+from cayu.server.inbox import InboxAccess, InboxItemKind, KnowledgeSeen
 from cayu.server.project_routes import register_project_routes
 from cayu.server.proxy_identity import ControlPlaneRoles
 from cayu.server.sse import (
@@ -1620,7 +1620,9 @@ async def _start_accepted_mutation(
     if isinstance(acceptance_error, conflict_error_types):
         raise HTTPException(
             status_code=409,
-            detail=_preaccept_error_detail(cayu_app, acceptance_error),
+            detail=conflict_detail(
+                acceptance_error, _preaccept_error_detail(cayu_app, acceptance_error)
+            ),
         ) from acceptance_error
     _log_mutation_acceptance_failure(
         cayu_app,
@@ -2370,6 +2372,7 @@ class ToolApprovalBody(_BoundedControlPlaneMetadataBody):
         ),
     )
     reason: NonBlankString | None = None
+    knowledge_seen: KnowledgeSeen = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     resolved_by: ResolutionActor | None = None
     max_steps: StrictInt | None = Field(default=None, ge=1, le=MAX_STEPS)
@@ -2403,6 +2406,8 @@ class ToolApprovalBody(_BoundedControlPlaneMetadataBody):
     def validate_approved_arguments(self) -> ToolApprovalBody:
         if self.arguments is not None and self.decision is not ToolApprovalDecision.APPROVE:
             raise ValueError("Approved arguments require decision=approve.")
+        if self.knowledge_seen is not None and self.decision is not ToolApprovalDecision.APPROVE:
+            raise ValueError("knowledge_seen requires decision=approve.")
         if self.arguments is not None and self.review_reference is not None:
             raise ValueError("Approval cannot change the arguments of a human-reviewed proposal.")
         return self
@@ -4734,6 +4739,7 @@ def create_router(
         task_index_supported=task_store is not None
         and inspect.unwrap(type(task_store).query_task_index) is not TaskStore.query_task_index,
         task_graph_creation_supported=task_store is not None and task_store.supports_task_graphs,
+        task_operation_ids_recorded=getattr(task_store, "records_task_operation_ids", False),
         task_creation_supported=task_store is not None
         and task_store.supports_task_creation_operations,
         browser_recordings_configured=browser_recordings_configured,
@@ -6771,10 +6777,12 @@ def create_router(
 
         request = with_approver_access(
             request,
+            app=cayu_app,
             person=auth_context,
             gate=inbox_gate,
             workflow=None if knowledge_store is None else _knowledge_review_workflow(),
             roles=role_policy if isinstance(role_policy, ControlPlaneRoles) else None,
+            seen=body.knowledge_seen,
         )
         return await _accepted_event_stream_response(
             cayu_app.resolve_tool_approval(request),
@@ -9719,6 +9727,7 @@ def create_router(
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         await settle_kept_correction(cayu_app, result)
+        cayu_app._knowledge_decided()
         reason = kept_correction = None
         if isinstance(result, KnowledgeReviewApproval):
             recorded = result.receipt.authority.decision.annotations.get("reason")

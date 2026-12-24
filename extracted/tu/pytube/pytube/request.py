@@ -9,7 +9,7 @@ from urllib import parse
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from pytube.exceptions import RegexMatchError, MaxRetriesExceeded
+from pytube.exceptions import MaxRetriesExceeded, RegexMatchError
 from pytube.helpers import regex_search
 
 logger = logging.getLogger(__name__)
@@ -96,7 +96,7 @@ def seq_stream(
     """
     # YouTube expects a request sequence number as part of the parameters.
     split_url = parse.urlsplit(url)
-    base_url = '%s://%s/%s?' % (split_url.scheme, split_url.netloc, split_url.path)
+    base_url = f'{split_url.scheme}://{split_url.netloc}/{split_url.path}?'
 
     querys = dict(parse.parse_qsl(split_url.query))
 
@@ -193,7 +193,7 @@ def stream(
     return  # pylint: disable=R1711
 
 
-@lru_cache()
+@lru_cache
 def filesize(url):
     """Fetch size in bytes of file at given URL
 
@@ -203,7 +203,7 @@ def filesize(url):
     return int(head(url)["content-length"])
 
 
-@lru_cache()
+@lru_cache
 def seq_filesize(url):
     """Fetch size in bytes of file at given URL from sequential requests
 
@@ -213,7 +213,7 @@ def seq_filesize(url):
     total_filesize = 0
     # YouTube expects a request sequence number as part of the parameters.
     split_url = parse.urlsplit(url)
-    base_url = '%s://%s/%s?' % (split_url.scheme, split_url.netloc, split_url.path)
+    base_url = f'{split_url.scheme}://{split_url.netloc}/{split_url.path}?'
     querys = dict(parse.parse_qsl(split_url.query))
 
     # The 0th sequential request provides the file headers, which tell us

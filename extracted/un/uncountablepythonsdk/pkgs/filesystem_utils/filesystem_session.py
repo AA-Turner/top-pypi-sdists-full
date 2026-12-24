@@ -32,6 +32,9 @@ class FileSystemSession(ABC):
     def delete_files(self, filepaths: list[FileSystemObject]) -> None:
         raise NotImplementedError
 
+    def upload_files(self, files: list[FileObjectData]) -> None:
+        raise NotImplementedError
+
     def list_directories(self, dir_path: FileSystemObject) -> list[FileSystemObject]:
         raise NotImplementedError
 

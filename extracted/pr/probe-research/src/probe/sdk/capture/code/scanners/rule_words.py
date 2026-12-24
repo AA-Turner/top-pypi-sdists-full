@@ -14,6 +14,6 @@ __all__ = ["RULE_WORDS", "describe_hold", "is_known_key_shape"]
 
 def is_known_key_shape(skip: dict[str, Any]) -> bool:
     """A vendor's key shape or a key file's name: if the file is uploaded, the person should rotate it."""
-    if skip.get("found_in") not in ("content", "scan_time"):
+    if skip.get("found_in") not in ("content", "scan_time", "path", "policy"):
         return True
     return any(str(rule) in VENDOR_RULE_NAMES for rule in skip.get("rules") or ())

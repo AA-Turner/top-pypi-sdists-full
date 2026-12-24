@@ -16,8 +16,8 @@ import torch
 import triton
 import triton.language as tl
 
-from attn_gym._backends.cute.utils import get_device_properties
-from attn_gym._backends.triton.utils import ptr_offset, requires_int64_offsets
+from attn_gym._backends.arch import get_device_properties
+from attn_gym._backends.triton.utils import launch_addressed, ptr_offset
 from attn_gym.linear._delta_rule.triton.chunk_scheduler import (
     RaggedChunkMetadata,
     load_ragged_chunk_count,
@@ -28,23 +28,10 @@ from attn_gym.linear.kda.utils import (
     exp2,
     gather,
 )
+from attn_gym.utils import cdiv, next_power_of_2
 
 
-@triton.heuristics(
-    {
-        "IS_VARLEN": lambda args: args["cu_seqlens"] is not None,
-        "USE_INT64_OFFSETS": lambda args: requires_int64_offsets(
-            args["q"],
-            args["k"],
-            args["g"],
-            args["beta"],
-            args["Aqk"],
-            args["Akk"],
-            args["cu_seqlens"],
-            args["chunk_offsets"],
-        ),
-    }
-)
+@triton.heuristics({"IS_VARLEN": lambda args: args["cu_seqlens"] is not None})
 @triton.jit(
     do_not_specialize=[
         "T",
@@ -89,6 +76,7 @@ def chunk_kda_fwd_kernel_intra_sub_chunk_forloop(
     i_t_start, i_i, i_bh = tl.program_id(0), tl.program_id(1), tl.program_id(2)
     if USE_INT64_OFFSETS:
         i_t_start = i_t_start.to(tl.int64)
+        i_i = i_i.to(tl.int64)
         i_bh = i_bh.to(tl.int64)
     i_b, i_h = i_bh // H, i_bh % H
 
@@ -251,8 +239,8 @@ def chunk_kda_fwd_intra_diagonal(
         raise ValueError(f"the dense diagonal KDA stage requires complete chunks, got T={tokens}")
 
     subchunk_size = 16
-    subchunks = triton.cdiv(chunk_size, subchunk_size)
-    capacity = triton.cdiv(tokens, chunk_size) if metadata is None else metadata.capacity
+    subchunks = cdiv(chunk_size, subchunk_size)
+    capacity = cdiv(tokens, chunk_size) if metadata is None else metadata.capacity
     grid_chunks = min(get_device_properties(k.device).multi_processor_count, capacity)
     Aqk = torch.empty(
         (batch, tokens, heads, chunk_size),
@@ -267,7 +255,8 @@ def chunk_kda_fwd_intra_diagonal(
     if grid_chunks == 0:
         return Aqk, Akkd
 
-    chunk_kda_fwd_kernel_intra_sub_chunk_forloop[(grid_chunks, subchunks, batch * heads)](
+    launch_addressed(
+        chunk_kda_fwd_kernel_intra_sub_chunk_forloop[(grid_chunks, subchunks, batch * heads)],
         q=q,
         k=k,
         g=g,
@@ -286,7 +275,7 @@ def chunk_kda_fwd_intra_diagonal(
         K=key_dim,
         BT=chunk_size,
         BC=subchunk_size,
-        BK=triton.next_power_of_2(key_dim),
+        BK=next_power_of_2(key_dim),
         num_sequences=0 if metadata is None else metadata.cu_seqlens.shape[0] - 1,
         USE_GATHER=IS_GATHER_SUPPORTED,
         CAUSAL_NORMREF=True,

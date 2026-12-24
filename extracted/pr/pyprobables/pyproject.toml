@@ -16,6 +16,7 @@ keywords = [
     "count-min-sketch",
     "cuckoo-filter",
     "quotient-filter",
+    "hyperloglog",
 ]
 readme = "README.rst"
 classifiers = [
@@ -32,6 +33,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 requires-python = ">=3.10"
 
@@ -66,6 +68,9 @@ profile = "black"
 line-length = 120
 target-version = ['py310']
 include = '\.pyi?$'
+extend-exclude = '''
+    (^|/)probables/hyperloglog/hllpp_bias_data\.py$
+'''
 
 [tool.ruff]
 include = ["pyproject.toml", "probables/**/*.py", "probables/*.py"]
@@ -94,6 +99,7 @@ exclude = [
     "build",
     "dist",
     "node_modules",
+    "probables/hyperloglog/hllpp_bias_data.py",
     "site-packages",
     "venv",
 ]

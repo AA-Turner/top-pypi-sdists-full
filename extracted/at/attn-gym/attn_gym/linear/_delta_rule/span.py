@@ -17,9 +17,20 @@ from attn_gym.linear._delta_rule.chunk_schedule import (
     RaggedChunkMetadata,
     prepare_ragged_chunk_metadata,
 )
+from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE as CHUNK_SIZE
 from attn_gym.linear._delta_rule.validation import resolve_scale
 
-CHUNK_SIZE = 64
+
+def requires_packing(batch: int, tokens: int, batch_invariant: bool) -> bool:
+    """The dense Triton path requires one row of whole chunks and can round gradients differently."""
+    return batch_invariant or batch != 1 or tokens % CHUNK_SIZE != 0
+
+
+def dense_cu_seqlens(batch: int, tokens: int, device: torch.device) -> torch.Tensor:
+    """Pack equal-length dense sequences into the int32 boundary ABI."""
+    if batch * tokens > torch.iinfo(torch.int32).max:
+        raise ValueError("dense token count must fit int32 packed offsets")
+    return torch.arange(0, batch * tokens + 1, tokens, dtype=torch.int32, device=device)
 
 
 def pack_dense_batch(
@@ -27,17 +38,14 @@ def pack_dense_batch(
 ) -> tuple[torch.Tensor, ...]:
     """Flatten dense ``[B, T, ...]`` tensors into one packed row.
 
-    Returns ``(cu_seqlens, *packed)`` with one logical sequence per batch row.
+    Returns ``(cu_seqlens, *packed)`` with one logical sequence per batch row so
+    a partial chunk never reads into the next sequence.
     """
     batch, tokens = tensors[0].shape[:2]
-    if batch * tokens > torch.iinfo(torch.int32).max:
-        raise ValueError("dense token count must fit int32 packed offsets")
-    cu_seqlens = torch.arange(batch + 1, dtype=torch.int32, device=tensors[0].device) * tokens
+    cu_seqlens = dense_cu_seqlens(batch, tokens, tensors[0].device)
     if batch == 1:  # already one packed row: skip a host-side view per tensor
         return cu_seqlens, *tensors
-    return cu_seqlens, *(
-        tensor.reshape(1, batch * tokens, *tensor.shape[2:]) for tensor in tensors
-    )
+    return cu_seqlens, *(tensor.reshape(1, batch * tokens, *tensor.shape[2:]) for tensor in tensors)
 
 
 class PreparedSpan(NamedTuple):
@@ -61,21 +69,18 @@ def prepare_span(
     *,
     cu_seqlens: torch.Tensor | None,
     scale: float | None,
+    batch_invariant: bool = False,
 ) -> PreparedSpan:
     """Normalize the operands of a ``B=1`` span and build its chunk schedule.
 
-    A dense span with a partial tail chunk runs as one packed sequence; ``torch.arange`` keeps that
-    launch capture-safe.
+    Run partial chunks and invariant spans as packed sequences. This keeps a standalone
+    full chunk on the same lowering as a chunk with neighbors.
     """
-    q, k, v, beta, scale = normalize_span(q, k, v, beta, scale=scale)
     tokens = q.shape[1]
-    if cu_seqlens is None and tokens % CHUNK_SIZE:
-        cu_seqlens = torch.arange(2, dtype=torch.int32, device=q.device) * tokens
-    metadata = (
-        None
-        if cu_seqlens is None
-        else prepare_ragged_chunk_metadata(cu_seqlens, tokens, CHUNK_SIZE)
-    )
+    if cu_seqlens is None and requires_packing(1, tokens, batch_invariant):
+        cu_seqlens = dense_cu_seqlens(1, tokens, q.device)
+    q, k, v, beta, scale = normalize_span(q, k, v, beta, scale=scale)
+    metadata = None if cu_seqlens is None else prepare_ragged_chunk_metadata(cu_seqlens, tokens, CHUNK_SIZE)
     return PreparedSpan(
         q,
         k,
@@ -119,9 +124,7 @@ def normalize_backward_span(
     return d_output, resolve_scale(float(scale), key_dim)
 
 
-def zero_state(
-    q: torch.Tensor, v: torch.Tensor, metadata: RaggedChunkMetadata | None
-) -> torch.Tensor:
+def zero_state(q: torch.Tensor, v: torch.Tensor, cu_seqlens: torch.Tensor | None) -> torch.Tensor:
     """FP32 ``[N, HV, V, K]`` zeros, one per packed sequence (per batch row when dense)."""
-    sequences = q.shape[0] if metadata is None else metadata.cu_seqlens.shape[0] - 1
+    sequences = q.shape[0] if cu_seqlens is None else cu_seqlens.shape[0] - 1
     return q.new_zeros(sequences, v.shape[2], v.shape[-1], q.shape[-1], dtype=torch.float32)

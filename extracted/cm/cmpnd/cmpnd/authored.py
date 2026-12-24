@@ -521,7 +521,6 @@ def _dependency_versions() -> dict[str, str]:
             return "unknown"
 
     versions = {"python": platform.python_version(), "cmpnd": version("cmpnd")}
-    # A bundle that names no DSPy leaves serve to choose the platform's default line.
     dspy_version = labels.installed_dspy_version()
     if dspy_version:
         versions["dspy"] = dspy_version

@@ -78,6 +78,12 @@ def unlike_drawn(store, r: dict, drawn: dict) -> bool:
     return r.get('Kind') != 'action' and 'text' in drawn and str(r.get('DraftText') or '') != str(drawn['text'] or '')
 
 
+class StartFailed(ValueError):
+    def __init__(self, run_id):
+        super().__init__('It did not start - try again')
+        self.run_id = run_id
+
+
 def run(store, key: str, skip=(), actor: str = 'owner', wait: bool = False, drawn: dict = None, approve_system=False) -> dict:
     """His one press: every waiting row of bulk card `key` done by its own road, in order, in the background (`wait`: here, for a test);
     the rows in `skip` closed as left out. `drawn`: {row id: what his card drew of it} - a row unlike it waits as changed (red team round 7:
@@ -164,6 +170,9 @@ def run(store, key: str, skip=(), actor: str = 'owner', wait: bool = False, draw
                 # ...EACH ITEM'S RESULT ON ITS OWN ROW, and the count pushed as it lands
                 store._exec('UPDATE review SET Went=? WHERE ReviewId=?', (why, rid))
                 st['rows'][str(rid)] = why; st['done' if why == OK else 'left' if why == OUT else 'failed'] += 1
+                # Stop can land during the call. Publish its result in this run's current phase.
+                if tid and live() == cardrow.CANCELLING:
+                    st['state'] = cardrow.CANCELLING
                 _push(store, st)
         finally:
             verdicts.QUIET.reset(tok)
@@ -189,7 +198,7 @@ def run(store, key: str, skip=(), actor: str = 'owner', wait: bool = False, draw
             with _CLAIM:
                 if tid and cardrow.run_set(store, tid, first, cardrow.STOPPED, mine):
                     _push(store, state(store, key))
-            raise ValueError('It did not start - try again') from exc
+            raise StartFailed(mine) from exc
     return st
 
 

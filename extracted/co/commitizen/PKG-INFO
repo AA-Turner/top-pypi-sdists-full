@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: commitizen
-Version: 4.21.0
+Version: 4.21.1
 Summary: Python commitizen client tool
-Keywords: commitizen,conventional,commits,git
+Keywords: commitizen,commits,conventional,git
 Author: Santiago Fraire
 Author-email: Santiago Fraire <santiwilly@gmail.com>
 License-Expression: MIT
@@ -14,35 +14,32 @@ Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
-Requires-Dist: questionary>=2.0,<3.0
-Requires-Dist: prompt-toolkit!=3.0.52
-Requires-Dist: decli>=0.6.0,<1.0
-Requires-Dist: colorama>=0.4.1,<1.0
-Requires-Dist: termcolor>=1.1.0,<4.0.0
-Requires-Dist: packaging>=26
-Requires-Dist: tomlkit>=0.8.0,<1.0.0
-Requires-Dist: jinja2>=2.10.3
-Requires-Dist: pyyaml>=3.8
 Requires-Dist: argcomplete>=1.12.1,<3.10
-Requires-Dist: typing-extensions>=4.0.1,<5.0.0 ; python_full_version < '3.11'
 Requires-Dist: charset-normalizer>=2.1.0,<4
+Requires-Dist: colorama>=0.4.1,<1.0
+Requires-Dist: decli>=0.6.0,<1.0
 Requires-Dist: deprecated>=1.2.13,<4
-Requires-Dist: importlib-metadata>=8.0.0,<8.7.0 ; python_full_version < '3.10'
+Requires-Dist: jinja2>=2.10.3
+Requires-Dist: packaging>=26
+Requires-Dist: prompt-toolkit!=3.0.52
+Requires-Dist: pyyaml>=3.8
+Requires-Dist: questionary>=2.0,<3.0
+Requires-Dist: termcolor>=1.1.0,<4.0.0
+Requires-Dist: tomlkit>=0.8.0,<1.0.0
 Maintainer: Wei Lee, Axel H., Tim Hsiung
-Maintainer-email: Wei Lee <weilee.rx@gmail.com>, Axel H. <noirbizarre@gmail.com>, Tim Hsiung <bear890707@gmail.com>
-Requires-Python: >=3.10, <4.0
-Project-URL: Homepage, https://github.com/commitizen-tools/commitizen
-Project-URL: Documentation, https://commitizen-tools.github.io/commitizen/
-Project-URL: Repository, https://github.com/commitizen-tools/commitizen
-Project-URL: Issues, https://github.com/commitizen-tools/commitizen/issues
+Maintainer-email: Wei Lee <dev@wei-lee.me>, Axel H. <noirbizarre@gmail.com>, Tim Hsiung <bear890707@gmail.com>
+Requires-Python: >=3.11, <4.0
 Project-URL: Changelog, https://github.com/commitizen-tools/commitizen/blob/master/CHANGELOG.md
+Project-URL: Documentation, https://commitizen-tools.github.io/commitizen/
+Project-URL: Homepage, https://github.com/commitizen-tools/commitizen
+Project-URL: Issues, https://github.com/commitizen-tools/commitizen/issues
+Project-URL: Repository, https://github.com/commitizen-tools/commitizen
 Description-Content-Type: text/markdown
 
 [![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/commitizen-tools/commitizen/pythonpackage.yml?label=python%20package&logo=github&logoColor=white&style=flat-square)](https://github.com/commitizen-tools/commitizen/actions)
@@ -103,7 +100,7 @@ This standardization makes your commit history more readable and meaningful, whi
 
 Before installing Commitizen, ensure you have:
 
-- [Python](https://www.python.org/downloads/) `3.10+`
+- [Python](https://www.python.org/downloads/) `3.11+`
 - [Git][gitscm] `1.8.5.2+`
 
 ### Installation
@@ -113,6 +110,7 @@ Before installing Commitizen, ensure you have:
 The recommended way to install Commitizen is using [`pipx`](https://pipx.pypa.io/) or [`uv`](https://docs.astral.sh/uv/), which ensures a clean, isolated installation:
 
 **Using pipx:**
+
 ```bash
 # Install Commitizen
 pipx install commitizen
@@ -122,6 +120,7 @@ pipx upgrade commitizen
 ```
 
 **Using uv:**
+
 ```bash
 # Install commitizen
 uv tool install commitizen
@@ -131,6 +130,7 @@ uv tool upgrade commitizen
 ```
 
 **(For macOS users) Using Homebrew:**
+
 ```bash
 brew install commitizen
 ```
@@ -140,16 +140,19 @@ brew install commitizen
 You can add Commitizen to your Python project using any of these package managers:
 
 **Using pip:**
+
 ```bash
 pip install -U commitizen
 ```
 
 **Using conda:**
+
 ```bash
 conda install -c conda-forge commitizen
 ```
 
 **Using Poetry:**
+
 ```bash
 # For Poetry >= 1.2.0
 poetry add commitizen --group dev
@@ -159,11 +162,13 @@ poetry add commitizen --dev
 ```
 
 **Using uv:**
+
 ```bash
 uv add --dev commitizen
 ```
 
 **Using pdm:**
+
 ```bash
 pdm add -d commitizen
 ```
@@ -177,6 +182,7 @@ To get started, run the `cz init` command. This will guide you through the proce
 #### Create Commits
 
 Create standardized commits using:
+
 ```sh
 cz commit
 # or use the shortcut
@@ -184,6 +190,7 @@ cz c
 ```
 
 To sign off your commits:
+
 ```sh
 cz commit -- --signoff
 # or use the shortcut
@@ -195,6 +202,7 @@ For more commit options, run `cz commit --help`.
 #### Version Management
 
 The most common command you'll use is:
+
 ```sh
 cz bump
 ```
@@ -234,11 +242,12 @@ For example, you can use the output of the command `cz changelog --dry-run "$(cz
 Commitizen can automatically validate your commit messages using pre-commit hooks.
 
 1. Add to your `.pre-commit-config.yaml`:
+
 ```yaml
 ---
 repos:
   - repo: https://github.com/commitizen-tools/commitizen
-    rev: master  # Replace with latest tag
+    rev: master # Replace with latest tag
     hooks:
       - id: commitizen
       - id: commitizen-branch
@@ -246,6 +255,7 @@ repos:
 ```
 
 2. Install the hooks:
+
 ```sh
 prek install --hook-type commit-msg --hook-type pre-push
 ```
@@ -256,6 +266,7 @@ prek install --hook-type commit-msg --hook-type pre-push
 | commitizen-branch | pre-push          |
 
 > **Note**: Replace `master` with the [latest tag](https://github.com/commitizen-tools/commitizen/tags) to avoid warnings. You can automatically update this with:
+>
 > ```sh
 > prek autoupdate
 > ```
@@ -272,14 +283,14 @@ Commitizen provides a comprehensive CLI with various commands. Here's the comple
 
 ### Quick Reference
 
-| Command | Description | Alias |
-|---------|-------------|-------|
-| `cz init` | Initialize Commitizen configuration | - |
-| `cz commit` | Create a new commit | `cz c` |
-| `cz bump` | Bump version and update changelog | - |
-| `cz changelog` | Generate changelog | `cz ch` |
-| `cz check` | Validate commit messages | - |
-| `cz version` | Show version information | - |
+| Command        | Description                         | Alias   |
+| -------------- | ----------------------------------- | ------- |
+| `cz init`      | Initialize Commitizen configuration | -       |
+| `cz commit`    | Create a new commit                 | `cz c`  |
+| `cz bump`      | Bump version and update changelog   | -       |
+| `cz changelog` | Generate changelog                  | `cz ch` |
+| `cz check`     | Validate commit messages            | -       |
+| `cz version`   | Show version information            | -       |
 
 ### Additional Resources
 
@@ -353,7 +364,6 @@ For more detailed information about argcomplete configuration and troubleshootin
 ## Star History
 
 [![Star History Chart](https://star-history.dera.page/svg?repos=commitizen-tools/commitizen)](https://star-history.dera.page/#commitizen-tools/commitizen)
-
 
 ## Sponsors
 

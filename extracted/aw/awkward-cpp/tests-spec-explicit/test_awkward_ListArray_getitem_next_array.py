@@ -146,3 +146,99 @@ def test_awkward_ListArray_getitem_next_array_9():
 	assert tocarry == pytest_tocarry
 
 
+def test_awkward_ListArray_getitem_next_array_10():
+	tocarry = [123, 123, 123, 123, 123, 123]
+	toadvanced = [123, 123, 123, 123, 123, 123]
+	fromstarts = [0, 3]
+	fromstops = [2, 5]
+	fromarray = [0, 2, -1]
+	lenstarts = 2
+	lenarray = 3
+	lencontent = 5
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_array')
+	with pytest.raises(Exception):
+		funcPy(tocarry = tocarry,toadvanced = toadvanced,fromstarts = fromstarts,fromstops = fromstops,fromarray = fromarray,lenstarts = lenstarts,lenarray = lenarray,lencontent = lencontent)
+
+
+def test_awkward_ListArray_getitem_next_array_11():
+	tocarry = []
+	toadvanced = []
+	fromstarts = [2]
+	fromstops = [1]
+	fromarray = []
+	lenstarts = 1
+	lenarray = 0
+	lencontent = 5
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_array')
+	with pytest.raises(Exception):
+		funcPy(tocarry = tocarry,toadvanced = toadvanced,fromstarts = fromstarts,fromstops = fromstops,fromarray = fromarray,lenstarts = lenstarts,lenarray = lenarray,lencontent = lencontent)
+
+
+def test_awkward_ListArray_getitem_next_array_12():
+	tocarry = [123, 123]
+	toadvanced = [123, 123]
+	fromstarts = [0, 1]
+	fromstops = [1, 5]
+	fromarray = [0]
+	lenstarts = 2
+	lenarray = 1
+	lencontent = 5
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_array')
+	funcPy(tocarry = tocarry,toadvanced = toadvanced,fromstarts = fromstarts,fromstops = fromstops,fromarray = fromarray,lenstarts = lenstarts,lenarray = lenarray,lencontent = lencontent)
+	pytest_tocarry = [0, 1]
+	pytest_toadvanced = [0, 0]
+	assert tocarry == pytest_tocarry
+	assert toadvanced == pytest_toadvanced
+
+
+def test_awkward_ListArray_getitem_next_array_13():
+	tocarry = []
+	toadvanced = []
+	fromstarts = [0, 2]
+	fromstops = [2, 2]
+	fromarray = []
+	lenstarts = 2
+	lenarray = 0
+	lencontent = 5
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_array')
+	funcPy(tocarry = tocarry,toadvanced = toadvanced,fromstarts = fromstarts,fromstops = fromstops,fromarray = fromarray,lenstarts = lenstarts,lenarray = lenarray,lencontent = lencontent)
+	pytest_tocarry = []
+	pytest_toadvanced = []
+	assert tocarry == pytest_tocarry
+	assert toadvanced == pytest_toadvanced
+
+
+def test_awkward_ListArray_getitem_next_array_14():
+	tocarry = []
+	toadvanced = []
+	fromstarts = []
+	fromstops = []
+	fromarray = []
+	lenstarts = 0
+	lenarray = 0
+	lencontent = 0
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_array')
+	funcPy(tocarry = tocarry,toadvanced = toadvanced,fromstarts = fromstarts,fromstops = fromstops,fromarray = fromarray,lenstarts = lenstarts,lenarray = lenarray,lencontent = lencontent)
+	pytest_tocarry = []
+	pytest_toadvanced = []
+	assert tocarry == pytest_tocarry
+	assert toadvanced == pytest_toadvanced
+
+
+def test_awkward_ListArray_getitem_next_array_15():
+	tocarry = [123]
+	toadvanced = [123]
+	fromstarts = [0]
+	fromstops = [3]
+	fromarray = [-1]
+	lenstarts = 1
+	lenarray = 1
+	lencontent = 3
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_next_array')
+	funcPy(tocarry = tocarry,toadvanced = toadvanced,fromstarts = fromstarts,fromstops = fromstops,fromarray = fromarray,lenstarts = lenstarts,lenarray = lenarray,lencontent = lencontent)
+	pytest_tocarry = [2]
+	pytest_toadvanced = [0]
+	assert tocarry == pytest_tocarry
+	assert toadvanced == pytest_toadvanced
+
+

@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -19,6 +19,26 @@ from awkward._backends.cupy import CupyBackend
 
 cupy_backend = CupyBackend.instance()
 
+def _checked_kernel(kernel):
+    def checked(*args):
+        error = kernel(*args)
+        if error is not None and error.str is not None:
+            if (error.filename or b"").startswith(b"(cuda.compute:"):
+                raise ValueError(cupy_backend.format_kernel_error(error))
+            message = error.str.decode(errors="surrogateescape")
+            raise ValueError(f"{message} in compiled CUDA code ({kernel.key[0]})")
+        return error
+    return checked
+
+
+def _cuda_error_pattern(message, name):
+    if name in ('awkward_ListArray_getitem_jagged_apply', 'awkward_ListArray_getitem_jagged_expand', 'awkward_ListArray_getitem_next_array', 'awkward_ListArray_getitem_next_array_advanced', 'awkward_ListArray_getitem_next_at', 'awkward_ListArray_validity'):
+        return ("^" + re.escape(message)
+                + r"(?: while attempting to get index -?[0-9]+)?"
+                + re.escape(f" (in compiled code: cuda.compute: {name})") + "$")
+    return "^" + re.escape(f"{message} in compiled CUDA code ({name})") + "$"
+
+
 def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_1():
     tooffsets = cupy.array([123, 123, 123], dtype=cupy.int32)
     noneindexes = cupy.array([1, 0, 0, 1, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1], dtype=cupy.int32)
@@ -26,6 +46,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_1():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -42,6 +63,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_2():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -58,6 +80,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_3():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -74,6 +97,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_4():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -90,6 +114,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_5():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -106,6 +131,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_6():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -122,6 +148,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_7():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -138,6 +165,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_8():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -154,6 +182,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_9():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -170,6 +199,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_10():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -186,6 +216,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_11():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -202,6 +233,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_12():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -218,6 +250,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_13():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -234,6 +267,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_14():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -250,6 +284,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_15():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -266,6 +301,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_16():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -282,6 +318,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_17():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -298,6 +335,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_18():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -314,6 +352,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_19():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -330,6 +369,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_20():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -346,6 +386,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_21():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -362,6 +403,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_22():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -378,6 +420,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_23():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -394,6 +437,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_24():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:
@@ -410,6 +454,7 @@ def test_cudaawkward_ListOffsetArray_drop_none_indexes_32_25():
     length_offsets = 3
     length_indexes = 3
     funcC = cupy_backend['awkward_ListOffsetArray_drop_none_indexes', cupy.int32, cupy.int32, cupy.int32]
+    funcC = _checked_kernel(funcC)
     funcC(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes)
 
     try:

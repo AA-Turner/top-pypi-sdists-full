@@ -15,6 +15,7 @@ import json
 import logging
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from muxtower.approval.models import ApprovalResult
@@ -23,8 +24,10 @@ from muxtower.errors import Conflict, ConflictCode, Invalid, NotFound, TooLarge
 from muxtower.nodes.hub import Node, Nodes
 from muxtower.nodes.link import NodeLink
 from muxtower.nodes.protocol import MAX_FRAME_BYTES, supports
+from muxtower.runtimes.box import BoxState
 from muxtower.runtimes.models import AgentState, Queue, RuntimeInfo
 from muxtower.sessions.images import ImageFile
+from muxtower.sessions.launch_prefs import remember_pick
 from muxtower.sessions.models import (
     Capabilities,
     Conversation,
@@ -36,7 +39,7 @@ from muxtower.sessions.models import (
 )
 from muxtower.sessions.names import NameSeen
 from muxtower.sessions.ports import PaneInputSource, SessionSource
-from muxtower.terminal.models import ImageInput, Resize, Screen, SendInput
+from muxtower.terminal.models import ImageInput, Resize, Screen, Sender, SendInput
 from muxtower.tokens.models import SessionUsage
 
 logger = logging.getLogger("muxtower.nodes")
@@ -54,10 +57,10 @@ def hub_id(node: str, session: Session) -> str:
 
 
 class NodeOutdated(Conflict):
-    """The node's muxtower predates a method the hub asks of it (`protocol.METHOD_SINCE`)."""
+    """The node's muxtower predates what the hub asks of it (a method: `protocol.METHOD_SINCE`)."""
 
-    def __init__(self, name: str) -> None:
-        super().__init__(f"Update the node {name}: its muxtower is too old for this.")
+    def __init__(self, name: str, what: str = "this") -> None:
+        super().__init__(f"Update the node {name}: its muxtower is too old for {what}.")
 
 
 class NodeSource(PaneInputSource):
@@ -250,8 +253,10 @@ class NodeSource(PaneInputSource):
         params = {"expected": expected} if expected is not None else None
         return ApprovalResult.model_validate(self._call(session_id, "deny", params)).state
 
-    def send_input(self, session_id: str, body: SendInput) -> None:
-        self._call(session_id, "input", {"body": body.model_dump(mode="json")})
+    def send_input(self, session_id: str, body: SendInput, sender: Sender = Sender.OWNER) -> None:
+        """`sender`: whose words they are, beside the request, never in it: no client says that of its own. A node older
+        than the field ignores it, and types them as the owner's."""
+        self._call(session_id, "input", {"body": body.model_dump(mode="json"), "sender": sender.value})
 
     def interrupt(self, session_id: str) -> AgentState:
         """Its turn stopped by its node (protocol 6)."""
@@ -265,13 +270,29 @@ class NodeSource(PaneInputSource):
             return session.state
         return InterruptResult.model_validate(self._call(session_id, "interrupt")).state
 
-    def fresh_start(self, session_id: str, message: str, check_only: bool) -> str:
+    def box_state(self, session_id: str) -> BoxState:
+        """What its agent's input box holds, read on its node (protocol 11). An older node cannot say: 409, never a
+        guess, as what asks would interrupt it."""
+        node, _ = self._require(session_id)
+        if not supports(self.nodes.link_of(node.record.name).protocol_version, "box_state"):
+            raise Conflict(f"{node.record.name} runs an older muxtower, which cannot say what its input box holds: "
+                           "update it, or wait until it is idle")  # fmt: skip
+        said = self._call(session_id, "box_state")
+        try:
+            return BoxState(said["state"])
+        except (KeyError, TypeError, ValueError):  # a newer node's word for it
+            return BoxState.NOT_KNOWN
+
+    def fresh_start(self, session_id: str, message: str, check_only: bool, box_unseen_ok: bool = False) -> str:
         """Started fresh on its node, which keeps it under way and sends the handover (protocol 8); an older node
         offers none (`Capabilities.fresh_start` false there): 409."""
         node, _ = self._require(session_id)
         if not supports(self.nodes.link_of(node.record.name).protocol_version, "fresh_start"):
             raise Conflict(f"{node.record.name} runs an older muxtower: it cannot start a session fresh")
-        said = self._call(session_id, "fresh_start", {"message": message, "check_only": check_only})
+        params: dict[str, Any] = {"message": message, "check_only": check_only}
+        if box_unseen_ok:  # a node older than it does not ask: it never refused for that
+            params["box_unseen_ok"] = True
+        said = self._call(session_id, "fresh_start", params)
         return FreshStartMessage.model_validate(said).message
 
     def session_usage(self, session_id: str, zone: str | None) -> SessionUsage:
@@ -308,12 +329,14 @@ class NodeSource(PaneInputSource):
         params = {"session_id": session.id, "body": body.model_dump(mode="json")}
         return self._call_link(link, "send_if_no_dialog", params, CALL_SECONDS) is True
 
-    def resolve_held_input(self, session_id: str, input_id: str, *, type_now: bool) -> None:
+    def resolve_held_input(self, session_id: str, input_id: str, *, type_now: bool, box_unseen_ok: bool) -> None:
         node, session = self._require(session_id)
         link = self.nodes.link_of(node.record.name)
         if not supports(link.protocol_version, "resolve_held_input"):
             raise NotFound("that held message is no longer waiting")
         params = {"session_id": session.id, "input_id": input_id, "type_now": type_now}
+        if box_unseen_ok:
+            params["box_unseen_ok"] = True
         self._call_link(link, "resolve_held_input", params, CALL_SECONDS)
 
     def side_chat(self, session_id: str, params: dict[str, Any]) -> Any:
@@ -336,6 +359,15 @@ class NodeSource(PaneInputSource):
 
     def send_now(self, session_id: str) -> None:
         self._call(session_id, "send_now")
+
+    def send_held_input(self, session_id: str, input_id: str, box_unseen_ok: bool = False) -> None:
+        """Sent by its node, which holds it (protocol 10). An older node is asked nothing: what it knows would type
+        the message into a dialog, or cancel it."""
+        node, _ = self._require(session_id)
+        if not supports(self.nodes.link_of(node.record.name).protocol_version, "send_held_input"):
+            raise Conflict(f"{node.record.name} cannot do this yet: update muxtower there")
+        params = {"input_id": input_id, **({"box_unseen_ok": True} if box_unseen_ok else {})}
+        self._call(session_id, "send_held_input", params)
 
     def resolve_unsent(self, session_id: str, unsent_id: str, *, send: bool) -> None:
         self._call(session_id, "resolve_unsent", {"unsent_id": unsent_id, "send": send})
@@ -398,6 +430,10 @@ class NodeSource(PaneInputSource):
     def archive(self, session_id: str) -> None:
         self._call(session_id, "archive", timeout=CREATE_SECONDS)
 
+    def archive_for_agent(self, session_id: str) -> None:
+        """The node looks at the process itself; one too old to know `by_agent` has no such session to refuse."""
+        self._call(session_id, "archive", {"by_agent": True}, timeout=CREATE_SECONDS)
+
     def mark_read(self, session_id: str) -> None:
         """Best effort: read here already (the marks), and on its node when it is connected."""
         node, _ = self._require(session_id)
@@ -418,23 +454,35 @@ class NodeSource(PaneInputSource):
         if len(json.dumps(body)) > MAX_FRAME_BYTES - FRAME_ROOM:
             raise TooLarge(f"the pictures are too large together to send to {name}: attach fewer or smaller ones")
 
-    def create(self, name: str, request: CreateSession, *, continuation_source: str | None = None) -> Session:
-        excluded = {field for field in ("account_id", "resume") if getattr(request, field) is None}
+    def create(
+        self,
+        name: str,
+        request: CreateSession,
+        *,
+        continuation_source: str | None = None,
+        remember_prefs: bool = False,
+    ) -> Session:
+        link = self.nodes.link_of(name)
+        if (request.model or request.effort) and not link.launch_prefs:
+            raise NodeOutdated(name, "a model or effort picked here (or start it with the agent's default)")
+        excluded = {field for field in ("account_id", "resume", "model", "effort") if getattr(request, field) is None}
+        if not link.launch_prefs:
+            excluded.update({"model", "effort"})
         if not request.images:
             excluded.add("images")  # a node that does not know the field refuses the whole request
         body = request.model_copy(update={"node": None}).model_dump(mode="json", exclude=excluded)
         if request.images:
             self._check_images(name, request, body)
+        params: dict[str, Any] = {"request": body}
+        if remember_prefs and link.launch_prefs:
+            params["remember_prefs"] = True
         if continuation_source:
-            link = self.nodes.link_of(name)
-            params: dict[str, Any] = {"request": body}
             if link.accounts is not None:
                 params["continuation_source"] = continuation_source
             raw = self._call_link(link, "create", params, CREATE_SECONDS)
         elif request.account_id is None and request.resume is None:
-            raw = self.call(name, "create", {"request": body}, CREATE_SECONDS)
+            raw = self._call_link(link, "create", params, CREATE_SECONDS)
         else:
-            link = self.nodes.link_of(name)
             if request.account_id is None and request.resume is not None and link.accounts is None:
                 flags = self.resume_flags(request.runtime)
                 if not flags:
@@ -451,10 +499,14 @@ class NodeSource(PaneInputSource):
                     f"Available IDs: {choices or 'none'}.",
                     code=ConflictCode.ACCOUNT_UNAVAILABLE,
                 )
-            raw = self._call_link(link, "create", {"request": body}, CREATE_SECONDS)
+            raw = self._call_link(link, "create", params, CREATE_SECONDS)
         result = Session.model_validate(raw)
         node = self.nodes.node(name)
         self.nodes.remember(node, result)
+        if remember_prefs:
+            remember_pick(
+                partial(self.nodes.remember_launch_prefs, name), result.runtime, request.model, request.effort
+            )
         return self.view(node, result)
 
     # --- screens (from the stream, on the event loop: never waits) ----------------------------

@@ -38,6 +38,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
+from guardianhub.agents.workflows.utils import end_if_cancelled
+
 with workflow.unsafe.imports_passed_through():
     from guardianhub.models.agent.contracts.support import SupportRequest
     from .agent_contract import ActivityRoles
@@ -227,6 +229,7 @@ async def run_step_with_support(
     try:
         support = await _recruit(step_dict, report, request, metadata)
     except Exception as e:
+        end_if_cancelled(e)
         workflow.logger.warning(f"⚠️ [STEP_SUPPORT] '{step_id}': recruitment failed ({e}); keeping the step result")
         return report
     # The outcome used to be visible only in Temporal history: who was recruited, how, and what came back

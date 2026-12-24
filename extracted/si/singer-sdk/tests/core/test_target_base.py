@@ -1,15 +1,35 @@
 from __future__ import annotations
 
 import copy
+import datetime as dt
+import decimal
+import io
+import json
+import signal
+import sys
+import typing as t
+from contextlib import redirect_stdout
+from unittest import mock
 
 import pytest
+from click.testing import CliRunner
 
 from singer_sdk.exceptions import (
     MissingKeyPropertiesError,
     RecordsWithoutSchemaException,
 )
-from singer_sdk.helpers.capabilities import PluginCapabilities, TargetCapabilities
+from singer_sdk.helpers.capabilities import (
+    CapabilitiesEnum,
+    PluginCapabilities,
+    TargetCapabilities,
+)
+from singer_sdk.singerlib.json import deserialize_json
 from tests.conftest import BatchSinkMock, SQLSinkMock, SQLTargetMock, TargetMock
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 
 def test_get_sink():
@@ -81,6 +101,15 @@ def test_target_about_info():
     assert "batch_size_rows" in about.settings["properties"]
 
 
+def test_target_accepts_batch_config():
+    batch_config = {
+        "encoding": {"format": "jsonl", "compression": "gzip"},
+        "storage": {"root": "file:///tmp/batches", "prefix": "test-"},
+    }
+    target = TargetMock(config={"batch_config": batch_config}, validate_config=True)
+    assert target.config["batch_config"] == batch_config
+
+
 def test_sql_get_sink():
     input_schema_1 = {
         "properties": {
@@ -146,6 +175,61 @@ def test_add_sqlsink_and_get_sink():
         )
 
 
+def test_create_sink_override():
+    """Target.create_sink() can be overridden to inject extra constructor args."""
+    injected = {}
+
+    class CustomSink(BatchSinkMock):
+        def __init__(self, *args, extra=None, **kwargs):
+            super().__init__(*args, **kwargs)
+            injected["extra"] = extra
+
+    class CustomTarget(TargetMock):
+        @override
+        def create_sink(self, *, stream_name, schema, key_properties=None):
+            return CustomSink(
+                target=self,
+                stream_name=stream_name,
+                schema=schema,
+                key_properties=key_properties,
+                extra="injected_value",
+            )
+
+    schema = {"properties": {"id": {"type": ["integer"]}}}
+    target = CustomTarget()
+    sink = target.add_sink("test_stream", schema, [])
+    assert isinstance(sink, CustomSink)
+    assert injected["extra"] == "injected_value"
+
+
+def test_sql_create_sink_override():
+    """SQLTarget.create_sink() can be overridden to inject extra constructor args."""
+    injected = {}
+
+    class CustomSQLSink(SQLSinkMock):
+        def __init__(self, *args, extra=None, **kwargs):
+            super().__init__(*args, **kwargs)
+            injected["extra"] = extra
+
+    class CustomSQLTarget(SQLTargetMock):
+        @override
+        def create_sink(self, *, stream_name, schema, key_properties=None):
+            return CustomSQLSink(
+                target=self,
+                stream_name=stream_name,
+                schema=schema,
+                key_properties=key_properties,
+                connector=self.target_connector,
+                extra="sql_injected",
+            )
+
+    schema = {"properties": {"id": {"type": ["integer"]}}}
+    target = CustomSQLTarget(config={"sqlalchemy_url": "sqlite:///"})
+    sink = target.add_sqlsink("test_stream", schema, [])
+    assert isinstance(sink, CustomSQLSink)
+    assert injected["extra"] == "sql_injected"
+
+
 def test_batch_size_rows_and_max_size():
     input_schema_1 = {
         "properties": {
@@ -181,3 +265,132 @@ def test_batch_size_rows_and_max_size():
     assert sink_set._batch_size_rows == 100000
     assert sink_set.batch_size_rows == 100000
     assert sink_set.max_size == 100000
+
+
+def test_duplicate_termination_signal_does_not_redrain():
+    """A second signal arriving mid-drain is ignored and sinks drain once."""
+    target = TargetMock()
+    drain_calls: list[dict] = []
+
+    def fake_drain_all(**kwargs) -> None:
+        drain_calls.append(kwargs)
+        # simulate the duplicate signal arriving while the drain is in flight,
+        # e.g. delivered by the OS process group and forwarded by Meltano
+        target._handle_termination(signal.SIGINT, None)
+
+    with (
+        mock.patch.object(target, "drain_all", side_effect=fake_drain_all),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        target._handle_termination(signal.SIGTERM, None)
+
+    assert exc_info.value.code == 0
+    assert len(drain_calls) == 1
+
+
+def test_target_write_state():
+    target = TargetMock()
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        target._write_state_message(
+            {
+                "integer": 42,
+                "decimal": decimal.Decimal("3.14"),
+                "datetime": dt.datetime(2021, 1, 1, tzinfo=dt.timezone.utc),
+            },
+        )
+
+    buf.seek(0)
+    assert deserialize_json(buf.read()) == {
+        "integer": 42,
+        "decimal": decimal.Decimal("3.14"),
+        "datetime": "2021-01-01T00:00:00+00:00",
+    }
+
+
+@pytest.mark.parametrize(
+    "state_id,state,expected",
+    [
+        pytest.param(
+            "dev:tap-users-to-target-mock",
+            {"bookmarks": {"users": {"id": 1}}},
+            [("dev:tap-users-to-target-mock", {"bookmarks": {"users": {"id": 1}}}, 1)],
+            id="state-id",
+        ),
+        pytest.param(
+            "dev:tap-users-to-target-mock",
+            {},
+            [],
+            id="empty-state",
+        ),
+        pytest.param(None, {"bookmarks": {"users": {"id": 1}}}, [], id="no-state-id"),
+    ],
+)
+def test_target_writes_state_to_destination_after_drain(
+    state_id: str | None,
+    state: dict,
+    expected: list[tuple[str, dict, int]],
+):
+    class StateTarget(TargetMock):
+        capabilities: t.ClassVar[list[CapabilitiesEnum]] = [
+            *TargetMock.capabilities,
+            PluginCapabilities.STATE,
+        ]
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.destination_states: list[tuple[str, dict, int]] = []
+
+        @override
+        def write_state(self, state_id: str, state: dict) -> None:
+            self.destination_states.append(
+                (state_id, state, len(self.records_written)),
+            )
+
+    messages = [
+        {
+            "type": "SCHEMA",
+            "stream": "users",
+            "schema": {"properties": {"id": {"type": "integer"}}},
+            "key_properties": ["id"],
+        },
+        {"type": "RECORD", "stream": "users", "record": {"id": 1}},
+        {"type": "STATE", "value": state},
+    ]
+    target = StateTarget(config={}, state_id=state_id)
+    with redirect_stdout(io.StringIO()):
+        target.listen(io.StringIO("".join(f"{json.dumps(m)}\n" for m in messages)))
+
+    assert target.destination_states == expected
+
+
+def test_target_reads_no_state_by_default():
+    assert TargetMock(config={}).read_state() == {}
+
+
+@pytest.mark.parametrize(
+    "target_class,has_option",
+    [
+        pytest.param(TargetMock, False, id="target"),
+        pytest.param(SQLTargetMock, True, id="sql-target"),
+    ],
+)
+def test_state_options_need_state_capability(
+    target_class: type[TargetMock | SQLTargetMock],
+    has_option: bool,
+):
+    result = CliRunner().invoke(target_class.cli, ["--help"])
+
+    assert ("--state-id" in result.output) is has_option
+    assert ("--state-namespace" in result.output) is has_option
+    assert ("--read-state" in result.output) is has_option
+    assert ("--write-state" in result.output) is has_option
+
+
+def test_read_and_write_state_options_are_exclusive():
+    result = CliRunner().invoke(
+        SQLTargetMock.cli, ["--read-state", "--write-state", "-"]
+    )
+
+    assert result.exit_code == 2
+    assert "cannot be used together" in result.output

@@ -237,7 +237,7 @@ class QC500UniverseSelectionModel(QuantConnect.Algorithm.Framework.Selection.Fun
         """
         Initializes a new instance of the QC500UniverseSelectionModel
         
-        :param universe_settings: Universe settings defines what subscription properties will be applied to selected securities
+        :param universe_settings: Universe settings define what subscription properties will be applied to selected securities
         """
         ...
 
@@ -253,7 +253,7 @@ class QC500UniverseSelectionModel(QuantConnect.Algorithm.Framework.Selection.Fun
     def select_fine(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, fine: typing.List[QuantConnect.Data.Fundamental.FineFundamental]) -> typing.Sequence[QuantConnect.Symbol]:
         """
         Performs fine selection for the QC500 constituents
-        The company's headquarter must in the U.S.
+        The company's headquarters must be in the U.S.
         The stock must be traded on either the NYSE or NASDAQ
         At least half a year since its initial public offering
         The stock's market cap must be greater than 500 million
@@ -443,7 +443,7 @@ class CustomUniverseSelectionModel(QuantConnect.Algorithm.Framework.Selection.Un
 
 class InceptionDateUniverseSelectionModel(QuantConnect.Algorithm.Framework.Selection.CustomUniverseSelectionModel):
     """
-    Inception Date Universe that accepts a Dictionary of DateTime keyed by String that represent
+    Inception Date Universe that accepts a Dictionary of DateTime keyed by String that represents
     the Inception date for each ticker
     """
 
@@ -453,7 +453,7 @@ class InceptionDateUniverseSelectionModel(QuantConnect.Algorithm.Framework.Selec
         Initializes a new instance of the InceptionDateUniverseSelectionModel class
         
         :param name: A unique name for this universe
-        :param tickers_by_date: Dictionary of DateTime keyed by String that represent the Inception date for each ticker
+        :param tickers_by_date: Dictionary of DateTime keyed by String that represents the Inception date for each ticker
         """
         ...
 
@@ -463,7 +463,7 @@ class InceptionDateUniverseSelectionModel(QuantConnect.Algorithm.Framework.Selec
         Initializes a new instance of the InceptionDateUniverseSelectionModel class
         
         :param name: A unique name for this universe
-        :param tickers_by_date: Dictionary of DateTime keyed by String that represent the Inception date for each ticker
+        :param tickers_by_date: Dictionary of DateTime keyed by String that represents the Inception date for each ticker
         """
         ...
 
@@ -611,7 +611,7 @@ class TechnologyETFUniverse(QuantConnect.Algorithm.Framework.Selection.Inception
 
 
 class ScheduledUniverseSelectionModel(QuantConnect.Algorithm.Framework.Selection.UniverseSelectionModel):
-    """Defines a universe selection model that invokes a selector function on a specific scheduled given by an IDateRule and an ITimeRule"""
+    """Defines a universe selection model that invokes a selector function on a specific schedule given by an IDateRule and an ITimeRule"""
 
     @overload
     def __init__(self, date_rule: QuantConnect.Scheduling.IDateRule, time_rule: QuantConnect.Scheduling.ITimeRule, selector: typing.Any, settings: QuantConnect.Data.UniverseSelection.UniverseSettings = None) -> None:
@@ -801,7 +801,7 @@ class OpenInterestFutureUniverseSelectionModel(QuantConnect.Algorithm.Framework.
 class EmaCrossUniverseSelectionModel(QuantConnect.Algorithm.Framework.Selection.FundamentalUniverseSelectionModel):
     """
     Provides an implementation of FundamentalUniverseSelectionModel that subscribes
-    to symbols with the larger delta by percentage between the two exponential moving average
+    to symbols with the larger delta by percentage between the two exponential moving averages
     """
 
     def __init__(self, fast_period: int = 100, slow_period: int = 300, universe_count: int = 500, universe_settings: QuantConnect.Data.UniverseSelection.UniverseSettings = None) -> None:
@@ -960,24 +960,24 @@ class LiquidETFUniverse(QuantConnect.Algorithm.Framework.Selection.InceptionDate
     """Universe Selection Model that adds the following ETFs at their inception date"""
 
     class Grouping(typing.List[QuantConnect.Symbol]):
-        """Represent a collection of ETF symbols that is grouped according to a given criteria"""
+        """Represent a collection of ETF symbols that is grouped according to a given criterion"""
 
         @property
         def long(self) -> typing.List[QuantConnect.Symbol]:
-            """List of Symbols that follow the components direction"""
+            """List of Symbols that follow the components' direction"""
             ...
 
         @property
         def inverse(self) -> typing.List[QuantConnect.Symbol]:
-            """List of Symbols that follow the components inverse direction"""
+            """List of Symbols that follow the components' inverse direction"""
             ...
 
         def __init__(self, long_tickers: typing.List[str], inverse_tickers: typing.List[str]) -> None:
             """
             Creates a new instance of Grouping.
             
-            :param long_tickers: List of tickers of ETFs that follows the components direction
-            :param inverse_tickers: List of tickers of ETFs that follows the components inverse direction
+            :param long_tickers: List of tickers of ETFs that follow the components' direction
+            :param inverse_tickers: List of tickers of ETFs that follow the components' inverse direction
             """
             ...
 

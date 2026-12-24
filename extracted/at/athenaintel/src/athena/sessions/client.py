@@ -38,6 +38,8 @@ class SessionsClient:
         app_id: typing.Optional[str] = None,
         include_sub_sessions: typing.Optional[bool] = None,
         include_task_sessions: typing.Optional[bool] = None,
+        favorites_only: typing.Optional[bool] = None,
+        needs_you_only: typing.Optional[bool] = None,
         aop_asset_id: typing.Optional[str] = None,
         workspace_id: typing.Optional[str] = None,
         trigger_type: typing.Optional[typing.Sequence[str]] = None,
@@ -64,7 +66,7 @@ class SessionsClient:
             Originating channel(s) to filter by (e.g. 'web', 'api', 'agent_email'). Repeat the parameter or pass a comma-separated list.
 
         session_type : typing.Optional[typing.Sequence[str]]
-            Session kind(s) to include: 'session', 'video_session', 'desktop_session', 'mobile_session'. Repeat the parameter or pass a comma-separated list.
+            Session kind(s) to include: 'session', 'video_session', 'desktop_session'. Repeat the parameter or pass a comma-separated list.
 
         app_id : typing.Optional[str]
             Only include sessions belonging to this application identifier
@@ -74,6 +76,12 @@ class SessionsClient:
 
         include_task_sessions : typing.Optional[bool]
             Include AOP/workflow task runs and Automation runs (excluded by default)
+
+        favorites_only : typing.Optional[bool]
+            Only include sessions the calling user pinned
+
+        needs_you_only : typing.Optional[bool]
+            Only include sessions the calling user started that need them and changed in the last 30 days: paused on an approval or a question, or ended in the last seven days with a next step they have not dismissed. The response then carries needs_you_only: true; a server that predates the filter sends no such field and lists every session. At most the 500 sessions that may need the caller and changed last are read, whatever sort is asked for. A session that needs the caller only for its pull request is not found.
 
         aop_asset_id : typing.Optional[str]
             Only include task sessions originating from this AOP asset identifier
@@ -121,6 +129,8 @@ class SessionsClient:
         response = client.sessions.list(
             include_sub_sessions=False,
             include_task_sessions=False,
+            favorites_only=False,
+            needs_you_only=False,
             limit=50,
             offset=0,
         )
@@ -138,6 +148,8 @@ class SessionsClient:
             app_id=app_id,
             include_sub_sessions=include_sub_sessions,
             include_task_sessions=include_task_sessions,
+            favorites_only=favorites_only,
+            needs_you_only=needs_you_only,
             aop_asset_id=aop_asset_id,
             workspace_id=workspace_id,
             trigger_type=trigger_type,
@@ -313,6 +325,8 @@ class AsyncSessionsClient:
         app_id: typing.Optional[str] = None,
         include_sub_sessions: typing.Optional[bool] = None,
         include_task_sessions: typing.Optional[bool] = None,
+        favorites_only: typing.Optional[bool] = None,
+        needs_you_only: typing.Optional[bool] = None,
         aop_asset_id: typing.Optional[str] = None,
         workspace_id: typing.Optional[str] = None,
         trigger_type: typing.Optional[typing.Sequence[str]] = None,
@@ -339,7 +353,7 @@ class AsyncSessionsClient:
             Originating channel(s) to filter by (e.g. 'web', 'api', 'agent_email'). Repeat the parameter or pass a comma-separated list.
 
         session_type : typing.Optional[typing.Sequence[str]]
-            Session kind(s) to include: 'session', 'video_session', 'desktop_session', 'mobile_session'. Repeat the parameter or pass a comma-separated list.
+            Session kind(s) to include: 'session', 'video_session', 'desktop_session'. Repeat the parameter or pass a comma-separated list.
 
         app_id : typing.Optional[str]
             Only include sessions belonging to this application identifier
@@ -349,6 +363,12 @@ class AsyncSessionsClient:
 
         include_task_sessions : typing.Optional[bool]
             Include AOP/workflow task runs and Automation runs (excluded by default)
+
+        favorites_only : typing.Optional[bool]
+            Only include sessions the calling user pinned
+
+        needs_you_only : typing.Optional[bool]
+            Only include sessions the calling user started that need them and changed in the last 30 days: paused on an approval or a question, or ended in the last seven days with a next step they have not dismissed. The response then carries needs_you_only: true; a server that predates the filter sends no such field and lists every session. At most the 500 sessions that may need the caller and changed last are read, whatever sort is asked for. A session that needs the caller only for its pull request is not found.
 
         aop_asset_id : typing.Optional[str]
             Only include task sessions originating from this AOP asset identifier
@@ -401,6 +421,8 @@ class AsyncSessionsClient:
             response = await client.sessions.list(
                 include_sub_sessions=False,
                 include_task_sessions=False,
+                favorites_only=False,
+                needs_you_only=False,
                 limit=50,
                 offset=0,
             )
@@ -422,6 +444,8 @@ class AsyncSessionsClient:
             app_id=app_id,
             include_sub_sessions=include_sub_sessions,
             include_task_sessions=include_task_sessions,
+            favorites_only=favorites_only,
+            needs_you_only=needs_you_only,
             aop_asset_id=aop_asset_id,
             workspace_id=workspace_id,
             trigger_type=trigger_type,

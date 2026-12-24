@@ -2,13 +2,20 @@ import gzip
 import io
 import json
 import os
-import pytest
 from unittest import mock
+
+import pytest
 
 from pytube import helpers
 from pytube.exceptions import RegexMatchError
-from pytube.helpers import cache, create_mock_html_json, deprecated, setup_logger
-from pytube.helpers import target_directory, uniqueify
+from pytube.helpers import (
+    cache,
+    create_mock_html_json,
+    deprecated,
+    setup_logger,
+    target_directory,
+    uniqueify,
+)
 
 
 def test_regex_search_no_match():
@@ -95,7 +102,7 @@ def test_setup_logger(logging):
 @mock.patch('pytube.request.urlopen')
 def test_create_mock_html_json(mock_url_open, mock_open):
     video_id = '2lAe1cqCOXo'
-    gzip_html_filename = 'yt-video-%s-html.json.gz' % video_id
+    gzip_html_filename = f'yt-video-{video_id}-html.json.gz'
 
     # Get the pytube directory in order to navigate to /tests/mocks
     pytube_dir_path = os.path.abspath(

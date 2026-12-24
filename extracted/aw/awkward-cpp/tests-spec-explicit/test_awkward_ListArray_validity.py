@@ -618,3 +618,32 @@ def test_awkward_ListArray_validity_68():
 	funcPy(lencontent = lencontent,length = length,starts = starts,stops = stops)
 
 
+def test_awkward_ListArray_validity_69():
+	starts = [3, -1]
+	stops = [4, 2]
+	length = 2
+	lencontent = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_validity')
+	with pytest.raises(Exception):
+		funcPy(starts = starts,stops = stops,length = length,lencontent = lencontent)
+
+
+def test_awkward_ListArray_validity_70():
+	starts = [-1, 4]
+	stops = [2, 3]
+	length = 2
+	lencontent = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_validity')
+	with pytest.raises(Exception):
+		funcPy(starts = starts,stops = stops,length = length,lencontent = lencontent)
+
+
+def test_awkward_ListArray_validity_71():
+	starts = [-9, -4]
+	stops = [-9, -4]
+	length = 2
+	lencontent = 2
+	funcPy = getattr(kernels, 'awkward_ListArray_validity')
+	funcPy(starts = starts,stops = stops,length = length,lencontent = lencontent)
+
+

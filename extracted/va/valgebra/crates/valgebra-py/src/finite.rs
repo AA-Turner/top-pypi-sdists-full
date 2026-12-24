@@ -11,16 +11,27 @@
 //! A value stands for its literal's whole set only where the constant is that
 //! set alone (`docs/explanation/soundness.md`, "A literal is its constant's class under
 //! `==`"): an exact `int`, `bool`, `str`, `bytes`, `None`, or a nonzero finite
-//! `float`; a float zero is read as its two values. And the walk reads the supertype as the relation would only where
-//! no atom of it runs code a second call may answer differently: no
-//! predicate, no class, no attribute, no constant past those types, and no
-//! bound or step but an exact `int`, `bool` or `float` or the standard
-//! library's `Fraction` or `Decimal`, since another number's comparison runs
-//! code of its own. A pair holding either is left to the deciders.
+//! `float`; a float zero is read as its two values. And a walk every value passes
+//! is a proof only where no atom of the supertype runs code a second call may
+//! answer differently: no predicate, no class but one that denotes a set, no
+//! attribute, no constant past those types, and no bound or step but an exact
+//! `int`, `bool` or `float` or the standard library's `Fraction` or `Decimal`,
+//! since another number's comparison runs code of its own ([`walked_alike`]).
+//!
+//! A refutation asks less. A value of `t` outside `s` is one whatever a predicate
+//! of either answers, where it is in `t` with that predicate refusing every value
+//! and outside `s` with it taking every one. So a pair holding such code is read at
+//! its bounds, which hold none of it ([`bounded_by_facts`]), and a value found there
+//! refutes the pair.
+
+use std::cell::RefCell;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
-use valgebra_core::{Constraint, Field, LeafRelations as _, Schema, SeqKind};
+use rustc_hash::{FxHashMap, FxHashSet};
+use valgebra_core::{
+    Atom, Constraint, DefIx, Field, LeafRelations as _, Polarity, PredIx, Relation, Schema, SeqKind,
+};
 
 use crate::oracle::{PoolRelations, is_exact_rational};
 
@@ -300,10 +311,47 @@ fn a_number_read_alike(operand: &Bound<'_, PyAny>) -> bool {
         || is_exact_rational(&operand.get_type()).unwrap_or(false)
 }
 
-/// Whether a walk of `schema` reads every atom as a proof through it would:
-/// no predicate, no attribute, no class but one that denotes a set, no constant
-/// but one that is its whole set, and no bound or step but a number read alike
-/// ([`a_number_read_alike`]), through every definition a reference reaches.
+/// Whether a walk reads `atom` as a proof through it would: no predicate, no attribute, no
+/// class but one that denotes a set, no constant but one that is its whole set, and no
+/// bound or step but a number read alike ([`a_number_read_alike`]).
+fn an_atom_read_alike(
+    py: Python<'_>,
+    oracle: &PoolRelations<'_, '_>,
+    atom: Atom<'_>,
+    literals: &[Py<PyAny>],
+) -> bool {
+    match atom {
+        Atom::Node(Schema::AttrRecord { .. }) => false,
+        Atom::Node(Schema::Literal(index)) => literals
+            .get(index.get())
+            .is_some_and(|constant| a_whole_set(constant.bind(py))),
+        Atom::Constraint(
+            Constraint::Ge(at)
+            | Constraint::Gt(at)
+            | Constraint::Le(at)
+            | Constraint::Lt(at)
+            | Constraint::MultipleOf(at),
+        ) => literals
+            .get(at.get())
+            .is_some_and(|operand| a_number_read_alike(operand.bind(py))),
+        atom => an_atom_is_a_fact(oracle, atom),
+    }
+}
+
+/// Whether what `atom` answers of a value is a fact about the value: every atom but a
+/// predicate, a class whose metaclass answers `isinstance` by code of its own, and a
+/// definition still open, the ones the trust base declines, since correct code may answer
+/// either of the first two differently on two calls (`docs/explanation/soundness.md`).
+fn an_atom_is_a_fact(oracle: &PoolRelations<'_, '_>, atom: Atom<'_>) -> bool {
+    match atom {
+        Atom::Node(node @ Schema::Instance(_)) => oracle.atom_denotes_a_set(node) == Some(true),
+        Atom::Node(Schema::SelfRef(_)) | Atom::Constraint(Constraint::Predicate(_)) => false,
+        _ => true,
+    }
+}
+
+/// Whether a walk of `schema` reads every atom as a proof through it would
+/// ([`an_atom_read_alike`]).
 pub(crate) fn walked_alike(
     py: Python<'_>,
     oracle: &PoolRelations<'_, '_>,
@@ -311,38 +359,190 @@ pub(crate) fn walked_alike(
     literals: &[Py<PyAny>],
     definitions: &[Schema],
 ) -> bool {
+    holds_no_other(schema, definitions, &|atom| {
+        an_atom_read_alike(py, oracle, atom, literals)
+    })
+}
+
+/// The bound of `schema` on the side a pair read for a refuting value takes it: its atoms
+/// that are facts about a value as they are ([`an_atom_is_a_fact`]), and every other cut to
+/// the bound `side` names ([`Schema::materialized`]), a reference among them where its
+/// definitions hold one.
+///
+/// `t ⊄ s` where a value of `t` narrowed lies outside `s` widened, whatever the code the
+/// two hold answers, since the one is within `t` and the other holds `s`: the pair is not
+/// a consistent one [CD24, §2.2]. A value found so refutes the pair and none proves it.
+pub(crate) fn bounded_by_facts(
+    oracle: &PoolRelations<'_, '_>,
+    schema: &Schema,
+    side: Polarity,
+    definitions: &[Schema],
+) -> Schema {
+    let read: RefCell<FxHashMap<DefIx, bool>> = RefCell::default();
+    let is_a_fact = |atom: Atom<'_>| match atom {
+        Atom::Node(node @ Schema::Ref(at)) => *read.borrow_mut().entry(*at).or_insert_with(|| {
+            holds_no_other(node, definitions, &|atom| an_atom_is_a_fact(oracle, atom))
+        }),
+        atom => an_atom_is_a_fact(oracle, atom),
+    };
+    schema
+        .materialized(side, &is_a_fact)
+        .unwrap_or_else(|| schema.clone())
+}
+
+/// Whether a pair is one no decider answers: it holds where its predicates take every
+/// value and fails where they take none, or the other way round.
+///
+/// A decider knows which predicate it reads and nothing of what it takes, as a type
+/// variable is read, so an inclusion it proves holds under every assignment of sets to
+/// them [CX11, (7)], and one it refutes fails under every assignment. Of a pair that two
+/// assignments part it answers nothing. Under either assignment the pair holds none of
+/// those predicates, so the rules and the values mostly answer it, for less than the
+/// readings past the rules spend to decline the pair as it stands. A predicate a decider
+/// may ask of a value is no variable and stays as it is ([`opaque_predicates`]).
+/// `by_values` reads a pair by its values, where the rules decline it.
+pub(crate) fn turns_on_its_predicates(
+    py: Python<'_>,
+    oracle: &PoolRelations<'_, '_>,
+    [subject, supertype]: [&Schema; 2],
+    literals: &[Py<PyAny>],
+    definitions: &[Schema],
+    by_values: impl Fn(&Schema, &Schema) -> PyResult<Relation>,
+) -> PyResult<bool> {
+    let opaque = opaque_predicates(py, oracle, [subject, supertype], literals, definitions);
+    if opaque.is_empty() {
+        return Ok(false);
+    }
+    let known = |atom: Atom<'_>| match atom {
+        Atom::Constraint(Constraint::Predicate(at)) => !opaque.contains(at),
+        _ => true,
+    };
+    let relation_where_they = |take_all: bool| {
+        let assigned = |side: &Schema| {
+            side.assigned(take_all, &known)
+                .unwrap_or_else(|| side.clone())
+        };
+        let (below, above) = (assigned(subject), assigned(supertype));
+        let mut read = Ok(Relation::Unknown);
+        let by_the_rules = below.subtype_relation_beside(&above, oracle, definitions, || {
+            read = by_values(&below, &above);
+            Some(Relation::Unknown)
+        });
+        match by_the_rules {
+            Relation::Unknown => read,
+            answer => oracle.answer(answer),
+        }
+    };
+    let taking_none = relation_where_they(false)?;
+    if taking_none == Relation::Unknown {
+        return Ok(false);
+    }
+    let taking_all = relation_where_they(true)?;
+    Ok(taking_all != Relation::Unknown && taking_all != taking_none)
+}
+
+/// The predicates of `pair` no reading of it asks of a value, so that a decider knows
+/// which one each is and nothing of what it takes.
+///
+/// A decider asks a schema of a value in two ways alone: of a constant the pair names,
+/// `None` and the members of an enumeration among them (`PoolRelations::leaf_subtype`),
+/// and of a text of a pattern it holds (`PoolRelations::strings_admitted`). So a
+/// predicate is opaque where each refinement holding it, whatever its code answers, takes
+/// none of those constants, and no text where the pair holds a pattern. One a definition
+/// holds is left out, since a definition is read as it stands.
+pub(crate) fn opaque_predicates(
+    py: Python<'_>,
+    oracle: &PoolRelations<'_, '_>,
+    pair: [&Schema; 2],
+    literals: &[Py<PyAny>],
+    definitions: &[Schema],
+) -> FxHashSet<PredIx> {
+    let mut asked = FxHashSet::default();
+    let mut refined = Vec::new();
+    let mut named = Vec::new();
+    let mut holds_a_pattern = false;
+    for (mut pending, defined) in [(pair.to_vec(), false), (definitions.iter().collect(), true)] {
+        while let Some(node) = pending.pop() {
+            match node {
+                Schema::Refine { constraints, .. } => {
+                    holds_a_pattern |= constraints
+                        .iter()
+                        .any(|constraint| matches!(constraint, Constraint::Regex(_)));
+                    if defined {
+                        asked.extend(predicates_of(constraints));
+                    } else if predicates_of(constraints).next().is_some() {
+                        refined.push((node, constraints));
+                    }
+                }
+                Schema::Literal(_) | Schema::Instance(_) => named.push(node),
+                _ => {}
+            }
+            pushed_children(node, &mut pending);
+        }
+    }
+    if refined.is_empty() {
+        return FxHashSet::default();
+    }
+    let mut constants: Vec<Bound<'_, PyAny>> = vec![
+        py.None().into_bound(py),
+        py.Ellipsis().into_bound(py),
+        py.NotImplemented().into_bound(py),
+    ];
+    for node in named {
+        match node {
+            Schema::Literal(at) => {
+                constants.extend(literals.get(at.get()).map(|one| one.bind(py).clone()));
+            }
+            Schema::Instance(at) => {
+                let class = literals.get(at.get()).map(|class| class.bind(py));
+                let members = class.and_then(|class| oracle.enum_members(class));
+                constants.extend(members.into_iter().flatten());
+            }
+            _ => {}
+        }
+    }
+    let mut opaque = FxHashSet::default();
+    for (node, constraints) in refined {
+        let most = bounded_by_facts(oracle, node, Polarity::Widen, definitions);
+        let is_asked = constants
+            .iter()
+            .any(|constant| oracle.is_member(&most, constant) != Some(false))
+            || (holds_a_pattern
+                && !Schema::meet([most, Schema::Str]).is_empty_with(oracle, definitions));
+        if is_asked {
+            asked.extend(predicates_of(constraints));
+        } else {
+            opaque.extend(predicates_of(constraints));
+        }
+    }
+    opaque.retain(|at| !asked.contains(at));
+    opaque
+}
+
+/// The predicates among `constraints`.
+fn predicates_of(constraints: &[Constraint]) -> impl Iterator<Item = PredIx> + '_ {
+    constraints
+        .iter()
+        .filter_map(|constraint| match constraint {
+            Constraint::Predicate(at) => Some(*at),
+            _ => None,
+        })
+}
+
+/// Whether every atom of `schema` is one `known` takes, through every definition a
+/// reference reaches.
+fn holds_no_other(
+    schema: &Schema,
+    definitions: &[Schema],
+    known: &impl Fn(Atom<'_>) -> bool,
+) -> bool {
     let mut pending: Vec<&Schema> = vec![schema];
     let mut seen = vec![false; definitions.len()];
     while let Some(node) = pending.pop() {
         match node {
-            Schema::Instance(_) if oracle.atom_denotes_a_set(node) == Some(true) => {}
-            Schema::Instance(_) | Schema::AttrRecord { .. } | Schema::SelfRef(_) => return false,
-            Schema::Literal(index) => {
-                let whole = literals
-                    .get(index.get())
-                    .is_some_and(|constant| a_whole_set(constant.bind(py)));
-                if !whole {
-                    return false;
-                }
-            }
             Schema::Refine { constraints, .. } => {
-                for constraint in constraints.iter() {
-                    match constraint {
-                        Constraint::Predicate(_) => return false,
-                        Constraint::Ge(at)
-                        | Constraint::Gt(at)
-                        | Constraint::Le(at)
-                        | Constraint::Lt(at)
-                        | Constraint::MultipleOf(at) => {
-                            let plain = literals
-                                .get(at.get())
-                                .is_some_and(|operand| a_number_read_alike(operand.bind(py)));
-                            if !plain {
-                                return false;
-                            }
-                        }
-                        _ => {}
-                    }
+                if !constraints.iter().all(|one| known(Atom::Constraint(one))) {
+                    return false;
                 }
             }
             Schema::Ref(at) => {
@@ -356,6 +556,14 @@ pub(crate) fn walked_alike(
                         None => return false,
                     }
                 }
+            }
+            Schema::Literal(_)
+            | Schema::Instance(_)
+            | Schema::AttrRecord { .. }
+            | Schema::SelfRef(_)
+                if !known(Atom::Node(node)) =>
+            {
+                return false;
             }
             _ => {}
         }
@@ -375,6 +583,9 @@ fn pushed_children<'a>(node: &'a Schema, pending: &mut Vec<&'a Schema>) {
             pending.extend(shape.tail.as_deref());
         }
         Schema::Coll { element, .. } => pending.push(element),
+        Schema::AttrRecord { fields } => {
+            pending.extend(fields.iter().map(|attribute| &attribute.schema));
+        }
         Schema::KeyedMap { fields, defaults } => {
             pending.extend(fields.iter().map(|field| &field.schema));
             for clause in defaults.iter() {

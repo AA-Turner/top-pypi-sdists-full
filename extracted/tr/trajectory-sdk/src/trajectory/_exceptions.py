@@ -19,12 +19,16 @@ class APIError(TrajectoryError):
   message: str
   param: str | None
   request: httpx2.Request
+  retryable: bool | None
   type: str | None
 
   def __init__(self, message: str, request: httpx2.Request, body: object | None = None) -> None:
     super().__init__(message)
     self.body = body
     self.request = request
+    self.idempotency_key: str | None = request.headers.get("Idempotency-Key")
+    retryable = body.get("retryable") if isinstance(body, dict) else None
+    self.retryable = retryable if isinstance(retryable, bool) else None
     if isinstance(body, dict):
       self.code = _get_optional_string(body.get("code"))
       self.context = _get_optional_dict(body.get("context"))

@@ -2,55 +2,50 @@
 
 import logging
 import pathlib
-from typing import Any, Dict, List, Optional
+from typing import Any
 
+import hist.intervals
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
-import packaging.version
 
 from cabinetry.visualize import utils
 
-
 log = logging.getLogger(__name__)
-
-# handling of matplotlib<3.6
-if packaging.version.parse(mpl.__version__) < packaging.version.parse("3.6"):
-    MPL_STYLE = "seaborn-colorblind"  # pragma: no cover
-else:
-    MPL_STYLE = "seaborn-v0_8-colorblind"
 
 
 def data_mc(
-    histogram_dict_list: List[Dict[str, Any]],
+    histogram_dict_list: list[dict[str, Any]],
     total_model_unc: np.ndarray,
     bin_edges: np.ndarray,
     *,
-    figure_path: Optional[pathlib.Path] = None,
-    log_scale: Optional[bool] = None,
+    figure_path: pathlib.Path | None = None,
+    log_scale: bool | None = None,
     log_scale_x: bool = False,
     label: str = "",
-    colors: Optional[Dict[str, str]] = None,
+    colors: dict[str, str] | None = None,
     close_figure: bool = False,
 ) -> mpl.figure.Figure:
     """Draws a data/MC histogram with uncertainty bands and ratio panel.
 
+    Uncertainties for data points are drawn using the "Garwood" frequentist coverage
+    interval as provided by ``hist`` via ``hist.intervals.poisson_interval``.
+
     Args:
-        histogram_dict_list (List[Dict[str, Any]]): list of samples (with info stored in
+        histogram_dict_list (list[dict[str, Any]]): list of samples (with info stored in
             one dict per sample)
-        total_model_unc (np.ndarray): total model uncertainty, if specified this is used
-            instead of calculating it via sum in quadrature, defaults to None
+        total_model_unc (np.ndarray): total model uncertainty
         bin_edges (np.ndarray): bin edges of histogram
-        figure_path (Optional[pathlib.Path], optional): path where figure should be
+        figure_path (pathlib.Path | None, optional): path where figure should be
             saved, or None to not save it, defaults to None
-        log_scale (Optional[bool], optional): whether to use a logarithmic vertical
-            axis, defaults to None (automatically determine whether to use linear or log
+        log_scale (bool | None, optional): whether to use a logarithmic vertical axis,
+            defaults to None (automatically determine whether to use linear or log
             scale)
         log_scale_x (bool, optional): whether to use logarithmic horizontal axis,
             defaults to False
         label (str, optional): label written on the figure, defaults to ""
-        colors (Optional[Dict[str, str]], optional): map of sample names and colors to
-            use in plot, defaults to None (uses default colors)
+        colors (dict[str, str] | None, optional): map of sample names and colors to use
+            in plot, defaults to None (uses default colors)
         close_figure (bool, optional): whether to close each figure immediately after
             saving it, defaults to False (enable when producing many figures to avoid
             memory issues, prevents rendering in notebooks)
@@ -66,13 +61,16 @@ def data_mc(
     for h in histogram_dict_list:
         if h["isData"]:
             data_histogram_yields = h["yields"]
-            data_histogram_stdev = np.sqrt(data_histogram_yields)
+            # frequentist coverage interval
+            data_histogram_interval = hist.intervals.poisson_interval(
+                np.asarray(data_histogram_yields)
+            )
             data_label = h["label"]
         else:
             mc_histograms_yields.append(h["yields"])
             mc_labels.append(h["label"])
 
-    mpl.style.use(MPL_STYLE)
+    mpl.style.use("petroff10")
 
     fig = plt.figure(figsize=(6, 6), layout="constrained")
     gs = fig.add_gridspec(nrows=2, ncols=1, hspace=0, height_ratios=[3, 1])
@@ -138,7 +136,7 @@ def data_mc(
     data_container = ax1.errorbar(
         bin_centers_data,
         data_histogram_yields,
-        yerr=data_histogram_stdev,
+        yerr=np.abs(data_histogram_yields - data_histogram_interval),
         fmt="o",
         color="k",
     )
@@ -180,12 +178,14 @@ def data_mc(
 
     # data in ratio plot
     data_model_ratio = data_histogram_yields / total_yield
-    data_model_ratio_unc = data_histogram_stdev / total_yield
+    data_model_ratio_unc = (
+        np.abs(data_histogram_yields - data_histogram_interval) / total_yield
+    )
     # mask data in bins where total model yield is 0
     ax2.errorbar(
         bin_centers_data[nonzero_model_yield],
         data_model_ratio[nonzero_model_yield],
-        yerr=data_model_ratio_unc[nonzero_model_yield],
+        yerr=data_model_ratio_unc[:, nonzero_model_yield],
         fmt="o",
         color="k",
     )
@@ -200,19 +200,22 @@ def data_mc(
     if log_scale or (log_scale is None and (y_max / y_min) > 100):
         # log vertical axis scale and limits
         ax1.set_yscale("log")
-        ax1.set_ylim([y_min / 10, y_max * 10])
+        ax1.set_ylim(y_min / 10, y_max * 10)
         # add "_log" to the figure name if figure should be saved
         figure_path = utils._log_figure_path(figure_path)
     else:
         # do not use log scale
-        ax1.set_ylim([0, y_max * 1.5])  # 50% headroom
+        ax1.set_ylim(0, y_max * 1.5)  # 50% headroom
 
     # log scale for horizontal axes
     if log_scale_x:
         ax1.set_xscale("log")
         ax2.set_xscale("log")
 
-    # figure label (region name)
+    # figure label (region name and prediction label, truncate per line)
+    label = "\n".join(
+        [f"{line[:30]}..." if len(line) > 30 else line for line in label.split("\n")]
+    )
     at = mpl.offsetbox.AnchoredText(
         label,
         loc="upper left",
@@ -237,11 +240,11 @@ def data_mc(
     ax1.tick_params(direction="in", top=True, right=True, which="both")
 
     ax2.set_xlim(bin_edges[0], bin_edges[-1])
-    ax2.set_ylim([0.5, 1.5])
+    ax2.set_ylim(0.5, 1.5)
     ax2.set_xlabel(histogram_dict_list[0]["variable"])
     ax2.set_ylabel("data / model")
     ax2.set_yticks([0.5, 0.75, 1.0, 1.25, 1.5])
-    ax2.set_yticklabels([0.5, 0.75, 1.0, 1.25, ""])
+    ax2.set_yticklabels(["0.5", "0.75", "1.0", "1.25", ""])
     ax2.tick_params(axis="both", which="major", pad=8)
     ax2.tick_params(direction="in", top=True, right=True, which="both")
 
@@ -250,15 +253,15 @@ def data_mc(
 
 
 def templates(
-    nominal_histo: Dict[str, np.ndarray],
-    up_histo_orig: Dict[str, np.ndarray],
-    down_histo_orig: Dict[str, np.ndarray],
-    up_histo_mod: Dict[str, np.ndarray],
-    down_histo_mod: Dict[str, np.ndarray],
+    nominal_histo: dict[str, np.ndarray],
+    up_histo_orig: dict[str, np.ndarray],
+    down_histo_orig: dict[str, np.ndarray],
+    up_histo_mod: dict[str, np.ndarray],
+    down_histo_mod: dict[str, np.ndarray],
     bin_edges: np.ndarray,
     variable: str,
     *,
-    figure_path: Optional[pathlib.Path] = None,
+    figure_path: pathlib.Path | None = None,
     label: str = "",
     close_figure: bool = False,
 ) -> mpl.figure.Figure:
@@ -267,15 +270,15 @@ def templates(
     If a variation template is an empty dict, it is not drawn.
 
     Args:
-        nominal_histo (Dict[str, np.ndarray]): the nominal template
-        up_histo_orig (Dict[str, np.ndarray]): original "up" variation
-        down_histo_orig (Dict[str, np.ndarray]): original "down" variation
-        up_histo_mod (Dict[str, np.ndarray]): "up" variation after post-processing
-        down_histo_mod (Dict[str, np.ndarray]): "down" variation after post-processing
+        nominal_histo (dict[str, np.ndarray]): the nominal template
+        up_histo_orig (dict[str, np.ndarray]): original "up" variation
+        down_histo_orig (dict[str, np.ndarray]): original "down" variation
+        up_histo_mod (dict[str, np.ndarray]): "up" variation after post-processing
+        down_histo_mod (dict[str, np.ndarray]): "down" variation after post-processing
         bin_edges (np.ndarray): bin edges of histogram
         variable (str): variable name for the horizontal axis
-        figure_path (Optional[pathlib.Path], optional): path where figure should be
-            saved, or None to not save it, defaults to None
+        figure_path (pathlib.Path | None, optional): path where figure should be saved,
+            or None to not save it, defaults to None
         label (str, optional): label written on the figure, defaults to ""
         close_figure (bool, optional): whether to close each figure immediately after
             saving it, defaults to False (enable when producing many figures to avoid
@@ -287,7 +290,7 @@ def templates(
     bin_width = bin_edges[1:] - bin_edges[:-1]
     bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
 
-    mpl.style.use(MPL_STYLE)
+    mpl.style.use("petroff10")
     fig = plt.figure(figsize=(8, 6), layout="constrained")
     gs = fig.add_gridspec(nrows=2, ncols=1, hspace=0, height_ratios=[3, 1])
     ax1 = fig.add_subplot(gs[0])
@@ -409,19 +412,19 @@ def templates(
 
     max_yield = max(max(template["yields"]) for template in all_templates if template)
 
-    ax1.set_xlim([bin_edges[0], bin_edges[-1]])
-    ax1.set_ylim([0, max_yield * 1.75])
+    ax1.set_xlim(bin_edges[0], bin_edges[-1])
+    ax1.set_ylim(0, max_yield * 1.75)
     ax1.set_ylabel("events")
     ax1.set_xticklabels([])
     ax1.tick_params(axis="both", which="major", pad=8)  # tick label - axis padding
     ax1.tick_params(direction="in", top=True, right=True, which="both")
 
-    ax2.set_xlim([bin_edges[0], bin_edges[-1]])
-    ax2.set_ylim([0.5, 1.5])
+    ax2.set_xlim(bin_edges[0], bin_edges[-1])
+    ax2.set_ylim(0.5, 1.5)
     ax2.set_xlabel(variable)
     ax2.set_ylabel(f"variation / {'nominal' if not neg_nom_bin else 'abs(nominal)'}")
     ax2.set_yticks([0.5, 0.75, 1.0, 1.25, 1.5])
-    ax2.set_yticklabels([0.5, 0.75, 1.0, 1.25, ""])
+    ax2.set_yticklabels(["0.5", "0.75", "1.0", "1.25", ""])
     ax2.tick_params(axis="both", which="major", pad=8)
     ax2.tick_params(direction="in", top=True, right=True, which="both")
 
@@ -430,21 +433,21 @@ def templates(
 
 
 def modifier_grid(
-    grid_list: List[np.ndarray],
-    axis_labels: List[List[str]],
-    category_map: Dict[int, str],
-    figure_path: Optional[pathlib.Path] = None,
+    grid_list: list[np.ndarray],
+    axis_labels: list[list[str]],
+    category_map: dict[int, str],
+    figure_path: pathlib.Path | None = None,
     close_figure: bool = False,
 ) -> mpl.figure.Figure:
     """Draws a grid of modifiers per channel, sample and parameter.
 
     Args:
-        grid_list (List[np.ndarray]): list of 2d grids with modifier information
-        axis_labels (List[List[str]]): list with axis labels for the three axes in order
+        grid_list (list[np.ndarray]): list of 2d grids with modifier information
+        axis_labels (list[list[str]]): list with axis labels for the three axes in order
             (first axis is grid label, second and third are axes per grid)
-        category_map (Dict[int, str]): translation of integer values in grid to labels
-        figure_path (Optional[pathlib.Path], optional): path where figure should be
-            saved, or None to not save it, defaults to None
+        category_map (dict[int, str]): translation of integer values in grid to labels
+        figure_path (pathlib.Path | None, optional): path where figure should be saved,
+            or None to not save it, defaults to None
         close_figure (bool, optional): whether to close each figure immediately after
             saving it, defaults to False (enable when producing many figures to avoid
             memory issues, prevents rendering in notebooks)
@@ -491,7 +494,7 @@ def modifier_grid(
             tick.set_horizontalalignment("right")
 
     # construct colobar with category labels
-    formatter = plt.FuncFormatter(lambda val, _: category_map[val])
+    formatter = mpl.ticker.FuncFormatter(lambda val, _: category_map[val])
     _ = fig.colorbar(
         im, ax=ax.ravel().tolist(), ticks=np.arange(len(category_map)), format=formatter
     )

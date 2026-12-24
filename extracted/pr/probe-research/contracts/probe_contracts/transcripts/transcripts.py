@@ -228,18 +228,21 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 #: contained a task-notification, 6.2% slash-command plumbing, 5.2% the
 #: local-command caveat, 4.8% an entire injected skill body.
 _HARNESS_BLOCKS = [
-    re.compile(r"<task-notification>.*?</task-notification>", re.S),
-    re.compile(r"<system-reminder>.*?</system-reminder>", re.S),
-    re.compile(r"<local-command-caveat>.*?</local-command-caveat>", re.S),
-    re.compile(r"<local-command-(?:stdout|stderr)>.*?</local-command-(?:stdout|stderr)>", re.S),
-    re.compile(r"</?command-(?:name|message|args)>", re.S),
-    re.compile(r"<codex_internal_context>.*?</codex_internal_context>", re.S),
+    (re.compile(r"<task-notification>.*?</task-notification>", re.S), ("</task-notification>",)),
+    (re.compile(r"<system-reminder>.*?</system-reminder>", re.S), ("</system-reminder>",)),
+    (re.compile(r"<local-command-caveat>.*?</local-command-caveat>", re.S), ("</local-command-caveat>",)),
+    (
+        re.compile(r"<local-command-(?:stdout|stderr)>.*?</local-command-(?:stdout|stderr)>", re.S),
+        ("</local-command-stdout>", "</local-command-stderr>"),
+    ),
+    (re.compile(r"<codex_internal_context>.*?</codex_internal_context>", re.S), ("</codex_internal_context>",)),
 ]
+_COMMAND_TAG = re.compile(r"</?command-(?:name|message|args)>")
 
 #: A whole injected document rather than an envelope around one: when a skill
 #: fires, its body arrives as a user turn. There is no user text to preserve, so
 #: the turn goes rather than being trimmed.
-_INJECTED_DOCUMENT = re.compile(r"^\s*Base directory for this skill:", re.M)
+_INJECTED_DOCUMENT = re.compile(r"^[^\S\n]*Base directory for this skill:", re.M)
 
 
 def _strip_harness(text: str) -> str:
@@ -251,9 +254,11 @@ def _strip_harness(text: str) -> str:
     """
     if _INJECTED_DOCUMENT.search(text):
         return ""
-    for pattern in _HARNESS_BLOCKS:
-        text = pattern.sub(" ", text)
-    return text.strip()
+    for pattern, closing_tags in _HARNESS_BLOCKS:
+        # Up to the last closing tag: past it none closes, and looking for an end from each is slow.
+        end = max(text.rfind(tag) + len(tag) if tag in text else 0 for tag in closing_tags)
+        text = pattern.sub(" ", text[:end]) + text[end:]
+    return _COMMAND_TAG.sub(" ", text).strip()
 
 
 def _render_tool_use(block: dict[str, Any]) -> str:

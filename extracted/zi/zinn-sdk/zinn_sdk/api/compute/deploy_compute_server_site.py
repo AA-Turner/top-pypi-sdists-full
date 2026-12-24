@@ -97,11 +97,12 @@ def sync_detailed(
     `app_needs_4gb_memory`, `strapi_needs_4gb_memory`, `n8n_needs_4gb_memory`, `licence_key_required`,
     `licence_key_invalid`, `licence_key_not_taken`, `licence_store_unavailable`,
     `licence_source_invalid`, `licence_from_us_and_own_key`, `licence_from_us_unavailable`,
-    `licence_from_us_sold_out`) and, where one input is at fault, `details[0].field`. `product_line`
-    builds the site as `mainstream` (the default) or `footprint_free`: a Footprint-Free site keeps its
-    line's CDN rotation (or the account's own connected CDN), IP-hiding DNS and origin lock on this
-    server. The deploy is audit-logged as `compute.server.site_deployed`. Requires `sites.create`; `404`
-    for a server that is not the caller's.
+    `licence_from_us_sold_out`, `drupal_major_not_available`) and, where one input is at fault,
+    `details[0].field`. `product_line` builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -145,11 +146,12 @@ def sync(
     `app_needs_4gb_memory`, `strapi_needs_4gb_memory`, `n8n_needs_4gb_memory`, `licence_key_required`,
     `licence_key_invalid`, `licence_key_not_taken`, `licence_store_unavailable`,
     `licence_source_invalid`, `licence_from_us_and_own_key`, `licence_from_us_unavailable`,
-    `licence_from_us_sold_out`) and, where one input is at fault, `details[0].field`. `product_line`
-    builds the site as `mainstream` (the default) or `footprint_free`: a Footprint-Free site keeps its
-    line's CDN rotation (or the account's own connected CDN), IP-hiding DNS and origin lock on this
-    server. The deploy is audit-logged as `compute.server.site_deployed`. Requires `sites.create`; `404`
-    for a server that is not the caller's.
+    `licence_from_us_sold_out`, `drupal_major_not_available`) and, where one input is at fault,
+    `details[0].field`. `product_line` builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -188,11 +190,12 @@ async def asyncio_detailed(
     `app_needs_4gb_memory`, `strapi_needs_4gb_memory`, `n8n_needs_4gb_memory`, `licence_key_required`,
     `licence_key_invalid`, `licence_key_not_taken`, `licence_store_unavailable`,
     `licence_source_invalid`, `licence_from_us_and_own_key`, `licence_from_us_unavailable`,
-    `licence_from_us_sold_out`) and, where one input is at fault, `details[0].field`. `product_line`
-    builds the site as `mainstream` (the default) or `footprint_free`: a Footprint-Free site keeps its
-    line's CDN rotation (or the account's own connected CDN), IP-hiding DNS and origin lock on this
-    server. The deploy is audit-logged as `compute.server.site_deployed`. Requires `sites.create`; `404`
-    for a server that is not the caller's.
+    `licence_from_us_sold_out`, `drupal_major_not_available`) and, where one input is at fault,
+    `details[0].field`. `product_line` builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -234,11 +237,12 @@ async def asyncio(
     `app_needs_4gb_memory`, `strapi_needs_4gb_memory`, `n8n_needs_4gb_memory`, `licence_key_required`,
     `licence_key_invalid`, `licence_key_not_taken`, `licence_store_unavailable`,
     `licence_source_invalid`, `licence_from_us_and_own_key`, `licence_from_us_unavailable`,
-    `licence_from_us_sold_out`) and, where one input is at fault, `details[0].field`. `product_line`
-    builds the site as `mainstream` (the default) or `footprint_free`: a Footprint-Free site keeps its
-    line's CDN rotation (or the account's own connected CDN), IP-hiding DNS and origin lock on this
-    server. The deploy is audit-logged as `compute.server.site_deployed`. Requires `sites.create`; `404`
-    for a server that is not the caller's.
+    `licence_from_us_sold_out`, `drupal_major_not_available`) and, where one input is at fault,
+    `details[0].field`. `product_line` builds the site as `mainstream` (the default) or
+    `footprint_free`: a Footprint-Free site keeps its line's CDN rotation (or the account's own
+    connected CDN), IP-hiding DNS and origin lock on this server. The deploy is audit-logged as
+    `compute.server.site_deployed`. Requires `sites.create`; `404` for a server that is not the
+    caller's.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

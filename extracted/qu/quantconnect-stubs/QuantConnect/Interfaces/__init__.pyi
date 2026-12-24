@@ -318,7 +318,7 @@ class IMapFileProvider(metaclass=abc.ABCMeta):
 
     def retrieve_all_mapped_symbol_in_date_range(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security]) -> typing.Sequence[QuantConnect.Data.Auxiliary.SymbolDateRange]:
         """
-        Retrieves all Symbol from map files based on specific Symbol.
+        Retrieves all Symbols from map files based on a specific Symbol.
         
         :param symbol: The symbol to get MapFileResolver and generate new Symbol.
         :returns: An enumerable collection of SymbolDateRange.
@@ -327,10 +327,10 @@ class IMapFileProvider(metaclass=abc.ABCMeta):
 
     def retrieve_symbol_historical_definitions_in_date_range(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], start_date_time: typing.Union[datetime.datetime, datetime.date], end_date_time: typing.Union[datetime.datetime, datetime.date]) -> typing.Sequence[QuantConnect.Data.Auxiliary.TickerDateRange]:
         """
-        Some historical provider supports ancient data. In fact, the ticker could be restructured to new one.
+        Some historical providers support ancient data. In fact, the ticker could be restructured to a new one.
         
         :param symbol: Represents a unique security identifier
-        :param start_date_time: The date since we began our search for the historical name of the symbol.
+        :param start_date_time: The date from which we began our search for the historical name of the symbol.
         :param end_date_time: The end date and time of the historical data range.
         :returns: An enumerable collection of tuples containing symbol ticker, start date and time, and end date and time
         representing the historical definitions of the symbol within the specified time range.
@@ -533,9 +533,9 @@ class IExtendedDictionary(typing.Generic[QuantConnect_Interfaces_IExtendedDictio
 
     def items(self) -> typing.List[typing.Tuple[QuantConnect_Interfaces_IExtendedDictionary_TKey, QuantConnect_Interfaces_IExtendedDictionary_TValue]]:
         """
-        Returns a view object that displays a list of dictionary's (key, value) tuple pairs.
+        Returns a view object that displays a list of the dictionary's (key, value) tuple pairs.
         
-        :returns: Returns a view object that displays a list of a given dictionary's (key, value) tuple pair.
+        :returns: Returns a view object that displays a list of a given dictionary's (key, value) tuple pairs.
         """
         ...
 
@@ -544,7 +544,7 @@ class IExtendedDictionary(typing.Generic[QuantConnect_Interfaces_IExtendedDictio
         Returns a view object that displays a list of all the keys in the dictionary
         
         :returns: Returns a view object that displays a list of all the keys.
-        When the dictionary is changed, the view object also reflect these changes.
+        When the dictionary is changed, the view object also reflects these changes.
         """
         ...
 
@@ -577,7 +577,7 @@ class IExtendedDictionary(typing.Generic[QuantConnect_Interfaces_IExtendedDictio
         
         :returns: Returns an arbitrary element (key, value) pair from the dictionary
         removes an arbitrary element(the same element which is returned) from the dictionary.
-        Note: Arbitrary elements and random elements are not same.The popitem() doesn't return a random element.
+        Note: Arbitrary elements and random elements are not the same.The popitem() doesn't return a random element.
         """
         ...
 
@@ -606,7 +606,7 @@ class IExtendedDictionary(typing.Generic[QuantConnect_Interfaces_IExtendedDictio
 
     def update(self, other: typing.Any) -> None:
         """
-        Updates the dictionary with the elements from the another dictionary object or from an iterable of key/value pairs.
+        Updates the dictionary with the elements from another dictionary object or from an iterable of key/value pairs.
         The update() method adds element(s) to the dictionary if the key is not in the dictionary.If the key is in the dictionary, it updates the key with the new value.
         
         :param other: Takes either a dictionary or an iterable object of key/value pairs (generally tuples).
@@ -1192,7 +1192,7 @@ class IApi(System.IDisposable, metaclass=abc.ABCMeta):
 
     def get_algorithm_status(self, algorithm_id: str) -> QuantConnect.AlgorithmControl:
         """
-        Get the algorithm current status, active or cancelled from the user
+        Get the algorithm's current status, active or cancelled from the user
         
         :param algorithm_id: 
         """
@@ -1236,7 +1236,7 @@ class IApi(System.IDisposable, metaclass=abc.ABCMeta):
         Get a list of backtest summaries for a specific project id
         
         :param project_id: Project id to search
-        :param include_statistics: True for include statistics in the response, false otherwise
+        :param include_statistics: True to include statistics in the response, false otherwise
         :returns: BacktestList container for list of backtests.
         """
         ...
@@ -1364,7 +1364,7 @@ class IApi(System.IDisposable, metaclass=abc.ABCMeta):
         Read a compile packet job result.
         
         :param project_id: Project id we sent for compile
-        :param compile_id: Compile id return from the creation request
+        :param compile_id: Compile id returned from the creation request
         :returns: Compile object result.
         """
         ...
@@ -1692,7 +1692,7 @@ class IObjectStore(System.IDisposable, typing.Iterable[System.Collections.Generi
     @property
     @abc.abstractmethod
     def keys(self) -> System.Collections.Generic.ICollection[str]:
-        """Returns the file paths present in the object store. This is specially useful not to load the object store into memory"""
+        """Returns the file paths present in the object store. This is especially useful not to load the object store into memory"""
         ...
 
     def clear(self) -> None:
@@ -1767,7 +1767,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
     @property
     @abc.abstractmethod
     def insights_generated(self) -> _EventContainer[typing.Callable[[QuantConnect.Interfaces.IAlgorithm, QuantConnect.Algorithm.Framework.Alphas.GeneratedInsightsCollection], typing.Any], typing.Any]:
-        """Event fired when an algorithm generates a insight"""
+        """Event fired when an algorithm generates an insight"""
         ...
 
     @insights_generated.setter
@@ -1784,7 +1784,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
     @abc.abstractmethod
     def subscription_manager(self) -> QuantConnect.Data.SubscriptionManager:
         """
-        Data subscription manager controls the information and subscriptions the algorithms receives.
+        Data subscription manager controls the information and subscriptions the algorithm receives.
         Subscription configurations can be added through the Subscription Manager.
         """
         ...
@@ -1826,7 +1826,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
     @property
     @abc.abstractmethod
     def transactions(self) -> QuantConnect.Securities.SecurityTransactionManager:
-        """Security transaction manager class controls the store and processing of orders."""
+        """Security transaction manager class controls the storage and processing of orders."""
         ...
 
     @property
@@ -1921,7 +1921,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
     @property
     @abc.abstractmethod
     def name_updated(self) -> _EventContainer[typing.Callable[[QuantConnect.Interfaces.IAlgorithm, str], typing.Any], typing.Any]:
-        """Event fired algorithm's name is changed"""
+        """Event fired when the algorithm's name is changed"""
         ...
 
     @name_updated.setter
@@ -2206,7 +2206,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
     @overload
     def create_option_chain(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], filter: typing.Any, universe_settings: QuantConnect.Data.UniverseSelection.UniverseSettings = None) -> QuantConnect.Data.UniverseSelection.OptionChainUniverse:
         """
-        Creates a OptionChainUniverse for a given symbol
+        Creates an OptionChainUniverse for a given symbol
         
         :param symbol: Symbol of the option
         :param filter: The option filter to use
@@ -2218,7 +2218,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
     @overload
     def create_option_chain(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], filter: typing.Callable[[QuantConnect.Securities.OptionFilterUniverse], QuantConnect.Securities.OptionFilterUniverse], universe_settings: QuantConnect.Data.UniverseSelection.UniverseSettings = None) -> QuantConnect.Data.UniverseSelection.OptionChainUniverse:
         """
-        Creates a OptionChainUniverse for a given symbol
+        Creates an OptionChainUniverse for a given symbol
         
         :param symbol: Symbol of the option
         :param filter: The option filter to use
@@ -2265,7 +2265,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
     @overload
     def get_last_known_prices(self, symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security]) -> typing.Sequence[QuantConnect.Data.BaseData]:
         """
-        Yields data to warmup a security for all it's subscribed data types
+        Yields data to warmup a security for all its subscribed data types
         
         :param symbol: The symbol for which to retrieve historical data
         :returns: Securities historical data.
@@ -2388,7 +2388,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
 
     def on_delistings(self, delistings: QuantConnect.Data.Market.Delistings) -> None:
         """
-        Event handler to be called when there's been a delistings event
+        Event handler to be called when there's been a delisting event
         
         :param delistings: The current time slice delistings
         """
@@ -2485,7 +2485,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
     def post_initialize(self) -> None:
         """
         Called by setup handlers after Initialize and allows the algorithm a chance to organize
-        the data gather in the Initialize method
+        the data gathered in the Initialize method
         """
         ...
 
@@ -2707,7 +2707,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
         """
         Set the runtime error
         
-        :param exception: Represents error that occur during execution
+        :param exception: Represents errors that occur during execution
         """
         ...
 
@@ -2750,7 +2750,7 @@ class IAlgorithm(QuantConnect.Interfaces.ISecurityInitializerProvider, QuantConn
         :param symbol: Symbol to check if shortable
         :param short_quantity: Order's quantity to check if it is currently shortable, taking into account current holdings and open orders
         :param update_order_id: Optionally the id of the order being updated. When updating an order
-        we want to ignore it's submitted short quantity and use the new provided quantity to determine if we
+        we want to ignore its submitted short quantity and use the newly provided quantity to determine if we
         can perform the update
         :returns: True if the symbol can be shorted by the requested quantity.
         """
@@ -2844,7 +2844,7 @@ class IBrokerage(QuantConnect.Interfaces.IBrokerageCashSynchronizer, System.IDis
     @property
     @abc.abstractmethod
     def orders_status_changed(self) -> _EventContainer[typing.Callable[[System.Object, typing.List[QuantConnect.Orders.OrderEvent]], typing.Any], typing.Any]:
-        """Event that fires each time the status for a list of orders change"""
+        """Event that fires each time the status for a list of orders changes"""
         ...
 
     @orders_status_changed.setter
@@ -2854,7 +2854,7 @@ class IBrokerage(QuantConnect.Interfaces.IBrokerageCashSynchronizer, System.IDis
     @property
     @abc.abstractmethod
     def order_updated(self) -> _EventContainer[typing.Callable[[System.Object, QuantConnect.Orders.OrderUpdateEvent], typing.Any], typing.Any]:
-        """Event that fires each time an order is updated in the brokerage side"""
+        """Event that fires each time an order is updated on the brokerage side"""
         ...
 
     @order_updated.setter
@@ -3093,7 +3093,7 @@ class IBusyCollection(typing.Generic[QuantConnect_Interfaces_IBusyCollection_T],
     def wait_handle(self) -> System.Threading.WaitHandle:
         """
         Gets a wait handle that can be used to wait until this instance is done
-        processing all of it's item
+        processing all of its items
         """
         ...
 
@@ -3124,7 +3124,7 @@ class IBusyCollection(typing.Generic[QuantConnect_Interfaces_IBusyCollection_T],
         Adds the items to this collection
         
         :param item: The item to be added
-        :param cancellation_token: A cancellation token to observer
+        :param cancellation_token: A cancellation token to observe
         """
         ...
 
@@ -3146,7 +3146,7 @@ class IBusyCollection(typing.Generic[QuantConnect_Interfaces_IBusyCollection_T],
         """
         Provides a consuming enumerable for items in this collection.
         
-        :param cancellation_token: A cancellation token to observer
+        :param cancellation_token: A cancellation token to observe
         :returns: An enumerable that removes and returns items from the collection.
         """
         ...
@@ -3166,7 +3166,7 @@ class IDataCacheProvider(System.IDisposable, metaclass=abc.ABCMeta):
         Fetch data from the cache
         
         :param key: A string representing the key of the cached data
-        :returns: An Stream of the cached data.
+        :returns: A Stream of the cached data.
         """
         ...
 
@@ -3220,20 +3220,20 @@ class ISubscriptionDataConfigService(QuantConnect.Interfaces.ISubscriptionDataCo
         
         :param symbol_security_type: The SecurityType used to determine the types
         :param resolution: The resolution of the data requested
-        :param is_canonical: Indicates whether the security is Canonical (future and options)
+        :param is_canonical: Indicates whether the security is Canonical (futures and options)
         :returns: Types that should be added to the SubscriptionDataConfig.
         """
         ...
 
 
 class ISignalExportTarget(System.IDisposable, metaclass=abc.ABCMeta):
-    """Interface to send positions holdings to different 3rd party API's"""
+    """Interface to send position holdings to different 3rd party APIs"""
 
     def send(self, parameters: QuantConnect.Algorithm.Framework.Portfolio.SignalExports.SignalExportTargetParameters) -> bool:
         """
-        Sends user's positions to certain 3rd party API
+        Sends user's positions to a certain 3rd party API
         
-        :param parameters: Holdings the user have defined to be sent to certain 3rd party API and the algorithm being ran
+        :param parameters: Holdings the user has defined to be sent to a certain 3rd party API and the algorithm being run
         """
         ...
 
@@ -3253,7 +3253,7 @@ class IAlgorithmSubscriptionManager(QuantConnect.Interfaces.ISubscriptionDataCon
 
 
 class MessagingHandlerInitializeParameters(System.Object):
-    """Parameters required to initialize a IMessagingHandler instance"""
+    """Parameters required to initialize an IMessagingHandler instance"""
 
     @property
     def api(self) -> QuantConnect.Interfaces.IApi:

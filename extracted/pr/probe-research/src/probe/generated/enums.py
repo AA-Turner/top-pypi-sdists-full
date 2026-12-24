@@ -32,6 +32,13 @@ class AccessMode(StrEnum):
     restricted = 'restricted'
 
 
+class AccessResult(StrEnum):
+    ok = 'ok'
+    denied = 'denied'
+    error = 'error'
+    skipped = 'skipped'
+
+
 class AccessSetting(StrEnum):
     """
     One dimension of a node's rule (0221): who may READ it, or who may WRITE it.
@@ -207,7 +214,7 @@ class AnswerStyle(StrEnum):
 
 class ArtifactKind(StrEnum):
     """
-    The eleven kinds an artifact can be.
+    The twelve kinds an artifact can be.
     """
 
     checkpoint = 'checkpoint'
@@ -671,6 +678,11 @@ class ClientUpdateStatus(StrEnum):
     required = 'required'
 
 
+class CloudProvider(StrEnum):
+    aws = 'aws'
+    gcp = 'gcp'
+
+
 class ClusterKind(StrEnum):
     kubernetes = 'kubernetes'
     slurm = 'slurm'
@@ -822,6 +834,13 @@ class Op(StrEnum):
     field___1 = '<='
     field__2 = '>'
     field___2 = '>='
+
+
+class ConnectionStatus(StrEnum):
+    unverified = 'unverified'
+    verified = 'verified'
+    degraded = 'degraded'
+    failed = 'failed'
 
 
 class ContributionSource(StrEnum):
@@ -1342,6 +1361,7 @@ class FailureEvidence(StrEnum):
     memory = 'memory'
     log_tail = 'log_tail'
     exit_code = 'exit_code'
+    close = 'close'
     none = 'none'
 
 
@@ -1581,6 +1601,16 @@ class Outcome(StrEnum):
     launch_failed = 'launch_failed'
 
 
+class ImportedTracker(StrEnum):
+    """
+    Who wrote a file a folder import brought: `meta.backfill.tracker`, absent when the import could not tell.
+    """
+
+    mlflow = 'mlflow'
+    wandb = 'wandb'
+    own = 'own'
+
+
 class IndexCorpus(StrEnum):
     """
     The /v1/search corpus filter vocabulary.
@@ -1761,6 +1791,19 @@ class LeftInPlaceKind(StrEnum):
     runs_submit_key = 'runs_submit_key'
 
 
+class LegacyKeyOwner(StrEnum):
+    """
+    Whose live capture keys (`ros_ing_`) this machine still holds for the agent (D17).
+
+    The tap swaps an agent's `.token` for the machine key only on `none` or `same`: a key of another team or
+    person on this machine stays, so an agent's transcripts never move to another team.
+    """
+
+    none = 'none'
+    same = 'same'
+    other = 'other'
+
+
 class LibraryGroup(StrEnum):
     week = 'week'
     none = 'none'
@@ -1894,11 +1937,17 @@ class LiveState(StrEnum):
 
 class LivenessProtocol(StrEnum):
     """
-    `runs.liveness_protocol` (0271). NULL reads as LEGACY.
+    `runs.liveness_protocol`. NULL reads as LEGACY.
     """
 
     leases = 'leases'
     legacy = 'legacy'
+
+
+class LocationPurpose(StrEnum):
+    dataset = 'dataset'
+    scratch = 'scratch'
+    heldout = 'heldout'
 
 
 class LockReason(StrEnum):
@@ -2010,6 +2059,7 @@ class MessageCode(StrEnum):
     data_refused = 'data_refused'
     ingest_backlog = 'ingest_backlog'
     credential_ended = 'credential_ended'
+    credential_wrong_machine = 'credential_wrong_machine'
     update_recommended = 'update_recommended'
     maintenance = 'maintenance'
     incident = 'incident'
@@ -2577,6 +2627,7 @@ class PinKind(StrEnum):
     parallel_coordinates = 'parallel_coordinates'
     visual = 'visual'
     run = 'run'
+    experiment = 'experiment'
 
 
 class PingEvent(StrEnum):
@@ -2997,6 +3048,15 @@ class ReleaseState(StrEnum):
     intent = 'intent'
     withdrawn = 'withdrawn'
     gone = 'gone'
+
+
+class ReleasedSlot(StrEnum):
+    """
+    An old per-purpose key the client says it no longer needs on this machine.
+    """
+
+    mcp = 'mcp'
+    companion = 'companion'
 
 
 class Representation(StrEnum):
@@ -3850,6 +3910,16 @@ class UpgradeCheckoutStatus(StrEnum):
     upgraded = 'upgraded'
     payment_failed = 'payment_failed'
     unavailable = 'unavailable'
+
+
+class UpgradeStatus(StrEnum):
+    """
+    What the call did to the calling key.
+    """
+
+    promoted = 'promoted'
+    minted = 'minted'
+    current = 'current'
 
 
 class UsageKind(StrEnum):

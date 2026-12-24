@@ -16,14 +16,12 @@ from ...config_flags import check_flag
 from ...constants import (
     CARLA_BICYCLE_BLUEPRINTS,
     DEFAULT_TM_PORT,
-    FIXED_DELTA_SECONDS,
 )
 from ..config import check_port
 from ..fidelity import MesoscopicConfig, _number
 from ...utils.cache_dir import user_cache_dir
 from ...value_text import shown
 from ..parameters import BICYCLE_PARAMETER_BACKENDS
-from .signal_states import sumo_step
 
 __all__ = [
     "AmbientTrafficConfig",
@@ -235,10 +233,25 @@ def resolve_cache_dir(cache_dir: Optional[str]) -> Path:
 
 def _demand_period(per_hour: float, period_s: Optional[float]) -> float:
     """Seconds between two generated trips: *period_s*, or one hour over
-    *per_hour* (a rate of 0 is read as one trip in 1e6 hours)."""
+    *per_hour*.
+
+    A rate of 0 (and no *period_s*) means no trips at all: the backend
+    generates none (:func:`_generates_demand`), since ``randomTrips.py``
+    departs its first trip at the start of its window whatever the period
+    (#4111).  The period it is read as here, one trip in 1e6 hours, only keeps
+    the division finite."""
     if period_s is not None:
         return float(period_s)
     return 3600.0 / max(float(per_hour), 1e-6)
+
+
+def _generates_demand(
+    enabled: bool, per_hour: float, period_s: Optional[float]
+) -> bool:
+    """Whether a demand generates any trips: *enabled*, with a *period_s* or
+    a rate above 0.  A rate of 0 without a period generates none, as
+    ``enabled: false`` does (#4111)."""
+    return enabled and (period_s is not None or per_hour > 0.0)
 
 
 def _check_demand(
@@ -264,7 +277,8 @@ class AmbientTrafficConfig:
             sources add (``TrafficSourceAction``), and a ``route_path``
             demand, when one is given: nothing joins the run that the run did
             not ask for.
-        vehicles_per_hour: Trips generated per hour of simulated time.
+        vehicles_per_hour: Trips generated per hour of simulated time; 0 (without
+            ``period_s``) generates no trips, as ``enabled: false``.
         period_s: Seconds between two trips; overrides ``vehicles_per_hour``.
         end_s: Seconds of demand to generate.
         fringe_factor: ``randomTrips.py``'s weight on trips starting and ending
@@ -303,6 +317,11 @@ class AmbientTrafficConfig:
         """Seconds between two generated trips."""
         return _demand_period(self.vehicles_per_hour, self.period_s)
 
+    def generates(self) -> bool:
+        """Whether any trips are generated: ``enabled``, with a ``period_s``
+        or a ``vehicles_per_hour`` above 0 (#4111)."""
+        return _generates_demand(self.enabled, self.vehicles_per_hour, self.period_s)
+
     @classmethod
     def from_mapping(cls, mapping: Mapping[str, Any]) -> "AmbientTrafficConfig":
         """Return a config built from a plain mapping (e.g. a Hydra node)."""
@@ -320,7 +339,8 @@ class PedestrianConfig:
     Attributes:
         enabled: Generate any at all.  They walk the network's footways, so a
             network without any has none to walk.
-        persons_per_hour: Walks generated per hour of simulated time.
+        persons_per_hour: Walks generated per hour of simulated time; 0 (without
+            ``period_s``) generates no walks, as ``enabled: false``.
         period_s: Seconds between two walks; overrides ``persons_per_hour``.
         end_s: Seconds of demand to generate.
         max_distance_m: The longest walk generated, metres; ``.inf`` for no
@@ -366,6 +386,11 @@ class PedestrianConfig:
         """Seconds between two generated walks."""
         return _demand_period(self.persons_per_hour, self.period_s)
 
+    def generates(self) -> bool:
+        """Whether any walks are generated: ``enabled``, with a ``period_s``
+        or a ``persons_per_hour`` above 0 (#4111)."""
+        return _generates_demand(self.enabled, self.persons_per_hour, self.period_s)
+
     @classmethod
     def from_mapping(cls, mapping: Mapping[str, Any]) -> "PedestrianConfig":
         """Return a config built from a plain mapping (e.g. a Hydra node)."""
@@ -394,7 +419,8 @@ class BicycleConfig:
 
     Attributes:
         enabled: Generate any at all.
-        bicycles_per_hour: Rides generated per hour of simulated time.
+        bicycles_per_hour: Rides generated per hour of simulated time; 0 (without
+            ``period_s``) generates no rides, as ``enabled: false``.
         period_s: Seconds between two rides; overrides ``bicycles_per_hour``.
         end_s: Seconds of demand to generate.
         min_distance_m: The shortest ride generated, metres (between where it
@@ -467,6 +493,11 @@ class BicycleConfig:
     def period(self) -> float:
         """Seconds between two generated rides."""
         return _demand_period(self.bicycles_per_hour, self.period_s)
+
+    def generates(self) -> bool:
+        """Whether any rides are generated: ``enabled``, with a ``period_s``
+        or a ``bicycles_per_hour`` above 0 (#4111)."""
+        return _generates_demand(self.enabled, self.bicycles_per_hour, self.period_s)
 
     @classmethod
     def from_mapping(cls, mapping: Mapping[str, Any]) -> "BicycleConfig":
@@ -762,9 +793,7 @@ class SumoBackendConfig:
         self.step_length_s = _check_positive_or_null(
             "traffic.options.step_length_s", self.step_length_s
         )
-        # Against the tick the runner gives the world, before the run starts
-        # CARLA: prepare() checks it again against the tick it is handed.
-        sumo_step(FIXED_DELTA_SECONDS, self.step_length_s)
+        # prepare() checks divisibility against the actual world tick.
         self.warmup_s = _check_not_negative("traffic.options.warmup_s", self.warmup_s)
         self.spawn_radius_m = _check_positive_or_null(
             "traffic.options.spawn_radius_m", self.spawn_radius_m

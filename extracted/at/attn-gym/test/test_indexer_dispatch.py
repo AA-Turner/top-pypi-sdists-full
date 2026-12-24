@@ -2,7 +2,7 @@
 
 import sys
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 import torch
@@ -50,11 +50,8 @@ def require_backend(backend: str | None = None) -> str:
         ((9, 0), "cute", "cute"),
     ],
 )
-@pytest.mark.parametrize("fails", [False, True])
 @pytest.mark.parametrize("deterministic", [False, True])
-def test_backend_dispatch_uses_input_device(
-    monkeypatch, capability, backend, expected, fails, deterministic
-):
+def test_backend_dispatch_uses_input_device(monkeypatch, capability, backend, expected, deterministic):
     """Dispatch once on the input device and propagate launch errors without retrying.
 
     CuTe receives the run-time deterministic-algorithms setting; Triton is always
@@ -63,15 +60,11 @@ def test_backend_dispatch_uses_input_device(
     q = torch.empty(1, 2, 2, 16)
     k = torch.empty(1, 2, 16)
     weights = torch.empty(1, 2, 2)
-    failure = RuntimeError("selected backend failed")
-    launch = Mock(
-        return_value=torch.empty(1, 2, 1, dtype=torch.int32),
-        side_effect=failure if fails else None,
-    )
+    launch = Mock(return_value=torch.empty(1, 2, 1, dtype=torch.int32))
     other = Mock(side_effect=AssertionError("the nonselected backend ran"))
-    device_capability = Mock(return_value=capability)
-    monkeypatch.setattr(torch.cuda, "get_device_capability", device_capability)
     monkeypatch.setattr(arch, "cutedsl_targets_rubin", lambda: True)
+    device_capability = Mock(side_effect=lambda device: runs_sm100_kernels(capability))
+    monkeypatch.setattr(ops, "device_runs_sm100_kernels", device_capability)
     monkeypatch.setattr(torch, "are_deterministic_algorithms_enabled", lambda: deterministic)
     for name in ("cute", "triton"):
         monkeypatch.setitem(
@@ -79,34 +72,54 @@ def test_backend_dispatch_uses_input_device(
             f"attn_gym.sparse.indexer.impl.{name}",
             SimpleNamespace(launch=launch if name == expected else other),
         )
-    if fails:
-        with pytest.raises(RuntimeError) as exc:
-            ops._indexer_cuda(q, k, weights, 1, True, 1, backend)
-        assert exc.value is failure
-    else:
-        assert ops._indexer_cuda(q, k, weights, 1, True, 1, backend) is launch.return_value
+    args = q, k, weights, 1, True, 1
+    assert ops._indexer_cuda(*args, backend) is launch.return_value
     metadata = (deterministic, None, None, None) if expected == "cute" else (None, None)
-    launch.assert_called_once_with(q, k, weights, 1, True, 1, *metadata)
-    other.assert_not_called()
+    launch.assert_called_once_with(*args, *metadata)
     if backend == "auto":
         device_capability.assert_called_once_with(q.device)
     else:
         device_capability.assert_not_called()
 
+    # Once selected, a launch error propagates unchanged; neither backend is retried.
+    launch.side_effect = failure = RuntimeError("selected backend failed")
+    with pytest.raises(RuntimeError) as exc:
+        ops._indexer_cuda(*args, backend)
+    assert exc.value is failure
+    assert launch.call_args_list == [call(*args, *metadata)] * 2
+    assert device_capability.call_args_list == [call(q.device)] * (2 if backend == "auto" else 0)
+    other.assert_not_called()
+
 
 @pytest.mark.parametrize("backend", ["auto", "triton"])
 def test_mxfp8_dispatch_rejects_triton_before_launch(monkeypatch, backend):
-    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (9, 0))
+    monkeypatch.setattr(ops, "device_runs_sm100_kernels", lambda device: False)
     q, k, w, qs, ks = make_indexer_mxfp8_test_inputs(1, 32, 128, torch.bfloat16, device="cpu")
     with pytest.raises(ValueError, match="Triton does not support MXFP8"):
         ops._indexer_cuda(q, k, w, 1, False, 1, backend, q_scale=qs, k_scale=ks)
 
 
-def test_private_triton_dispatch_rejects_scales_on_bf16_without_triton(monkeypatch):
-    monkeypatch.setitem(sys.modules, "attn_gym.sparse.indexer.impl.triton", None)
+@pytest.mark.parametrize("backend", ["triton", "cute"])
+def test_private_dispatch_rejects_scales_on_bf16_without_backend(monkeypatch, backend):
+    monkeypatch.setitem(sys.modules, f"attn_gym.sparse.indexer.impl.{backend}", None)
     q, k, w = make_indexer_test_inputs(1, 32, 128, torch.bfloat16, device="cpu")
     with pytest.raises(ValueError, match="q_scale and k_scale are only supported for MXFP8"):
-        ops._indexer_cuda(q, k, w, 0, False, 1, "triton", q_scale=torch.ones(1))
+        ops._indexer_cuda(q, k, w, 0, False, 1, backend, q_scale=torch.ones(1))
+
+
+def test_fake_operators_check_metadata():
+    """Traced graphs reject malformed operands when the raw operators are traced, not at launch."""
+    q, k = torch.empty(1, 4, 2, 16, device="meta"), torch.empty(1, 4, 16, device="meta")
+    with pytest.raises(ValueError, match="weights must have shape"):
+        ops._indexer_op(q, k, torch.empty(1, 4, 3, device="meta"), 1, False, 1, "triton")
+    query, key_cache = torch.empty(3, 4, 128, device="meta"), torch.empty(2, 64, 128, device="meta")
+    table, cu_seqlens_q, seqused_k = (
+        torch.empty(shape, dtype=torch.int32, device="meta") for shape in ((1, 2), (2,), (1,))
+    )
+    with pytest.raises(ValueError, match="weights must have shape"):
+        ops._paged_indexer_op(
+            query, key_cache, torch.empty(3, 5, device="meta"), table, cu_seqlens_q, seqused_k, 1, 4, None, "triton"
+        )
 
 
 @pytest.mark.parametrize(
@@ -166,6 +179,7 @@ def test_selection_does_not_train_scoring_weights(impl):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+@pytest.mark.usefixtures("fresh_compile_cache")
 def test_auto_fullgraph_uses_device_backend():
     """One dynamic public graph matches the explicitly selected device backend."""
     expected_backend = require_backend()
@@ -176,9 +190,7 @@ def test_auto_fullgraph_uses_device_backend():
         q = torch.randn(batch, tokens, 2, 16, device="cuda", dtype=torch.bfloat16)
         k = torch.randn(batch, tokens, 16, device="cuda", dtype=torch.bfloat16)
         weights = torch.randn(batch, tokens, 2, device="cuda", dtype=torch.bfloat16)
-        expected = lightning_indexer(
-            q, k, weights, 4, causal=True, kernel_options={"backend": expected_backend}
-        )
+        expected = lightning_indexer(q, k, weights, 4, causal=True, kernel_options={"backend": expected_backend})
         actual = compiled(q, k, weights, 4, causal=True)
         assert_indexer_selection(expected, q, k, weights, 4, True)
         assert_indexer_selection(actual, q, k, weights, 4, True)
@@ -254,9 +266,7 @@ def test_compressed_candidates(backend, tokens, heads, dim, topk, compress_ratio
     dropped when T is not a multiple of the ratio, and any topk <= S is accepted.
     """
     require_backend(backend)
-    inputs = make_indexer_test_inputs(
-        tokens, heads, dim, torch.bfloat16, compress_ratio=compress_ratio
-    )
+    inputs = make_indexer_test_inputs(tokens, heads, dim, torch.bfloat16, compress_ratio=compress_ratio)
     actual = lightning_indexer(
         *inputs,
         topk,
@@ -268,6 +278,7 @@ def test_compressed_candidates(backend, tokens, heads, dim, topk, compress_ratio
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+@pytest.mark.usefixtures("fresh_compile_cache")
 def test_compressed_candidates_fullgraph_and_graph_replay():
     """The public compressed route reuses one dynamic graph and replays under CUDA Graphs."""
     require_backend()
@@ -295,3 +306,18 @@ def test_compressed_candidates_fullgraph_and_graph_replay():
         tensor.normal_()
     graph.replay()
     assert_indexer_selection(replayed, *inputs, 7, True, 4)
+
+
+@pytest.mark.parametrize("device", ["cpu", "meta"], ids=["cuda-impl", "fake"])
+def test_operator_rejects_packed_unscaled_e4m3fn_before_launch(monkeypatch, device):
+    """The fused kernels take no packed E4M3FN inputs, scaled or not."""
+    for name in ("triton", "cute"):
+        monkeypatch.setitem(sys.modules, f"attn_gym.sparse.indexer.impl.{name}", None)
+    q, k, w = (
+        torch.empty(shape, device=device, dtype=torch.float8_e4m3fn)
+        for shape in ((1, 32, 4, 128), (1, 32, 128), (1, 32, 4))
+    )
+    offsets = torch.tensor([0, 32], device=device, dtype=torch.int32)
+    operator = ops._indexer_cuda if device == "cpu" else ops._indexer_op
+    with pytest.raises(ValueError, match="MXFP8 indexing does not support packed cu_seqlens"):
+        operator(q, k, w, 1, False, 1, "triton", offsets, offsets)

@@ -28,7 +28,7 @@ Nothing here decides when to run: the assembler agent (``list_cadence/assembler.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Collection, Mapping, Sequence
+from typing import Any, Callable, Collection, Mapping, Sequence
 
 from papyrus_content.newsletter import slot_links
 
@@ -45,6 +45,7 @@ EXCLUDED, BELOW_FLOOR, RETIRED, ALREADY_SENT, RESTORED = "excluded", "below_floo
 DUPLICATE_OF = "a duplicate of {story}, which is in the issue"
 DUPLICATE_SENT = "a duplicate of {story}, which an earlier issue sent"
 SENT_BEFORE = "already sent in an earlier issue"
+TOO_BIG = "the issue's email is full"   # left out because adding it would pass the list's size limit (list_cadence.issue_size); the issue's landing page still lists it
 ALREADY_IN, REMOVED_BY_PERSON, UNDER_FLOOR, BAD_LINK, REPEATS_LAST = "already in the issue", "a person removed it from this issue", "under the three-star floor", "its link is not allowed", "repeats the last issue"
 
 
@@ -68,6 +69,10 @@ class Filled:
     added: list[str] = field(default_factory=list)
     left_out: dict[str, str] = field(default_factory=dict)
     removed: list[str] = field(default_factory=list)
+    trimmed: list[str] = field(default_factory=list)
+    readdressed: list[str] = field(default_factory=list)
+    too_big_for_people: bool = False
+    kept: list[str] = field(default_factory=list)
     saved: Saved | None = None
 
     @property
@@ -93,6 +98,15 @@ def slots_of(head: Mapping[str, Any] | None) -> dict[str, str]:
 
 def removed_of(head: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     return [dict(record) for record in (head or {}).get("removed") or []]
+
+
+def same_story_page(old: str, new: str) -> bool:
+    """Whether two addresses are one Story's page under two slugs: the same site, the same section and the same public id, only the slug after it differing. A link a person set to somewhere else is not."""
+    from urllib.parse import urlsplit
+
+    before, after = urlsplit(old), urlsplit(new)
+    first, second = [part for part in before.path.split("/") if part], [part for part in after.path.split("/") if part]
+    return before.netloc == after.netloc and len(first) >= 2 and len(second) >= 2 and first[:2] == second[:2]
 
 
 def block_of(blocks: Sequence[str], url: str) -> int | None:
@@ -150,7 +164,8 @@ class Assembly:
 
     def fill(self, delivery_id: str, picks: Sequence[Pick], *, by: str, stars: Mapping[str, int] | None = None, last_issue: str | None = None, now: str | None = None,
              groups: Mapping[str, str] | None = None, retired: Collection[str] = (), sent_twins: Mapping[str, str] | None = None,
-             already_sent: Collection[str] = ()) -> Filled:
+             already_sent: Collection[str] = (), fits: Callable[[Sequence[str]], bool] | None = None, closing: Callable[[int], str | None] | None = None,
+             trim: bool = True, dry_run: bool = False) -> Filled:
         """Add the picks that are new and allowed, and take out the slots whose Story fell under the floor. One version, or none when nothing changed. A refill that finds the Delivery
         has moved on (a person saved, it locked) is dropped and says so: the person's version is newer.
 
@@ -159,17 +174,31 @@ class Assembly:
         ``retired`` names the Stories in slots that were retired: their page is down, so each leaves the issue, even when pinned, recorded as ``retired`` (not an exclusion by a person).
         ``already_sent`` names the Stories an earlier issue of the list sent: each is left out, and one the machine put in a slot leaves it (a person's pinned slot stays, it is their choice).
         ``groups`` is ``{Story: its same-story group}`` for the picks and the Stories in slots: at most one entry per group, the first eligible wins (a Story already in a slot, or an earlier
-        pick of this fill), and the later one is left out as a duplicate of it, said (PPY-849bf1)."""
+        pick of this fill), and the later one is left out as a duplicate of it, said (PPY-849bf1).
+
+        ``fits`` says whether an issue made of these blocks is within the list's size limit. Picks come best rated first; the first that would pass the limit is left out as ``TOO_BIG``, and so
+        is every later one that would be added (a smaller, worse Story never takes the place of a better one that did not fit). Slots already in the issue always stay: a person's pinned slot is theirs.
+
+        ``closing`` says, given how many Stories were left out for size, the issue's last block (the line that points to the issue's landing page), or None for no block. It is the machine's: the version
+        remembers it (``closing``) and a refill takes the last block out again before it fills and puts the new one back, so it is always the last block and never counted among the Stories.
+
+        An issue that is already over the limit (a draft that grew before size filling, or after a person's edit) is **trimmed** when ``trim`` is on and ``fits`` is given: the machine's own unpinned slots
+        leave it, the worst ranked first (the order of ``picks``, best first; a Story that is no longer a pick ranks last), until the issue fits, and each is left out as ``TOO_BIG`` so the landing page lists it.
+        A slot a person wrote, moved by hand or pinned is never trimmed; when those alone are over the limit the answer says so (``too_big_for_people``). The caller turns ``trim`` off for an issue a person has
+        approved, which a machine does not touch. With ``dry_run`` the run composes what it would write and saves nothing: ``kept`` and ``left_out`` say what the issue would hold and leave out."""
         answer = Filled()
         row = self.versions.row(delivery_id)
         replaces = int(row["version"])
 
         def compose(current: dict[str, Any], head: dict[str, Any] | None, head_text: str, number: int) -> Composed:
-            answer.added, answer.left_out, answer.removed = [], {}, []
+            answer.added, answer.left_out, answer.removed, answer.trimmed, answer.readdressed, answer.too_big_for_people = [], {}, [], [], [], False
             blocks = dt.split_blocks(head_text)
             flags = dt.flags_of(head, blocks)
             stories, removed = dict(slots_of(head)), _noticed(blocks, slots_of(head), removed_of(head), head)
             texts, kept = list(blocks), list(flags)
+            had_closing = (head or {}).get("closing")
+            if had_closing and texts and texts[-1].strip() == str(had_closing).strip():
+                del texts[-1], kept[-1]   # the machine's last block comes off first, so the fill measures and orders the issue without it
             for url, story in list(stories.items()):
                 index = block_of(texts, url)
                 if index is not None and story in retired:
@@ -187,7 +216,34 @@ class Assembly:
                     del texts[index], kept[index]
                     del stories[url]
                     answer.removed.append(story)
+            current_address = {pick.story: pick.url for pick in picks}
+            for url, story in list(stories.items()):
+                index, address = block_of(texts, url), current_address.get(story)
+                if index is None or address is None or address == url:
+                    continue
+                written_by_machine = kept[index].owner == dt.MACHINE and not kept[index].pinned
+                if not written_by_machine and not same_story_page(url, address):
+                    continue
+                texts[index] = texts[index].replace(url, address)
+                stories = {(address if held_url == url else held_url): held_story for held_url, held_story in stories.items()}
+                answer.readdressed.append(story)
             held_groups = {groups[story]: story for story in stories.values() if groups and story in groups}
+            full = False
+            if trim and fits is not None and texts and not fits(texts):
+                rank = {pick.story: place for place, pick in enumerate(picks)}
+                machine_slots = [(url, story) for url, story in stories.items() if (index := block_of(texts, url)) is not None and kept[index].owner == dt.MACHINE and not kept[index].pinned]
+                worst_first = sorted(machine_slots, key=lambda slot: (rank.get(slot[1], len(picks)), block_of(texts, slot[0]) or 0), reverse=True)
+                for url, story in worst_first:
+                    if fits(texts):
+                        break
+                    index = block_of(texts, url)
+                    del texts[index], kept[index]
+                    del stories[url]
+                    answer.trimmed.append(story)
+                    answer.left_out[story] = TOO_BIG
+                    full = True
+                answer.too_big_for_people = not fits(texts)
+            held_stories = set(stories.values())
             for pick in picks:
                 if pick.story in already_sent and block_of(texts, pick.url) is None and not excluded(removed, pick.story) and pick.stars >= QUALITY_FLOOR_STARS:
                     answer.left_out[pick.story] = SENT_BEFORE
@@ -203,12 +259,15 @@ class Assembly:
                     answer.left_out[pick.story] = UNDER_FLOOR
                 elif excluded(removed, pick.story):
                     answer.left_out[pick.story] = REMOVED_BY_PERSON
-                elif block_of(texts, pick.url) is not None:
+                elif block_of(texts, pick.url) is not None or pick.story in held_stories:
                     answer.left_out[pick.story] = ALREADY_IN
                 elif slot_links.link_problems(pick.blurb, story_url=pick.url, story_text=pick.source, story_links=pick.links, story_picture=pick.picture):
                     answer.left_out[pick.story] = BAD_LINK
                 elif repeats_last_issue(pick.blurb, last_issue):
                     answer.left_out[pick.story] = REPEATS_LAST
+                elif fits is not None and (full or not fits([*texts, pick.blurb.strip()])):
+                    full = True
+                    answer.left_out[pick.story] = TOO_BIG
                 else:
                     texts.append(pick.blurb.strip())
                     kept.append(dt.MACHINE_FLAGS)
@@ -219,13 +278,24 @@ class Assembly:
                     answer.added.append(pick.story)
             # What the refill left out and why is kept with the version (small facts, no words), so the issue shows it beside what it holds. A Story already in a slot is not "left out".
             left = {story: why for story, why in answer.left_out.items() if why != ALREADY_IN}
-            return Composed(texts, kept, head.get("imageKey") if head else None, entry_extra={"stories": stories, "removed": removed, "leftOut": left}, may_be_empty=True,
-                            force=bool(answer.removed) or removed != removed_of(head) or left != dict((head or {}).get("leftOut") or {}))
+            last = closing(sum(1 for why in left.values() if why == TOO_BIG)) if closing is not None else None
+            if last is not None and texts:
+                texts.append(last.strip())
+                kept.append(dt.MACHINE_FLAGS)
+            answer.kept = list(stories.values())
+            extra = {"stories": stories, "removed": removed, "leftOut": left, **({"closing": last.strip() if last else None} if closing is not None else {})}
+            return Composed(texts, kept, head.get("imageKey") if head else None, entry_extra=extra, may_be_empty=True,
+                            force=bool(answer.removed) or bool(answer.trimmed) or bool(answer.readdressed) or removed != removed_of(head) or left != dict((head or {}).get("leftOut") or {})
+                            or (closing is not None and (last.strip() if last and texts else None) != (str(had_closing).strip() if had_closing else None)))
 
+        if dry_run:
+            head = dt.head_entry(row)
+            compose(row, head, self.versions.text(row) or "", replaces + 1)
+            return answer
         try:
             answer.saved = self.versions._write(delivery_id, replaces=replaces, by=by, owner=dt.MACHINE, compose=compose, note="refilled", now=now)
         except (StaleVersion, Locked, NotEditable) as refused:
-            answer.added, answer.left_out, answer.removed = [], {}, []
+            answer.added, answer.left_out, answer.removed, answer.trimmed, answer.readdressed = [], {}, [], [], []
             answer.saved = Saved(self.versions.row(delivery_id), None, DROPPED, f"Dropped: {refused}")
         return answer
 
@@ -340,7 +410,7 @@ class Assembly:
         return self._edit(delivery_id, replaces=replaces, by=by, note=f"swapped {out} for {pick.story}", change=change, now=now)
 
     def reorder(self, delivery_id: str, order: Sequence[str], *, replaces: int, by: str, now: str | None = None) -> Saved:
-        """An editor puts the slots in a new order (every slot named once). The words stand, so each block keeps its own owner and pin; the other blocks keep their places."""
+        """An editor puts the slots in a new order (every slot named once). The words stand and each block keeps its pin. A block a person moved becomes the person's (a choice a refill must not undo); the blocks that keep their places keep their owner."""
         def change(texts, flags, stories, removed):
             places = [(story, *self._need(texts, stories, story)) for story in order]
             named = [story for story, _, _ in places]
@@ -348,9 +418,10 @@ class Assembly:
             if len(set(named)) != len(named) or sorted(index for _, _, index in places) != held:
                 raise AssemblyRefused("Name every Story of the issue once to put them in a new order.")
             positions = sorted(index for _, _, index in places)
-            moved = [(texts[index], flags[index]) for _, _, index in places]
-            for position, (text, flag) in zip(positions, moved):
-                texts[position], flags[position] = text, flag
+            moved = [(texts[index], flags[index], index) for _, _, index in places]
+            for position, (text, flag, previous_position) in zip(positions, moved):
+                texts[position] = text
+                flags[position] = flag if position == previous_position else dt.Flags(dt.HUMAN, flag.pinned)
             return texts, flags
 
         return self._edit(delivery_id, replaces=replaces, by=by, note="reordered the slots", change=change, now=now)

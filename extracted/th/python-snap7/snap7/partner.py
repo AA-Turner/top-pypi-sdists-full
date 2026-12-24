@@ -195,6 +195,10 @@ class Partner:
         self.remote_tsap = remote_tsap
 
         try:
+            # Set before the passive accept thread starts: it accepts only while running.
+            self.running = True
+            self._stop_event.clear()
+
             if self.active:
                 # Active mode: initiate connection to remote partner
                 self._connect_to_remote()
@@ -202,10 +206,7 @@ class Partner:
                 # Passive mode: start listening for incoming connections
                 self._start_listening()
 
-            self.running = True
-
             # Start async processing thread
-            self._stop_event.clear()
             self._async_thread = threading.Thread(target=self._async_processor, daemon=True)
             self._async_thread.start()
 
@@ -213,6 +214,7 @@ class Partner:
             return 0
 
         except Exception as e:
+            self.running = False
             self.last_error = -1
             logger.error(f"Partner start failed: {e}")
             raise S7ConnectionError(f"Partner start failed: {e}")
@@ -536,9 +538,8 @@ class Partner:
                 else:
                     sequence = par_seq_num
 
-                ack = self._build_partner_ack(pdu_ref, sequence)
-                conn.send_data(ack)
-
+                # Check the fragment before acknowledging it: the acknowledgement of
+                # the last fragment tells the sender that the whole block arrived.
                 if par_last_unit == 0:
                     last_segment = True
                     if fragmented:
@@ -549,14 +550,18 @@ class Partner:
                 else:
                     fragmented = True
                     reassembled += bytearray(received)
-                    if sock_timeout is not None:
-                        conn.socket.settimeout(sock_timeout)  # Set timeout for next segment
 
                 if len(reassembled) > 65534 or len(received) > 65534:
                     raise S7Error("Received b_send data too long (>65534 bytes)")
 
                 if len(reassembled) > bsend_lengh:
                     raise S7Error("Received b_send data too long (>announced length)")
+
+                ack = self._build_partner_ack(pdu_ref, sequence)
+                conn.send_data(ack)
+
+                if not last_segment and sock_timeout is not None:
+                    conn.socket.settimeout(sock_timeout)  # Set timeout for next segment
             else:  # u_send
                 if fragmented:
                     raise S7Error("Received u_send data during a fragmented `bsend` reception")

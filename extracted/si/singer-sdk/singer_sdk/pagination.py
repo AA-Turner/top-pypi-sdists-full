@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {"requests", "singer_sdk.helpers.jsonpath"}
+
 import sys
 import typing as t
 from abc import ABC, abstractmethod
@@ -53,20 +55,12 @@ class BaseAPIPaginator(ABC, t.Generic[TPageToken]):
 
     @property
     def current_value(self) -> TPageToken:
-        """Get the current pagination value.
-
-        Returns:
-            Current page value.
-        """
+        """The current pagination value."""
         return self._value
 
     @property
     def finished(self) -> bool:
-        """Get a flag that indicates if the last page of data has been reached.
-
-        Returns:
-            True if there are no more pages.
-        """
+        """A flag that indicates if the last page of data has been reached."""
         return self._finished
 
     @property
@@ -78,6 +72,7 @@ class BaseAPIPaginator(ABC, t.Generic[TPageToken]):
         """
         return self._page_count
 
+    @override
     def __str__(self) -> str:
         """Stringify this object.
 
@@ -86,6 +81,7 @@ class BaseAPIPaginator(ABC, t.Generic[TPageToken]):
         """
         return f"{self.__class__.__name__}<{self.current_value}>"
 
+    @override
     def __repr__(self) -> str:
         """Stringify this object.
 

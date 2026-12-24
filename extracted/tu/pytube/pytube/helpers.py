@@ -6,7 +6,8 @@ import logging
 import os
 import re
 import warnings
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+from collections.abc import Callable
+from typing import Any, TypeVar
 from urllib import request
 
 from pytube.exceptions import RegexMatchError
@@ -57,7 +58,7 @@ class DeferredGeneratorList:
                 next_item = next(self.gen)
             except StopIteration:
                 # If we can't find enough elements for the slice, raise an IndexError
-                raise IndexError
+                raise IndexError from None
             else:
                 self._elements.append(next_item)
 
@@ -80,7 +81,7 @@ class DeferredGeneratorList:
         try:
             curr_element = self[self.iter_index]
         except IndexError:
-            raise StopIteration
+            raise StopIteration from None
         self.iter_index += 1
         return curr_element  # noqa:R504
 
@@ -177,7 +178,7 @@ def safe_filename(s: str, max_length: int = 255) -> str:
     return filename[:max_length].rsplit(" ", 0)[0]
 
 
-def setup_logger(level: int = logging.ERROR, log_filename: Optional[str] = None) -> None:
+def setup_logger(level: int = logging.ERROR, log_filename: str | None = None) -> None:
     """Create a configured instance of logger.
 
     :param int level:
@@ -235,7 +236,7 @@ def deprecated(reason: str) -> Callable:
     return decorator
 
 
-def target_directory(output_path: Optional[str] = None) -> str:
+def target_directory(output_path: str | None = None) -> str:
     """
     Function for determining target directory of a download.
     Returns an absolute path (if relative one given) or the current
@@ -255,13 +256,13 @@ def target_directory(output_path: Optional[str] = None) -> str:
     return output_path
 
 
-def install_proxy(proxy_handler: Dict[str, str]) -> None:
+def install_proxy(proxy_handler: dict[str, str]) -> None:
     proxy_support = request.ProxyHandler(proxy_handler)
     opener = request.build_opener(proxy_support)
     request.install_opener(opener)
 
 
-def uniqueify(duped_list: List) -> List:
+def uniqueify(duped_list: list) -> list:
     """Remove duplicate items from a list, while maintaining list order.
 
     :param List duped_list
@@ -270,7 +271,7 @@ def uniqueify(duped_list: List) -> List:
     :return List result
         De-duplicated list
     """
-    seen: Dict[Any, bool] = {}
+    seen: dict[Any, bool] = {}
     result = []
     for item in duped_list:
         if item in seen:
@@ -297,7 +298,7 @@ def generate_all_html_json_mocks():
         create_mock_html_json(vid_id)
 
 
-def create_mock_html_json(vid_id) -> Dict[str, Any]:
+def create_mock_html_json(vid_id) -> dict[str, Any]:
     """Generate a json.gz file with sample html responses.
 
     :param str vid_id
@@ -307,7 +308,7 @@ def create_mock_html_json(vid_id) -> Dict[str, Any]:
         Dict used to generate the json.gz file
     """
     from pytube import YouTube
-    gzip_filename = 'yt-video-%s-html.json.gz' % vid_id
+    gzip_filename = f'yt-video-{vid_id}-html.json.gz'
 
     # Get the pytube directory in order to navigate to /tests/mocks
     pytube_dir_path = os.path.abspath(

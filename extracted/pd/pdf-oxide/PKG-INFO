@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pdf_oxide
-Version: 0.3.79
+Version: 0.3.80
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Science/Research
@@ -27,7 +27,6 @@ License-File: LICENSE-MIT
 License-File: NOTICE
 Summary: The fastest Python PDF library — median 0.8 ms per document and 5× faster than the industry leaders on 3,830 conformance and regression PDFs, all of which pass. Text extraction, Markdown/HTML conversion, PDF creation and editing.
 Keywords: pdf,text-extraction,pdf-parser,rag,llm,ocr,markdown,document-parser,pdf-to-text,pdf-to-markdown,data-extraction
-Home-Page: https://oxide.fyi
 Author-email: PDF Oxide Contributors <yfedoseev@gmail.com>
 License: MIT OR Apache-2.0
 Requires-Python: >=3.11

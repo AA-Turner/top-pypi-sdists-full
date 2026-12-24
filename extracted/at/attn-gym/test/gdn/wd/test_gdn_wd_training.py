@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 
 import pytest
 import torch
@@ -17,16 +15,18 @@ from attn_gym.linear.gdn.impl.warpdrive_ops import (
     chunk_gdn_warpdrive_packed_bwd_op,
     chunk_gdn_warpdrive_packed_bwd_with_state_op,
     chunk_gdn_warpdrive_packed_fwd_op,
-    chunk_gdn_warpdrive_packed_fwd_with_initial_state_op,
-    chunk_gdn_warpdrive_packed_fwd_with_state_op,
 )
-from attn_gym.testing import make_gdn_test_inputs
+from attn_gym.testing.gdn import (
+    gdn_reference_vjp,
+    make_gdn_test_inputs,
+)
 from attn_gym.testing.kda import (
-    assert_matches_low_precision_reference,
+    assert_low_precision_accuracy,
     clone_kda_inputs,
     cumulative_sequence_offsets,
     relative_rms_error,
 )
+from attn_gym.testing.warpdrive import record_work_counts
 
 pytestmark = pytest.mark.skipif(
     not cuda_runs_sm100_kernels(),
@@ -34,7 +34,8 @@ pytestmark = pytest.mark.skipif(
 )
 
 _WARPDRIVE_KERNEL_OPTIONS = {"backend": "warpdrive"}
-_FUSED_KERNEL_OPTIONS = {"backend": "fused"}
+# The fused Triton oracle needs no tuning: compiling every candidate dominated cold runs.
+_FUSED_KERNEL_OPTIONS = {"backend": "fused", "autotune": False}
 
 
 def chunk_gdn(*args, **kwargs):
@@ -44,24 +45,27 @@ def chunk_gdn(*args, **kwargs):
     return public_chunk_gdn(*args, **kwargs)
 
 
-def reference_results(
-    inputs: tuple[torch.Tensor, ...], precision: torch.dtype
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Run the packed eager GDN oracle with final state in one precision."""
-    q, k, value, gate, beta, state, cu_seqlens = inputs
-    output, final_state = chunk_gdn(
-        q.to(precision),
-        k.to(precision),
-        value.to(precision),
-        gate.to(precision),
-        beta.to(precision),
-        state.to(precision),
-        cu_seqlens=cu_seqlens,
-        output_final_state=True,
-        impl="reference",
-    )
-    assert final_state is not None
-    return output, final_state
+def _check_forward_and_vjp(
+    inputs: tuple[torch.Tensor, ...],
+    outputs: tuple[torch.Tensor, ...],
+    gradients: tuple[torch.Tensor, ...],
+    d_output: torch.Tensor,
+    *,
+    source_precision: torch.dtype | None = torch.float32,
+    **options,
+) -> None:
+    low, low_grads = gdn_reference_vjp(inputs, d_output, precision=source_precision, **options)
+    high, high_grads = gdn_reference_vjp(inputs, d_output, precision=torch.float64, **options)
+    output_names = ("output", "final_state")[: len(outputs)]
+    grad_names = ("dq", "dk", "dv", "dgate", "dbeta", "dstate")[: len(inputs)]
+    for name, got, ref, baseline in zip(
+        (*output_names, *grad_names),
+        (*outputs, *gradients),
+        (*high, *high_grads),
+        (*low, *low_grads),
+        strict=True,
+    ):
+        assert_low_precision_accuracy(got, ref, baseline, name, source_dtype=inputs[0].dtype)
 
 
 @pytest.mark.parametrize("final_state_only", [False, True], ids=["both", "final-state-only"])
@@ -75,8 +79,6 @@ def test_public_gdn_warpdrive_packed_forward_and_six_gradients(final_state_only:
         requires_grad=True,
         seed=307,
     )
-    low = reference_results(inputs, torch.float32)
-    high = reference_results(inputs, torch.float64)
     actual = chunk_gdn(
         *inputs[:6],
         cu_seqlens=inputs[6],
@@ -84,129 +86,30 @@ def test_public_gdn_warpdrive_packed_forward_and_six_gradients(final_state_only:
         impl="fused",
     )
     assert actual[1] is not None
-    for name, actual_tensor, high_tensor, low_tensor in zip(
-        ("output", "state"), actual, high, low, strict=True
-    ):
-        assert_matches_low_precision_reference(
-            actual_tensor,
-            high_tensor,
-            low_tensor,
-            name,
-            source_dtype=inputs[0].dtype,
-        )
-
     torch.manual_seed(311)
-    cotangents = (torch.randn_like(actual[0]), torch.randn_like(actual[1]))
+    d_output, d_final = torch.randn_like(actual[0]), torch.randn_like(actual[1])
     if final_state_only:
-        cotangents[0].zero_()
-        actual_gradients = torch.autograd.grad(actual[1], inputs[:6], cotangents[1])
+        d_output.zero_()
+        actual_gradients = torch.autograd.grad(actual[1], inputs[:6], d_final)
     else:
-        actual_gradients = torch.autograd.grad(actual, inputs[:6], cotangents)
-    low_targets = tuple(tensor.detach().float().requires_grad_() for tensor in inputs[:6])
-    high_targets = tuple(tensor.detach().double().requires_grad_() for tensor in inputs[:6])
-    low_result = chunk_gdn(
-        *low_targets,
-        cu_seqlens=inputs[6],
-        output_final_state=True,
-        impl="reference",
-    )
-    high_result = chunk_gdn(
-        *high_targets,
-        cu_seqlens=inputs[6],
-        output_final_state=True,
-        impl="reference",
-    )
-    low_gradients = torch.autograd.grad(
-        low_result,
-        low_targets,
-        tuple(cotangent.float() for cotangent in cotangents),
-    )
-    high_gradients = torch.autograd.grad(
-        high_result,
-        high_targets,
-        tuple(cotangent.double() for cotangent in cotangents),
-    )
-    for name, actual_gradient, high_gradient, low_gradient in zip(
-        ("dq", "dk", "dv", "dgate", "dbeta", "dstate"),
-        actual_gradients,
-        high_gradients,
-        low_gradients,
-        strict=True,
-    ):
-        assert_matches_low_precision_reference(
-            actual_gradient,
-            high_gradient,
-            low_gradient,
-            name,
-            source_dtype=inputs[0].dtype,
-        )
+        actual_gradients = torch.autograd.grad(actual, inputs[:6], (d_output, d_final))
+    _check_forward_and_vjp(inputs[:6], actual, actual_gradients, d_output, d_final_state=d_final, cu_seqlens=inputs[6])
 
 
-def test_public_gdn_warpdrive_grouped_h4_h12_forward_backward() -> None:
-    """A non-power-of-two Q/K sharing group must reduce gradients correctly."""
-    inputs = make_gdn_test_inputs(
-        (65,), key_heads=4, value_heads=12, dtype=torch.bfloat16, requires_grad=True, seed=310
-    )
-    actual = chunk_gdn(*inputs[:5], impl="fused")[0]
-    low_targets = tuple(tensor.detach().float().requires_grad_() for tensor in inputs[:5])
-    high_targets = tuple(tensor.detach().double().requires_grad_() for tensor in inputs[:5])
-    low = chunk_gdn(*low_targets, impl="reference")[0]
-    high = chunk_gdn(*high_targets, impl="reference")[0]
-    assert_matches_low_precision_reference(
-        actual, high, low, "H4/H12 output", source_dtype=inputs[0].dtype
-    )
-    d_output = torch.randn_like(actual)
-    actual_gradients = torch.autograd.grad(actual, inputs[:5], d_output)
-    low_gradients = torch.autograd.grad(low, low_targets, d_output.float())
-    high_gradients = torch.autograd.grad(high, high_targets, d_output.double())
-    for name, actual_gradient, high_gradient, low_gradient in zip(
-        ("dq", "dk", "dv", "dgate", "dbeta"),
-        actual_gradients,
-        high_gradients,
-        low_gradients,
-        strict=True,
-    ):
-        assert_matches_low_precision_reference(
-            actual_gradient,
-            high_gradient,
-            low_gradient,
-            f"H4/H12 {name}",
-            source_dtype=inputs[0].dtype,
-        )
-
-
-def test_public_gdn_warpdrive_h64_custom_scale_forward_backward() -> None:
-    """Production head count and a non-default scale must match the eager oracle."""
-    inputs = make_gdn_test_inputs(
-        (64,), key_heads=64, value_heads=64, dtype=torch.bfloat16, requires_grad=True, seed=312
-    )
-    scale = 0.125
-    actual = chunk_gdn(*inputs[:5], scale=scale, impl="fused")[0]
-    low_targets = tuple(tensor.detach().float().requires_grad_() for tensor in inputs[:5])
-    high_targets = tuple(tensor.detach().double().requires_grad_() for tensor in inputs[:5])
-    low = chunk_gdn(*low_targets, scale=scale, impl="reference")[0]
-    high = chunk_gdn(*high_targets, scale=scale, impl="reference")[0]
-    assert_matches_low_precision_reference(
-        actual, high, low, "H64 custom-scale output", source_dtype=inputs[0].dtype
-    )
-    d_output = torch.randn_like(actual)
-    actual_gradients = torch.autograd.grad(actual, inputs[:5], d_output)
-    low_gradients = torch.autograd.grad(low, low_targets, d_output.float())
-    high_gradients = torch.autograd.grad(high, high_targets, d_output.double())
-    for name, actual_gradient, high_gradient, low_gradient in zip(
-        ("dq", "dk", "dv", "dgate", "dbeta"),
-        actual_gradients,
-        high_gradients,
-        low_gradients,
-        strict=True,
-    ):
-        assert_matches_low_precision_reference(
-            actual_gradient,
-            high_gradient,
-            low_gradient,
-            f"H64 custom-scale {name}",
-            source_dtype=inputs[0].dtype,
-        )
+@pytest.mark.parametrize(
+    ("tokens", "key_heads", "value_heads", "scale", "seed"),
+    [(65, 4, 12, None, 310), (64, 64, 64, 0.125, 312)],
+    ids=["h4-h12-group-of-three", "h64-custom-scale"],
+)
+def test_public_gdn_warpdrive_head_groups_and_scale(tokens, key_heads, value_heads, scale, seed) -> None:
+    """Non-power-of-two sharing groups and the production head count must preserve the VJP."""
+    inputs = make_gdn_test_inputs(tokens, key_heads=key_heads, value_heads=value_heads, requires_grad=True, seed=seed)[
+        :5
+    ]
+    output, _ = chunk_gdn(*inputs, scale=scale, impl="fused")
+    d_output = torch.randn_like(output)
+    gradients = torch.autograd.grad(output, inputs, d_output)
+    _check_forward_and_vjp(inputs, (output,), gradients, d_output, scale=scale)
 
 
 @pytest.mark.parametrize("permuted", [False, True], ids=["compact", "batch-token-permuted"])
@@ -229,9 +132,7 @@ def test_public_gdn_warpdrive_dense_batch_lowers_to_packed(permuted: bool) -> No
     d_state = torch.randn_like(actual[1])
     actual_gradients = torch.autograd.grad(actual, (*dense, state), (d_output, d_state))
     expected_gradients = torch.autograd.grad(expected, (*dense, state), (d_output, d_state))
-    for actual_gradient, expected_gradient in zip(
-        actual_gradients, expected_gradients, strict=True
-    ):
+    for actual_gradient, expected_gradient in zip(actual_gradients, expected_gradients, strict=True):
         torch.testing.assert_close(actual_gradient, expected_gradient, rtol=5e-2, atol=5e-2)
 
 
@@ -294,28 +195,24 @@ def test_gdn_wd_raw_operator_registration() -> None:
     d_state = torch.randn_like(state)
     scale = 128**-0.5
     test_utils = ("test_schema", "test_faketensor", "test_aot_dispatch_dynamic")
-    # The split flag does not change schemas or fake layouts; True also routes the split scheduler.
-    torch.library.opcheck(
-        chunk_gdn_warpdrive_packed_fwd_op,
-        (q, k, value, gate, beta, cu_seqlens, True, scale),
-        test_utils=test_utils,
-    )
+    # Neither schedule flag changes schemas or fake layouts; each routes its own scheduler.
+    for split, invariant in ((True, False), (False, True)):
+        torch.library.opcheck(
+            chunk_gdn_warpdrive_packed_fwd_op,
+            (q, k, value, gate, beta, None, cu_seqlens, scale, split, invariant, False, 0),
+            test_utils=test_utils,
+        )
     torch.library.opcheck(
         chunk_gdn_warpdrive_packed_bwd_op,
         (q, k, value, gate, beta, d_output, cu_seqlens, True, scale),
         test_utils=test_utils,
     )
-    torch.library.opcheck(
-        chunk_gdn_warpdrive_packed_fwd_with_initial_state_op,
-        (q, k, value, gate, beta, state, cu_seqlens, scale),
-        test_utils=test_utils,
-    )
     operands = (q, k, value, gate, beta)
     permuted = tuple(t.movedim(1, -1).contiguous().movedim(-1, 1) for t in operands)
-    for entry_state in (None, state.transpose(-2, -1)):
+    for entry_state, final in ((state, False), (None, True), (state.transpose(-2, -1), True)):
         torch.library.opcheck(
-            chunk_gdn_warpdrive_packed_fwd_with_state_op,
-            (*permuted, entry_state, cu_seqlens, scale),
+            chunk_gdn_warpdrive_packed_fwd_op,
+            (*permuted, entry_state, cu_seqlens, scale, False, False, final, 0),
             test_utils=test_utils,
         )
     # A final state without an entry state routes its cotangent through the no-state backward.
@@ -324,14 +221,15 @@ def test_gdn_wd_raw_operator_registration() -> None:
         (*permuted, d_output, cu_seqlens, False, scale, False, d_state.transpose(-2, -1)),
         test_utils=test_utils,
     )
-    for state_cotangent in (None, d_state):
+    # A raw backward can receive a BF16 gate and exit cotangent despite the FP32 entry state.
+    for gate_operand, state_cotangent in ((gate, None), (gate.bfloat16(), d_state.bfloat16())):
         torch.library.opcheck(
             chunk_gdn_warpdrive_packed_bwd_with_state_op,
             (
                 q,
                 k,
                 value,
-                gate,
+                gate_operand,
                 beta,
                 d_output,
                 state.transpose(-2, -1),
@@ -343,91 +241,77 @@ def test_gdn_wd_raw_operator_registration() -> None:
         )
 
 
-def test_gdn_wd_backward_fake_preserves_leading_strides() -> None:
-    """Backward fakes must expose the exact layouts returned by the CUDA wrapper."""
-    from torch._subclasses.fake_tensor import FakeTensorMode
+def _unbind_fused_projection(*tensors: torch.Tensor) -> tuple[torch.Tensor, ...]:
+    """Views of ``[B, T, H, D]`` operands unbound from one ``[B, T, n, H, D]`` projection, so
+    each token row skips the others' features, as in a fused QKV layer."""
+    return torch.stack(tensors, dim=2).unbind(2)
 
-    q, k, value, gate, beta, _state, cu_seqlens = make_gdn_test_inputs(
-        (65,), key_heads=2, value_heads=2, dtype=torch.bfloat16, seed=319
+
+@pytest.mark.parametrize(
+    ("stateful", "permuted"),
+    [(False, False), (True, False), (True, True)],
+    ids=["gapped-no-state", "gapped-with-state", "head-major-no-exit-cotangent"],
+)
+def test_gdn_wd_ops_return_compact_results(stateful: bool, permuted: bool) -> None:
+    """Real and fake results are compact and have the same values as for compact operands."""
+    q, k, value, gate, beta, state, cu_seqlens = make_gdn_test_inputs(
+        (65, 0, 63), key_heads=2, value_heads=2, dtype=torch.bfloat16, seed=319
     )
-    inputs = tuple(
-        torch.as_strided(
-            tensor,
-            tensor.shape,
-            (tensor.stride(0) + 16 // tensor.element_size(), *tensor.stride()[1:]),
-        )
-        for tensor in (q, k, value, gate, beta)
+    d_output = value
+    scale = 128**-0.5
+    qkv = (
+        tuple(t.transpose(1, 2).contiguous().transpose(1, 2) for t in (q, k, value))
+        if permuted
+        else _unbind_fused_projection(q, k, value)
+    )
+    operands = (*qkv, *_unbind_fused_projection(gate, beta))
+    assert not any(t.is_contiguous() for t in operands)
+    # TMA accepts the head-major seed without normalizing its strides before the driver.
+    seed = state.transpose(0, 1).contiguous().transpose(0, 1) if stateful else None
+    forward = (*operands, seed, cu_seqlens, scale, False, False, stateful, 0)
+    if stateful:
+        backward_op = chunk_gdn_warpdrive_packed_bwd_with_state_op
+        backward = (*operands, d_output, seed, None if permuted else state, cu_seqlens, scale)
+    else:
+        backward_op = chunk_gdn_warpdrive_packed_bwd_op
+        backward = (*operands, d_output, cu_seqlens, False, scale)
+
+    for op, args in ((chunk_gdn_warpdrive_packed_fwd_op, forward), (backward_op, backward)):
+        compact = tuple(arg.contiguous() if isinstance(arg, torch.Tensor) else arg for arg in args)
+        expected, actual = op(*compact), op(*args)
+        for result, reference in zip(actual, expected, strict=True):
+            assert result.is_contiguous()
+            torch.testing.assert_close(result, reference, rtol=0, atol=0)
+        torch.library.opcheck(op, args, test_utils=("test_schema", "test_faketensor", "test_aot_dispatch_dynamic"))
+
+
+def test_public_gdn_warpdrive_fused_qkv_projection_gradients_are_compact() -> None:
+    """V unbound from a fused QKV projection trains with the bits of compact operands and hands
+    autograd a compact output and compact cotangents."""
+    q, k, value, gate, beta, _state, cu_seqlens = make_gdn_test_inputs(
+        (65, 63), key_heads=2, value_heads=2, dtype=torch.bfloat16, seed=323
     )
     d_output = torch.randn_like(value)
-    arguments = (*inputs, d_output, cu_seqlens)
-    actual = chunk_gdn_warpdrive_packed_bwd_op(*arguments, False, 128**-0.5)
-    with FakeTensorMode() as mode:
-        fake_arguments = tuple(mode.from_tensor(tensor) for tensor in arguments)
-        fake = chunk_gdn_warpdrive_packed_bwd_op(*fake_arguments, False, 128**-0.5)
+    compact = tuple(tensor.detach().requires_grad_() for tensor in (q, k, value))
+    expected = chunk_gdn(*compact, gate, beta, cu_seqlens=cu_seqlens, impl="fused")[0]
+    expected_gradients = torch.autograd.grad(expected, compact, d_output)
 
-    expected_strides = tuple(tensor.stride() for tensor in inputs)
-    assert tuple(tensor.stride() for tensor in actual) == expected_strides
-    assert tuple(tensor.stride() for tensor in fake) == expected_strides
+    qkv = torch.stack((q, k, value), dim=2).detach().requires_grad_()
+    seen = []
 
+    def record(gradient: torch.Tensor) -> None:
+        seen.append(gradient.is_contiguous())
 
-# Each case is a fresh subprocess (a device assert poisons the CUDA context). Every state mode
-# runs eager and compiled, and every invalid-offset class (nonzero start, decreasing, past the
-# end) reaches both; test_wd_invalid_offsets.py covers the other warpdrive schedules.
-@pytest.mark.parametrize(
-    ("mode", "compiled", "offsets"),
-    [
-        pytest.param("no_state", False, [1, 3], id="no_state-eager-nonzero-start"),
-        pytest.param("no_state", True, [0, 4, 3], id="no_state-compiled-decreasing"),
-        pytest.param("initial_only", False, [0, 9], id="initial_only-eager-past-end"),
-        pytest.param("initial_only", True, [1, 3], id="initial_only-compiled-nonzero-start"),
-        pytest.param("with_state", False, [0, 4, 3], id="with_state-eager-decreasing"),
-        pytest.param("with_state", True, [0, 9], id="with_state-compiled-past-end"),
-    ],
-)
-def test_public_gdn_warpdrive_rejects_invalid_packed_offset_values(
-    mode: str, compiled: bool, offsets: list[int]
-) -> None:
-    """Device-side boundary validation must fail before invalid TMA descriptors execute."""
-    code = f"""
-import torch
-from attn_gym.linear import chunk_gdn
-shape = (1, 8, 2, 128)
-q = torch.randn(shape, device='cuda', dtype=torch.bfloat16)
-k = torch.randn_like(q)
-v = torch.randn_like(q)
-gate = -torch.rand(shape[:3], device='cuda')
-beta = torch.rand(shape[:3], device='cuda')
-cu = torch.tensor({[0] + [3] * (len(offsets) - 1)!r}, dtype=torch.int32, device='cuda')
-state = torch.zeros(({len(offsets) - 1}, 2, 128, 128), device='cuda')
-call = torch.compile(chunk_gdn, fullgraph=True) if {compiled!r} else chunk_gdn
-kwargs = dict(
-    initial_state=state if {mode!r} != 'no_state' else None,
-    output_final_state={mode!r} == 'with_state',
-    cu_seqlens=cu,
-    impl='fused',
-    kernel_options={{"backend": "warpdrive"}},
-)
-call(q, k, v, gate, beta, **kwargs)
-torch.cuda.synchronize()
-print('valid offsets completed', flush=True)
-cu.copy_(torch.tensor({offsets!r}, dtype=torch.int32, device='cuda'))
-call(q, k, v, gate, beta, **kwargs)
-torch.cuda.synchronize()
-"""
-    try:
-        result = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=60,
-            env={**os.environ, "CUDA_LAUNCH_BLOCKING": "1"},
-        )
-    except subprocess.TimeoutExpired:
-        pytest.fail("invalid packed offsets hung instead of failing validation")
-    assert "valid offsets completed" in result.stdout, result.stdout + result.stderr
-    assert result.returncode != 0, "invalid packed offsets reached the warpdrive kernel"
-    assert "invalid packed cu_seqlens" in result.stderr, result.stdout + result.stderr
+    unbound = qkv.unbind(2)
+    for tensor in unbound:
+        tensor.register_hook(record)
+    actual = chunk_gdn(*unbound, gate, beta, cu_seqlens=cu_seqlens, impl="fused")[0]
+    (actual_qkv_gradient,) = torch.autograd.grad(actual, qkv, d_output)
+    assert actual.is_contiguous()
+    assert seen == [True, True, True]
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    for actual_gradient, expected_gradient in zip(actual_qkv_gradient.unbind(2), expected_gradients, strict=True):
+        torch.testing.assert_close(actual_gradient, expected_gradient, rtol=0, atol=0)
 
 
 def test_public_gdn_warpdrive_casts_low_precision_gate_and_beta_with_gradients() -> None:
@@ -435,56 +319,22 @@ def test_public_gdn_warpdrive_casts_low_precision_gate_and_beta_with_gradients()
     q, k, value, gate, beta, _state, _cu_seqlens = make_gdn_test_inputs(
         (65,), key_heads=2, value_heads=2, dtype=torch.bfloat16, seed=327
     )
-    quantized = tuple(
-        tensor.detach().to(torch.bfloat16).requires_grad_() for tensor in (q, k, value, gate, beta)
-    )
-    actual_inputs = clone_kda_inputs(quantized)
-    source_inputs = clone_kda_inputs(quantized)
-    high_inputs = clone_kda_inputs(quantized, dtype=torch.float64)
-    actual_output = chunk_gdn(*actual_inputs, impl="fused")[0]
-    source_output = chunk_gdn(*source_inputs, impl="reference")[0]
-    high_output = chunk_gdn(*high_inputs, impl="reference")[0]
-    d_output = torch.randn_like(actual_output)
-    actual_gradients = torch.autograd.grad(actual_output, actual_inputs, d_output)
-    source_gradients = torch.autograd.grad(source_output, source_inputs, d_output)
-    high_gradients = torch.autograd.grad(high_output, high_inputs, d_output.double())
-
-    assert_matches_low_precision_reference(
-        actual_output,
-        high_output,
-        source_output,
-        "low-precision gate output",
-        source_dtype=torch.bfloat16,
-    )
-    for name, actual, high, source in zip(
-        ("dq", "dk", "dv", "dgate", "dbeta"),
-        actual_gradients,
-        high_gradients,
-        source_gradients,
-        strict=True,
-    ):
-        assert actual.dtype == torch.bfloat16
-        assert_matches_low_precision_reference(
-            actual,
-            high,
-            source,
-            f"low-precision gate {name}",
-            source_dtype=torch.bfloat16,
-        )
+    quantized = tuple(tensor.detach().to(torch.bfloat16).requires_grad_() for tensor in (q, k, value, gate, beta))
+    output, _ = chunk_gdn(*quantized, impl="fused")
+    d_output = torch.randn_like(output)
+    gradients = torch.autograd.grad(output, quantized, d_output)
+    assert all(grad.dtype == torch.bfloat16 for grad in gradients)
+    _check_forward_and_vjp(quantized, (output,), gradients, d_output, source_precision=None)
 
 
 def test_public_gdn_warpdrive_broadcast_gate_and_beta_backward() -> None:
     """Stride-0 FP32 gate/beta reach the warpdrive ops unchanged; backward must still run."""
-    q, k, value, gate, beta, _state, cu_seqlens = make_gdn_test_inputs(
-        (65, 63), key_heads=2, value_heads=2, seed=331
-    )
+    q, k, value, gate, beta, _state, cu_seqlens = make_gdn_test_inputs((65, 63), key_heads=2, value_heads=2, seed=331)
     heads = gate.shape[-1]
     d_output = torch.randn_like(value)
     gradients = []
     for impl in ("fused", "reference"):
-        leaves = tuple(
-            tensor[..., :1].detach().float().requires_grad_() for tensor in (gate, beta)
-        )
+        leaves = tuple(tensor[..., :1].detach().float().requires_grad_() for tensor in (gate, beta))
         broadcast = tuple(leaf.expand(*leaf.shape[:-1], heads) for leaf in leaves)
         output = chunk_gdn(q, k, value, *broadcast, cu_seqlens=cu_seqlens, impl=impl)[0]
         gradients.append(torch.autograd.grad(output, leaves, d_output))
@@ -536,9 +386,7 @@ def test_public_compiled_gdn_normalizes_unsupported_q_layout(layout: str) -> Non
 
 def test_public_gdn_warpdrive_fullgraph_forward_backward() -> None:
     """Strict compilation must retain the public stateful autograd contract."""
-    inputs = make_gdn_test_inputs(
-        (65, 0, 63), key_heads=1, value_heads=2, requires_grad=True, seed=331
-    )
+    inputs = make_gdn_test_inputs((65, 0, 63), key_heads=1, value_heads=2, requires_grad=True, seed=331)
 
     @torch.compile(fullgraph=True)
     def compiled(q, k, value, gate, beta, state, cu_seqlens):
@@ -563,38 +411,22 @@ def test_public_gdn_warpdrive_fullgraph_forward_backward() -> None:
     cotangents = (torch.randn_like(actual[0]), torch.randn_like(actual[1]))
     expected_gradients = torch.autograd.grad(expected, inputs[:6], cotangents)
     actual_gradients = torch.autograd.grad(actual, actual_inputs[:6], cotangents)
-    for actual_gradient, expected_gradient in zip(
-        actual_gradients, expected_gradients, strict=True
-    ):
+    for actual_gradient, expected_gradient in zip(actual_gradients, expected_gradients, strict=True):
         torch.testing.assert_close(actual_gradient, expected_gradient, rtol=0, atol=0)
 
 
-@pytest.mark.parametrize("mode", ["no_state", "initial_only", "final_from_zero"])
-def test_public_gdn_warpdrive_fullgraph_output_arities(mode: str) -> None:
-    """Strict compilation must support every fixed-arity forward operator route."""
+def test_public_gdn_warpdrive_fullgraph_initial_state_without_final_state() -> None:
+    """Strict compilation must support an entry state whose final state is not returned. The
+    stateless and implicit-zero final-state routes compile in
+    test_public_gdn_warpdrive_dynamic_dense_tokens and test_final_state_from_implicit_zero."""
     inputs = make_gdn_test_inputs((65,), key_heads=2, value_heads=2, seed=333)
 
     @torch.compile(fullgraph=True)
     def compiled(q, k, value, gate, beta, state):
-        if mode == "no_state":
-            return chunk_gdn(q, k, value, gate, beta, impl="fused")[0]
-        if mode == "initial_only":
-            return chunk_gdn(q, k, value, gate, beta, state, impl="fused")[0]
-        return chunk_gdn(q, k, value, gate, beta, output_final_state=True, impl="fused")
+        return chunk_gdn(q, k, value, gate, beta, state, impl="fused")[0]
 
-    state = inputs[5]
-    if mode == "no_state":
-        expected = chunk_gdn(*inputs[:5], impl="fused")[0]
-    elif mode == "initial_only":
-        expected = chunk_gdn(*inputs[:5], state, impl="fused")[0]
-    else:
-        expected = chunk_gdn(*inputs[:5], output_final_state=True, impl="fused")
-    actual = compiled(*inputs[:5], state)
-    if isinstance(actual, tuple):
-        for actual_tensor, expected_tensor in zip(actual, expected, strict=True):
-            torch.testing.assert_close(actual_tensor, expected_tensor, rtol=0, atol=0)
-    else:
-        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    expected = chunk_gdn(*inputs[:6], impl="fused")[0]
+    torch.testing.assert_close(compiled(*inputs[:6]), expected, rtol=0, atol=0)
 
 
 def test_public_gdn_warpdrive_dense_batch_fullgraph() -> None:
@@ -650,9 +482,7 @@ def test_public_gdn_warpdrive_dynamic_dense_tokens() -> None:
         return chunk_gdn(q, k, value, gate, beta, impl="fused")[0]
 
     for tokens in (63, 65, 129):
-        inputs = make_gdn_test_inputs(
-            (tokens,), key_heads=2, value_heads=2, dtype=torch.bfloat16, seed=337 + tokens
-        )
+        inputs = make_gdn_test_inputs((tokens,), key_heads=2, value_heads=2, dtype=torch.bfloat16, seed=337 + tokens)
         expected = chunk_gdn(*inputs[:5], impl="fused")[0]
         actual = compiled(*inputs[:5])
         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
@@ -727,9 +557,7 @@ def test_public_gdn_warpdrive_repeated_backward_crosses_wave_boundary() -> None:
 
 def test_public_gdn_warpdrive_cuda_graph_replay() -> None:
     """Compiled packed stateful forward/backward must capture and replay bitwise."""
-    inputs = make_gdn_test_inputs(
-        (65, 0, 63), key_heads=2, value_heads=2, requires_grad=True, seed=347
-    )
+    inputs = make_gdn_test_inputs((65, 0, 63), key_heads=2, value_heads=2, requires_grad=True, seed=347)
 
     @torch.compile(fullgraph=True)
     def compiled_forward(q, k, value, gate, beta, state, cu_seqlens):
@@ -774,7 +602,7 @@ def test_public_gdn_warpdrive_cuda_graph_replay() -> None:
 @pytest.mark.parametrize("option", ["split_backward", "split_forward"])
 def test_gdn_wd_split_schedules_reject_stateful_calls(option: str) -> None:
     q, k, value, gate, beta, state, cu_seqlens = make_gdn_test_inputs((65,), seed=331)
-    with pytest.raises(ValueError, match=f"{option} currently requires a no-state call"):
+    with pytest.raises(ValueError, match="split.*requires a no-state call"):
         public_chunk_gdn(
             q,
             k,
@@ -798,23 +626,16 @@ def _split_work_items(monkeypatch, gate_pattern: str) -> tuple[tuple, list[int]]
     for costs in (gdn_driver.CHAIN_COST_FWD, gdn_driver.CHAIN_COST_BWD):
         monkeypatch.setitem(costs, 128, costs[128]._replace(overhead_tokens=1 << 40))
 
-    q, k, value, gate, beta, _state, _ = make_gdn_test_inputs(
-        8192, gate_pattern=gate_pattern, seed=337
-    )
+    q, k, value, gate, beta, _state, _ = make_gdn_test_inputs(8192, gate_pattern=gate_pattern, seed=337)
     inputs = tuple(tensor.requires_grad_() for tensor in (q, k, value, gate, beta))
     d_output = torch.randn_like(value)
-    work_counts = []
-
-    def recording_work_count(device):
-        work_counts.append(torch.empty(1, dtype=torch.int32, device=device))
-        return work_counts[-1]
 
     def run(options):
         output, _ = public_chunk_gdn(*inputs, kernel_options=options)
         return (output, *torch.autograd.grad(output, inputs, d_output))
 
     exact = run({"backend": "warpdrive"})
-    monkeypatch.setattr(gdn_driver, "_work_count", recording_work_count)
+    work_counts = record_work_counts(monkeypatch, gdn_driver)
     split = run({"backend": "warpdrive", "split_forward": True, "split_backward": True})
     return (exact, split), [int(count.item()) for count in work_counts]
 
@@ -850,19 +671,11 @@ def test_gdn_wd_padding_is_bitwise_and_emits_no_empty_work(monkeypatch) -> None:
         [compact[:1], compact[:2], compact[1:2].expand(1058), compact[1:], compact[-1:].expand(5)]
     ).contiguous()
     d_output = torch.randn_like(value)
-    work_counts = []
-
-    def recording_work_count(device):
-        work_counts.append(torch.empty(1, dtype=torch.int32, device=device))
-        return work_counts[-1]
-
-    monkeypatch.setattr(gdn_driver, "_work_count", recording_work_count)
+    work_counts = record_work_counts(monkeypatch, gdn_driver)
     results = []
     for cu_seqlens in (compact, padded):
         inputs = tuple(t.detach().clone().requires_grad_() for t in (q, k, value, gate, beta))
-        output, _ = public_chunk_gdn(
-            *inputs, cu_seqlens=cu_seqlens, kernel_options=_WARPDRIVE_KERNEL_OPTIONS
-        )
+        output, _ = public_chunk_gdn(*inputs, cu_seqlens=cu_seqlens, kernel_options=_WARPDRIVE_KERNEL_OPTIONS)
         results.append((output, *torch.autograd.grad(output, inputs, d_output)))
     for actual, expected in zip(results[1], results[0], strict=True):
         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
@@ -890,25 +703,19 @@ def test_gdn_wd_changing_batch_shape_in_one_process_matches_fused(split: bool) -
     previous plan (a stale split table once left the second sequence unwritten)."""
     options = {"backend": "warpdrive", "split_forward": split, "split_backward": split}
     for lengths in ((65,), (65, 65), (130, 1, 64)):
-        q, k, value, gate, beta, _, cu_seqlens = make_gdn_test_inputs(
-            lengths, key_heads=1, value_heads=2, seed=714
-        )
+        q, k, value, gate, beta, _, cu_seqlens = make_gdn_test_inputs(lengths, key_heads=1, value_heads=2, seed=714)
         inputs = tuple(t.requires_grad_() for t in (q, k, value, gate, beta))
         d_output = torch.randn_like(value)
         results = []
         for kernel_options in (_FUSED_KERNEL_OPTIONS, options):
-            output, _ = public_chunk_gdn(
-                *inputs, cu_seqlens=cu_seqlens, kernel_options=kernel_options
-            )
+            output, _ = public_chunk_gdn(*inputs, cu_seqlens=cu_seqlens, kernel_options=kernel_options)
             results.append((output, *torch.autograd.grad(output, inputs, d_output)))
         for actual, expected in zip(results[1], results[0], strict=True):
             torch.testing.assert_close(actual, expected, rtol=2e-2, atol=2e-2)
 
 
 @pytest.mark.parametrize("return_state", [False, True])
-def test_gdn_wd_token_count_across_scan_buckets_reuses_uncut_compiles(
-    monkeypatch, return_state: bool
-) -> None:
+def test_gdn_wd_token_count_across_scan_buckets_reuses_uncut_compiles(monkeypatch, return_state: bool) -> None:
     """The uncut (``split=False``) hosts never launch the split-table scan, so the scan's
     per-warp row bucket, which grows with the token count, must not key their compiles."""
     from attn_gym.linear._delta_rule.warpdrive.bundles import (
@@ -927,9 +734,7 @@ def test_gdn_wd_token_count_across_scan_buckets_reuses_uncut_compiles(
     num_sm, lengths_by_total = 2, ([65, 63], [257, 191], [513, 447])
     monkeypatch.setattr(plan, "_num_sm", lambda device: num_sm)
     buckets = {
-        scan_rows_per_warp(
-            chunk_scratch_rows(sum(lengths), len(lengths), gdn_driver.B_T), 1, num_sm
-        )
+        scan_rows_per_warp(chunk_scratch_rows(sum(lengths), len(lengths), gdn_driver.B_T), 1, num_sm)
         for lengths in lengths_by_total
     }
     assert buckets == {1, 2, 4}, buckets
@@ -940,11 +745,8 @@ def test_gdn_wd_token_count_across_scan_buckets_reuses_uncut_compiles(
 
     for fn in compile_fns:
         fn.cache_clear()
-    before = [fn.cache_info() for fn in compile_fns]
     for lengths in lengths_by_total:
-        q, k, value, gate, beta, state, cu_seqlens = make_gdn_test_inputs(
-            lengths, key_heads=2, value_heads=2, seed=715
-        )
+        q, k, value, gate, beta, state, cu_seqlens = make_gdn_test_inputs(lengths, key_heads=2, value_heads=2, seed=715)
         inputs = tuple(t.requires_grad_() for t in (q, k, value, gate, beta))
         d_output = torch.randn_like(value)
         cotangents = (d_output, state) if return_state else (d_output,)
@@ -960,13 +762,10 @@ def test_gdn_wd_token_count_across_scan_buckets_reuses_uncut_compiles(
             results.append((*outputs, *torch.autograd.grad(outputs, inputs, cotangents)))
         for actual, expected in zip(results[1], results[0], strict=True):
             torch.testing.assert_close(actual, expected, rtol=2e-2, atol=2e-2)
-    after = [fn.cache_info() for fn in compile_fns]
-    launches = [
-        a.hits + a.misses - (b.hits + b.misses) for a, b in zip(after, before, strict=True)
-    ]
-    assert launches == [len(lengths_by_total)] * len(compile_fns)
-    # One specialization per host serves all three token buckets.
-    assert [a.currsize - b.currsize for a, b in zip(after, before, strict=True)] == [1, 1]
+    for fn in compile_fns:
+        info = fn.cache_info()
+        assert info.currsize == 1, info
+        assert info.hits + info.misses == len(lengths_by_total), info
 
 
 @pytest.mark.parametrize(
@@ -977,9 +776,7 @@ def test_gdn_wd_token_count_across_scan_buckets_reuses_uncut_compiles(
         pytest.param((0, 4095, 0, 4097, 0), 1, 2, 64, False, id="empty-implicit"),
     ],
 )
-def test_gdn_wd_exact_chain_matches_uncut_with_state(
-    monkeypatch, lengths, key_heads, value_heads, dim, seeded
-) -> None:
+def test_gdn_wd_exact_chain_matches_uncut_with_state(monkeypatch, lengths, key_heads, value_heads, dim, seeded) -> None:
     """A long stream on few tiles runs as an exact piece chain in both directions; it must agree
     with the uncut plan on output, final state, and every gradient, including the state ones."""
     from attn_gym.linear._delta_rule.warpdrive.drivers import gdn as gdn_driver
@@ -1012,9 +809,7 @@ def test_gdn_wd_exact_chain_matches_uncut_with_state(
 
     chain = run()
     if cu_seqlens is not None:
-        final_state = _poisoned_final_state(
-            inputs, {**options, "kernel_options": _WARPDRIVE_KERNEL_OPTIONS}
-        )
+        final_state = _poisoned_final_state(inputs, {**options, "kernel_options": _WARPDRIVE_KERNEL_OPTIONS})
         empty = cu_seqlens[1:] == cu_seqlens[:-1]
         torch.testing.assert_close(final_state, chain[1], rtol=0, atol=0)
         expected = state[empty] if seeded else torch.zeros_like(state[empty])
@@ -1026,3 +821,25 @@ def test_gdn_wd_exact_chain_matches_uncut_with_state(
         assert actual.isfinite().all()
         error = (actual.float() - expected.float()).norm() / expected.float().norm()
         assert error < 1e-2
+
+
+@pytest.mark.parametrize(
+    "lengths", [pytest.param((6144, 1024, 0, 1024), id="skewed"), pytest.param((2048, 2048), id="balanced")]
+)
+def test_gdn_wd_paired_dead_zone_chain_matches_reference(lengths) -> None:
+    """At two SMs per sequence and head, a recorded forward and its backward pair on the
+    length-aware table (NOTE [Chain plans] in the warpdrive plan): the forward saves
+    its ``X`` and ``M``, and output, final state and every gradient match the reference."""
+    from attn_gym.linear._delta_rule.warpdrive.drivers import gdn as gdn_driver
+    from attn_gym.linear._delta_rule.warpdrive.drivers import plan
+
+    heads = torch.cuda.get_device_properties("cuda").multi_processor_count // (2 * len(lengths))
+    inputs = make_gdn_test_inputs(lengths, key_heads=1, value_heads=heads, requires_grad=True, seed=461)
+    *operands, cu_seqlens = inputs
+    plan_args = (sum(lengths), len(lengths), heads, 128, cu_seqlens.device)
+    forward, backward = gdn_driver.ForwardPlan.build(*plan_args, True), gdn_driver.BackwardPlan.build(*plan_args, True)
+    assert forward.chain.span_budget and plan.saved_states(forward, backward, entries=False) == "chain"
+    outputs = chunk_gdn(*operands, cu_seqlens=cu_seqlens, output_final_state=True, impl="fused")
+    d_output, d_final = torch.randn_like(outputs[0]), torch.randn_like(outputs[1])
+    gradients = torch.autograd.grad(outputs, operands, (d_output, d_final))
+    _check_forward_and_vjp(tuple(operands), outputs, gradients, d_output, d_final_state=d_final, cu_seqlens=cu_seqlens)

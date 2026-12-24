@@ -138,6 +138,11 @@ class MissionLedgerClient:
             raise LedgerUnavailable(f"step '{step_id}' of mission '{session_id}' has no stored output")
         return row.get("data")
 
+    async def find_step(self, session_id: str, step_id: str) -> Optional[Dict[str, Any]]:
+        """One step's row with its data, or None when the mission has no such step."""
+        return await self._call("GET", f"/session/{session_id}/steps/{step_id}", params={"include_data": "true"},
+                                allow_404=True)
+
     async def list_steps(self, session_id: str) -> List[Dict[str, Any]]:
         return await self._call("GET", f"/session/{session_id}/steps") or []
 

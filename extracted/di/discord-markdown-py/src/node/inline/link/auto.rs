@@ -3,19 +3,18 @@
 //! Note that this is _not_ [`crate::node::inline::link::detection`]. Auto-links are links inside angle
 //! brackets, such as `<https://discord.com>`.
 
-use url::Url;
-
 use crate::{
 	Input,
 	context::Context,
 	error::{Fail, PResult},
+	href::Href,
 	lossless::TokenKind,
 	scope::Scope,
-	span::{Span, Syntax as _, Trace},
+	span::{InputExt, Span, Syntax as _, Trace},
 	syntax::Syntax,
 };
 
-use super::{Link, LinkKind, ParsedLink, shown_url, verify_url};
+use super::{Link, LinkKind, ParsedLink, may_begin_url, shown_url, verify_url};
 
 /// The sequence that opens an auto-link.
 pub const OPEN_DELIMITER: &str = "<";
@@ -29,12 +28,18 @@ fn delimited<'data, S: Span, T>(
 	url: impl FnOnce(&mut Input<'data>, &Context) -> PResult<(T, S::Syntax)>,
 ) -> PResult<(T, S::Syntax)> {
 	// also run inside a masked link, whose URL can be written as an auto link
-	if context.hints.rules_out(Syntax::AutoLink) {
+	if context.rules_out(Syntax::AutoLink) {
+		return Err(Fail::NoMatch);
+	}
+
+	let open = input.token::<S, _>(TokenKind::LinkOpen, |input| input.char('<'))?;
+	// Most of what `<` begins is plainly no URL, and is turned away for what the scan it is spared
+	// would have cost.
+	if !may_begin_url(input, context.dev_links) {
+		context.remaining_fuel().spend()?;
 		return Err(Fail::NoMatch);
 	}
 	let context = context.clone().with_scope(Scope::AutoLink);
-
-	let open = input.token::<S, _>(TokenKind::LinkOpen, |input| input.char('<'))?;
 	let (url, syntax) = url(input, &context)?;
 	let close = input.token::<S, _>(TokenKind::LinkClose, |input| input.char('>'))?;
 	Ok((url, open.join(syntax).join(close)))
@@ -45,7 +50,7 @@ fn delimited<'data, S: Span, T>(
 /// # Errors
 /// If the content does not begin with an auto-link.
 #[tracing::instrument(name = "auto_parser", level = "trace", skip_all, fields(ok, output))]
-pub fn auto<S: Span>(input: &mut Input, context: &Context) -> PResult<(Url, S::Syntax)> {
+pub fn auto<S: Span>(input: &mut Input, context: &Context) -> PResult<(Href, S::Syntax)> {
 	delimited::<S, _>(input, context, |input, context| {
 		input.with_token::<S, _>(TokenKind::Url, |input| verify_url(input, context))
 	})
@@ -83,7 +88,7 @@ pub fn link<'data, S: Span>(
 
 #[cfg(test)]
 mod test {
-	use crate::{Context, node::Element, spanned_vec, test_utils::run};
+	use crate::{Context, href::Href, node::Element, spanned_vec, test_utils::run};
 
 	use super::{Link, LinkKind, auto, link};
 
@@ -94,7 +99,7 @@ mod test {
 			run(s, |input| auto::<()>(input, &Context::default())).expect("unable to parse");
 
 		assert_eq!(rem, "");
-		assert_eq!(res, "https://wnelson.dev".parse().unwrap());
+		assert_eq!(res, "https://wnelson.dev".parse::<Href>().unwrap());
 	}
 
 	/// A schemaless link is still schemaless inside an autolink.
@@ -105,7 +110,7 @@ mod test {
 			run(s, |input| auto::<()>(input, &Context::default())).expect("unable to parse");
 
 		assert_eq!(rem, "");
-		assert_eq!(res, "https://discord.gg/abc".parse().unwrap());
+		assert_eq!(res, "https://discord.gg/abc".parse::<Href>().unwrap());
 	}
 
 	/// Shown on its own, a schemaless link's text is what was written, without the scheme it
@@ -147,7 +152,7 @@ mod test {
 			run(s, |input| auto::<()>(input, &Context::default())).expect("unable to parse");
 
 		assert_eq!(rem, "");
-		assert_eq!(res, "tel:+1-800-588-2300".parse().unwrap());
+		assert_eq!(res, "tel:+1-800-588-2300".parse::<Href>().unwrap());
 	}
 
 	/// A path the client does not route is not schemaless, so there is no URL here at all.

@@ -544,6 +544,7 @@ pub(crate) fn parse_early_ripgrep_args_with_metadata(
 
     let mut positionals: Vec<String> = Vec::new();
     let mut explicit_rg_format = false;
+    let mut non_rg_format = false;
     let tokens = raw_args
         .iter()
         .skip(2)
@@ -554,10 +555,22 @@ pub(crate) fn parse_early_ripgrep_args_with_metadata(
         let token = &tokens[index];
         match token.as_str() {
             "-i" | "--ignore-case" => args.ignore_case = true,
-            "-F" | "--fixed-strings" => args.fixed_strings = true,
-            "--no-fixed-strings" => args.no_fixed_strings = true,
-            "-v" | "--invert-match" => args.invert_match = true,
-            "--no-invert-match" => args.no_invert_match = true,
+            "-F" | "--fixed-strings" => {
+                args.fixed_strings = true;
+                args.no_fixed_strings = false;
+            }
+            "--no-fixed-strings" => {
+                args.fixed_strings = false;
+                args.no_fixed_strings = true;
+            }
+            "-v" | "--invert-match" => {
+                args.invert_match = true;
+                args.no_invert_match = false;
+            }
+            "--no-invert-match" => {
+                args.invert_match = false;
+                args.no_invert_match = true;
+            }
             "-c" | "--count" => args.count = true,
             "--count-matches" => args.count_matches = true,
             "--json" => args.json = true,
@@ -573,10 +586,22 @@ pub(crate) fn parse_early_ripgrep_args_with_metadata(
             "-w" | "--word-regexp" => args.word_regexp = true,
             "-0" | "--null" => args.null = true,
             "--null-data" => args.null_data = true,
-            "-U" | "--multiline" => args.multiline = true,
-            "--no-multiline" => args.no_multiline = true,
-            "--multiline-dotall" => args.multiline_dotall = true,
-            "--no-multiline-dotall" => args.no_multiline_dotall = true,
+            "-U" | "--multiline" => {
+                args.multiline = true;
+                args.no_multiline = false;
+            }
+            "--no-multiline" => {
+                args.multiline = false;
+                args.no_multiline = true;
+            }
+            "--multiline-dotall" => {
+                args.multiline_dotall = true;
+                args.no_multiline_dotall = false;
+            }
+            "--no-multiline-dotall" => {
+                args.multiline_dotall = false;
+                args.no_multiline_dotall = true;
+            }
             "--ignore" => {
                 args.ignore = true;
                 args.no_ignore = false;
@@ -594,12 +619,22 @@ pub(crate) fn parse_early_ripgrep_args_with_metadata(
             "--no-config" => args.no_config = true,
             "--passthru" => args.passthru = true,
             "--passthrough" => args.passthru = true,
-            "--auto-hybrid-regex" => args.auto_hybrid_regex = true,
-            "--no-auto-hybrid-regex" => args.no_auto_hybrid_regex = true,
+            "--auto-hybrid-regex" => {
+                args.auto_hybrid_regex = true;
+                args.no_auto_hybrid_regex = false;
+            }
+            "--no-auto-hybrid-regex" => {
+                args.auto_hybrid_regex = false;
+                args.no_auto_hybrid_regex = true;
+            }
             "--pcre2-unicode" => {
                 args.pcre2_unicode = true;
+                args.no_pcre2_unicode = false;
             }
-            "--no-pcre2-unicode" => args.no_pcre2_unicode = true,
+            "--no-pcre2-unicode" => {
+                args.pcre2_unicode = false;
+                args.no_pcre2_unicode = true;
+            }
             "--no-crlf" => args.no_crlf = true,
             "--no-encoding" => args.no_encoding = true,
             "--no-mmap" => args.no_mmap = true,
@@ -706,16 +741,14 @@ pub(crate) fn parse_early_ripgrep_args_with_metadata(
             }
             "--format" => {
                 index += 1;
-                if tokens.get(index)? != "rg" {
-                    return None;
-                }
-                explicit_rg_format = true;
+                let is_rg = tokens.get(index)? == "rg";
+                explicit_rg_format = is_rg;
+                non_rg_format = !is_rg;
             }
             _ if token.starts_with("--format=") => {
-                if token.split_once('=').map(|(_, value)| value) != Some("rg") {
-                    return None;
-                }
-                explicit_rg_format = true;
+                let is_rg = token.split_once('=').map(|(_, value)| value) == Some("rg");
+                explicit_rg_format = is_rg;
+                non_rg_format = !is_rg;
             }
             "--sort" => {
                 index += 1;
@@ -795,6 +828,9 @@ pub(crate) fn parse_early_ripgrep_args_with_metadata(
         if args.path_was_implicit && !stdin_should_search_implicit_path() {
             args.paths.push(".".to_string());
         }
+    }
+    if non_rg_format {
+        return None;
     }
     Some((args, explicit_rg_format))
 }

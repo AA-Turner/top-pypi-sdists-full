@@ -21,6 +21,7 @@ from awkward._attrs import Attrs, attrs_of, without_transient_attrs
 from awkward._backends.dispatch import register_backend_lookup_factory
 from awkward._backends.numpy import NumpyBackend
 from awkward._behavior import behavior_of, get_array_class, get_record_class
+from awkward._experimental import experimental
 from awkward._layout import wrap_layout
 from awkward._namedaxis import (
     NAMED_AXIS_KEY,
@@ -248,10 +249,9 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
     See also #ak.Array.__array_ufunc__.
 
-    Some NumPy functions other than ufuncs are also handled properly in
-    NumPy >= 1.17 (see
+    Some NumPy functions other than ufuncs are also handled properly (see
     [NEP 18](https://numpy.org/neps/nep-0018-array-function-protocol.html))
-    and if an Awkward override exists. That is,::
+    if an Awkward override exists. That is,::
 
         np.concatenate
 
@@ -1605,7 +1605,7 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
         This function is also called by the
         [np.asarray](https://docs.scipy.org/doc/numpy/reference/generated/numpy.asarray.html)
-        family of functions, which have `copy=False` by default.
+        family of functions, which have `copy=None` by default.
 
             >>> np.asarray(ak.Array([[1.1, 2.2, 3.3], [4.4, 5.5, 6.6]]))
             array([[1.1, 2.2, 3.3],
@@ -1646,9 +1646,7 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
         This method conforms to NumPy's
         [NEP 13](https://numpy.org/neps/nep-0013-ufunc-overrides.html)
-        for overriding ufuncs, which has been
-        [available since NumPy 1.13](https://numpy.org/devdocs/release/1.13.0-notes.html#array-ufunc-added)
-        (and thus NumPy 1.13 is the minimum allowed version).
+        for overriding ufuncs.
 
         When any ufunc is applied to an Awkward Array, it applies to the
         innermost level of structure and preserves the structure through the
@@ -1707,6 +1705,50 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
         with ak._errors.OperationErrorContext(name, inputs, kwargs):
             return ak._connect.numpy.array_ufunc(ufunc, method, inputs, kwargs)
 
+    @experimental
+    def __cupy_override_elementwise_kernel__(self, kernel, *inputs, **kwargs):
+        """
+        Intercepts attempts to pass this Array to a CuPy
+        [universal function](https://docs.cupy.dev/en/stable/reference/ufunc.html)
+        or a user-defined
+        [cupy.ElementwiseKernel](https://docs.cupy.dev/en/stable/user_guide/kernel.html)
+        and passes it through the Array's structure, in the same way as
+        #ak.Array.__array_ufunc__ does for NumPy ufuncs.
+
+        The Array must have the `"cuda"` backend (see #ak.to_backend). For
+        example,
+
+            >>> import cupy as cp
+            >>> array = ak.to_backend(ak.Array([[1.1, -2.2, 3.3], [], [-4.4]]), "cuda")
+            >>> cp.abs(array).show()
+            [[1.1, 2.2, 3.3],
+             [],
+             [4.4]]
+
+            >>> squared_difference = cp.ElementwiseKernel(
+            ...     "float64 x, float64 y", "float64 z", "z = (x - y) * (x - y)", "sqdiff"
+            ... )
+            >>> squared_difference(array, 1.1).show()
+            [[0, 10.9, 4.84],
+             [],
+             [30.2]]
+
+        A CuPy ufunc that has a NumPy counterpart, such as `cp.add`, gives
+        the same result as the NumPy ufunc, such as `np.add`, including
+        behavior overloads registered for the NumPy ufunc. Overloads for a
+        custom kernel are registered under the kernel object itself.
+
+        Only input arguments can be passed: output arguments and `out=` are
+        not supported.
+
+        See also #__array_ufunc__.
+        """
+        name = ak._connect.numpy.cupy_kernel_name(kernel)
+        with ak._errors.OperationErrorContext(name, inputs, kwargs):
+            return ak._connect.numpy.array_cupy_elementwise_kernel(
+                kernel, inputs, kwargs
+            )
+
     def __array_function__(self, func, types, args, kwargs):
         """
         Intercepts attempts to pass this Array to those NumPy functions other
@@ -1714,10 +1756,7 @@ class Array(NDArrayOperatorsMixin, Iterable, Sized):
 
         This method conforms to NumPy's
         [NEP 18](https://numpy.org/neps/nep-0018-array-function-protocol.html)
-        for overriding functions, which has been
-        [available since NumPy 1.17](https://numpy.org/devdocs/release/1.17.0-notes.html#numpy-functions-now-always-support-overrides-with-array-function)
-        (and
-        [NumPy 1.16 with an experimental flag set](https://numpy.org/devdocs/release/1.16.0-notes.html#numpy-functions-now-support-overrides-with-array-function)).
+        for overriding functions.
 
         See also #__array_ufunc__.
         """
@@ -2586,15 +2625,28 @@ class Record(NDArrayOperatorsMixin):
 
         This method conforms to NumPy's
         [NEP 13](https://numpy.org/neps/nep-0013-ufunc-overrides.html)
-        for overriding ufuncs, which has been
-        [available since NumPy 1.13](https://numpy.org/devdocs/release/1.13.0-notes.html#array-ufunc-added)
-        (and thus NumPy 1.13 is the minimum allowed version).
+        for overriding ufuncs.
 
         See #ak.Array.__array_ufunc__ for a more complete description.
         """
         name = f"{type(ufunc).__module__}.{ufunc.__name__}.{method!s}"
         with ak._errors.OperationErrorContext(name, inputs, kwargs):
             return ak._connect.numpy.array_ufunc(ufunc, method, inputs, kwargs)
+
+    @experimental
+    def __cupy_override_elementwise_kernel__(self, kernel, *inputs, **kwargs):
+        """
+        Intercepts attempts to pass this Record to a CuPy ufunc or
+        `cupy.ElementwiseKernel` and passes it through the Record's structure.
+
+        See #ak.Array.__cupy_override_elementwise_kernel__ for a more complete
+        description.
+        """
+        name = ak._connect.numpy.cupy_kernel_name(kernel)
+        with ak._errors.OperationErrorContext(name, inputs, kwargs):
+            return ak._connect.numpy.array_cupy_elementwise_kernel(
+                kernel, inputs, kwargs
+            )
 
     @property
     def numba_type(self):

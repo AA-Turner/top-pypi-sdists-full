@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: atproto
-Version: 0.0.75
+Version: 0.0.76
 Summary: The AT Protocol SDK
 License-Expression: MIT
 License-File: LICENSE
@@ -26,11 +26,13 @@ Classifier: Topic :: Software Development
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Software Development :: Pre-processors
 Provides-Extra: zstd
+Requires-Dist: blake3 (>=1.0.10,<2) ; python_version < "3.15"
+Requires-Dist: blake3 (>=1.0.11,<2) ; python_version >= "3.15"
 Requires-Dist: click (>=8.1.3,<9)
-Requires-Dist: cryptography (>=41.0.7,<51)
+Requires-Dist: cryptography (>=41.0.7,<52)
 Requires-Dist: dnspython (>=2.4.0,<3)
 Requires-Dist: httpx (>=0.25.0,<0.29.0)
-Requires-Dist: libipld (>=3.5.0,<4)
+Requires-Dist: libipld (>=4.1.0,<5)
 Requires-Dist: pydantic (>=2.7,<3)
 Requires-Dist: tlds (>=2026093003)
 Requires-Dist: typing-extensions (>=4.8.0,<5)
@@ -62,6 +64,10 @@ Description-Content-Type: text/markdown
     •
     <a href="https://atproto.blue/en/latest/examples/">
         Examples
+    </a>
+    •
+    <a href="https://lex.atproto.blue">
+        Atmosphere lexicons
     </a>
     •
     <a href="https://discord.gg/PCyVJXU9jN">
@@ -125,13 +131,15 @@ Python 3.9 or higher.
 
 ### What you get
 
-This SDK attempts to implement everything that ATProto provides. There is support for Lexicon schemas, XRPC clients, Firehose, Jetstream, Identity, DID keys, signatures, and more. All models, queries, and procedures are generated automatically. The main focus is on the lexicons of atproto.com and bsky.app, but there is no vendor lock on it. Point the code generator at your own lexicon schemas and it produces the same typed models and clients for them. The SDK also provides utilities to work with CID, NSID, AT URI schemes, DAG-CBOR, CAR files, DID documents and more.
+This SDK attempts to implement everything that ATProto provides. There is support for Lexicon schemas, XRPC clients, OAuth, Firehose, Jetstream, Identity, DID keys, signatures, and more. All models, queries, and procedures are generated automatically. The main focus is on the lexicons of atproto.com and bsky.app, but there is no vendor lock on it. Point the code generator at your own lexicon schemas and it produces the same typed models and clients for them. The SDK also provides utilities to work with CID, NSID, AT URI schemes, DAG-CBOR, CAR files, DID documents and more.
 
 - **Sync and async clients** with identical method sets.
 - **Type hints everywhere**, so your IDE can navigate the whole protocol.
 - **A high-level client** for common tasks, with the complete XRPC surface underneath it.
+- **OAuth and app passwords**, with PAR, PKCE, DPoP and token refresh handled for you.
 - **Real-time streaming** over the Firehose or Jetstream, including archive backfill.
 - **Your own lexicons**, compiled into an importable package by `atp gen custom`.
+- **Third-party lexicons, ready to import**: `pip install atproto-lexicons` adds typed models and client methods for the services of the Atmosphere. Search them at [lex.atproto.blue](https://lex.atproto.blue).
 
 ### Documentation
 
@@ -143,7 +151,10 @@ The documentation is live at [atproto.blue](https://atproto.blue/).
 | 📚 [Guides](https://atproto.blue/en/latest/guides/)                                                                            | Posting, reading, streaming, identity, errors      |
 | 💡 [Examples](https://atproto.blue/en/latest/examples/)                                                                        | Every runnable example, inlined                    |
 | 🧩 [Custom lexicons](https://atproto.blue/en/latest/cli/custom-lexicons/)                                                      | Generate models and clients from your own lexicons |
+| 🪐 [Atmosphere lexicons](https://lex.atproto.blue)                                                                             | Third-party lexicons, generated ahead of time      |
 | 🛠 [The `atp` CLI](https://atproto.blue/en/latest/cli/)                                                                        | The code generator's command line                  |
+| 🔐 [OAuth](https://atproto.blue/en/latest/guides/oauth/)                                                                       | Log users in without their password                |
+| 🔒 [Spaces](https://atproto.blue/en/latest/guides/spaces/)                                                                     | Permissioned data: private and group records       |
 | 💬 [Direct messages](https://atproto.blue/en/latest/guides/direct-messages/)                                                   | Chats, messages, and reactions                     |
 | 🔥 [Firehose](https://atproto.blue/en/latest/guides/firehose/) & [Jetstream](https://atproto.blue/en/latest/guides/jetstream/) | Data streaming from the whole network              |
 | 🌐 [Identity](https://atproto.blue/en/latest/guides/identity/)                                                                 | DID and handle resolvers                           |
@@ -168,7 +179,9 @@ The SDK is built upon the following components:
 | `atproto_identity`     | Identity resolvers for DID, Handle, AT Protocol data, signing keys.         |
 | `atproto_jetstream`    | Jetstream v2 (data streaming) client and models.                            |
 | `atproto_lexicon`      | Lexicon parser.                                                             |
+| `atproto_oauth`        | OAuth client with PAR, PKCE, DPoP, scopes and session storage.              |
 | `atproto_server`       | Server-side utils like JWT.                                                 |
+| `atproto_space`        | Spaces (permissioned data) client, in beta.                                |
 | `atproto_subscription` | Websocket subscription runtime behind the streaming clients.                |
 
 I highly recommend that you use the `atproto` package to import everything that you need. It contains shortcuts to all other packages.

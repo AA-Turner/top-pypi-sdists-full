@@ -17,8 +17,8 @@ use std::io;
 pub(crate) use tensor_grep_rs::native_search::{native_json_text_fields, NativeSearchConfig};
 use tensor_grep_rs::python_sidecar::execute_python_passthrough_command;
 use tensor_grep_rs::rg_passthrough::{
-    apply_last_ignore_wins, execute_ripgrep_pcre2_version, execute_ripgrep_type_list,
-    ripgrep_is_available,
+    apply_last_hidden_wins, apply_last_ignore_wins, execute_ripgrep_pcre2_version,
+    execute_ripgrep_type_list, last_flag_wins, ripgrep_is_available,
 };
 use tensor_grep_rs::search_error::handle_search_runtime_error;
 mod cli_app;
@@ -205,15 +205,49 @@ fn main_inner() -> anyhow::Result<()> {
         return Ok(());
     }
     if should_use_positional_cli(&raw_args) {
-        let mut cli = PositionalCli::parse_from(&raw_args);
-        if let Ok(m) = PositionalCli::command().try_get_matches_from(&raw_args) {
-            apply_last_ignore_wins(&m, &mut cli.no_ignore, &mut cli.ignore);
-        }
+        let cli = parse_positional_cli_with_overrides(&raw_args);
         let (json, ndjson) = (cli.json, cli.ndjson);
         return run_positional_cli(cli)
             .or_else(|err| handle_search_runtime_error(json, ndjson, false, err));
     }
     run_command_cli(parse_command_cli_with_ignore(&raw_args))
+}
+
+pub(crate) fn parse_positional_cli_with_overrides(args: &[OsString]) -> PositionalCli {
+    let mut cli = PositionalCli::parse_from(args);
+    if let Ok(m) = PositionalCli::command().try_get_matches_from(args) {
+        apply_last_ignore_wins(&m, &mut cli.no_ignore, &mut cli.ignore);
+        apply_last_pair_wins(
+            &m,
+            "line_number",
+            "no_line_number",
+            &mut cli.line_number,
+            &mut cli.no_line_number,
+        );
+    }
+    cli
+}
+
+pub(crate) fn apply_last_pair_wins(
+    matches: &clap::ArgMatches,
+    pos_id: &str,
+    neg_id: &str,
+    pos: &mut bool,
+    neg: &mut bool,
+) {
+    let resolved = last_flag_wins(matches, pos_id, neg_id, *pos && !*neg);
+    if *pos || *neg {
+        *pos = resolved;
+        *neg = !resolved;
+    }
+}
+
+pub(crate) fn apply_last_column_wins(
+    matches: &clap::ArgMatches,
+    column: &mut bool,
+    no_column: &mut bool,
+) {
+    apply_last_pair_wins(matches, "column", "no_column", column, no_column);
 }
 
 fn parse_command_cli_with_ignore(args: &[OsString]) -> CommandCli {
@@ -224,6 +258,29 @@ fn parse_command_cli_with_ignore(args: &[OsString]) -> CommandCli {
     ) {
         if let Some(sub) = m.subcommand_matches("search") {
             apply_last_ignore_wins(sub, &mut s.no_ignore, &mut s.ignore);
+            apply_last_hidden_wins(sub, &mut s.hidden, &mut s.no_hidden);
+            apply_last_column_wins(sub, &mut s.column, &mut s.no_column);
+            apply_last_pair_wins(
+                sub,
+                "line_number",
+                "no_line_number",
+                &mut s.line_number,
+                &mut s.no_line_number,
+            );
+            apply_last_pair_wins(
+                sub,
+                "fixed_strings",
+                "no_fixed_strings",
+                &mut s.fixed_strings,
+                &mut s.no_fixed_strings,
+            );
+            apply_last_pair_wins(
+                sub,
+                "invert_match",
+                "no_invert_match",
+                &mut s.invert_match,
+                &mut s.no_invert_match,
+            );
         }
     }
     cli

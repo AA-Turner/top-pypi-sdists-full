@@ -19,13 +19,12 @@ use crate::control_store::main::open_server_store::open_server_store;
 use crate::control_store::tests::store_helpers::{close_test_store, open_test_store};
 use crate::control_store::tests::store_test_types::Backend;
 use crate::releases::constants::TEST_RELEASE;
+use crate::run_core::runs::models::{NodeOutcome, RunReasonCode};
 use crate::run_output::tests::helpers::{output_store, segment};
 use crate::runs::main::execution::change_run::change_run;
 use crate::runs::main::execution::observe_run::observe_run;
 use crate::runs::main::requests::request_job_run::request_job_run;
-use crate::runs::models::{
-    JobRunRequest, NodeOutcome, RunChange, RunChangeRequest, RunClaim, RunReasonCode,
-};
+use crate::runs::models::{JobRunRequest, RunChange, RunChangeRequest, RunClaim};
 use crate::runs::tests::group_finish_helpers::node_finished;
 use crate::runs::tests::helpers::{rows, snapshot};
 use crate::runs::tests::load_gate_test_types::{
@@ -53,8 +52,9 @@ use dagnet_server::runs::models::RunAuthority;
 use dagnet_server::runs::models::RunOutcome;
 use dagnet_server::scheduler::models::SchedulerState;
 use dagnet_store::store::errors::ControlError;
+use dagnet_store::store::main::query::query;
 use dagnet_store::store::models::ControlPool;
-use dagnet_store::store::models::{ControlStore, Parameter};
+use dagnet_store::store::models::{ControlStore, ControlTransaction, Parameter};
 
 /// Set in the child process that runs the scenario alone, so no other test shares its machine or its counts.
 const CHILD_VARIABLE: &str = "SQLBUILD_TEST_LOAD_GATE_CHILD";
@@ -768,4 +768,34 @@ async fn delayed(
         let _ = to.shutdown().await;
     };
     tokio::join!(reading, writing);
+}
+
+/// The Recall tables holding rows that `transaction` has read with a sequential scan so far, by name; an empty table is rightly scanned.
+pub(crate) async fn sequential_recall_scans(
+    transaction: ControlTransaction,
+) -> (ControlTransaction, Vec<String>) {
+    let (transaction, rows) = query(
+        transaction,
+        "SELECT relname FROM pg_class WHERE relkind = 'r' AND relname LIKE 'recall\\_%' \
+         AND reltuples > 0 AND pg_stat_get_xact_numscans(oid) > 0 ORDER BY relname",
+        vec![],
+    )
+    .await
+    .expect("sequential scans");
+    let scanned = rows
+        .iter()
+        .map(|row| row["relname"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    (transaction, scanned)
+}
+
+/// Fresh planner statistics for the seeded tables, taken outside the writer lock as autovacuum keeps them in a live store.
+pub(crate) async fn analyze_recall(store: &ControlStore) {
+    let ControlStore::Postgres(postgres) = store else {
+        unreachable!("the Recall history gate runs on PostgreSQL")
+    };
+    sqlx_core::query::query("ANALYZE")
+        .execute(&postgres.pool)
+        .await
+        .expect("analyze");
 }

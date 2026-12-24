@@ -9,14 +9,14 @@ use crate::{
 	lossless::TokenKind,
 	range::delim,
 	scope::Scope,
-	span::{Span, Syntax, Trace},
+	span::{InputExt, Span, Syntax, Trace},
 };
 
 pub use self::{heading::Heading, list::List, subtext::Subtext};
 
 use tracing::Level;
 
-use super::{Blocks, Element, Elements, Inline, Inlines, SpannedElement, inline};
+use super::{Blocks, Container, Element, Event, Events, Inline, Inlines, inline};
 
 /// Markdown headings.
 ///
@@ -108,51 +108,62 @@ impl<'data, S: Span> Block<'data, S> {
 	}
 }
 
-/// Parse a line of inline content, ending at `context`'s terminal sequence.
+/// Parse a line of inline content, ending at `context`'s terminal sequence, writing its pieces to
+/// `events`. The caller opens the container they belong to, and closes it with the span of the
+/// content, which this returns.
 fn inline_block<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
-) -> PResult<Elements<'data, S>> {
-	let mut line = inline::inline::<S>(input, context)?;
+	events: &mut Events<'data, S>,
+) -> PResult<S> {
+	let mut line = inline::inline_into::<S, _>(input, context, events)?;
 	let line_ending = input.token::<S, _>(TokenKind::LineEnding, |input| {
 		context.scope.terminal_sequence(input)
 	})?;
-	line.span.attach(line_ending);
+	line.attach(line_ending);
 	Ok(line)
 }
 
-/// Parse a line of block content: one node, or a delimiter run opening before a block rule, as in
-/// `*1. foo`.
+/// Parse a line of block content, writing it to `events`: one block, or a delimiter run opening
+/// before a block rule, as in `*1. foo`, and then that block.
 fn line<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
-) -> PResult<(Option<SpannedElement<'data, S>>, SpannedElement<'data, S>)> {
+	events: &mut Events<'data, S>,
+) -> PResult<()> {
 	let allowed = context.syntaxes;
 
 	if let Some(empty) = input.attempt(|input| {
-		input.spanned_with_syntax(|input| {
+		input.spanned_with_syntax::<S, _>(|input| {
 			let line_ending = input.token::<S, _>(TokenKind::LineEnding, Input::line_ending)?;
-			Ok((Element::Empty, line_ending))
+			Ok(((), line_ending))
 		})
 	})? {
-		return Ok((None, empty));
+		events.push(Event::Empty, empty.span);
+		return Ok(());
 	}
 
-	if let Some(block) = input
-		.attempt(|input| input.spanned_with_syntax(|input| context.allowed_block_syntax(input)))?
+	if events
+		.attempt(input, |input, events| {
+			context.allowed_block_syntax(input, events)
+		})?
+		.is_some()
 	{
-		return Ok((None, block));
+		return Ok(());
 	}
 
-	if let Some(opened) = input.attempt(|input| {
-		let delim = input.spanned(|input| {
-			delim::opener(input, allowed, |start| context.matched_nothing(start))
-				.map(Element::Delim)
-		})?;
-		let block = input.spanned_with_syntax(|input| context.allowed_block_syntax(input))?;
-		Ok((Some(delim), block))
-	})? {
-		return Ok(opened);
+	if events
+		.attempt(input, |input, events| {
+			let delim = input.spanned(|input| {
+				delim::opener(input, allowed, |start| context.matched_nothing(start))
+					.map(Element::Delim)
+			})?;
+			events.piece(delim);
+			context.allowed_block_syntax(input, events)
+		})?
+		.is_some()
+	{
+		return Ok(());
 	}
 
 	// a line of nothing but delimiters, like the `||` around a spoiled list
@@ -168,15 +179,21 @@ fn line<'data, S: Span>(
 			Ok((delim, line_ending))
 		})
 	})? {
-		return Ok((None, alone));
+		events.piece(alone);
+		return Ok(());
 	}
 
 	let context = context.clone().with_scope(Scope::InlineBlock);
-	let paragraph = input.spanned(|input| inline_block(input, &context).map(Element::Paragraph))?;
-	Ok((None, paragraph))
+	let start = input.start;
+	let paragraph = events.open(Container::Paragraph);
+	let line = inline_block(input, &context, events)?;
+	events.close(paragraph, input.span(start), line);
+	Ok(())
 }
 
-/// Parse block content.
+/// Parse block content, writing it to `events`, and return what it spans.
+///
+/// A parser that gives up on what this wrote has to drop it again, as [`Events::attempt`] does.
 ///
 /// # Errors
 /// If the parse runs out of fuel. Any other failure would be a bug, since all content is block
@@ -185,32 +202,31 @@ fn line<'data, S: Span>(
 pub fn block<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
-) -> PResult<Elements<'data, S>> {
+	events: &mut Events<'data, S>,
+) -> PResult<S> {
 	// started here so that every line of the content shares it
-	let context = &context.with_bracket_pairs();
-	input
-		.spanned_with_syntax(|input| {
-			let mut nodes = Vec::new();
-			let mut syntax = S::Syntax::default();
+	let context = &context.with_source_index();
+	let start = input.start;
+	let mut syntax = S::Syntax::default();
 
-			// Each iteration begins at the start of a line, so the enclosing container's line
-			// prefix (e.g. `> ` inside a quote) is consumed here. It matches empty when there is no
-			// container, and failing it is what ends the container when a line stops being part
-			// of it.
-			while let Some((prefix, (delim, node))) = input.attempt(|input| {
-				let prefix = input
-					.token::<S, _>(TokenKind::QuotePrefix, |input| context.line_prefix(input))?;
-				context.remaining_fuel().spend()?;
-				Ok((prefix, line(input, context)?))
-			})? {
-				syntax.append(prefix);
-				nodes.extend(delim);
-				nodes.push(node);
-			}
+	// Each iteration begins at the start of a line, so the enclosing container's line prefix
+	// (e.g. `> ` inside a quote) is consumed here. It matches empty when there is no container,
+	// and failing it is what ends the container when a line stops being part of it. Nothing
+	// begins a line where the input has ended, so no line is tried there.
+	while !input.is_empty()
+		&& let Some(prefix) = events.attempt(input, |input, events| {
+			let prefix =
+				input.token::<S, _>(TokenKind::QuotePrefix, |input| context.line_prefix(input))?;
+			context.remaining_fuel().spend()?;
+			line(input, context, events)?;
+			Ok(prefix)
+		})? {
+		syntax.append(prefix);
+	}
 
-			Ok((nodes, syntax))
-		})
-		.trace()
+	let mut span: S = input.span(start);
+	span.attach(syntax);
+	Ok(span).trace()
 }
 
 // foo\n\nbar -> unstyled(text)
@@ -223,7 +239,7 @@ mod test {
 
 	use crate::{
 		heading, italic, paragraph, spanned_vec,
-		test_utils::{parsed, resolved_blocks, run},
+		test_utils::{parsed, resolved_blocks, run_events},
 		{context::Context, node::Blocks},
 	};
 
@@ -232,8 +248,10 @@ mod test {
 	#[test]
 	fn simple_text() {
 		let s = "foo";
-		let (rem, res) =
-			run(s, |input| block::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			block::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 
 		assert_eq!(rem, "");
 		assert_eq!(resolved_blocks(res), spanned_vec![paragraph!("foo")]);
@@ -242,8 +260,10 @@ mod test {
 	#[test]
 	fn multi_line_text() {
 		let s = "foo\nbar";
-		let (rem, res) =
-			run(s, |input| block::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			block::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 
 		assert_eq!(rem, "");
 		assert_eq!(
@@ -255,8 +275,10 @@ mod test {
 	#[test]
 	fn heading_with_text() {
 		let s = "# foo\nbar";
-		let (rem, res) =
-			run(s, |input| block::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			block::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 
 		assert_eq!(rem, "");
 		assert_eq!(
@@ -304,10 +326,12 @@ mod test {
 	#[test]
 	fn no_content() {
 		let s = "";
-		let (rem, res) =
-			run(s, |input| block::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			block::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 
 		assert_eq!(rem, "");
-		assert_eq!(res, spanned_vec![]);
+		assert!(res.is_empty(), "{res:?}");
 	}
 }

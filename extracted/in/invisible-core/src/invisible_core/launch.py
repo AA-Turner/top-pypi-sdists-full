@@ -9,7 +9,7 @@ import os
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from . import _engine_env
 from . import environment
@@ -82,8 +82,8 @@ def write_user_js(profile_dir: "str | os.PathLike[str]", prefs: Dict[str, Any], 
     # HERE: this is the one writer, so every launch of the core and of the wrapper passes through it exactly once, and the directory has one author. It is COPIED
     # into the profile (`<profile>/security_state/`, generated once by the engine and kept in the cache), never linked: the engine rewrites those files in place, and a
     # link would write into the cache and into every other profile. NO PREF carries it: the engine finds the directory where cert_storage always looks. A warm cache
-    # is answered with no request, no engine and no thread, whatever its age or the build that generated it (a newer state is looked for only by `fetch`,
-    # `_security_state.update_security_state`, and an engine the cache has no generation for gets the newest generation there is, whole); a cold cache generates in line;
+    # is answered with no request while its generation is 24 hours old or less; older, it is renewed (`_security_state`, RENEWAL); an engine the cache has no
+    # generation for gets the newest generation there is, whole; a cold cache generates in line;
     # with nothing ever generated, nothing to copy and no network there is NO directory, one warning is said once, and
     # the browser starts like a retail one with a new profile (`_security_state.place_security_state`). `engine` is the binary this launch will run, when the caller
     # chose it; `engine_argv` is its launch line without the profile (None: the invisible one, `[engine, -headless, -no-remote]`).
@@ -257,9 +257,13 @@ def cached_font_manifest_path(manifest: str) -> "Path | None":
         return None
     raw = manifest.encode("ascii")
     digest = hashlib.sha256(raw).hexdigest()[:16]
-    d = state_dir("fonts")
-    d.mkdir(parents=True, exist_ok=True)
-    out = d / f"bundle-fonts-{digest}.list"
+    name = f"bundle-fonts-{digest}.list"
+    out = state_dir("fonts") / name
+    if not (out.is_file() and out.stat().st_size == len(raw)):
+        # A read-only cache that already holds the file is used as it is; one that must be written and cannot be goes under the temporary directory.
+        d = writable_root(state_dir("fonts"))
+        d.mkdir(parents=True, exist_ok=True)
+        out = d / name
     if not out.is_file() or out.stat().st_size != len(raw):
         assert bytes([13, 10]) not in raw, "il manifest ha terminazioni CRLF"
         # The file is addressed by the hash of its own bytes, so an existing one is the same file: it is never replaced
@@ -295,6 +299,7 @@ def cached_font_manifest_path(manifest: str) -> "Path | None":
 # Imported here rather than at module scope: download.py imports seal.py,
 # and pulling that chain in at import time would make launch.py the heavy
 # module in a package whose consumers import it first.
+from ._cached_asset import writable_root
 from .download import state_dir
 
 from .process import SessionToken
@@ -330,6 +335,9 @@ def build_launch_plan(
     timezone: str = "auto",
     locale: str = "auto",
     pin: Optional[Dict[str, Any]] = None,
+    # The page size the caller will ask its client for, {"width": int, "height": int} in CSS pixels: the screen is drawn among the ones whose
+    # content area holds it (`generate_profile`). None draws the screen from the seed alone.
+    viewport: Optional[Mapping[str, int]] = None,
     binary_ver: Optional[str] = None,
     # <M> THE BINARY THE CALLER ALREADY HAS. Without this parameter the function
     # ALWAYS resolves an engine - `ensure_binary()` - even when the caller is
@@ -433,7 +441,7 @@ def build_launch_plan(
     # browser was closed) are the pin of this start, under the caller's own.
     from .persona_file import pin_of_profile
     pin = pin_of_profile(profile_dir, pin, seed=seed)
-    fp = generate_profile(seed=seed, pin=pin)
+    fp = generate_profile(seed=seed, pin=pin, viewport=viewport)
     # One composition for all three entry points (prefs.py). This path takes the
     # proxy layer and the hard-kill layer; it does NOT write the humanize prefs,
     # which is what humanize=None means - see compose_session_prefs.

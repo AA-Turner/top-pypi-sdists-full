@@ -314,6 +314,10 @@ def _handle_expandable_card_key(
         event.prevent_default()
         event.stop()
         return True
+    return _handle_transcript_movement(widget, event)
+
+
+def _handle_transcript_movement(widget: Widget, event: events.Key) -> bool:
     if event.key in ("up", "k", "tab"):
         stepper = getattr(widget.app, "action_step_expandable", None)
         if callable(stepper):
@@ -364,10 +368,17 @@ class ExpandableCard(Widget):
     _hovered: bool = False
     _tick: int = 0
     _last_state_key: Any = None
+    _last_render_width: int | None = None
 
     def _effective_width(self) -> int:
         app_w = getattr(self.app.size, "width", 80) if self.is_attached else 80
         return max(24, self.content_region.width or self.size.width or app_w or 80)
+
+    def _set_open_margin(self, opened: bool) -> None:
+        # Keep the marker for queries without rematching CSS across every descendant.
+        if self.has_class("-open") != opened:
+            self.set_class(opened, "-open", update=False)
+            self.styles.margin = (0, 0, 1, 0) if opened else None
 
     def _is_card_open(self) -> bool:
         return False
@@ -377,6 +388,16 @@ class ExpandableCard(Widget):
 
     def _state_key(self, *, focused: bool | None = None) -> Any:
         return None
+
+    def _begin_refresh(self, *, force: bool) -> bool:
+        state_key = self._state_key()
+        if not force and state_key == self._last_state_key:
+            return False
+        self._last_state_key = state_key
+        # An offscreen card can render at fallback width without receiving Hide.
+        # Compare resizes with the last full render, not the last Resize event.
+        self._last_render_width = self.size.width
+        return True
 
     def _render_header(self, *, focused: bool | None = None) -> Text:
         return Text()
@@ -432,7 +453,7 @@ class ExpandableCard(Widget):
 
     def on_resize(self, _event: events.Resize) -> None:
         item = getattr(self, "item", None)
-        if item is not None:
+        if item is not None and self._last_render_width != self.size.width:
             self.refresh_from_item(item, disclosure=getattr(self, "disclosure", None), force=True)
 
     def on_enter(self, _event: events.Enter) -> None:
@@ -768,9 +789,6 @@ class SandboxChildWidget(ExpandableCard):
         height: auto;
         background: ansi_default;
     }
-    SandboxChildWidget.-inspectable > #sbx-child-header {
-        pointer: pointer;
-    }
     SandboxChildWidget > #sbx-child-result {
         padding-left: 5;
     }
@@ -802,7 +820,7 @@ class SandboxChildWidget(ExpandableCard):
         self._last = last
         self._recovered = recovered
         self.can_focus = call.result_artifact is not None
-        self.set_class(self.can_focus, "-inspectable")
+        self._header.styles.pointer = "pointer" if self.can_focus else "default"
         if not self.can_focus:
             self.expanded = False
             if isinstance(self.parent, SandboxCellWidget) and self.screen.focused is self:
@@ -876,9 +894,6 @@ class SandboxStdoutWidget(ExpandableCard):
         height: auto;
         background: ansi_default;
     }
-    SandboxStdoutWidget.-inspectable > #sbx-stdout-lbl {
-        pointer: pointer;
-    }
     SandboxStdoutWidget > #sbx-stdout {
         padding-left: 5;
     }
@@ -895,7 +910,7 @@ class SandboxStdoutWidget(ExpandableCard):
 
     def sync_visibility(self) -> None:
         self.can_focus = self.label.display and self._cell.item.state != "executing"
-        self.set_class(self.can_focus, "-inspectable")
+        self.label.styles.pointer = "pointer" if self.can_focus else "default"
         if not self.can_focus and self.screen.focused is self:
             self.screen.set_focus(self._cell)
         _set_display(self, self.label.display)
@@ -946,9 +961,6 @@ class SandboxCellWidget(ExpandableCard):
         margin: 0;
         padding: 0;
         background: ansi_default;
-    }
-    SandboxCellWidget.-open {
-        margin: 0 0 1 0;
     }
     SandboxCellWidget > .sandbox-header {
         pointer: pointer;
@@ -1141,15 +1153,13 @@ class SandboxCellWidget(ExpandableCard):
                 self.item.auto_expanded_reason = None
         if not _widget_ready(self, "#sbx-header"):
             return
-        state_key = self._state_key()
-        if not force and state_key == self._last_state_key:
+        if not self._begin_refresh(force=force):
             return
-        self._last_state_key = state_key
 
         g = resolve_glyph_set()
         collapsed = self._is_collapsed()
         expanded = self._is_expanded()
-        self.set_class((not collapsed) and self.has_expandable_body(), "-open")
+        self._set_open_margin(not collapsed and self.has_expandable_body())
 
         self.query_one("#sbx-header", ChromeStatic).update(self._render_header())
 
@@ -1261,7 +1271,7 @@ class SandboxCellWidget(ExpandableCard):
         )
         calls_widget.set_class(self._calls_preview, "-preview")
         calls = item.calls[:_AUTO_CALL_ROWS] if self._calls_preview else item.calls
-        inspect_calls = expanded and any(call.result_artifact for call in calls)
+        inspect_calls = expanded and any(call.has_result for call in calls)
         self._sync_child_rows(
             calls if inspect_calls else [],
             before=calls_widget,
@@ -1636,9 +1646,6 @@ class ToolRowWidget(ExpandableCard):
         padding: 0;
         background: ansi_default;
     }
-    ToolRowWidget.-open {
-        margin: 0 0 1 0;
-    }
     ToolRowWidget > .tool-header {
         pointer: pointer;
     }
@@ -1678,6 +1685,9 @@ class ToolRowWidget(ExpandableCard):
             or tool_row_body_text(item)
         )
 
+    def _body_cols(self) -> int:
+        return max(24, (self.size.width or 80) - (5 if self._depth else 3))
+
     def _body_key(self, *, focused: bool | None = None) -> tuple[Any, ...]:
         item = self.item
         is_focused = self.has_focus if focused is None else focused
@@ -1694,6 +1704,7 @@ class ToolRowWidget(ExpandableCard):
             item.anchor_line,
             item.expanded,
             is_focused if item.file_edit is not None else False,
+            self._body_cols() if item.file_edit is not None else None,
         )
 
     def _state_key(self, *, focused: bool | None = None) -> tuple[Any, ...]:
@@ -1782,13 +1793,11 @@ class ToolRowWidget(ExpandableCard):
             self.disclosure = disclosure
         if not _widget_ready(self, "#tool-header"):
             return
-        state_key = self._state_key()
-        if not force and state_key == self._last_state_key:
+        if not self._begin_refresh(force=force):
             return
-        self._last_state_key = state_key
         has_body = self.has_expandable_body()
         want_body = bool(self._show_body() and has_body)
-        self.set_class(want_body, "-open")
+        self._set_open_margin(want_body)
         body_widget = self.query_one("#tool-body", PayloadStatic)
         if want_body:
             body_key = self._body_key()
@@ -1813,7 +1822,7 @@ class ToolRowWidget(ExpandableCard):
 
     def _sync_visibility(self) -> None:
         want_body = bool(self._show_body() and self.has_expandable_body())
-        self.set_class(want_body, "-open")
+        self._set_open_margin(want_body)
         _set_display(self.query_one("#tool-body", PayloadStatic), want_body)
 
     def _render_header(self, *, focused: bool | None = None) -> Text:
@@ -1842,7 +1851,7 @@ class ToolRowWidget(ExpandableCard):
             self._last_state_key = self._state_key()
 
     def _render_body(self, *, focused: bool | None = None) -> Text:
-        cols = max(24, (self.size.width or 80) - (5 if self._depth else 3))
+        cols = self._body_cols()
         is_focused = self.has_focus if focused is None else focused
         if self.item.file_edit is not None and self.item.file_edit.diff_lines:
             self._result_clipped = False
@@ -1954,9 +1963,6 @@ class ReasoningWidget(ExpandableCard):
         padding: 0;
         background: ansi_default;
     }
-    ReasoningWidget.-open {
-        margin: 0 0 1 0;
-    }
     ReasoningWidget > .thought-header {
         pointer: pointer;
     }
@@ -2044,10 +2050,8 @@ class ReasoningWidget(ExpandableCard):
             self.disclosure = disclosure
         if not _widget_ready(self, "#thought-header"):
             return
-        state_key = self._state_key()
-        if not force and state_key == self._last_state_key:
+        if not self._begin_refresh(force=force):
             return
-        self._last_state_key = state_key
         self.query_one("#thought-header", ChromeStatic).update(self._render_header())
         if self._show_body():
             self.query_one("#thought-body", PayloadStatic).update(self._render_body())
@@ -2058,7 +2062,7 @@ class ReasoningWidget(ExpandableCard):
 
     def _sync_visibility(self) -> None:
         want_body = bool(self._show_body() and self.item.text.strip())
-        self.set_class(want_body, "-open")
+        self._set_open_margin(want_body)
         _set_display(self.query_one("#thought-body", PayloadStatic), want_body)
 
     def _render_header(self, *, focused: bool | None = None) -> Text:
@@ -2119,6 +2123,9 @@ class ReasoningWidget(ExpandableCard):
 class AssistantProseWidget(Widget):
     """Assistant prose & fenced code blocks with zero-chrome selection on every block."""
 
+    can_focus = True
+    FOCUS_ON_CLICK = False  # Mouse selection must not enter keyboard navigation.
+
     DEFAULT_CSS = """
     AssistantProseWidget {
         width: 100%;
@@ -2149,6 +2156,20 @@ class AssistantProseWidget(Widget):
         self._segment_keys: list[tuple[Any, ...]] = []
         self._segment_widgets: list[Static] = []
         self._segment_render_cache: dict[tuple[Any, ...], Text] = {}
+
+    def allow_focus(self) -> bool:
+        return self.item.has_response and not (
+            isinstance(self.parent, TranscriptTurnContainer) and self.parent.turn.is_command_turn
+        )
+
+    def on_key(self, event: events.Key) -> None:
+        if event.key == "c":
+            if response := self.item.response_artifact:
+                self.post_message(CopyArtifactRequested(response))
+            event.prevent_default()
+            event.stop()
+            return
+        _handle_transcript_movement(self, event)
 
     def set_prose_context(self, subdued: bool, hosted_steps: set[str]) -> None:
         if self._subdued != subdued or self._hosted_steps != hosted_steps:
@@ -2523,6 +2544,7 @@ class SourcesWidget(ExpandableCard):
         if disclosure is not None:
             self.disclosure = disclosure
         if _widget_ready(self, self._header_selector):
+            self._last_render_width = self.size.width
             self.query_one(self._header_selector, ChromeStatic).update(self._render_header())
 
     def _render_header(self, *, focused: bool | None = None) -> Text:
@@ -2630,6 +2652,7 @@ class PeerCardWidget(ExpandableCard):
             self.disclosure = disclosure
         if not _widget_ready(self, "#peer-header"):
             return
+        self._last_render_width = self.size.width
         header = self.query_one("#peer-header", ChromeStatic)
         body_w = self.query_one("#peer-body", PayloadStatic)
         elision = self.query_one("#peer-elision", ChromeStatic)
@@ -2841,10 +2864,8 @@ class LifecycleWhisperWidget(ExpandableCard):
             self.disclosure = disclosure
         if not _widget_ready(self, "#whisper-header"):
             return
-        state_key = self._state_key()
-        if not force and state_key == self._last_state_key:
+        if not self._begin_refresh(force=force):
             return
-        self._last_state_key = state_key
         self.query_one("#whisper-header", ChromeStatic).update(self._render_header())
         if self._show_body():
             self.query_one("#whisper-body", PayloadStatic).update(self._render_body())
@@ -3482,10 +3503,8 @@ class SubagentGroupWidget(ExpandableCard):
             self.disclosure = disclosure
         if not _widget_ready(self, "#subagent-body"):
             return
-        state_key = self._state_key()
-        if not force and state_key == self._last_state_key:
+        if not self._begin_refresh(force=force):
             return
-        self._last_state_key = state_key
         self.set_class(self._is_open(), "-open")
         self.query_one("#subagent-body", ChromeStatic).update(self._render_group_text())
 
@@ -3524,12 +3543,69 @@ class SubagentGroupWidget(ExpandableCard):
             event.stop()
 
 
+def _prose_dom_nodes(item: AssistantProseItem) -> int:
+    if item.source_count:
+        return 3  # Sources card, header and body
+    # Prose widget, segment group and at least one segment. Reserve the footer
+    # even if Clean hides hosted tools or the last streaming chunk is pending.
+    count = 3 + bool(item.footer_chips)
+    raw = item.markdown_text
+    if item.rich_text is None and ("```" in raw or "~~~" in raw):
+        segments = split_markdown_fences(raw, streaming=item.streaming and not item.finalized)
+        count += max(0, len(segments) - 1)
+        count += sum(bool(seg.language or seg.title) for seg in segments)
+    return count
+
+
+def turn_dom_node_budget(turn: TurnRecord) -> int:
+    """Reserve widgets before mounting, independent of the current View Mode.
+
+    Count hidden children too. Clean/Compact add rollups; Detailed instead
+    mounts inspectable call rows. Reserve the larger automatic footprint so
+    cycling modes doesn't evict history. Explicitly opened payloads are extra.
+    """
+    target, _, _ = TranscriptTurnContainer._compute_answer_target(turn)
+    nodes = 1 + (target is not None)  # turn container and optional answer header
+    rollups = child_rows = 0
+    in_group = False
+    for item in turn.items:
+        machinery = isinstance(item, (ReasoningItem, SandboxCellItem, ToolRowItem))
+        if machinery and not in_group:
+            rollups += 1
+        in_group = machinery
+
+        if isinstance(item, SandboxCellItem):
+            # Cell + header, three code parts, calls, stdout (three nodes),
+            # result and error pairs, and seal.
+            nodes += 14
+            calls = item.calls[:_AUTO_CALL_ROWS]
+            if any(call.has_result for call in calls):
+                child_rows += len(calls)
+        elif isinstance(item, AssistantProseItem):
+            nodes += _prose_dom_nodes(item)
+        elif isinstance(item, UserPromptItem):
+            nodes += 2 + is_hc_message(item.text)
+        elif isinstance(item, PeerReportItem):
+            nodes += 4  # card, header, body and elision
+        elif isinstance(item, SubagentGroupItem):
+            nodes += 2  # group and body
+        elif isinstance(item, (TurnReceiptItem, PluginPostTurnItem)):
+            nodes += 1
+        else:
+            # Tool, reasoning and lifecycle cards have a header and body.
+            # Reserve both the caption and optional image for image blocks.
+            nodes += 3
+    return nodes + 2 * max(rollups, child_rows)  # each row has one child
+
+
 def build_item_widget(
     item: TranscriptItem,
     *,
     disclosure: DisclosureLevel = "calm",
 ) -> Widget:
     """Create the appropriate Textual widget for a ``TranscriptItem``."""
+    if disclosure == "none" and not isinstance(item, (TurnReceiptItem, PluginPostTurnItem)):
+        disclosure = "minimal"
     if isinstance(item, UserPromptItem):
         return UserPromptWidget(item)
     if isinstance(item, SandboxCellItem):
@@ -3727,8 +3803,14 @@ class TranscriptTurnContainer(Vertical):
         self._widgets_by_id: dict[str, Widget] = {}
         self._rollup_widgets: dict[str, MinimalRollupWidget] = {}
         self._expanded_minimal_groups: set[str] = set()
+        self._sealed_item_identity: tuple[int, ...] | None = None
+        self._last_resize_width: int | None = None
         self._header_target_item_id: str | None = None
         self._last_answer_hdr_key: tuple[str, str, tuple[tuple[int, int, str], ...]] | None = None
+
+    @property
+    def _nonreceipt_disclosure(self) -> DisclosureLevel:
+        return "minimal" if self.disclosure == "none" else self.disclosure
 
     @staticmethod
     def _compute_answer_target(turn: TurnRecord) -> tuple[str | None, bool, set[str]]:
@@ -3784,7 +3866,7 @@ class TranscriptTurnContainer(Vertical):
         )
 
     def _minimal_hosted_steps(self) -> set[str]:
-        if self.disclosure != "minimal":
+        if self._nonreceipt_disclosure != "minimal":
             return set()
         return {
             item.tool_name
@@ -3807,7 +3889,12 @@ class TranscriptTurnContainer(Vertical):
                 self._header_target_item_id = target_id
                 self._last_answer_hdr_key = _text_cache_key(hdr_t)
                 yield hdr_w
-            widget = build_item_widget(item, disclosure=self.disclosure)
+            item_disclosure = (
+                self._nonreceipt_disclosure
+                if not isinstance(item, (TurnReceiptItem, PluginPostTurnItem))
+                else self.disclosure
+            )
+            widget = build_item_widget(item, disclosure=item_disclosure)
             if isinstance(widget, AssistantProseWidget):
                 widget.set_prose_context(item.item_id in intermediate_ids, hosted_steps)
                 if item.item_id == target_id and bool(
@@ -3893,16 +3980,16 @@ class TranscriptTurnContainer(Vertical):
                         w._folded_by_user = False
                         w._stdout_expanded = False
                         w._stdout_folded_by_user = False
-                        w.refresh_from_item(it, disclosure=self.disclosure, force=True)
+                        w.refresh_from_item(it, disclosure=self._nonreceipt_disclosure, force=True)
                 elif isinstance(it, ToolRowItem):
                     it.expanded = False
                     if isinstance(w, ToolRowWidget):
                         w._fold_override = None
-                        w.refresh_from_item(it, disclosure=self.disclosure, force=True)
+                        w.refresh_from_item(it, disclosure=self._nonreceipt_disclosure, force=True)
                 elif isinstance(it, ReasoningItem):
                     it.expanded = False
                     if isinstance(w, ReasoningWidget):
-                        w.refresh_from_item(it, disclosure=self.disclosure, force=True)
+                        w.refresh_from_item(it, disclosure=self._nonreceipt_disclosure, force=True)
         self._expanded_minimal_groups.discard(group_key)
         self._sync_minimal_rollups()
         rw = self._rollup_widgets.get(group_key)
@@ -3911,7 +3998,8 @@ class TranscriptTurnContainer(Vertical):
             rw.scroll_visible(animate=False)
 
     def collapse_minimal_group_for_item(self, item_id: str) -> bool:
-        if self.disclosure != "minimal":
+        detail = self._nonreceipt_disclosure
+        if detail != "minimal":
             return False
         for group_key, rw in self._rollup_widgets.items():
             if group_key in self._expanded_minimal_groups and any(
@@ -3949,7 +4037,8 @@ class TranscriptTurnContainer(Vertical):
     def _sync_minimal_rollups(self) -> None:
         if not self.is_mounted:
             return
-        if self.disclosure != "minimal":
+        detail = self._nonreceipt_disclosure
+        if self._nonreceipt_disclosure != "minimal":
             self._expanded_minimal_groups.clear()
             for rw in list(self._rollup_widgets.values()):
                 rw.remove()
@@ -3958,7 +4047,7 @@ class TranscriptTurnContainer(Vertical):
                 w = self._widgets_by_id.get(item.item_id)
                 if w is None:
                     continue
-                self._set_step_nested(w, item, nested=False, disclosure=self.disclosure)
+                self._set_step_nested(w, item, nested=False, disclosure=detail)
                 if isinstance(w, LifecycleWhisperWidget):
                     w.set_class(False, "-after-block")
                 if isinstance(w, (SandboxCellWidget, ToolRowWidget)):
@@ -4046,7 +4135,7 @@ class TranscriptTurnContainer(Vertical):
                 w,
                 item,
                 nested=item.item_id in nested_item_ids,
-                disclosure=self.disclosure,
+                disclosure=detail,
             )
             if isinstance(w, LifecycleWhisperWidget):
                 after_block = item_idx > 0 and isinstance(
@@ -4062,9 +4151,29 @@ class TranscriptTurnContainer(Vertical):
                 w.display = self._reasoning_has_visible_content(item)
 
     def on_resize(self, _event: events.Resize) -> None:
+        # Showing or hiding receipts changes height, not how the turn's steps fit.
+        width = self.size.width
+        if self._last_resize_width == width:
+            return
+        self._last_resize_width = width
         self._sync_answer_header_and_prose_roles()
-        if self.disclosure == "minimal":
+        if self._nonreceipt_disclosure == "minimal":
             self._sync_minimal_rollups()
+
+    def try_sync_receipts(self, disclosure: DisclosureLevel, model_label: str | None) -> bool:
+        """Only receipt and plugin chrome differ between these two sealed-turn views."""
+        if (
+            {self.disclosure, disclosure} != {"minimal", "none"}
+            or self.model_label != model_label
+            or not self.is_mounted
+            or self._sealed_item_identity != tuple(map(id, self.turn.items))
+        ):
+            return False
+        self.disclosure = disclosure
+        for widget in self._widgets_by_id.values():
+            if isinstance(widget, TurnReceiptWidget):
+                widget.refresh_from_item(widget.item, disclosure=disclosure)
+        return True
 
     def sync_turn(
         self,
@@ -4086,6 +4195,12 @@ class TranscriptTurnContainer(Vertical):
             stale_w.remove()
         target_id, after_mach, _ = self._compute_answer_target(turn)
         for index, item in enumerate(turn.items):
+            item_disclosure = (
+                "minimal"
+                if self.disclosure == "none"
+                and not isinstance(item, (TurnReceiptItem, PluginPostTurnItem))
+                else self.disclosure
+            )
             existing = self._widgets_by_id.get(item.item_id)
             if existing is None:
                 if item.item_id == target_id and not self.query(f"#asst-hdr-{self.turn.turn_id}"):
@@ -4099,7 +4214,7 @@ class TranscriptTurnContainer(Vertical):
                     self._header_target_item_id = target_id
                     self._last_answer_hdr_key = _text_cache_key(hdr_t)
                     self.mount(hdr_w)
-                widget = build_item_widget(item, disclosure=self.disclosure)
+                widget = build_item_widget(item, disclosure=item_disclosure)
                 self._widgets_by_id[item.item_id] = widget
                 # Calls reported only at completion can precede an already mounted answer.
                 before = None
@@ -4122,9 +4237,14 @@ class TranscriptTurnContainer(Vertical):
                     TurnReceiptWidget,
                 ),
             ):
-                cast("Any", existing).refresh_from_item(item, disclosure=self.disclosure)
+                cast("Any", existing).refresh_from_item(item, disclosure=item_disclosure)
         self._sync_minimal_rollups()
         self._sync_answer_header_and_prose_roles()
+        # The receipt may precede an already mounted plugin, so widget insertion order
+        # isn't a record of the sealed turn's item order.
+        self._sealed_item_identity = (
+            tuple(map(id, turn.items)) if turn.ended_at is not None else None
+        )
 
     def tick_active(self, tick: int) -> None:
         if not self.is_mounted:
@@ -4355,14 +4475,6 @@ class _ComposerTextArea(TextArea):
             super().__init__()
             self.raw_text = raw_text
 
-    class HistoryRequested(Message):
-        def __init__(self, direction: Literal["up", "down"]) -> None:
-            super().__init__()
-            self.direction = direction
-
-    class CompletionRequested(Message):
-        pass
-
     DEFAULT_CSS = """
     _ComposerTextArea, _ComposerTextArea:focus {
         width: 1fr;
@@ -4471,7 +4583,7 @@ class _ComposerTextArea(TextArea):
                 if callable(ctrl_d_fn):
                     ctrl_d_fn()
                 return
-            # Non-empty composer: fall through to TextArea delete_right.
+            # Non-empty composer: fall through to inline delete_right.
         if event.key in ("ctrl+e", "end"):
             row, col = self.cursor_location
             lines = self.text.split("\n")
@@ -4487,12 +4599,12 @@ class _ComposerTextArea(TextArea):
             if event.key == "ctrl+e" and at_eol:
                 notify_mig = getattr(self.app, "notify_migration_toast", None)
                 if callable(notify_mig):
-                    notify_mig("ctrl+e", "editor is now ^X e")
+                    notify_mig("ctrl+e", "editor is now ^x e")
         if event.key == "ctrl+y":
             if not getattr(self.history, "redo_stack", None):
                 notify_mig = getattr(self.app, "notify_migration_toast", None)
                 if callable(notify_mig):
-                    notify_mig("ctrl+y", "copy latest is now ^X y")
+                    notify_mig("ctrl+y", "copy latest is now ^x y")
         if event.key in ("alt+v", "ctrl+alt+v"):
             event.prevent_default()
             event.stop()
@@ -4562,7 +4674,8 @@ class _ComposerTextArea(TextArea):
         if event.key in ("tab", "ctrl+i"):
             event.prevent_default()
             event.stop()
-            self.post_message(self.CompletionRequested())
+            if comp is not None:
+                comp.request_completion()
             return
         if event.key == "up":
             if comp is not None and comp.has_open_completion_menu():
@@ -4573,7 +4686,8 @@ class _ComposerTextArea(TextArea):
             if self.cursor_location[0] == 0:
                 event.prevent_default()
                 event.stop()
-                self.post_message(self.HistoryRequested("up"))
+                if comp is not None:
+                    comp.step_history("up")
                 return
         if event.key == "down":
             if comp is not None and comp.has_open_completion_menu():
@@ -4584,8 +4698,23 @@ class _ComposerTextArea(TextArea):
             if self.cursor_location[0] >= self.document.line_count - 1:
                 event.prevent_default()
                 event.stop()
-                self.post_message(self.HistoryRequested("down"))
+                if comp is not None:
+                    comp.step_history("down")
                 return
+        if await self._dispatch_inline_edit_key(event.key):
+            event.prevent_default()
+            event.stop()
+            return
+
+    async def _dispatch_inline_edit_key(self, key: str) -> bool:
+        """Run TextArea's own non-priority key bindings inline to preserve FIFO order.
+
+        See docs/update-exceptions.md.
+        """
+        for binding in self._bindings.key_to_bindings.get(key, ()):
+            if not binding.priority and await self.app.run_action(binding.action, self):
+                return True
+        return False
 
     def clear_attachments(self) -> bool:
         try:
@@ -4790,6 +4919,7 @@ class LiveComposer(Widget):
         self._history_index: int | None = None
         self._draft_before_history: str = ""
         self._current_candidates: list[CompletionCandidate] = []
+        self._completion_snapshot: tuple[str, int] | None = None
         self._menu_idx: int | None = None
         self._menu_dismissed_buf: str | None = None
         self._force_open: bool = False
@@ -4928,7 +5058,7 @@ class LiveComposer(Widget):
         g = resolve_glyph_set()
         prompt_glyph = g.prompt_multiline if self._multiline else g.prompt
         if self._ctrl_x_pending:
-            return Text("^X", style=resolve_style("structure"))
+            return Text("^x", style=resolve_style("structure"))
         if self._navigating_transcript:
             return Text(f"{prompt_glyph}", style=resolve_style("structure"))
         if input_text is None:
@@ -4964,17 +5094,14 @@ class LiveComposer(Widget):
     def _render_placeholder(self) -> str:
         if self._navigating_transcript:
             is_ascii = resolve_glyph_set().prompt == ">"
-            if self._busy:
-                return (
-                    "up/dn/Tab step . Enter toggle . Esc to queue"
-                    if is_ascii
-                    else "↑↓/Tab step · Enter toggle · Esc to queue"
-                )
-            return (
-                "up/dn/Tab step . Enter toggle . Esc prompt"
-                if is_ascii
-                else "↑↓/Tab step · Enter toggle · Esc back to prompt"
+            action = (
+                "c copy" if isinstance(self.app.focused, AssistantProseWidget) else "Enter toggle"
             )
+            if is_ascii:
+                back = "Esc to queue" if self._busy else "Esc prompt"
+                return f"up/dn/Tab step . {action} . {back}"
+            back = "Esc to queue" if self._busy else "Esc back to prompt"
+            return f"↑↓/Tab step · {action} · {back}"
         return "type to queue…" if self._busy else ""
 
     @property
@@ -5003,7 +5130,8 @@ class LiveComposer(Widget):
 
     def set_transcript_navigation_active(self, active: bool) -> None:
         active = bool(active)
-        if self._navigating_transcript == active and self.is_mounted:
+        # Moving between a response and a card changes the action hint.
+        if not active and not self._navigating_transcript and self.is_mounted:
             return
         self._navigating_transcript = active
         if self.is_mounted:
@@ -5018,6 +5146,7 @@ class LiveComposer(Widget):
         if self._async_comp_task is not None and not self._async_comp_task.done():
             self._async_comp_task.cancel()
         self._current_candidates = []
+        self._completion_snapshot = None
         self._menu_idx = None
         self._force_open = False
         self._menu_dismissed_buf = None
@@ -5258,6 +5387,7 @@ class LiveComposer(Widget):
         if self._completion_adapter.context_gen != self._last_context_gen:
             self._last_context_gen = self._completion_adapter.context_gen
             self._current_candidates = []
+            self._completion_snapshot = None
             self._menu_idx = None
         cands = self._current_candidates
         if not cands:
@@ -5393,6 +5523,7 @@ class LiveComposer(Widget):
         ):
             cands = []
         self._current_candidates = cands
+        self._completion_snapshot = (text, len(before)) if cands else None
         if cands:
             if cands[0].is_reference and self._menu_idx is None:
                 self._menu_idx = 0
@@ -5464,6 +5595,7 @@ class LiveComposer(Widget):
         self._last_context_gen = self._completion_adapter.context_gen
         if not text and not self._force_open:
             self._current_candidates = []
+            self._completion_snapshot = None
             self._render_completion_box([], None, text)
             return
         cands, ghost = self._completion_adapter.query(
@@ -5544,11 +5676,16 @@ class LiveComposer(Widget):
             hint.display = False
         hint.update("", layout=False)
 
-    def on__composer_text_area_completion_requested(
-        self,
-        _event: _ComposerTextArea.CompletionRequested,
-    ) -> None:
+    def request_completion(self) -> None:
+        # Run inline in the key handler so follow-up keys in the same burst see the completion.
         ta = self.query_one("#composer-input", _ComposerTextArea)
+        # Inline Tab can overtake TextArea.Changed. Candidate replacement spans
+        # and the selected row are only valid for the draft and caret that produced them.
+        if self._completion_snapshot is not None and self._completion_snapshot != (
+            ta.text,
+            self._cursor_offset(ta),
+        ):
+            self.invalidate_completions()
         # 1. Completion menu open -> accept selected item.
         if self.has_open_completion_menu():
             self.accept_completion()
@@ -5575,12 +5712,10 @@ class LiveComposer(Widget):
             )
             toast_fn(hint, duration_s=1.8)
 
-    def on__composer_text_area_history_requested(
-        self,
-        event: _ComposerTextArea.HistoryRequested,
-    ) -> None:
+    def step_history(self, direction: Literal["up", "down"]) -> None:
+        # Run inline in the key handler so edits right after Up/Down apply to the recalled entry.
         ta = self.query_one("#composer-input", _ComposerTextArea)
-        if event.direction == "up" and not ta.text and self.is_attached:
+        if direction == "up" and not ta.text and self.is_attached:
             pop_fn = getattr(self.app, "pop_last_user_queued_input", None)
             if callable(pop_fn):
                 popped = pop_fn()
@@ -5589,7 +5724,7 @@ class LiveComposer(Widget):
                     return
         if not self._history:
             return
-        if event.direction == "up":
+        if direction == "up":
             if self._history_index is None:
                 self._draft_before_history = ta.text
                 self._history_index = len(self._history) - 1

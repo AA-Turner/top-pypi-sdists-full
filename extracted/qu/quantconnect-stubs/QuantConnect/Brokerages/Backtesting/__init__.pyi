@@ -49,7 +49,7 @@ class BacktestingBrokerageFactory(QuantConnect.Brokerages.BrokerageFactory):
 
 
 class BacktestingBrokerage(QuantConnect.Brokerages.Brokerage):
-    """Represents a brokerage to be used during backtesting. This is intended to be only be used with the BacktestingTransactionHandler"""
+    """Represents a brokerage to be used during backtesting. This is intended to only be used with the BacktestingTransactionHandler"""
 
     @property
     def algorithm(self) -> QuantConnect.Interfaces.IAlgorithm:

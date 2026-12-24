@@ -296,10 +296,8 @@ def sdk_version() -> str | None:
 def installed_dspy_version() -> str | None:
     """The DSPy release installed here, or None when nothing names one.
 
-    Its distribution's metadata names the release. ``dspy.__version__`` can lag it (the
-    3.5.0 tag's reads "3.4.1"), and serve chooses a deployment's kernel line from what a
-    bundle states, so the module's own version is only the fallback for a copy with no
-    metadata. Every client reader of the DSPy version calls this, so they cannot disagree.
+    The distribution's metadata names the release. Use ``dspy.__version__`` only
+    when that metadata is missing. DSPy 3.5.0 reports "3.4.1" in the module.
     """
     version = _distribution_version("dspy")
     if not version:

@@ -30,7 +30,7 @@ class PublicSessionComputerIn(UniversalBaseModel):
 
     title: typing.Optional[str] = pydantic.Field(default=None)
     """
-    Title of created computers; {person} becomes the person's name
+    Title of created computers. {person} becomes the person's name, {session} the session's own title (scope 'session' only) and {started} when the computer was bound, in the person's time zone
     """
 
     working_directory: typing.Optional[str] = pydantic.Field(default=None)

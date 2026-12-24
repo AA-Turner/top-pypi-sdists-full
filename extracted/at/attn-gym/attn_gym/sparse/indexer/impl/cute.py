@@ -1,8 +1,8 @@
 """Bounded-workspace indexer for SM100-family scoring followed by radix Top-K.
 
-A slab contains at most 1024 query rows and 32 MiB of FP32 scores, independent
-of batch size and sequence length. Consecutive launches reuse that per-call
-allocation on the current stream; the only retained result is the INT32 index
+A slab contains at most 1024 query rows and max(32 MiB, 256 KiB per SM) of FP32
+scores, independent of batch size and sequence length. Consecutive launches reuse
+that per-call allocation on the current stream; the only retained result is the INT32 index
 array. Slabs contain whole query pairs, including a masked second row for odd T.
 The registered operator calls this launcher; there is no backend fallback.
 """
@@ -13,14 +13,17 @@ from collections.abc import Callable
 
 import torch
 
-from attn_gym._backends.arch import SM100_KERNELS_REQUIREMENT, runs_sm100_kernels
+from attn_gym._backends.arch import (
+    SM100_KERNELS_REQUIREMENT,
+    device_runs_sm100_kernels,
+    get_device_properties,
+)
 from attn_gym._backends.cute import (
     TMA_ALIGNMENT_BYTES,
-    get_device_properties,
     tensor_supports_contiguous_dim,
-    tensor_supports_tma,
 )
-from attn_gym._backends.cute.utils import initialized_cuda_device, requires_int64_abi
+from attn_gym._backends.cute.utils import cute_dtype, requires_int64_abi, untracked
+from attn_gym._backends.device import initialized_cuda_device
 from attn_gym.utils import cdiv
 from attn_gym.warpdrive.cache import (
     compile_tvm_ffi,
@@ -29,20 +32,32 @@ from attn_gym.warpdrive.cache import (
 )
 from attn_gym.warpdrive.cache.target import compile_target_scope, detect_compile_target
 
-from ..validation import validate_precision
-
 _HEAD_DIM_GRANULARITY = 16
 _MAX_SEQUENCE = 1 << 20
 # Limit both the row count (linear storage as T grows) and absolute scratch bytes.
 _MAX_SCORE_PAIRS = 512
-_SCORE_WORKSPACE_BYTES = 32 * 1024 * 1024
+_MAX_CANDIDATES = 1 << 22
+# One query pair at the candidate limit: 2 rows * 4 bytes * 2**22.
+_MIN_SCORE_WORKSPACE_BYTES = 32 * 1024 * 1024
+# One pair per SM at 32,768 candidates, so long sequences still fill every SM.
+_SCORE_WORKSPACE_BYTES_PER_SM = 256 * 1024
 
 
-def score_workspace_pairs(batch: int, tokens: int, candidates: int) -> int:
-    """Size a slab for positive B/T/S; return zero if a query pair cannot fit the budget."""
-    return min(
-        _MAX_SCORE_PAIRS, batch * cdiv(tokens, 2), _SCORE_WORKSPACE_BYTES // (8 * candidates)
-    )
+def score_workspace_pairs(batch: int, tokens: int, candidates: int, *, sm_count: int) -> int:
+    """Size a slab for positive B/T and ``candidates <= 2**22``.
+
+    When the work spans several slabs, a slab larger than ``sm_count`` pairs is rounded down
+    to a multiple of it. This assumes the dense score kernel launches one CTA per pair with one
+    CTA resident per SM, so no score launch but the last ends in a partial wave; revisit it if
+    that kernel's grid or occupancy changes.
+    """
+    total = batch * cdiv(tokens, 2)
+    # The byte budget grows with the SM count, never with batch or sequence length.
+    budget = max(_MIN_SCORE_WORKSPACE_BYTES, sm_count * _SCORE_WORKSPACE_BYTES_PER_SM)
+    pairs = min(_MAX_SCORE_PAIRS, total, budget // (8 * candidates))
+    if pairs > sm_count and total > pairs:
+        pairs = (pairs // sm_count) * sm_count
+    return pairs
 
 
 @jit_cache
@@ -67,10 +82,8 @@ def _compile_scores(
     from .cute_score_generic import IndexerGenericScoreKernel
     from .cute_score_inputs import fake_score_operands
 
-    io_dtype = cutlass.BFloat16 if dtype == torch.bfloat16 else cutlass.Float16
-    operation = (
-        IndexerScoreKernel if heads in (32, 64) and head_dim == 128 else IndexerGenericScoreKernel
-    )(
+    io_dtype = cute_dtype(dtype).cute_type
+    operation = (IndexerScoreKernel if heads in (32, 64) and head_dim == 128 else IndexerGenericScoreKernel)(
         heads,
         head_dim,
         causal,
@@ -170,11 +183,27 @@ def _compile_topk_kernel(operation, has_candidate_bounds: bool) -> Callable[...,
     )
 
 
+def _tma_aligned_ignoring_singletons(tensor: torch.Tensor) -> bool:
+    """Unit last stride, aligned base, and aligned strides on every non-singleton outer mode.
+
+    Singleton strides address no other slice; TVM-FFI normalizes them for TMA.
+    """
+    element_size = tensor.element_size()
+    return (
+        tensor.stride(-1) == 1
+        and tensor.data_ptr() % TMA_ALIGNMENT_BYTES == 0
+        and all(
+            size == 1 or stride * element_size % TMA_ALIGNMENT_BYTES == 0
+            for size, stride in zip(tensor.shape[:-1], tensor.stride()[:-1])
+        )
+    )
+
+
 def _validate(q: torch.Tensor, k: torch.Tensor) -> None:
     """Validate SM100-family kernel limits and Q/K base alignment.
 
-    Ranks, shape agreement, devices, dtype agreement, and ``topk``/``compress_ratio``
-    are checked by the public ``lightning_indexer`` API.
+    Ranks, positive shapes and their agreement, devices, and dtype agreement are checked by
+    the operator's ``check_indexer``.
     """
     _, queries, heads, head_dim = q.shape
     if queries > _MAX_SEQUENCE:
@@ -182,26 +211,18 @@ def _validate(q: torch.Tensor, k: torch.Tensor) -> None:
     if heads % 2:
         raise ValueError(f"number of heads must be a positive multiple of 2, got {heads}")
     if head_dim % _HEAD_DIM_GRANULARITY:
-        raise ValueError(
-            "head dimension must be positive and divisible by "
-            f"{_HEAD_DIM_GRANULARITY}, got {head_dim}"
-        )
+        raise ValueError(f"head dimension must be positive and divisible by {_HEAD_DIM_GRANULARITY}, got {head_dim}")
     scaled = q.dtype == torch.float8_e4m3fn
     if scaled and (heads not in (32, 64) or head_dim != 128):
         raise ValueError("MXFP8 CuTe indexing requires H in {32, 64} and D=128")
     if q.dtype not in (torch.float16, torch.bfloat16, torch.float8_e4m3fn):
         raise TypeError(f"q must be float16, bfloat16 or float8_e4m3fn, got {q.dtype}")
-    # Singleton strides do not address another slice; TVM-FFI normalizes them for TMA.
-    if any(tensor.numel() and not tensor_supports_tma(tensor.squeeze()) for tensor in (q, k)):
+    if any(tensor.numel() and not _tma_aligned_ignoring_singletons(tensor) for tensor in (q, k)):
         raise ValueError(
             f"q and k require unit last strides and {TMA_ALIGNMENT_BYTES}-byte aligned "
             "bases and non-singleton outer strides"
         )
-    properties = get_device_properties(q.device)
-    capability = (properties.major, properties.minor)
-    if scaled and capability not in ((10, 0), (10, 3)):
-        raise RuntimeError("MXFP8 CuTe indexing requires an SM100 or SM103 GPU")
-    if not runs_sm100_kernels(capability):
+    if not device_runs_sm100_kernels(q.device):
         raise RuntimeError(f"this tcgen05 kernel requires {SM100_KERNELS_REQUIREMENT}")
 
 
@@ -224,17 +245,15 @@ def launch(
     Packed ``candidate_bounds[T, 2]`` gives each query's valid global interval; both
     kernels read it in their prologues, scoring and selecting only that interval, and
     returned indices are relative to its start. Bounds must describe complete documents
-    with per-document floor compression, not arbitrary cached queries.
+    with per-document floor compression, not arbitrary cached queries. The registered op
+    validates precision and excludes MXFP8 with packed bounds before calling this launcher.
     """
     import cutlass
 
-    validate_precision(q, k, weights, q_scale, k_scale)
     scaled = q_scale is not None
     if q.dtype == torch.float8_e4m3fn and not scaled:
         raise ValueError("fused E4M3FN scoring requires both q_scale and k_scale.")
     packed = candidate_bounds is not None
-    if scaled and packed:
-        raise ValueError("MXFP8 indexing does not support packed cu_seqlens.")
     _validate(q, k)
     batch, tokens, heads, head_dim = q.shape
     candidates = k.shape[1]
@@ -244,13 +263,12 @@ def launch(
     if candidates == 0:
         return output.fill_(-1)
 
-    pairs = score_workspace_pairs(batch, tokens, candidates)
-    if pairs == 0:
-        raise ValueError("CuTe candidate capacity is too large for the 32 MiB score workspace")
+    if candidates > _MAX_CANDIDATES:
+        raise ValueError("CuTe candidate capacity must be <= 2**22 so one query pair fits a 32 MiB score workspace")
+    sm_count = get_device_properties(q.device).multi_processor_count
+    pairs = score_workspace_pairs(batch, tokens, candidates, sm_count=sm_count)
     scores = torch.empty((pairs, 2, candidates), dtype=torch.float32, device=q.device)
-    use_int64_offsets = requires_int64_abi(
-        q, k, weights, scores, output, candidate_bounds, q_scale, k_scale
-    )
+    use_int64_offsets = requires_int64_abi(q, k, weights, scores, output, candidate_bounds, q_scale, k_scale)
     integer = cutlass.Int64 if use_int64_offsets else cutlass.Int32
     with compile_target_scope(detect_compile_target(q.device.index)):
         # Packed bounds already contain both mask decisions; neither kernel reads these flags.
@@ -276,11 +294,9 @@ def launch(
         else:
             # A unit head stride avoids the generic reducer's measured strided-load overhead.
             score_kernel = _compile_scores(*score_args, weights.stride(-1) == 1, packed)
-        topk_kernel = _compile_topk(
-            topk, causal, compress_ratio, use_int64_offsets, deterministic, packed
-        )
+        topk_kernel = _compile_topk(topk, causal, compress_ratio, use_int64_offsets, deterministic, packed)
 
-    q, k, weights = q.detach(), k.detach(), weights.detach()
+    q, k, weights = untracked(q), untracked(k), untracked(weights)
     scale = cutlass.Float32(1.0 / math.sqrt(heads * head_dim))
     total_pairs = batch * cdiv(tokens, 2)
     operands = (q, k, weights, q_scale, k_scale) if scaled else (q, k, weights)

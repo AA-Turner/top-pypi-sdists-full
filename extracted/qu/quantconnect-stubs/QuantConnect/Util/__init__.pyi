@@ -177,7 +177,7 @@ class FixedSizeQueue(typing.Generic[QuantConnect_Util_FixedSizeQueue_T], System.
         ...
 
     def enqueue(self, item: QuantConnect_Util_FixedSizeQueue_T) -> None:
-        """Enqueue a new item int the generic fixed length queue:"""
+        """Enqueue a new item into the generic fixed length queue:"""
         ...
 
 
@@ -242,14 +242,14 @@ class SeriesJsonConverter:
         Write Series to Json
         
         :param writer: The Json Writer to use
-        :param value: The value to written to Json
+        :param value: The value to be written to Json
         :param serializer: The Json Serializer to use
         """
         ...
 
 
 class DisposableExtensions(System.Object):
-    """Provides extensions methods for IDisposable"""
+    """Provides extension methods for IDisposable"""
 
     @staticmethod
     @overload
@@ -415,22 +415,22 @@ class ComparisonOperatorTypes(IntEnum):
     """Comparison operators"""
 
     EQUALS = 0
-    """Check if their operands are equal"""
+    """Check if its operands are equal"""
 
     NOT_EQUAL = 1
-    """Check if their operands are not equal"""
+    """Check if its operands are not equal"""
 
     GREATER = 2
     """Checks left-hand operand is greater than its right-hand operand"""
 
     GREATER_OR_EQUAL = 3
-    """Checks left-hand operand is greater or equal to its right-hand operand"""
+    """Checks left-hand operand is greater than or equal to its right-hand operand"""
 
     LESS = 4
     """Checks left-hand operand is less than its right-hand operand"""
 
     LESS_OR_EQUAL = 5
-    """Checks left-hand operand is less or equal to its right-hand operand"""
+    """Checks left-hand operand is less than or equal to its right-hand operand"""
 
     @property
     def compare(self) -> QuantConnect.Util._ComparisonOperatorTypes_Compare:
@@ -647,7 +647,7 @@ class _Typed_Composer_GetExportedValueByTypeName(typing.Generic[QuantConnect_Uti
     @overload
     def __call__(self, type_name: str, force_type_name_on_existing: bool = True) -> QuantConnect_Util_Composer_GetExportedValueByTypeName_T:
         """
-        Extension method to searches the composition container for an export that has a matching type name. This function
+        Extension method to search the composition container for an export that has a matching type name. This function
         will first try to match on Type.AssemblyQualifiedName, then Type.FullName, and finally on Type.Name
         
         This method will not throw if multiple types are found matching the name, it will just return the first one it finds.
@@ -764,20 +764,20 @@ class _Typed_PythonUtil_ToAction(typing.Generic[QuantConnect_Util_PythonUtil_ToA
     @overload
     def __call__(self, py_object: typing.Any) -> typing.Callable[[QuantConnect_Util_PythonUtil_ToAction_T1], typing.Any]:
         """
-        Encapsulates a python method with a System.Action{T1}
+        Encapsulates a python method with an System.Action{T1}
         
         :param py_object: The python method
-        :returns: A System.Action{T1} that encapsulates the python method.
+        :returns: An System.Action{T1} that encapsulates the python method.
         """
         ...
 
     @overload
     def __call__(self, py_object: typing.Any) -> typing.Callable[[QuantConnect_Util_PythonUtil_ToAction_T1, QuantConnect_Util_PythonUtil_ToAction_T2], typing.Any]:
         """
-        Encapsulates a python method with a System.Action{T1, T2}
+        Encapsulates a python method with an System.Action{T1, T2}
         
         :param py_object: The python method
-        :returns: A System.Action{T1, T2} that encapsulates the python method.
+        :returns: An System.Action{T1, T2} that encapsulates the python method.
         """
         ...
 
@@ -868,7 +868,7 @@ class PythonUtil(System.Object):
     @staticmethod
     def python_exception_message_parser(message: str) -> str:
         """
-        Parsers Exception.Message into a readable message
+        Parses Exception.Message into a readable message
         
         :param message: The python exception message
         :returns: String with relevant part of the stacktrace.
@@ -878,7 +878,7 @@ class PythonUtil(System.Object):
     @staticmethod
     def python_exception_parser(python_exception: typing.Any) -> str:
         """
-        Parsers PythonException into a readable message
+        Parses PythonException into a readable message
         
         :param python_exception: The exception to parse
         :returns: String with relevant part of the stacktrace.
@@ -888,7 +888,7 @@ class PythonUtil(System.Object):
     @staticmethod
     def python_exception_stack_parser(value: str) -> str:
         """
-        Parsers PythonException.StackTrace into a readable message
+        Parses PythonException.StackTrace into a readable message
         
         :param value: String with the stacktrace information
         :returns: String with relevant part of the stacktrace.
@@ -918,8 +918,8 @@ class PythonUtil(System.Object):
 
 class TypeChangeJsonConverter(typing.Generic[QuantConnect_Util_TypeChangeJsonConverter_T, QuantConnect_Util_TypeChangeJsonConverter_TResult], metaclass=abc.ABCMeta):
     """
-    Provides a base class for a JsonConverter that serializes a
-    an input type as some other output type
+    Provides a base class for a JsonConverter that serializes an
+    input type as some other output type
     """
 
     @property
@@ -1013,7 +1013,7 @@ class BusyBlockingCollection(typing.Generic[QuantConnect_Util_BusyBlockingCollec
     def wait_handle(self) -> System.Threading.WaitHandle:
         """
         Gets a wait handle that can be used to wait until this instance is done
-        processing all of it's item
+        processing all of its items
         """
         ...
 
@@ -1060,7 +1060,7 @@ class BusyBlockingCollection(typing.Generic[QuantConnect_Util_BusyBlockingCollec
         Adds the items to this collection
         
         :param item: The item to be added
-        :param cancellation_token: A cancellation token to observer
+        :param cancellation_token: A cancellation token to observe
         """
         ...
 
@@ -1086,7 +1086,7 @@ class BusyBlockingCollection(typing.Generic[QuantConnect_Util_BusyBlockingCollec
         """
         Provides a consuming enumerable for items in this collection.
         
-        :param cancellation_token: A cancellation token to observer
+        :param cancellation_token: A cancellation token to observe
         :returns: An enumerable that removes and returns items from the collection.
         """
         ...
@@ -1099,7 +1099,7 @@ class BusyCollection(typing.Generic[QuantConnect_Util_BusyCollection_T], System.
     def wait_handle(self) -> System.Threading.WaitHandle:
         """
         Gets a wait handle that can be used to wait until this instance is done
-        processing all of it's item
+        processing all of its items
         """
         ...
 
@@ -1128,7 +1128,7 @@ class BusyCollection(typing.Generic[QuantConnect_Util_BusyCollection_T], System.
         Adds the items to this collection
         
         :param item: The item to be added
-        :param cancellation_token: A cancellation token to observer
+        :param cancellation_token: A cancellation token to observe
         """
         ...
 
@@ -1154,7 +1154,7 @@ class BusyCollection(typing.Generic[QuantConnect_Util_BusyCollection_T], System.
         """
         Provides a consuming enumerable for items in this collection.
         
-        :param cancellation_token: A cancellation token to observer
+        :param cancellation_token: A cancellation token to observe
         :returns: An enumerable that removes and returns items from the collection.
         """
         ...
@@ -1454,7 +1454,7 @@ class LeanData(System.Object):
     def generate_line(data: QuantConnect.Data.IBaseData, resolution: QuantConnect.Resolution, exchange_time_zone: typing.Any, data_time_zone: typing.Any) -> str:
         """
         Converts the specified base data instance into a lean data file csv line.
-        This method takes into account the fake that base data instances typically
+        This method takes into account the fact that base data instances typically
         are time stamped in the exchange time zone, but need to be written to disk
         in the data time zone.
         """
@@ -1500,7 +1500,7 @@ class LeanData(System.Object):
 
     @staticmethod
     def generate_zip_entry_name(symbol: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], date: typing.Union[datetime.datetime, datetime.date], resolution: QuantConnect.Resolution, tick_type: QuantConnect.TickType) -> str:
-        """Generate's the zip entry name to hold the specified data."""
+        """Generates the zip entry name to hold the specified data."""
         ...
 
     @staticmethod
@@ -1551,14 +1551,14 @@ class LeanData(System.Object):
 
     @staticmethod
     def get_consolidator_start_time(period: datetime.timedelta, start_time: datetime.timedelta, time: typing.Union[datetime.datetime, datetime.date]) -> datetime.datetime:
-        """Helper method to calculate the start time of a consolidator bar given a period, and anchor start time and the current data time"""
+        """Helper method to calculate the start time of a consolidator bar given a period, and an anchor start time and the current data time"""
         ...
 
     @staticmethod
     @overload
     def get_daily_calendar(exchange_time_zone_date: typing.Union[datetime.datetime, datetime.date], exchange: QuantConnect.Securities.SecurityExchange, extended_market_hours: bool) -> QuantConnect.Data.Consolidators.CalendarInfo:
         """
-        Helper method to return the start time and period of a bar the given point time should be part of
+        Helper method to return the start time and period of a bar the given point in time should be part of
         
         :param exchange_time_zone_date: The point in time we want to get the bar information about
         :param exchange: The associated security exchange
@@ -1571,7 +1571,7 @@ class LeanData(System.Object):
     @overload
     def get_daily_calendar(exchange_time_zone_date: typing.Union[datetime.datetime, datetime.date], exchange_hours: QuantConnect.Securities.SecurityExchangeHours, extended_market_hours: bool) -> QuantConnect.Data.Consolidators.CalendarInfo:
         """
-        Helper method to return the start time and period of a bar the given point time should be part of
+        Helper method to return the start time and period of a bar the given point in time should be part of
         
         :param exchange_time_zone_date: The point in time we want to get the bar information about
         :param exchange_hours: The associated exchange hours
@@ -1671,7 +1671,7 @@ class LeanData(System.Object):
     @staticmethod
     def set_strict_end_times(base_data: QuantConnect.Data.IBaseData, exchange: QuantConnect.Securities.SecurityExchangeHours) -> bool:
         """
-        Helper method that if appropriate, will set the Time and EndTime of the given data point to it's daily strict times
+        Helper method that if appropriate, will set the Time and EndTime of the given data point to its daily strict times
         
         :param base_data: The target data point
         :param exchange: The associated exchange hours
@@ -1795,7 +1795,7 @@ class ReaderWriterLockSlimExtensions(System.Object):
         Opens the write lock
         
         :param reader_writer_lock_slim: The lock to open for write
-        :returns: A disposale reference which will release thelock upon disposal.
+        :returns: A disposable reference which will release the lock upon disposal.
         """
         ...
 
@@ -1973,7 +1973,7 @@ class _Typed_LinqExtensions_BinarySearch(typing.Generic[QuantConnect_Util_LinqEx
         :param list: The list to be searched.
         :param value: The value to search for.
         :param comparer: The comparer that is used to compare the value with the list items.
-        :returns: The index of the item if found, otherwise the bitwise complement where the value should be per MSDN specs.
+        :returns: The index of the item if found, otherwise the bitwise complement of where the value should be per MSDN specs.
         """
         ...
 
@@ -1984,7 +1984,7 @@ class _Typed_LinqExtensions_BinarySearch(typing.Generic[QuantConnect_Util_LinqEx
         
         :param list: The list to be searched.
         :param value: The value to search for.
-        :returns: The index of the item if found, otherwise the bitwise complement where the value should be per MSDN specs.
+        :returns: The index of the item if found, otherwise the bitwise complement of where the value should be per MSDN specs.
         """
         ...
 
@@ -1996,7 +1996,7 @@ class _Typed_LinqExtensions_BinarySearch(typing.Generic[QuantConnect_Util_LinqEx
         :param list: The list to be searched.
         :param value: The value to search for.
         :param comparer: The comparer that is used to compare the value with the list items.
-        :returns: The index of the item if found, otherwise the bitwise complement where the value should be per MSDN specs.
+        :returns: The index of the item if found, otherwise the bitwise complement of where the value should be per MSDN specs.
         """
         ...
 
@@ -2035,7 +2035,7 @@ class _Typed_LinqExtensions_Range(typing.Generic[QuantConnect_Util_LinqExtension
     @overload
     def __call__(self, start: QuantConnect_Util_LinqExtensions_Range_T, end: QuantConnect_Util_LinqExtensions_Range_T, incrementer: typing.Callable[[QuantConnect_Util_LinqExtensions_Range_T], QuantConnect_Util_LinqExtensions_Range_T], include_end_point: bool = False) -> typing.Sequence[QuantConnect_Util_LinqExtensions_Range_T]:
         """
-        Produces the an enumerable of the range of values between start and end using the specified
+        Produces an enumerable of the range of values between start and end using the specified
         incrementing function
         
         :param start: The start of the range
@@ -2060,7 +2060,7 @@ class _Typed_LinqExtensions_GroupAdjacentBy(typing.Generic[QuantConnect_Util_Lin
     @overload
     def __call__(self, enumerable: typing.List[QuantConnect_Util_LinqExtensions_GroupAdjacentBy_T], grouper: typing.Callable[[QuantConnect_Util_LinqExtensions_GroupAdjacentBy_T, QuantConnect_Util_LinqExtensions_GroupAdjacentBy_T], bool]) -> typing.Sequence[typing.Sequence[QuantConnect_Util_LinqExtensions_GroupAdjacentBy_T]]:
         """
-        Groups adjacent elements of the enumerale using the specified grouper function
+        Groups adjacent elements of the enumerable using the specified grouper function
         
         :param enumerable: The source enumerable to be grouped
         :param grouper: A function that accepts the previous value and the next value and returns
@@ -2460,7 +2460,7 @@ class BaseExtendedDictionary(typing.Generic[QuantConnect_Util_BaseExtendedDictio
 
 
 class LeanDataPathComponents(System.Object):
-    """Type representing the various pieces of information emebedded into a lean data file path"""
+    """Type representing the various pieces of information embedded into a lean data file path"""
 
     @property
     def date(self) -> datetime.datetime:
@@ -2794,7 +2794,7 @@ class ExpressionBuilder(System.Object):
 class SecurityExtensions(System.Object):
     """
     Provides useful infrastructure methods to the Security class.
-    These are added in this way to avoid mudding the class's public API
+    These are added in this way to avoid muddying the class's public API
     """
 
     @staticmethod
@@ -2843,7 +2843,7 @@ class CircularQueue(typing.Generic[QuantConnect_Util_CircularQueue_T], System.Ob
 
     def on_circle_completed(self) -> None:
         """
-        Event invocator for the circle_completed evet
+        Event invocator for the circle_completed event
         
         
         This Class is protected.
@@ -2975,7 +2975,7 @@ class ObjectActivator(System.Object):
 class ConcurrentSet(typing.Generic[QuantConnect_Util_ConcurrentSet_T], System.Object, System.Collections.Generic.ISet[QuantConnect_Util_ConcurrentSet_T], typing.Iterable[QuantConnect_Util_ConcurrentSet_T]):
     """
     Provides a thread-safe set collection that mimics the behavior of HashSet{T}
-    and will be keep insertion order
+    and will keep insertion order
     """
 
     @property
@@ -3037,7 +3037,7 @@ class ConcurrentSet(typing.Generic[QuantConnect_Util_ConcurrentSet_T], System.Ob
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 
@@ -3163,7 +3163,7 @@ class StreamReaderEnumerable(System.Object, typing.Iterable[str], System.IDispos
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 
@@ -3259,7 +3259,7 @@ class CurrencyPairUtil(System.Object):
     @staticmethod
     def try_decompose_currency_pair(currency_pair: typing.Union[QuantConnect.Symbol, str, QuantConnect.Data.Market.BaseContract, QuantConnect.Securities.Security], base_currency: typing.Optional[str], quote_currency: typing.Optional[str]) -> typing.Tuple[bool, str, str]:
         """
-        Tries to decomposes the specified currency pair into a base and quote currency provided as out parameters
+        Tries to decompose the specified currency pair into a base and quote currency provided as out parameters
         
         :param currency_pair: The input currency pair to be decomposed
         :param base_currency: The output base currency
@@ -3295,7 +3295,7 @@ class CandlestickJsonConverter:
         Write Series to Json
         
         :param writer: The Json Writer to use
-        :param value: The value to written to Json
+        :param value: The value to be written to Json
         :param serializer: The Json Serializer to use
         """
         ...
@@ -3316,7 +3316,7 @@ class FixedSizeHashQueue(typing.Generic[QuantConnect_Util_FixedSizeHashQueue_T],
         ...
 
     def add(self, item: QuantConnect_Util_FixedSizeHashQueue_T) -> bool:
-        """Returns true if the item was added and didn't already exists"""
+        """Returns true if the item was added and didn't already exist"""
         ...
 
     def contains(self, item: QuantConnect_Util_FixedSizeHashQueue_T) -> bool:
@@ -3331,7 +3331,7 @@ class FixedSizeHashQueue(typing.Generic[QuantConnect_Util_FixedSizeHashQueue_T],
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 
@@ -3416,7 +3416,7 @@ class WorkerThread(System.Object, System.IDisposable):
 
 
 class OptionPayoff(System.Object):
-    """Static class containing useful methods related with options payoff"""
+    """Static class containing useful methods related to options payoff"""
 
     @staticmethod
     def get_intrinsic_value(underlying_price: float, strike: float, right: QuantConnect.OptionRight) -> float:
@@ -3426,7 +3426,7 @@ class OptionPayoff(System.Object):
         :param underlying_price: The price of the underlying
         :param strike: The strike price of the option
         :param right: The option right of the option, call or put
-        :returns: The intrinsic value remains for the option at expiry.
+        :returns: The intrinsic value that remains for the option at expiry.
         """
         ...
 
@@ -3484,7 +3484,7 @@ class SecurityIdentifierJsonConverter(QuantConnect.Util.TypeChangeJsonConverter[
     @overload
     def convert(self, value: QuantConnect.SecurityIdentifier) -> str:
         """
-        Converts as security identifier to a string
+        Converts a security identifier to a string
         
         
         This Class is protected.
@@ -3532,7 +3532,7 @@ class _Typed_Ref_Create(typing.Generic[QuantConnect_Util_Ref_Create_T]):
         Creates a new Ref{T} instance by closing over
         the specified initial_value variable.
         NOTE: This won't close over the variable input to the function,
-        but rather a copy of the variable. This reference will use it's
+        but rather a copy of the variable. This reference will use its
         own storage.
         """
         ...
@@ -3596,7 +3596,7 @@ class Ref(typing.Generic[QuantConnect_Util_Ref_T], System.Object, QuantConnect.U
 
 
 class DoubleUnixSecondsDateTimeJsonConverter(QuantConnect.Util.TypeChangeJsonConverter[typing.Optional[datetime.datetime], typing.Optional[float]]):
-    """Defines a JsonConverter that serializes DateTime use the number of whole and fractional seconds since unix epoch"""
+    """Defines a JsonConverter that serializes DateTime using the number of whole and fractional seconds since unix epoch"""
 
     def can_convert(self, object_type: typing.Type) -> bool:
         """
@@ -3680,7 +3680,7 @@ class StreamReaderExtensions(System.Object):
         
         :param stream: The data stream
         :param delimiter: The data delimiter character to use, default is ','
-        :param past_end_line: True if end line was past, useful for consumers to know a line ended
+        :param past_end_line: True if end line was passed, useful for consumers to know a line ended
         :returns: The decimal read from the stream.
         """
         ...
@@ -3821,7 +3821,7 @@ class MemoizingEnumerable(typing.Generic[QuantConnect_Util_MemoizingEnumerable_T
 
     @property
     def enabled(self) -> bool:
-        """Allow disableing the buffering"""
+        """Allow disabling the buffering"""
         ...
 
     @enabled.setter
@@ -3856,7 +3856,7 @@ class MemoizingEnumerable(typing.Generic[QuantConnect_Util_MemoizingEnumerable_T
         """
         Returns an enumerator that iterates through the collection.
         
-        :returns: A System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
+        :returns: An System.Collections.Generic.IEnumerator`1 that can be used to iterate through the collection.
         """
         ...
 

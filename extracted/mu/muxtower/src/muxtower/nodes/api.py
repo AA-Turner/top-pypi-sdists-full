@@ -31,7 +31,7 @@ from muxtower.sessions.ports import ClaudeProcessPort, ConversationLookup
 from muxtower.settings.service import SettingsService
 from muxtower.subscriptions.reader import PlanReader
 from muxtower.teams.checkout import checkout
-from muxtower.terminal.models import Resize, SendInput
+from muxtower.terminal.models import Resize, Sender, SendInput
 from muxtower.usage.models import MachineUsage
 
 
@@ -39,10 +39,22 @@ def _json(value: Any) -> Any:
     return value.model_dump(mode="json") if isinstance(value, BaseModel) else value
 
 
+def _sender(params: dict[str, Any]) -> Sender:
+    """Whose words the hub passes on. An older hub does not say: the owner's, as they were always taken. A word not
+    known here (a newer hub's) is a teammate's, whose are let into the fewest input boxes."""
+    if "sender" not in params:
+        return Sender.OWNER
+    try:
+        return Sender(params["sender"])
+    except ValueError:
+        return Sender.TEAM
+
+
 # What changes something here: audited as done by the hub, like a device's actions.
 MUTATING = frozenset({
     "input", "approve", "deny", "update", "terminate", "archive", "create", "recover", "resume_archived",
     "accept_suggestion", "send_now", "resolve_unsent", "owner_input", "resolve_held_input", "send_if_no_dialog",
+    "send_held_input",
     "interrupt", "fresh_start",
 })  # fmt: skip
 # What changes the list here (as the same routes say for a device): the hub hears of it at once.
@@ -116,7 +128,7 @@ class NodeApi:
             case "screen":
                 return _json(d.screen(sid, int(params.get("history", 200))))
             case "input":
-                d.send_input(sid, SendInput.model_validate(params.get("body")))
+                d.send_input(sid, SendInput.model_validate(params.get("body")), sender=_sender(params))
             case "owner_input" | "send_if_no_dialog":
                 try:
                     body = SendInput.model_validate(params.get("body"))
@@ -126,7 +138,11 @@ class NodeApi:
                     return d.send_if_no_dialog(sid, body)
                 return d.send_or_hold(sid, body)
             case "resolve_held_input":
-                d.resolve_held(sid, str(params.get("input_id", "")), type_now=params.get("type_now") is True)
+                type_now, unseen_ok = params.get("type_now") is True, params.get("box_unseen_ok") is True
+                d.resolve_held(sid, str(params.get("input_id", "")), type_now=type_now, box_unseen_ok=unseen_ok)
+            case "send_held_input":  # protocol 10
+                unseen_ok = params.get("box_unseen_ok") is True
+                d.send_held(sid, str(params.get("input_id", "")), box_unseen_ok=unseen_ok)
             case "approve":
                 option, answers, expected = params.get("option"), params.get("answers"), params.get("expected")
                 return _json(d.approve(sid, option, answers, expected, params.get("typed")))
@@ -134,11 +150,14 @@ class NodeApi:
                 return _json(d.deny(sid, params.get("expected")))
             case "interrupt":  # protocol 6
                 return _json(InterruptResult(session_id=sid, state=d.interrupt(sid)))
+            case "box_state":  # protocol 11
+                return {"state": d.box_state(sid).value}
             case "fresh_start":  # protocol 8: the hub filled in its role
                 message = params.get("message")
                 if not isinstance(message, str):
                     raise Invalid("a fresh start needs its message")
-                return _json(d.fresh_start(sid, params.get("check_only") is True, message))
+                unseen_ok = params.get("box_unseen_ok") is True
+                return _json(d.fresh_start(sid, params.get("check_only") is True, message, box_unseen_ok=unseen_ok))
             case "attachment":
                 result = self.uploads.handle(sid, params)
                 if params.get("step") == "finish":  # its name and size; never what is in it
@@ -163,7 +182,7 @@ class NodeApi:
             case "terminate":
                 d.terminate(sid)
             case "archive":
-                self.archiver.archive(sid)
+                self.archiver.archive(sid, by_agent=params.get("by_agent") is True)
             case "recover":
                 if self.recover is None:
                     raise Invalid("this node cannot start sessions again")
@@ -243,7 +262,13 @@ class NodeApi:
                     launch = CreateRequest.model_validate(params)
                 except ValidationError as exc:
                     raise Invalid("invalid create request") from exc
-                return _json(self.launcher.create(launch.request, continuation_source=launch.continuation_source))
+                return _json(
+                    self.launcher.create(
+                        launch.request,
+                        continuation_source=launch.continuation_source,
+                        remember_prefs=launch.remember_prefs,
+                    )
+                )
             case "account_logins":
                 return [_json(info) for info in self._logins().list()]
             case "start_account_login":

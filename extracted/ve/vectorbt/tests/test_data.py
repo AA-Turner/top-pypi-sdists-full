@@ -514,6 +514,33 @@ class TestData:
         assert updated.wrapper.ndim == 1
 
     @pytest.mark.parametrize(
+        "new_b, expected_b",
+        [
+            # B has nothing new
+            (pd.Series([], index=pd.DatetimeIndex([]), dtype=float), [10.0, 20.0, 30.0, np.nan]),
+            # B starts later than A
+            (pd.Series([31.0, 41.0], index=pd.date_range("2020-01-03", periods=2)), [10.0, 20.0, 31.0, 41.0]),
+            # B returns NaN itself
+            (pd.Series([np.nan], index=pd.date_range("2020-01-03", periods=1)), [10.0, 20.0, np.nan, np.nan]),
+        ],
+    )
+    def test_update_keeps_stored_values(self, new_b, expected_b):
+        index = pd.date_range("2020-01-01", periods=4)
+        updates = {"A": pd.Series([2.0, 3.0, 4.0], index=index[1:]), "B": new_b}
+
+        class UpdatingData(vbt.Data):
+            def update_symbol(self, symbol, **kwargs):
+                return updates[symbol]
+
+        data = UpdatingData.from_data(
+            {"A": pd.Series([1.0, 2.0, 3.0], index=index[:3]), "B": pd.Series([10.0, 20.0, 30.0], index=index[:3])}
+        )
+        with pytest.warns(UserWarning, match="Symbols have mismatching index"):
+            updated = data.update()
+        pd.testing.assert_series_equal(updated.data["A"], pd.Series([1.0, 2.0, 3.0, 4.0], index=index))
+        pd.testing.assert_series_equal(updated.data["B"], pd.Series(expected_b, index=index))
+
+    @pytest.mark.parametrize(
         "columns, expected",
         [
             (pd.Index([None, 0], dtype=object), 10.0),
@@ -1447,6 +1474,37 @@ class TestBinanceData:
         new_data = data.update()
         assert {m for m, _ in client.calls} == {"futures_klines"}
         np.testing.assert_array_equal(new_data.get("Open").values, np.array([100.0, 101.0, 102.0, 103.0]))
+
+
+class TestAlpacaData:
+    @pytest.mark.parametrize(
+        "symbols, client_name, method_name",
+        [
+            (["AAPL", "MSFT"], "StockHistoricalDataClient", "get_stock_bars"),
+            (["BTC/USD", "ETH/USD"], "CryptoHistoricalDataClient", "get_crypto_bars"),
+        ],
+    )
+    def test_download_and_update_timestamp_index(self, monkeypatch, symbols, client_name, method_name):
+        pytest.importorskip("alpaca.data")
+        from alpaca.data import historical
+        from alpaca.data.models import BarSet
+
+        days = [2, 3]
+
+        def get_bars(client, request):
+            bars = [dict(t=f"2024-01-0{d}T05:00:00Z", o=d, h=d, l=d, c=d, v=d, n=1, vw=d) for d in days]
+            return BarSet({request.symbol_or_symbols: bars})
+
+        monkeypatch.setattr(getattr(historical, client_name), method_name, get_bars)
+        data = vbt.AlpacaData.download(symbols, start="2024-01-01", end="2024-01-10", api_key="test", secret_key="test")
+        index = pd.DatetimeIndex(["2024-01-02 05:00", "2024-01-03 05:00"], tz="UTC", name="timestamp")
+        expected = pd.DataFrame([[2.0, 2.0], [3.0, 3.0]], index=index, columns=pd.Index(symbols, name="symbol"))
+        pd.testing.assert_frame_equal(data.get("Close"), expected, check_freq=False, check_index_type=False)
+
+        days.append(4)
+        close = data.update().get("Close")
+        assert close.index[-1] == pd.Timestamp("2024-01-04 05:00", tz="UTC")
+        np.testing.assert_array_equal(close.values, [[2.0, 2.0], [3.0, 3.0], [4.0, 4.0]])
 
 
 # ############# updater.py ############# #

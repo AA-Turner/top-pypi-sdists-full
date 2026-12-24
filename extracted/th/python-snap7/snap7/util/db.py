@@ -331,20 +331,21 @@ class DB:
 
             # store row object
             key = row[id_field] if id_field else i
-            if key and key in self.index:
+            if key and str(key) in self.index:
                 msg = f"{key} not unique!"
                 logger.error(msg)
             self.index[str(key)] = row
 
-    def __getitem__(self, key: str, default: Optional[None] = None) -> Union[None, "Row"]:
+    def __getitem__(self, key: ValueType, default: Optional[None] = None) -> Union[None, "Row"]:
         """Access a row of the table through its index.
 
         Rows (values) are of type :class:`DB_Row`.
 
         Notes:
-            This method has the same semantics as :class:`dict` access.
+            This method has the same semantics as :class:`dict` access, except that keys are
+            compared as strings: ``db[0]`` and ``db["0"]`` are the same row.
         """
-        return self.index.get(key, default)
+        return self.index.get(str(key), default)
 
     def __iter__(self) -> Iterator[Tuple[str, Any]]:
         """Iterate over the items contained in the table, in the physical order they are contained
@@ -365,9 +366,9 @@ class DB:
         """
         return len(self.index)
 
-    def __contains__(self, key: str) -> bool:
+    def __contains__(self, key: ValueType) -> bool:
         """Return whether the given key is the index of a row in the DB."""
-        return key in self.index
+        return str(key) in self.index
 
     def keys(self) -> Iterator[str]:
         """Return a *view object* of the keys that are used as indices for the rows in the
@@ -468,6 +469,21 @@ class DB:
 
     def get_bytearray(self) -> bytearray:
         return self._bytearray
+
+
+def _byte_offset(byte_index: Union[str, int, float]) -> int:
+    """The byte part of a specification index such as ``4``, ``"4"`` or ``"4.0"``, as an exact integer.
+
+    The whole part of a decimal index is read with ``int()``, so an index of 16 or more digits is not rounded
+    through a float. Anything else (``"1e2"``, a float) is still read through ``float()``, as before.
+    """
+    if isinstance(byte_index, str):
+        whole = byte_index.strip().split(".", 1)[0]
+        try:
+            return int(whole)
+        except ValueError:
+            return int(float(byte_index))
+    return int(byte_index)
 
 
 class Row:
@@ -575,9 +591,7 @@ class Row:
         Returns:
             Amount of bytes to ignore.
         """
-        # add float typ to avoid error because of
-        # the variable address with decimal point(like 0.0 or 4.0)
-        return int(float(byte_index)) - self.layout_offset + self.db_offset
+        return _byte_offset(byte_index) - self.layout_offset + self.db_offset
 
     def get_value(self, byte_index: Union[str, int], type_: str) -> ValueType:
         """Gets the value for a specific type.
@@ -674,6 +688,9 @@ class Row:
         """
 
         bytearray_ = self.get_bytearray()
+
+        # set parsing non case-sensitive, as get_value does
+        type_ = type_.upper()
 
         if type_ == "BOOL" and isinstance(value, bool):
             byte_index, bool_index = str(byte_index).split(".")

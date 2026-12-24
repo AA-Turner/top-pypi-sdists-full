@@ -22,7 +22,7 @@ from cuda.bindings import driver as cuda
 from cutlass import Int32, cute
 from cutlass._mlir._mlir_libs._cutlass_ir import _aot_support
 
-from attn_gym.warpdrive import Consumer, Producer, Ring, Threads, WarpSpecialized, role
+from attn_gym.warpdrive import Consumer, Producer, Ring, SmemPlan, Threads, WarpSpecialized, role
 from attn_gym.warpdrive.cache import compile_tvm_ffi, jit_cache, make_fake_compact_tensor
 
 EPOCHS = 12  # wraps the 2-stage ring six times
@@ -35,7 +35,9 @@ class Skipper(WarpSpecialized):
 
     def __init__(self, mode: str):
         self.mode = mode
-        self.ch = Ring(2, Threads, Threads, release_fence="smem_async", payload=(Int32, (32,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", Int32)
+        self.ch = Ring(2, Threads, Threads, release_fence="smem_async", buffer=words_buf)
 
     @role(warps=0)
     @cute.jit
@@ -77,7 +79,7 @@ class Skipper(WarpSpecialized):
 
     @cute.kernel
     def kernel(self, out):
-        self.begin_roles()
+        self.begin_roles(layouts={"words": cute.make_layout((32, self.ch.n))})
         self.run_roles(SimpleNamespace(out=out))
 
     @cute.jit
@@ -116,11 +118,7 @@ def test_consume_unread_drops_only_its_own_fence(requires_blackwell, tmp_path):
     fences = {}
     for mode in ("unread", "consume", "peek"):
         compiled = cute.compile(Skipper(mode), _fake_out(), cuda.CUstream(0))
-        obj = bytes(
-            _aot_support.export_module_to_bytes(
-                compiled.ir_module, format="o", opt_level=3, enable_pic=True
-            )
-        )
+        obj = bytes(_aot_support.export_module_to_bytes(compiled.ir_module, format="o", opt_level=3, enable_pic=True))
         cubin = tmp_path / f"skipper_{mode}.cubin"
         cubin.write_bytes(obj[[m.start() for m in re.finditer(b"\x7fELF", obj)][1] :])
         sass = subprocess.check_output([disassembler, str(cubin)], text=True)

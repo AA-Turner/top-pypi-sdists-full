@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.container_app_create_plan import ContainerAppCreatePlan
+from ..models.container_app_create_source import ContainerAppCreateSource
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -27,6 +28,8 @@ class ContainerAppCreate:
         volume (bool | Unset):
         custom_domains (list[str] | Unset):
         env (ContainerAppCreateEnv | Unset):
+        source (ContainerAppCreateSource | Unset): How the app came to exist. The dashboard sends `readme_button` when
+            the create form was opened by a "Deploy to Zinn®" README button.
     """
 
     name: str
@@ -36,6 +39,7 @@ class ContainerAppCreate:
     volume: bool | Unset = UNSET
     custom_domains: list[str] | Unset = UNSET
     env: ContainerAppCreateEnv | Unset = UNSET
+    source: ContainerAppCreateSource | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -57,6 +61,10 @@ class ContainerAppCreate:
         if not isinstance(self.env, Unset):
             env = self.env.to_dict()
 
+        source: str | Unset = UNSET
+        if not isinstance(self.source, Unset):
+            source = self.source.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -75,6 +83,8 @@ class ContainerAppCreate:
             field_dict["custom_domains"] = custom_domains
         if env is not UNSET:
             field_dict["env"] = env
+        if source is not UNSET:
+            field_dict["source"] = source
 
         return field_dict
 
@@ -102,6 +112,13 @@ class ContainerAppCreate:
         else:
             env = ContainerAppCreateEnv.from_dict(_env)
 
+        _source = d.pop("source", UNSET)
+        source: ContainerAppCreateSource | Unset
+        if isinstance(_source, Unset):
+            source = UNSET
+        else:
+            source = ContainerAppCreateSource(_source)
+
         container_app_create = cls(
             name=name,
             plan=plan,
@@ -110,6 +127,7 @@ class ContainerAppCreate:
             volume=volume,
             custom_domains=custom_domains,
             env=env,
+            source=source,
         )
 
         container_app_create.additional_properties = d

@@ -107,8 +107,9 @@ async def mask_texts(texts: Iterable[str], entities: Optional[List[str]] = None,
                     totals[k] = totals.get(k, 0) + int(v)
     except Exception as e:
         if fail_closed:
-            logger.error(f"🔒 [PRIVACY_FAIL_CLOSED] masking failed at {url}: {e}")
-            raise PrivacyUnavailable(str(e)) from e
+            why = str(e) or type(e).__name__      # a timeout has no text: "could not be masked ()" said nothing
+            logger.error(f"🔒 [PRIVACY_FAIL_CLOSED] masking failed at {url}: {why}")
+            raise PrivacyUnavailable(why) from e
         logger.warning(f"⚠️ [PRIVACY_UNMASKED] masking failed at {url}, texts left unmasked: {e}")
         return items, {"_unmasked": len(items)}
     logger.info(f"🔒 [PRIVACY_MASKED] {len(items)} text(s) | {totals or 'no entities found'}")
@@ -158,7 +159,7 @@ async def mask_data(value: Any, **options) -> Tuple[Any, Dict[str, int]]:
 
 
 # --- model calls ----------------------------------------------------------------------------------------------------
-_LLM_TIMEOUT_S = float(os.getenv("LLM_MASKING_TIMEOUT_S", "20"))
+_LLM_TIMEOUT_S = float(os.getenv("LLM_MASKING_TIMEOUT_S", "60"))
 _LLM_RETRY_WAIT_S = 2.0
 _SEEN_MAX = 256
 _seen: "OrderedDict[str, str]" = OrderedDict()     # hash of a text → its masked copy: system prompts repeat

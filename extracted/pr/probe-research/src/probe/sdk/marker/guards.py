@@ -201,7 +201,10 @@ DIRECTED_ONLY = frozenset({"companion feedback"})
 #: A write whose flag also makes another command's write, so it is classified as that one and every
 #: rule for it applies: `pane push --pin` pins the pane it saves, so it is `pin add` (pinned views
 #: D12; never from a run's script, `write_gate`). The flag is matched as typed: the CLI's own gate sees the expanded argv.
-WRITES_ALSO = {"pane push": ("--pin", "pin add")}
+#: `artifact add` is the daemon's, but it sends only what it may read: with `--keep-secrets "<why>"` it is the main
+#: agent's own command, which sends the rest (agent feedback B6, 2026-12-23).
+KEPT_ARTIFACT_ADD = "artifact add --keep-secrets"
+WRITES_ALSO = {"pane push": ("--pin", "pin add"), "artifact add": ("--keep-secrets", KEPT_ARTIFACT_ADD)}
 
 #: `set` commands that are the agent's own write when they change ONLY these flags (hide-live D1-D3):
 #: hiding, showing, muting or unmuting a run, hiding or showing an experiment, at any time. Their key
@@ -221,6 +224,9 @@ FLAG_ONLY_KEYS = frozenset(command + " " + flag for command, flags in FLAG_ONLY_
 #: Their value is not a command word: `probe --base-url URL notes push` runs
 #: `notes push`, and reading the URL as the command waved that write through.
 ROOT_VALUE_OPTIONS = frozenset({"--base-url", "--spool-dir"})
+#: Its value is no command word either, and the CLI reads it anywhere before `--` (`command_rules/keep_option.py`):
+#: `probe run --keep-secrets "list" delete R` runs `run delete`.
+KEEP_SECRETS_FLAG = "--keep-secrets"
 
 #: The only help flag the CLI has (`-h` is not registered: click refuses it).
 HELP_FLAG = "--help"
@@ -260,7 +266,7 @@ def _may_pass_options_on(args: "list[str]") -> bool:
         if is_value:
             is_value = False
         elif token.startswith("-"):
-            is_value = not found and token in ROOT_VALUE_OPTIONS
+            is_value = token == KEEP_SECRETS_FLAG or (not found and token in ROOT_VALUE_OPTIONS)
         else:
             found += 1
             if found == 2:
@@ -376,6 +382,8 @@ DAEMON_AGENT_WRITES = frozenset(
         "run expect",
         # Uploading a file the run's snapshot held back as a possible key (D14 f: the agent may, logged).
         "run allow-file",
+        # ...and one the daemon may not read (a key file, a private one), kept as it is and logged.
+        KEPT_ARTIFACT_ADD,
         # ...and of its RL rollouts (rl-next W34): stop, rerun or watch one; the rollout proxy sidecar (W35) a
         # launch starts beside its harness. `samples cancel|retry|tail`: the hidden old names, one release.
         "episodes cancel",
@@ -474,7 +482,7 @@ def command_words(args: "list[str]") -> "list[str]":
                 break
             continue
         if token.startswith("-"):
-            if not words and token in ROOT_VALUE_OPTIONS:
+            if token == KEEP_SECRETS_FLAG or (not words and token in ROOT_VALUE_OPTIONS):
                 skip_value = True
             continue
         words.append(token)
@@ -619,6 +627,7 @@ def daemon_allows_agent(matched: str) -> bool:
 #: person and labels it as from an agent session, never as the researcher.
 #: `session answer` is the agent's answer to a Probe compute message sent to this session (accept, decline,
 #: done): the server takes it only for a message of the caller's own session.
+#: `session keep-secrets` has this chat's uploader save parts of its own copy as typed (agent feedback D39).
 #: `session owed` reads the session's own owed ledger (notes parity N3); the
 #: plugin's end-of-turn hook runs it, and the agent may too. `session home show`
 #: prints where this session's runs go, as `session status` does; `session env` prints the session itself. `cli search`
@@ -633,7 +642,7 @@ def daemon_allows_agent(matched: str) -> bool:
 #: `workspace create|use|icon|rename` and a bare `workspace limit` (shows it): workspaces are the person's
 #: own setup, which the daemon never manages.
 DAEMON_PROFILE_ALLOWED = frozenset(
-    {"ask", "session status", "session env", "session send", "session answer", "run expect", "paper find",
+    {"ask", "session status", "session env", "session send", "session answer", "session keep-secrets", "run expect", "paper find",
      "docs", "cli search", "feedback send", "approvals", "outbox status", "run check", "sync", "artifact download",
      "daemon status", "context list", "flush", "service check-now",
      "token list", "context show", "outbox drain", "outbox retry", "outbox watch", "statusline status",

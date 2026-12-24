@@ -36,7 +36,7 @@ class AssetReadResult(UniversalBaseModel):
 
     content: str = pydantic.Field()
     """
-    The asset content. Plain text or a JSON string for structured asset types; base64-encoded image data when format is 'image'. Pagination metadata (truncated/next_offset) is embedded here for windowed reads.
+    The asset content. Plain text or a JSON string for structured asset types; base64-encoded image data when format is 'image'. Windowed reads also report truncated/next_offset below.
     """
 
     error: typing.Optional[AssetReadErrorOut] = pydantic.Field(default=None)
@@ -59,6 +59,11 @@ class AssetReadResult(UniversalBaseModel):
     True when the read failed; see the error field
     """
 
+    next_offset: typing.Optional[int] = pydantic.Field(default=None)
+    """
+    When truncated, the offset to read next: append ?offset=<next_offset> (or &offset=...) to the asset_id and read again.
+    """
+
     read_capabilities: typing.Optional[ReadCapabilitiesOut] = pydantic.Field(default=None)
     """
     What this asset type supports, for precise follow-up reads
@@ -67,6 +72,11 @@ class AssetReadResult(UniversalBaseModel):
     structured_content: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = pydantic.Field(default=None)
     """
     Structured payload for json-format reads, when available
+    """
+
+    truncated: typing.Optional[bool] = pydantic.Field(default=None)
+    """
+    For windowed reads (documents, text files, ...): true when content stops before the end of the asset. Null when the read is not windowed.
     """
 
     warning: typing.Optional[str] = pydantic.Field(default=None)

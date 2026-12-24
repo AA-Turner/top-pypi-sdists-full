@@ -271,7 +271,7 @@ def validate_file(
         if application.context:
             problems.append(str(frames))
     else:
-        known = list(frames.versions) if frames and frames.organization_uid else None
+        known = list(frames.versions) if frames and frames.kind else None
         problems = module.agent_problems(application, known)
     setup = [
         *module.agent_setup(application),
@@ -2788,7 +2788,7 @@ def stop_or_finish(
     else:
         say(
             f"Could not delete {launch.said} {launch.runtime_name}: delete it with "
-            f"`agent runtimes delete {launch.runtime_name}`."
+            f"`agent runtimes rm {launch.runtime_name}`."
         )
 
 

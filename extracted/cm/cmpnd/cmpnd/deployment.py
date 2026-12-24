@@ -598,7 +598,7 @@ def deploy_module_under(
 
     ``credential_name`` is the run's credential, which the program's model spends
     unless the organization's default should. ``kernel_line`` is the DSPy line the new
-    version runs on. Without one the platform chooses, as ``deploy_bundle`` says.
+    version runs on. Omit it to use the platform default.
     ``lm_overrides`` travel as ``lm_overrides``, beside the ``lm`` read from the module.
     ``from_candidate`` is the optimization candidate the module runs, as
     :func:`from_candidate_body` reads it.
@@ -701,10 +701,7 @@ def deploy_bundle(
     spent. Serve refuses a name the organization does not hold, naming the nearest one.
 
     ``kernel_line`` is the DSPy line the new version runs on, as ``cmpnd deploy --dspy``
-    looks it up (:func:`cmpnd.kernel_lines.for_dspy`). Without one the platform chooses:
-    the line of the program's current version, else the line matching
-    ``dependency_versions["dspy"]``, the versions the bundle's manifest states, else its
-    default line.
+    looks it up (:func:`cmpnd.kernel_lines.for_dspy`). Omit it to use the platform default.
 
     ``lm_overrides`` are the LM settings the deployment runs with over the program's own,
     as ``cmpnd deploy --lm-override`` names them.
@@ -758,9 +755,8 @@ def deploy_bundle_under(
     ``starts_run`` marks a deployment made only so an optimization run can start from
     it. The platform keeps it off the program's list of versions and gives it no tag.
 
-    ``dependency_versions`` defaults to the versions the bundle's own manifest states,
-    so the platform runs the program on the line matching the DSPy it was written
-    against even when the caller hands over only the bundle.
+    ``dependency_versions`` defaults to the versions in the bundle manifest.
+    These describe the local environment and do not select a DSPy minor.
     """
     check_lm_overrides(lm_overrides)
     deploy_body = facts.deploy_body()

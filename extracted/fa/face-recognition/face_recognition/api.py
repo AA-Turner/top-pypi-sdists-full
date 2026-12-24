@@ -2,30 +2,83 @@
 
 import PIL.Image
 import dlib
+import importlib.util
 import numpy as np
+import os
+import threading
 from PIL import ImageFile
 
-try:
-    import face_recognition_models
-except Exception:
-    print("Please install `face_recognition_models` with this command before using `face_recognition`:\n")
-    print("pip install git+https://github.com/ageitgey/face_recognition_models")
-    quit()
+
+def _find_face_recognition_models_dir():
+    # Locate the installed face_recognition_models package without importing it.
+    # Its __init__.py imports pkg_resources, which was removed in setuptools 81,
+    # but we only need the paths to the model files it ships.
+    spec = importlib.util.find_spec("face_recognition_models")
+    if spec is None or not spec.submodule_search_locations:
+        return None
+    models_dir = os.path.join(list(spec.submodule_search_locations)[0], "models")
+    return models_dir if os.path.isdir(models_dir) else None
+
+
+_models_dir = _find_face_recognition_models_dir()
+if _models_dir is None:
+    raise ImportError(
+        "Please install `face_recognition_models` with this command before using `face_recognition`:\n\n"
+        "pip install git+https://github.com/ageitgey/face_recognition_models"
+    )
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 face_detector = dlib.get_frontal_face_detector()
 
-predictor_68_point_model = face_recognition_models.pose_predictor_model_location()
+# dlib's HOG detector mutates its internal image pyramid while scanning and is
+# not safe to call concurrently on one instance. Keep one detector per thread,
+# while honoring an explicit replacement of the legacy face_detector attribute.
+_default_face_detector = face_detector
+_import_thread_id = threading.get_ident()
+_face_detector_local = threading.local()
+
+
+def _get_face_detector():
+    if face_detector is not _default_face_detector_proxy:
+        return face_detector
+    detector = getattr(_face_detector_local, 'detector', None)
+    if detector is None:
+        if threading.get_ident() == _import_thread_id:
+            detector = _default_face_detector
+        else:
+            detector = dlib.get_frontal_face_detector()
+        _face_detector_local.detector = detector
+    return detector
+
+
+class _ThreadLocalFaceDetector(object):
+    def __call__(self, *args, **kwargs):
+        return _get_face_detector()(*args, **kwargs)
+
+    def run(self, *args, **kwargs):
+        return _get_face_detector().run(*args, **kwargs)
+
+    def run_multiple(self, *args, **kwargs):
+        return _get_face_detector().run_multiple(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(_get_face_detector(), name)
+
+
+_default_face_detector_proxy = _ThreadLocalFaceDetector()
+face_detector = _default_face_detector_proxy
+
+predictor_68_point_model = os.path.join(_models_dir, "shape_predictor_68_face_landmarks.dat")
 pose_predictor_68_point = dlib.shape_predictor(predictor_68_point_model)
 
-predictor_5_point_model = face_recognition_models.pose_predictor_five_point_model_location()
+predictor_5_point_model = os.path.join(_models_dir, "shape_predictor_5_face_landmarks.dat")
 pose_predictor_5_point = dlib.shape_predictor(predictor_5_point_model)
 
-cnn_face_detection_model = face_recognition_models.cnn_face_detector_model_location()
+cnn_face_detection_model = os.path.join(_models_dir, "mmod_human_face_detector.dat")
 cnn_face_detector = dlib.cnn_face_detection_model_v1(cnn_face_detection_model)
 
-face_recognition_model = face_recognition_models.face_recognition_model_location()
+face_recognition_model = os.path.join(_models_dir, "dlib_face_recognition_resnet_model_v1.dat")
 face_encoder = dlib.face_recognition_model_v1(face_recognition_model)
 
 
@@ -65,7 +118,7 @@ def face_distance(face_encodings, face_to_compare):
     Given a list of face encodings, compare them to a known face encoding and get a euclidean distance
     for each comparison face. The distance tells you how similar the faces are.
 
-    :param faces: List of face encodings to compare
+    :param face_encodings: List of face encodings to compare
     :param face_to_compare: A face encoding to compare against
     :return: A numpy ndarray with the distance for each face in the same order as the 'faces' array
     """
@@ -102,7 +155,7 @@ def _raw_face_locations(img, number_of_times_to_upsample=1, model="hog"):
     if model == "cnn":
         return cnn_face_detector(img, number_of_times_to_upsample)
     else:
-        return face_detector(img, number_of_times_to_upsample)
+        return _get_face_detector()(img, number_of_times_to_upsample)
 
 
 def face_locations(img, number_of_times_to_upsample=1, model="hog"):
@@ -125,7 +178,7 @@ def _raw_face_locations_batched(images, number_of_times_to_upsample=1, batch_siz
     """
     Returns an 2d array of dlib rects of human faces in a image using the cnn face detector
 
-    :param img: A list of images (each as a numpy array)
+    :param images: A list of images (each as a numpy array)
     :param number_of_times_to_upsample: How many times to upsample the image looking for faces. Higher numbers find smaller faces.
     :return: A list of dlib 'rect' objects of found face locations
     """
@@ -207,7 +260,7 @@ def face_encodings(face_image, known_face_locations=None, num_jitters=1, model="
     :param face_image: The image that contains one or more faces
     :param known_face_locations: Optional - the bounding boxes of each face if you already know them.
     :param num_jitters: How many times to re-sample the face when calculating encoding. Higher is more accurate, but slower (i.e. 100 is 100x slower)
-    :param model: Optional - which model to use. "large" (default) or "small" which only returns 5 points but is faster.
+    :param model: Optional - which model to use. "large" or "small" (default) which only returns 5 points but is faster.
     :return: A list of 128-dimensional face encodings (one for each face in the image)
     """
     raw_landmarks = _raw_face_landmarks(face_image, known_face_locations, model)

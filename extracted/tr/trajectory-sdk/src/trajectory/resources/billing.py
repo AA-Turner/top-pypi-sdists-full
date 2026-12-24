@@ -29,6 +29,8 @@ class Billing(APIResource):
     order: Literal["asc", "desc"] | Omit = omit,
     agent_id: str | None | Omit = omit,
     bench_id: str | None | Omit = omit,
+    project_id: str | None | Omit = omit,
+    spec_id: str | None | Omit = omit,
     extra_headers: Headers | None = None,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -46,6 +48,10 @@ class Billing(APIResource):
       agent_id: Only include runs with this agent ID.
 
       bench_id: Only include runs with this spec (benchmark) ID.
+
+      project_id: Only include runs with this project ID.
+
+      spec_id: Only include runs with this spec ID.
 
       extra_headers: Send extra headers
 
@@ -67,6 +73,8 @@ class Billing(APIResource):
             "order": order,
             "agent_id": agent_id,
             "bench_id": bench_id,
+            "project_id": project_id,
+            "spec_id": spec_id,
           }
         ),
         extra_headers=extra_headers,

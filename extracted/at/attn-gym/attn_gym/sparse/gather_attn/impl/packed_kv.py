@@ -10,7 +10,8 @@ import triton
 import triton.language as tl
 from torch import Tensor
 
-from attn_gym._backends.triton.utils import _document_ids, ptr_offset, requires_int64_offsets
+from attn_gym._backends.device import on_tensor_device
+from attn_gym._backends.triton.utils import _document_ids, launch_addressed, ptr_offset
 
 
 # num_documents keeps its == 1 specialization, which folds the document search away.
@@ -59,9 +60,7 @@ def _pack_kv_kernel(
             local_end = tl.load(CuQ + tl.minimum(offset + 1, num_documents))
             # Inactive sparse capacity follows all local capacity in the tail document.
             packed_row = sparse_row + tl.where(document < num_documents, local_end, local_tokens)
-            unpacked_ptr = Sparse + ptr_offset(
-                (sparse_row, channel), (stride_sparse_t, stride_sparse_d)
-            )
+            unpacked_ptr = Sparse + ptr_offset((sparse_row, channel), (stride_sparse_t, stride_sparse_d))
         packed_ptr = Packed + ptr_offset((packed_row, channel), (stride_packed_t, stride_packed_d))
         if PACK:
             values = tl.load(unpacked_ptr, channel < D, 0)
@@ -95,8 +94,9 @@ def _launch_pack_kv(
     local_tokens, head_dim = local.shape[2:]
     sparse_tokens = sparse.shape[2]
     num_documents = cu_seqlens.numel() - 1
-    with torch.cuda.device(local.device):
-        _pack_kv_kernel[(max(local_tokens + sparse_tokens, num_documents + 2),)](
+    with on_tensor_device(local):
+        launch_addressed(
+            _pack_kv_kernel[(max(local_tokens + sparse_tokens, num_documents + 2),)],
             local,
             sparse,
             packed,
@@ -113,16 +113,7 @@ def _launch_pack_kv(
             packed.stride(2),
             head_dim,
             pack,
-            requires_int64_offsets(
-                local,
-                sparse,
-                packed,
-                cu_seqlens,
-                cu_seqlens_k,
-                extended_cu_seqlens,
-                combined_cu_seqlens,
-            ),
-            triton.next_power_of_2(head_dim),
+            BLOCK_D=triton.next_power_of_2(head_dim),
             num_warps=4,
         )
 

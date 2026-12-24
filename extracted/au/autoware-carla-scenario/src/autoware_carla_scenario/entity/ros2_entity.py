@@ -15,7 +15,9 @@ applies its command:
   ``/carla/hero/ackermann_control_cmd``.
 
 A command that is not all finite (a NaN or an infinity in a pose, a speed, an
-acceleration, a steering angle or a jerk), or one that would reach CARLA's
+acceleration, a steering angle or a jerk), a trajectory with a position beyond
+:data:`~autoware_carla_scenario.driver.geometry.POSITION_LIMIT_M` (``1e8`` m,
+far beyond any map), or one that would reach CARLA's
 Ackermann controller out of float32's range (a ``steer_accel`` target speed
 included), is refused before the arbiter sees it: it neither drives nor keeps
 its source fresh.  The source's last good command drives on until the source
@@ -39,15 +41,18 @@ import math
 import threading
 from typing import TYPE_CHECKING, Callable, List, Optional, Set, Tuple
 
+from ..carla_release import server_is_mini_carla
 from ..constants import FIXED_DELTA_SECONDS, US_PER_S
 from ..debug_markers import DebugMarkers
 from ..driver.base import EgoObservation
 from ..driver.control import ControlConfig, TrajectoryFollower, VehicleCommand
+from ..driver.control_output import server_ackermann_steer
 from ..driver.geometry import Trajectory
 from ..driver.observation import ego_observations, rear_axle_offset
 from ..ego_base_link import clear_ego_base_link, set_ego_base_link
 from ..ego_plan import PlanMarkers, ego_plan_markers
 from ..ros2.commands import (
+    Command,
     CommandArbiter,
     ControlCommand,
     EgoState,
@@ -59,6 +64,12 @@ from ..ros2.commands import (
 from ..ros2.config import CommandSourceConfig, Ros2EgoConfig
 from ..ros2.transport import CameraFrame, Ros2EgoTransport
 from ..sensor.carla_camera import CarlaCameraSensor
+from ..server import (
+    BACKEND_CARLA,
+    BACKEND_IN_PROCESS,
+    BACKEND_MINI_CARLA,
+    check_backend,
+)
 from ..utils.powertrain import ChaosPowertrain
 from ..utils.turn_indicator import (
     autoware_report,
@@ -134,11 +145,18 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
             ``None`` builds a
             :class:`~autoware_carla_scenario.ros2.cyclone.CycloneRos2Transport`
             when the scenario starts, which needs the ``ros2`` extra.
+        server_backend: The configured ``server.backend``, whose Ackermann
+            steering convention applies until the connected server is
+            identified (``server_is_mini_carla``), as for
+            :class:`~.carla_driver_entity.CarlaDriverEntity`.
     """
 
     stack_name: str = "ROS 2"
 
     _config: Ros2EgoConfig
+    #: Whether ``server.backend`` is mini-carla's, in a process or in this
+    #: interpreter: its Ackermann steering is positive left.
+    _configured_mini_carla: bool
     _transport: Optional[Ros2EgoTransport]
     _arbiter: CommandArbiter
     _follower: TrajectoryFollower
@@ -172,8 +190,15 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
         config: Optional[Ros2EgoConfig] = None,
         control_config: Optional[ControlConfig] = None,
         transport: Optional[Ros2EgoTransport] = None,
+        *,
+        server_backend: str = BACKEND_CARLA,
     ) -> None:
         super().__init__()
+        check_backend(server_backend)
+        self._configured_mini_carla = server_backend in (
+            BACKEND_MINI_CARLA,
+            BACKEND_IN_PROCESS,
+        )
         self._config = config if config is not None else Ros2EgoConfig()
         self._transport = transport
         self._arbiter = CommandArbiter(self._config.sources)
@@ -289,11 +314,12 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
         state, observation = self._state(world, actor)
         transport.publish_state(state)
         for source_name, command in transport.poll():
-            # A non-finite command, or one out of float32's range where it
+            # A non-finite command, a trajectory with a position beyond
+            # POSITION_LIMIT_M, or a command out of float32's range where it
             # reaches CARLA, is refused here, before it could be selected or
             # keep its source fresh: a source sending nothing else goes stale.
             if not self._arbiter.observe(source_name, command, state.stamp_us):
-                self._refuse_non_finite(source_name)
+                self._refuse_non_finite(source_name, command)
         selection = self._arbiter.select(state.stamp_us)
         self._note_selection(selection)
         self._apply(actor, selection, observation)
@@ -489,14 +515,23 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
             return
         if isinstance(command, SteerAccelCommand):
             steer_accel: SteerAccelCommand = command
-            steer_rad, speed_mps, acceleration_mps2, jerk_mps3 = (
+            right_rad, speed_mps, acceleration_mps2, jerk_mps3 = (
                 self._steer_accel_target(steer_accel, source, observation.speed_mps)
+            )
+            # ``steering_sign * steering`` is positive to the right, as UE
+            # CARLA's Ackermann steer: the server's convention from positive
+            # left.
+            steer_rad = server_ackermann_steer(
+                -right_rad, positive_left=self._positive_left_steer()
             )
         else:
             control: ControlCommand = command
-            # Autoware steers positive to the left; CARLA's Ackermann
-            # controller, positive to the right.
-            steer_rad = -control.steering_tire_angle_rad
+            # Autoware steers positive to the left: the server's convention
+            # (UE CARLA's Ackermann steer is positive to the right).
+            steer_rad = server_ackermann_steer(
+                control.steering_tire_angle_rad,
+                positive_left=self._positive_left_steer(),
+            )
             speed_mps = control.velocity_mps
             acceleration_mps2 = control.acceleration_mps2
             # Handed over as given, its sign included: CARLA's Ackermann
@@ -538,14 +573,19 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
             ),
         )
 
+    def _positive_left_steer(self) -> bool:
+        """Whether the server's Ackermann steer is positive left: mini-carla's,
+        the configured backend's until the server is identified."""
+        return server_is_mini_carla(default=self._configured_mini_carla)
+
     def _steer_accel_target(
         self,
         command: SteerAccelCommand,
         source: CommandSourceConfig,
         speed_mps: float,
     ) -> Tuple[float, float, float, float]:
-        """The Ackermann tuple of *command*, computed once while it is the one
-        applied.
+        """The Ackermann tuple of *command*, its steering positive right,
+        computed once while it is the one applied.
 
         VisionPilot's ``carla_control_publisher`` turns each message into the
         target speed ``speed + acceleration * speed_horizon_s`` once, and CARLA
@@ -572,9 +612,10 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
             return target
         return cached[1]
 
-    def _refuse_non_finite(self, source_name: str) -> None:
-        """Log, once a session per source, that a command was refused: not all
-        finite, or out of float32's range where it reaches CARLA.
+    def _refuse_non_finite(self, source_name: str, command: Command) -> None:
+        """Log, once a session per source, that *command* was refused: not all
+        finite, or a trajectory with a position beyond any map, or a ``control``
+        or ``steer_accel`` command out of float32's range where it reaches CARLA.
 
         A source can send one every cycle: logged each time, it would flood the
         log at its rate.  The refusals that follow are silent; the source going
@@ -583,12 +624,18 @@ class Ros2EgoEntity(ExternallyDrivenEgo):
         if source_name in self._refused_sources:
             return
         self._refused_sources.add(source_name)
+        why = (
+            "a position beyond any map"
+            if isinstance(command, TrajectoryCommand)
+            else "out of float32's range where it reaches CARLA"
+        )
         logger.warning(
             "Command source %r sent a non-finite command (NaN, infinite, or "
-            "out of float32's range where it reaches CARLA): refused, and it "
+            "%s): refused, and it "
             "does not keep the source fresh; its last good command drives on "
             "until the source goes stale (logged once per source)",
             source_name,
+            why,
         )
 
     def _brake_out_of_range(self, source_name: str) -> None:

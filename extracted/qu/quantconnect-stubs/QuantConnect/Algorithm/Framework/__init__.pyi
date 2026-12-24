@@ -94,7 +94,7 @@ class _NotifiedSecurityChanges_UpdateDictionary:
 
 
 class NotifiedSecurityChanges(System.Object):
-    """Provides convenience methods for updating collections in responses to securities changed events"""
+    """Provides convenience methods for updating collections in response to securities changed events"""
 
     update_collection: QuantConnect.Algorithm.Framework._NotifiedSecurityChanges_UpdateCollection
 
@@ -117,7 +117,7 @@ class INotifiedSecurityChanges(metaclass=abc.ABCMeta):
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm

@@ -6,7 +6,7 @@ repos:
       - id: trailing-whitespace
       - id: debug-statements
       - id: detect-private-key
-        exclude: ^tests/(server\.key|oncert\.pem)$
+        exclude: ^tests/(server\.key|server\.pem|server-encrypted\.key|oncert\.pem)$
       - id: check-builtin-literals
       - id: check-case-conflict
       - id: check-executables-have-shebangs
@@ -40,7 +40,7 @@ repos:
       - id: codespell
 
   - repo: https://github.com/rvben/rumdl-pre-commit
-    rev: v0.4.2
+    rev: v0.4.4
     hooks:
       - id: rumdl-check
         # llhttp is a git submodule (upstream files). pre-commit never traverses

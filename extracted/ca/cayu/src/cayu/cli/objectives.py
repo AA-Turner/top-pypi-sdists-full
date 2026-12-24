@@ -272,6 +272,11 @@ def _report(
             f"- {item['metric_id']} {item['code']}: {item['message']}\n" for item in checks
         )
     report += _readiness_text(readiness)
+    if declaration.config.host_scorers:
+        report += (
+            "A host scorer decides cases only when the eval's plan has a workflow_target. This "
+            f"command runs no project code, so it did not check that; see {_GUIDE}.\n"
+        )
     if declaration.objectives.mandatory_controls:
         report += (
             "Mandatory controls are declared here, not checked against the application's tool "
@@ -362,7 +367,7 @@ def _readiness(
             _missing(
                 "host_verification_required",
                 "Local validation cannot authorize whole-Agent editing.",
-                "Have the host verify the project boundary and enforcement of every mandatory control for this release.",
+                "Have the host verify the project boundary and check the declared controls for this release.",
             )
         )
     if not config.eval_targets:

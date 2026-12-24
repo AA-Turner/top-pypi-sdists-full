@@ -209,10 +209,10 @@ def _no_start_lists_datalayer_s_sessions(monkeypatch: Any) -> None:
 
     real_collaborators = start_lists.collaborators_sessions
 
-    async def no_collaborators(token: str) -> list:
+    async def no_collaborators(token: str) -> tuple:
         if cloud_sessions._TRANSPORT is not None:
             return await real_collaborators(token)
-        return []
+        return [], {}
 
     monkeypatch.setattr(start_lists, "collaborators_sessions", no_collaborators)
 
@@ -487,3 +487,26 @@ def _ai_agents_not_asked_for_code() -> Iterator[None]:
     principal.use_code_reader(none)
     yield
     principal.use_code_reader(None)
+
+
+@pytest.fixture(autouse=True)
+def _no_test_asks_ai_agents_whose_a_held_call_is() -> Iterator[None]:
+    """Keep a held call's owner unread in a test, unless the test says who answers.
+
+    A call the gateway holds is said to the model by whose it is to settle,
+    read at ai-agents with the asker's token (`held_calls.use_whose`): a test
+    whose gateway answers a hold would ask the real service.
+
+    Yields
+    ------
+    None
+        Control to the test; after it, ai-agents answers again.
+    """
+    from agent_runtimes.mcp import held_calls
+
+    async def unread(bearer: str, task_id: str) -> str:
+        return ""
+
+    held_calls.use_whose(unread)
+    yield
+    held_calls.use_whose(None)

@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -124,4 +124,65 @@ def test_unit_cpuawkward_ListArrayU32_getitem_jagged_expand_64_5():
     pytest_tocarry = [2, 3]
     assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
     assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArrayU32_getitem_jagged_expand_64_6():
+    multistarts = []
+    multistarts = (ctypes.c_int64*len(multistarts))(*multistarts)
+    multistops = []
+    multistops = (ctypes.c_int64*len(multistops))(*multistops)
+    tocarry = []
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    fromstarts = [0, 3]
+    fromstarts = (ctypes.c_uint32*len(fromstarts))(*fromstarts)
+    fromstops = [0, 3]
+    fromstops = (ctypes.c_uint32*len(fromstops))(*fromstops)
+    singleoffsets = [0, 1, 2]
+    singleoffsets = (ctypes.c_int64*len(singleoffsets))(*singleoffsets)
+    jaggedsize = 0
+    length = 2
+    funcC = getattr(lib, 'awkward_ListArrayU32_getitem_jagged_expand_64')
+    ret_pass = funcC(multistarts, multistops, singleoffsets, tocarry, fromstarts, fromstops, jaggedsize, length)
+    pytest_multistarts = []
+    assert multistarts[:len(pytest_multistarts)] == pytest.approx(pytest_multistarts)
+    pytest_multistops = []
+    assert multistops[:len(pytest_multistops)] == pytest.approx(pytest_multistops)
+    pytest_tocarry = []
+    assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArrayU32_getitem_jagged_expand_64_7():
+    multistarts = []
+    multistarts = (ctypes.c_int64*len(multistarts))(*multistarts)
+    multistops = []
+    multistops = (ctypes.c_int64*len(multistops))(*multistops)
+    tocarry = []
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    fromstarts = [0, 3]
+    fromstarts = (ctypes.c_uint32*len(fromstarts))(*fromstarts)
+    fromstops = [0, 4]
+    fromstops = (ctypes.c_uint32*len(fromstops))(*fromstops)
+    singleoffsets = [0, 1, 2]
+    singleoffsets = (ctypes.c_int64*len(singleoffsets))(*singleoffsets)
+    jaggedsize = 0
+    length = 2
+    funcC = getattr(lib, 'awkward_ListArrayU32_getitem_jagged_expand_64')
+    assert funcC(multistarts, multistops, singleoffsets, tocarry, fromstarts, fromstops, jaggedsize, length).str.decode('utf-8') == "cannot fit jagged slice into nested list"
+
+def test_unit_cpuawkward_ListArrayU32_getitem_jagged_expand_64_8():
+    multistarts = [123, 123, 123, 123]
+    multistarts = (ctypes.c_int64*len(multistarts))(*multistarts)
+    multistops = [123, 123, 123, 123]
+    multistops = (ctypes.c_int64*len(multistops))(*multistops)
+    tocarry = [123, 123, 123, 123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    fromstarts = [0, 3]
+    fromstarts = (ctypes.c_uint32*len(fromstarts))(*fromstarts)
+    fromstops = [2, 2]
+    fromstops = (ctypes.c_uint32*len(fromstops))(*fromstops)
+    singleoffsets = [0, 1, 2]
+    singleoffsets = (ctypes.c_int64*len(singleoffsets))(*singleoffsets)
+    jaggedsize = 2
+    length = 2
+    funcC = getattr(lib, 'awkward_ListArrayU32_getitem_jagged_expand_64')
+    assert funcC(multistarts, multistops, singleoffsets, tocarry, fromstarts, fromstops, jaggedsize, length).str.decode('utf-8') == "stops[i] < starts[i]"
 

@@ -6,6 +6,7 @@ import logging
 import socket
 import threading
 import uuid
+from weakref import WeakValueDictionary
 from typing import Optional
 
 from websockets import serve
@@ -108,6 +109,7 @@ class C2CPanelNode(PermanentOperator):
         self.subscribers: dict[asyncio.Queue, set[str]] = {}
         self.websocket_subscriptions: dict[asyncio.Queue, dict[str, tuple]] = {}
         self.upstream_subscriptions: dict[tuple, dict] = {}
+        self._subscription_locks = WeakValueDictionary()
         self.running_tasks: dict[str, int] = {}
         self.member_running_tasks: dict[tuple[str, str], int] = {}
         self.generation_states: dict[tuple[str, str], dict] = {}
@@ -159,6 +161,8 @@ class C2CPanelNode(PermanentOperator):
                             "error": str(error),
                         }
                     await queue.put(response)
+                    if response.get("type") == "node_subscribe_ack":
+                        self._replay_subscription(queue, response["subscription_id"])
             except ConnectionClosed as error:
                 logging.info(
                     "[面板] WebSocket 客户端已断开: client=%s code=%s reason=%s",
@@ -422,26 +426,29 @@ class C2CPanelNode(PermanentOperator):
         params = self._normalize_subscription_params(
             instance_id, operator_name, topic, params
         )
-        await self._remove_websocket_subscription(queue, subscription_id)
         params_key = json.dumps(
             params, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         )
         key = (instance_id, operator_name, topic, params_key)
-        upstream = self.upstream_subscriptions.get(key)
-        if upstream is None:
-            connection = await asyncio.to_thread(
-                self._open_subscription_stream,
-                instance_id, operator_name, topic, params,
-            )
-            upstream = {
-                "instance_id": instance_id,
-                "operator_name": operator_name,
-                "topic": topic,
-                "params": dict(params),
-                "clients": set(),
-                "connection": connection,
-            }
-            self.upstream_subscriptions[key] = upstream
+        if self.websocket_subscriptions.get(queue, {}).get(subscription_id) != key:
+            await self._remove_websocket_subscription(queue, subscription_id)
+        # 并发打开页面时，同一主题只建立一条上游，其他主题互不阻塞。
+        async with self._subscription_locks.setdefault(key, asyncio.Lock()):
+            upstream = self.upstream_subscriptions.get(key)
+            if upstream is None:
+                connection = await asyncio.to_thread(
+                    self._open_subscription_stream,
+                    instance_id, operator_name, topic, params,
+                )
+                upstream = {
+                    "instance_id": instance_id,
+                    "operator_name": operator_name,
+                    "topic": topic,
+                    "params": dict(params),
+                    "clients": set(),
+                    "connection": connection,
+                }
+                self.upstream_subscriptions[key] = upstream
         upstream["clients"].add((queue, subscription_id))
         self.websocket_subscriptions.setdefault(queue, {})[
             subscription_id
@@ -598,6 +605,7 @@ class C2CPanelNode(PermanentOperator):
                         self.loop.call_soon_threadsafe(
                             self._deliver_subscription_message,
                             key,
+                            upstream,
                             message,
                         )
         except (OSError, ValueError, json.JSONDecodeError) as exc:
@@ -609,31 +617,37 @@ class C2CPanelNode(PermanentOperator):
                     self._subscription_stream_ended, key, upstream, error
                 )
 
-    def _deliver_subscription_message(
-        self, key: tuple, message: dict,
-    ) -> None:
+    def _replay_subscription(self, queue: asyncio.Queue, subscription_id: str) -> None:
+        key = self.websocket_subscriptions.get(queue, {}).get(subscription_id)
         upstream = self.upstream_subscriptions.get(key)
-        if upstream is None:
+        if upstream is not None and "latest" in upstream:
+            self._queue_subscription_event(queue, subscription_id, upstream["latest"])
+
+    @staticmethod
+    def _queue_subscription_event(queue, subscription_id, event):
+        if queue.full():
+            queue.get_nowait()
+        queue.put_nowait({**event, "subscription_id": subscription_id})
+
+    def _deliver_subscription_message(
+        self, key: tuple, upstream: dict, message: dict,
+    ) -> None:
+        if self.upstream_subscriptions.get(key) is not upstream:
             return
+        is_error = message.get("type") == "subscription_error"
+        event = {
+            "type": "node_subscription_error" if is_error else "node_subscription_event",
+            "instance_id": upstream["instance_id"],
+            "operator_name": upstream["operator_name"],
+            "topic": upstream["topic"],
+            "data": message.get("data"),
+        }
+        if message.get("error"):
+            event["error"] = message["error"]
+        if not is_error and message.get("replay_latest") is True:
+            upstream["latest"] = event
         for queue, subscription_id in tuple(upstream["clients"]):
-            event_type = (
-                "node_subscription_error"
-                if message.get("type") == "subscription_error"
-                else "node_subscription_event"
-            )
-            event = {
-                "type": event_type,
-                "subscription_id": subscription_id,
-                "instance_id": upstream["instance_id"],
-                "operator_name": upstream["operator_name"],
-                "topic": upstream["topic"],
-                "data": message.get("data"),
-            }
-            if message.get("error"):
-                event["error"] = message["error"]
-            if queue.full():
-                queue.get_nowait()
-            queue.put_nowait(event)
+            self._queue_subscription_event(queue, subscription_id, event)
 
     def _subscription_stream_ended(
         self, key: tuple, upstream: dict, error: Optional[str],

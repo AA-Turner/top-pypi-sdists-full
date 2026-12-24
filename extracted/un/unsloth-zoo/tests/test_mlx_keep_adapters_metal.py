@@ -236,6 +236,22 @@ def test_kept_adapters_leave_frozen_full_modules_frozen():
     assert "model.embed_tokens.weight" not in trainable
 
 
+@pytest.mark.parametrize("reloaded", [False, True])
+@pytest.mark.parametrize("kwargs", [
+    dict(target_modules=["lm_head"]),
+    dict(target_modules=["q_proj", "lm_head"]),
+    dict(target_modules=["q_proj", "lm_head"], finetune_language_layers=False),
+])
+def test_kept_lm_head_adapter_trains_again(recwarn, kwargs, reloaded):
+    model = _peft(llama.Model(llama.ModelArgs(**ARGS)), **kwargs)
+    trainable = dict(tree_flatten(model.trainable_parameters())).keys()
+    assert "lm_head.lora_a" in trainable
+    model = _peft(_as_reloaded(model) if reloaded else model, **kwargs)
+
+    assert dict(tree_flatten(model.trainable_parameters())).keys() == trainable
+    assert not [w for w in recwarn if "lm_head" in str(w.message)]
+
+
 def test_kept_adapters_refuse_targets_they_do_not_cover():
     model = _as_reloaded(_peft(llama.Model(llama.ModelArgs(**ARGS)), target_modules=["q_proj"]))
     for targets in (["v_proj"], ["self_attn.v_proj"]):
@@ -285,6 +301,41 @@ def test_a_qualified_target_is_a_different_request_in_the_same_session():
 def test_kept_all_linear_adapters_accept_all_linear_again():
     model = _peft(llama.Model(llama.ModelArgs(**ARGS)), target_modules="all-linear")
     _peft(model, target_modules="all-linear")
+
+
+def _sparse():
+    model = llama.Model(llama.ModelArgs(**ARGS))
+    for layer in model.model.layers:
+        layer.self_attn.indexer = nn.Module()
+        layer.self_attn.indexer.q_proj = nn.Linear(32, 32, bias=False)
+        layer.self_attn.indexer.wk = nn.Linear(32, 32, bias=False)
+    return model
+
+
+SPARSE_TARGETS = [None, "all-linear", ["q_proj", "v_proj"], ["q_proj", "wk"]]
+
+
+@pytest.mark.parametrize("reloaded", [False, True])
+@pytest.mark.parametrize("targets", SPARSE_TARGETS, ids=str)
+def test_kept_adapters_beside_a_sparse_attention_indexer_accept_the_same_request(targets, reloaded):
+    model = _peft(_sparse(), target_modules=targets)
+    before = set(_lora(model))
+    assert not any("indexer.q_proj" in name for name in before)
+    if reloaded:
+        _as_reloaded(model)
+    assert set(_lora(_peft(model, target_modules=targets))) == before
+
+
+@pytest.mark.parametrize("targets", SPARSE_TARGETS[:3], ids=str)
+def test_older_adapters_on_a_sparse_attention_indexer_keep_training(monkeypatch, targets):
+    from unsloth_zoo.mlx import loader
+    with monkeypatch.context() as older:
+        older.setattr(loader, "_in_token_selector", lambda path: False)
+        model = _as_reloaded(_peft(_sparse(), target_modules=targets))
+    before = set(_lora(model))
+    assert any("indexer.q_proj" in name for name in before)
+    model = _peft(model, target_modules=targets)
+    assert set(_lora(model)) == before <= set(dict(tree_flatten(model.trainable_parameters())))
 
 
 @pytest.mark.parametrize("change", [

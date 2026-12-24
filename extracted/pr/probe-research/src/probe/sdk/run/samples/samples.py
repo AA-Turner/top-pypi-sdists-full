@@ -1,6 +1,5 @@
-"""`run.samples`: one producer's RL samples on a run (log, score, seal, commit, plan, weights, in-flight
-attempts, compute phases), journaled to the outbox and sent as `/samples/batch`; per-sample metrics (`points/`) as
-`/samples/points`. Never raises."""
+"""`run.samples`: one producer's RL samples on a run (log, score, seal, commit, plan, weights, in-flight attempts, compute
+phases), journaled to the outbox and sent as `/samples/batch`; per-sample metrics as `/samples/points`. Never raises."""
 
 from __future__ import annotations
 
@@ -13,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...delivery.sender import track_call_writes
+from ...keep_secrets import make_text_scrub
 from ...routes import WriteOp, path_for
 from ..losses import LossKind
 from .attempts import AttemptBeats
@@ -43,7 +43,6 @@ from .wire import (  # PASS_MARK_ENV, read_env_pass_mark: `samples.read_env_pass
     is_judged_by_mark,
     measure_bytes,
     read_env_pass_mark,
-    scrub_text,
     split_unsupported,
     to_storable_text,
     to_wire_item,
@@ -89,7 +88,8 @@ class RunSamples:
         self._lock = threading.RLock()
         self._files = FileUploads(run, producer, self._record_failure)
         self._bundles = Bundles(self._files.folder, upload=self._files.upload_bundle)
-        self._preparer = PartPreparer(self._bundles, scrub=scrub_text, upload_text=self._files.upload_text,
+        self._scrub = make_text_scrub(run.id, "a sample's text")
+        self._preparer = PartPreparer(self._bundles, scrub=self._scrub, upload_text=self._files.upload_text,
                                       losses=run.losses, spill_folder=self._files.folder,
                                       is_turn_capture_supported=self._is_turn_capture_supported,
                                       warn_stripped=self._warn_turn_capture)  # fmt: skip
@@ -235,7 +235,7 @@ class RunSamples:
         ``is_output_visible`` ride every later beat; a new phase without a limit drops the old one."""
 
         def send() -> None:
-            changes = {"phase": phase, "turns": turns, "tokens": tokens, "activity": cut_activity(activity),
+            changes = {"phase": phase, "turns": turns, "tokens": tokens, "activity": cut_activity(activity, self._scrub),
                        "last_progress_at": last_progress_at, "phase_limit_s": phase_limit_s,
                        "is_output_visible": is_output_visible}
             # Checked before the snapshot takes it: a bad value kept there would fail every later beat.
@@ -633,7 +633,7 @@ class RunSamples:
             if root._live is None:
                 from .live import LiveSamples
 
-                root._live = LiveSamples(self._run, scrub_text)
+                root._live = LiveSamples(self._run, self._scrub)
             return root._live
 
     def _register(self, what: str, kind: str, handler: CommandHandler | None) -> None:

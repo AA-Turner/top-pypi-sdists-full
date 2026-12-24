@@ -18,6 +18,7 @@ pytest.importorskip("cutlass.cute")
 import cutlass
 from cutlass import cute
 from probe_kernels import probe_kernel
+from protocol_probe import compile_probe
 
 from attn_gym.testing.warpdrive import alias_section, status
 from attn_gym.testing.warpdrive import raises_protocol as _raises_protocol
@@ -48,9 +49,7 @@ ORDERS = {"given": ("regmma", "load"), "swapped": ("load", "regmma")}
 # Declarations
 
 
-@pytest.mark.parametrize(
-    "roles", [(), ("load",), ("load", "load"), ("load", ""), ("load", 1)], ids=repr
-)
+@pytest.mark.parametrize("roles", [(), ("load",), ("load", "load"), ("load", ""), ("load", 1)], ids=repr)
 def test_round_robin_needs_two_distinct_role_names(roles):
     with pytest.raises(ValueError, match="RoundRobin"):
         RoundRobin(*roles)
@@ -294,17 +293,6 @@ class RotatingProducers(OwnershipProbe):
         return self.take(ch, work, "tap", True)
 
 
-@jit_cache
-def compile_ownership(op):
-    unused = make_fake_compact_tensor(cutlass.Int32, (1,), assumed_align=4)
-    return compile_tvm_ffi(op, unused, cutlass.Int32(1), name="warpdrive_named_rr_ownership")
-
-
-def _epochs_line(op) -> str:
-    compile_ownership(op)
-    return next(line.strip() for line in op.describe().splitlines() if "epochs  " in line)
-
-
 @pytest.mark.parametrize(
     "probe, trips",
     [
@@ -318,7 +306,9 @@ def _epochs_line(op) -> str:
     ids=["consumers", "consumers_odd", "producers", "producers_odd"],
 )
 def test_static_mixed_ownership_is_verified(probe, trips):
-    assert _epochs_line(probe(trips)).startswith("epochs    verified"), probe(trips).describe()
+    op = probe(trips)
+    compile_probe(op)
+    assert op.checks().channels["ch"].epochs == "verified", op.describe()
 
 
 @pytest.mark.parametrize(
@@ -338,13 +328,14 @@ def test_static_mixed_ownership_is_verified(probe, trips):
     ids=["joiner_short", "joiner_absent", "member_short", "order", "producer_joiner", "p_order"],
 )
 def test_static_mixed_ownership_errors(probe, trips):
-    _raises_protocol("channel ch", lambda: compile_ownership(probe(trips)))
+    _raises_protocol("channel ch", lambda: compile_probe(probe(trips)))
 
 
 @pytest.mark.parametrize("dynamic", ["load", "tap"])
 def test_dynamic_mixed_ownership_is_unverified(dynamic):
     op = RotatingConsumers({"end": 4, "regmma": 2, "load": 2, "tap": 4}, dynamic=dynamic)
-    assert _epochs_line(op).startswith("epochs    unverified")
+    compile_probe(op)
+    assert op.checks().channels["ch"].epochs == "unverified", op.describe()
 
 
 # A CUDA round trip: src -> a (rotating consumers, joined by tap) -> b (rotating producers,
@@ -363,8 +354,11 @@ class NamedRoundTrip(WarpSpecialized):
     def __init__(self, order: tuple[str, str], stages: int):
         self.order, self.stages = order, stages
         rr = RoundRobin(*order)
-        self.a = Ring(stages, consumer_sharing=rr, payload=(cutlass.Int32, (32,)))
-        self.b = Ring(stages, producer_sharing=rr, payload=(cutlass.Int32, (2, 32)))
+        self.smem_plan = SmemPlan()
+        a_buf = self.smem_plan.buffer("a", cutlass.Int32)
+        b_buf = self.smem_plan.buffer("b", cutlass.Int32)
+        self.a = Ring(stages, consumer_sharing=rr, buffer=a_buf)
+        self.b = Ring(stages, producer_sharing=rr, buffer=b_buf)
 
     @role(warps=0)
     @cute.jit
@@ -426,15 +420,13 @@ class NamedRoundTrip(WarpSpecialized):
 
     @cute.kernel
     def kernel(self, out, who, n: cutlass.Int32):
-        self.begin_roles()
+        self.begin_roles(layouts={"a": cute.make_layout((32, self.a.n)), "b": cute.make_layout((2, 32, self.b.n))})
         self.run_roles(SimpleNamespace(out=out, who=who, n=n))
 
     @cute.jit
     def __call__(self, out: cute.Tensor, who: cute.Tensor, n: cutlass.Int32, stream):
         self.kernel.set_name_prefix("warpdrive_named_round_trip")
-        self.kernel(out, who, n).launch(
-            grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream
-        )
+        self.kernel(out, who, n).launch(grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream)
 
 
 def test_profiler_records_epoch_walks_without_scheduling_them_as_work_items():
@@ -503,12 +495,6 @@ class AccessModel(WarpSpecialized):
         self.kernel(n).launch(grid=(1, 1, 1), block=(self.num_threads, 1, 1), stream=stream)
 
 
-@jit_cache
-def compile_access(op):
-    unused = make_fake_compact_tensor(cutlass.Int32, (1,), assumed_align=4)
-    return compile_tvm_ffi(op, unused, cutlass.Int32(1), name="warpdrive_named_rr_access")
-
-
 class RotatingWriters(AccessModel):
     """Rotating consumers ``regmma`` (writes X) and ``load`` (writes Y) hold different
     stages, so they never overlap. A joiner ``tap`` holds every stage; ``tap_writes`` makes
@@ -518,9 +504,7 @@ class RotatingWriters(AccessModel):
         self.tap_writes = tap_writes
         self.layout = layout
         self.smem_plan = SmemPlan()
-        x = self.smem_plan.buffer(
-            "X", cutlass.Boolean if layout == "boolean" else cutlass.Uint8, align=128
-        )
+        x = self.smem_plan.buffer("X", cutlass.Boolean if layout == "boolean" else cutlass.Uint8, align=128)
         y = self.smem_plan.buffer("Y", cutlass.Uint8, overlaps=x)
         rr = RoundRobin("regmma", "load")
         self.a = Ring(2, Threads, Threads, consumer_sharing=rr, buffer={"X": x, "Y": y})
@@ -584,7 +568,7 @@ def test_rotating_stage_footprints(tap_writes, layout, expected):
         op = op.with_settings(alias_check="strict")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        compile_access(op)
+        compile_probe(op)
     assert status(op, "Y ~ X") == expected, alias_section(op)
 
 
@@ -652,10 +636,10 @@ def test_proxy_fence_follows_the_reader_of_each_stage(w0_fenced, expected):
     op = RotatingFence(w0_fenced)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        compile_access(op)
+        compile_probe(op)
     text = op.describe()
     assert op.checks().fences[("a", "commit_fence")] == expected, text
     missing = [line for line in text.splitlines() if "missing smem_async" in line]
-    assert [("w0 write" in line, "w1 write" in line) for line in missing] == (
-        [] if w0_fenced else [(True, False)]
-    ), text
+    assert [("w0 write" in line, "w1 write" in line) for line in missing] == ([] if w0_fenced else [(True, False)]), (
+        text
+    )

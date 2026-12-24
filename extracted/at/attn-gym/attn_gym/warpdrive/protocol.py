@@ -34,9 +34,11 @@ class ProtocolError(Exception):
 #             which reports the kernel unverified instead of checking them
 #   bounds    tensor indices inside the block are not checked in a checked=True build
 #   copy-drain  one native S-to-T copy is identified in line-info PTX for the teardown check
+#   raw-buffer  self.buffer() calls inside the block are left off the unbound buffer list
+#             (alias.unbound_buffers); describe() marks a site that waived none in any role stale
 # Use a span across a counted loop. ``signal=False`` omits the signal, not the handle close.
 # Leave alias accesses unannotated, carry a Token, or use raw barriers.
-CHECKS = ("tma", "fence", "liveness", "bounds", "copy-drain")
+CHECKS = ("tma", "fence", "liveness", "bounds", "copy-drain", "raw-buffer")
 
 
 @dataclass
@@ -210,11 +212,7 @@ def _user_frame(frame: FrameType | None = None) -> FrameType | None:
     frame = sys._getframe(1) if frame is None else frame
     while frame is not None:
         path = os.path.abspath(frame.f_code.co_filename)
-        if (
-            os.path.dirname(path) != _PACKAGE_DIR
-            and path != _CONTEXTLIB
-            and not path.startswith(_CUTEDSL_DIR)
-        ):
+        if os.path.dirname(path) != _PACKAGE_DIR and path != _CONTEXTLIB and not path.startswith(_CUTEDSL_DIR):
             return frame
         frame = frame.f_back
     return None
@@ -245,17 +243,25 @@ def current_block():
     return ir.InsertionPoint.current.block
 
 
+def parent_block(block: ir.Block | None, *, stop_at: str | None = None) -> ir.Block | None:
+    """The enclosing block, or None if absent, detached, or owned by ``stop_at``."""
+    if block is None:
+        return None
+    try:
+        owner = block.owner.operation
+        return None if stop_at is not None and owner.name == stop_at else owner.block
+    except (AttributeError, ValueError, RuntimeError):
+        return None
+
+
 def _ancestors(block, root) -> list:
     """``block`` and its enclosing blocks up to ``root`` (innermost first)."""
     chain = []
-    try:
-        while block is not None:
-            chain.append(block)
-            if block == root:
-                break
-            block = block.owner.operation.block
-    except (AttributeError, ValueError, RuntimeError):
-        pass
+    while block is not None:
+        chain.append(block)
+        if block == root:
+            break
+        block = parent_block(block)
     return chain
 
 
@@ -326,9 +332,7 @@ class Lineage:
         self._advances += 1
         self._copies[copy].seen = self._advances
 
-    def check(
-        self, copy: int, trace: RoleTrace, name: str, kind: str, returned_by: str | None = None
-    ) -> None:
+    def check(self, copy: int, trace: RoleTrace, name: str, kind: str, returned_by: str | None = None) -> None:
         """Raise if ``copy`` of ``name`` is stale.
 
         ``returned_by`` names the returning role at role exit; otherwise this is a use site.
@@ -363,8 +367,9 @@ class Event:
 
     ``where`` lists enclosing dynamic regions outermost first as ``(block key, kind)``:
     ``loop`` for ``scf.for``/``scf.while``, ``if`` or ``other``. ``open`` holds the active
-    handle records. ``opted_out`` marks an access inside ``unchecked("fence")`` or a channel or
-    barrier op inside ``unchecked("liveness")``.
+    handle records. ``opted_out`` marks an access inside ``unchecked("fence")``, a channel or
+    barrier op inside ``unchecked("liveness")``, or an ``unbound_buffer`` (a ``self.buffer()``
+    call outside the buffer's channels) inside ``unchecked("raw-buffer")``.
     """
 
     kind: str
@@ -461,6 +466,8 @@ class RoleTrace:
         self.open_turns: set[str] = set()  # turnstiles whose turn this role holds here
         self.instance = instance  # a shared body's runtime instance index (kernel._dispatch)
         self.instances = instances  # the instances this trace stands for
+        self.channels: frozenset[str] = frozenset()  # the channels the role binds (kernel._dispatch)
+        self.raw = False  # a raw role (kernel._dispatch)
         # The role issues tcgen05 operations (a Tmem or Umma role): its managed waits and
         # signals take the tcgen05 thread-sync fences (thread_sync.before_sync/after_sync).
         self.tcgen05 = False
@@ -491,6 +498,8 @@ class RoleTrace:
         elif kind in ("op", "barrier", "barrier_arrive"):
             what = data.get("chan") or getattr(data.get("barrier"), "name", "named barrier")
             opted_out = self.opt_out("liveness", f"{what} at {site}")
+        elif kind == "unbound_buffer":
+            opted_out = self.opt_out("raw-buffer", f"self.buffer({data['buffer']!r}) at {site}")
         ev = Event(kind, data, site, self.where(), tuple(self.open), opted_out)
         self.events.append(ev)
         return ev
@@ -590,8 +599,7 @@ class RoleTrace:
         site = user_site()
         if res.closed_at is not None:
             raise ProtocolError(
-                f"{self.role_name}: {res.what} closed twice: {res.closed_op} at "
-                f"{res.closed_at}, then {op} at {site}"
+                f"{self.role_name}: {res.what} closed twice: {res.closed_op} at {res.closed_at}, then {op} at {site}"
             )
         if res.region_bound and not last_trip and current_block() != res.block:
             raise ProtocolError(
@@ -608,8 +616,7 @@ class RoleTrace:
         handles = "; ".join(f"{r.what} opened at {r.site}" for r in self.open)
         if handles:
             raise ProtocolError(
-                f"{self.role_name}: handles never closed: {handles}. Close each handle in its "
-                "opening region."
+                f"{self.role_name}: handles never closed: {handles}. Close each handle in its opening region."
             )
         if self.live:
             items = "; ".join(f"{r.what} at {r.site}" for r in self.live)

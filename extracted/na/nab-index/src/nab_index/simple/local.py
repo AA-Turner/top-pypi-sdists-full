@@ -12,9 +12,9 @@ Two flavours, both keyed off a ``file://`` URL pointing at a directory:
   On-disk filenames are parsed for ``(name, version)`` and every
   distribution for a package is returned by ``get_listing``.
 
-Reads run synchronously off the filesystem; the filesystem is the
-cache. The async surface is a thin shim over the sync helpers so the
-multi-index router can treat local and remote indexes uniformly.
+The async interface lets the multi-index router treat local and remote
+indexes uniformly. Each local client lists the flat wheelhouse once and
+opens matching files on demand.
 """
 
 from __future__ import annotations
@@ -23,12 +23,14 @@ __lazy_modules__ = (
     "nab_index.archive.sdist",
     "nab_index.fetch",
     "nab_index.file_urls",
+    "nab_index.metadata",
     "nab_index.simple._filenames",
     "nab_index.simple._links",
     "nab_index.simple._pep503",
     "nab_index.simple.files",
     "nab_index.wheel.metadata",
     "os",
+    "os.path",
     "packaging.utils",
     "pathlib",
     "stat",
@@ -36,8 +38,10 @@ __lazy_modules__ = (
 )
 
 import errno
-import os
 import stat
+from functools import cached_property, partial
+from os import listdir
+from os.path import abspath
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from urllib.parse import unquote, urljoin, urlparse, urlsplit
@@ -48,6 +52,7 @@ from ..archive.sdist import read_sdist_metadata
 from ..errors import IndexAccessError, UnsupportedWheelError
 from ..fetch import RangeMetadataResult, RangeOutcome
 from ..file_urls import _parsed_file_url_path, parse_file_url
+from ..metadata import requires_python_header
 from ..wheel.metadata import read_wheel_metadata, read_wheel_requires_python
 from ._filenames import (
     is_readable_filename,
@@ -56,14 +61,22 @@ from ._filenames import (
 )
 from ._links import normalize_url
 from ._pep503 import hash_fragment, metadata_declaration, read_page
-from .files import SdistFile, WheelFile, with_requires_python
+from .files import SdistFile, WheelFile
 from .listing import ListingDiagnostics, ListingResult
 
 if TYPE_CHECKING:
+    from typing import Protocol
+
     from packaging.utils import NormalizedName
     from typing_extensions import Self
 
     from ._html_page import Anchor
+
+    class _StoreMetadata(Protocol):
+        def __call__(
+            self, package: str, version: str, text: str, /, *, metadata_url: str
+        ) -> None: ...
+
 
 __all__ = [
     "LocalIndexClient",
@@ -500,31 +513,17 @@ def _wheelhouse_project(filename: str) -> str | None:
     return None
 
 
-def _scan_flat_wheelhouse(
-    root: Path,
+def _wheelhouse_listing(
     canonical: str,
+    paths: list[Path],
+    store_metadata: _StoreMetadata | None,
 ) -> ListingResult:
-    """Find files for one canonical project name in a flat wheelhouse.
-
-    Entries are sorted because the listing order breaks ties between dists at
-    one version, and ``iterdir`` order comes from the filesystem.
-
-    A flat directory has no yank marks or package listing page.
-    """
+    """Build file records for one project in a flat wheelhouse."""
     files: list[WheelFile | SdistFile] = []
 
-    matches = (
-        entry
-        for entry in root.iterdir()
-        if _wheelhouse_project(entry.name) == canonical
-    )
-    for entry in sorted(matches):
-        if not _is_file(entry):
-            continue
-
-        filename = entry.name
+    for entry in paths:
         record = _make_record(
-            filename,
+            entry.name,
             entry.as_uri(),
             entry,
             None,
@@ -532,13 +531,23 @@ def _scan_flat_wheelhouse(
             canonical,
             has_metadata=False,
         )
-        if record is not None:
-            requires_python = (
-                read_wheel_requires_python(entry, canonical)
-                if isinstance(record, WheelFile)
-                else _read_sdist_requires_python(entry)
+        if record is None:
+            continue
+
+        if isinstance(record, WheelFile):
+            save = None
+            if store_metadata is not None:
+                save = partial(
+                    store_metadata, canonical, record.version, metadata_url=record.url
+                )
+
+            record.requires_python = read_wheel_requires_python(
+                entry, canonical, on_metadata=save
             )
-            files.append(with_requires_python(record, requires_python))
+        else:
+            record.requires_python = _read_sdist_requires_python(entry)
+
+        files.append(record)
 
     return ListingResult(files)
 
@@ -554,11 +563,7 @@ def _read_sdist_requires_python(sdist_path: Path) -> str | None:
     if pkg_info is None:
         return None
 
-    # Deferred so importing this module does not load the email package.
-    from email.parser import Parser  # noqa: PLC0415
-
-    value = Parser().parsestr(pkg_info, headersonly=True).get("Requires-Python")
-    return value if isinstance(value, str) else None
+    return requires_python_header(pkg_info)
 
 
 def _make_record(
@@ -621,15 +626,36 @@ class LocalIndexClient:
     re-made per package.
     """
 
-    def __init__(self, index_url: str) -> None:
+    def __init__(
+        self, index_url: str, *, store_metadata: _StoreMetadata | None = None
+    ) -> None:
         """Hold the absolute root path for ``index_url``.
 
         A ``file:`` URL may be cwd-relative; artefact URLs have to be absolute.
         Dropping the dot segments must not follow symlinks, so a page keeps the
         path it was reached by.
+
+        If a project's only file in a flat wheelhouse is a wheel, pass its
+        UTF-8 metadata to ``store_metadata`` while reading the Python requirement.
         """
         root = parse_file_url(index_url)
-        self._root = Path(os.path.abspath(root))  # noqa: PTH100
+        self._root = Path(abspath(root))  # noqa: PTH100
+        self._store_metadata = store_metadata
+
+    @cached_property
+    def _wheelhouse(self) -> dict[str, list[str]]:
+        """Group flat filenames on the first lookup without a project page."""
+        projects: dict[str, list[str]] = {}
+        if not _is_dir(self._root):
+            return projects
+
+        # Defer path construction, stat calls and metadata reads to each project.
+        for filename in listdir(self._root):  # noqa: PTH208
+            project = _wheelhouse_project(filename)
+            if project is not None:
+                projects.setdefault(project, []).append(filename)
+
+        return projects
 
     async def aclose(self) -> None:
         """No-op; nothing to release."""
@@ -654,16 +680,19 @@ class LocalIndexClient:
 
         try:
             if _is_file(package_dir / "index.html"):
-                scan = _scan_pep503_directory(package_dir, canonical)
-            elif not _is_dir(self._root):
-                scan = ListingResult([])
-            else:
-                scan = _scan_flat_wheelhouse(self._root, canonical)
+                return _scan_pep503_directory(package_dir, canonical)
+
+            # Listing order breaks ties between files at the same version.
+            names = self._wheelhouse.get(canonical, ())
+            entries = sorted(self._root / name for name in names)
+            paths = [path for path in entries if _is_file(path)]
         except OSError as exc:
             msg = f"cannot read local index {self._root}: {exc}"
             raise UnreadableLocalIndexError(msg) from exc
 
-        return scan
+        # A project with many releases can have thousands of unused wheels.
+        store = self._store_metadata if len(paths) == 1 else None
+        return _wheelhouse_listing(canonical, paths, store)
 
     async def get_metadata_text(
         self,

@@ -5,6 +5,7 @@ import math
 import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 
@@ -16,17 +17,14 @@ pytest.importorskip("cutlass.cute")
 import cutlass
 from cuda.bindings import driver as cuda
 from cutlass import Int32, Int64, cute
+from kernel_ptx import compile_ptx
 from test_warpdrive_scheduling import (
-    EMPTY_SPACES,
-    OVERFLOWING_SPACES,
     SCHEDULES,
     CheckedRaster,
-    CountToy,
     SkipOdd,
     StreamToy,
-    _count_items,
     check_gemm,
-    compile_count_toy,
+    check_space_bounds,
 )
 
 from attn_gym.testing.warpdrive import INVALID_LAUNCH
@@ -45,6 +43,7 @@ from attn_gym.warpdrive import (
     SingleCta,
     StaticPersistent,
     TilePersistent,
+    WarpSpecialized,
     WorkCursor,
     WorkMap,
     WorkStream,
@@ -123,16 +122,12 @@ def test_custom_protocol_errors_at_declaration():
 
 def test_a_schedule_has_one_kind():
     """A schedule has one kind: the layer takes its grid, first item and decode from that kind."""
-    with pytest.raises(
-        TypeError, match="TileOneShot derives from the schedules TilePersistent, OneShot; a "
-    ):
+    with pytest.raises(TypeError, match="TileOneShot derives from the schedules TilePersistent, OneShot; a "):
 
         class TileOneShot(TilePersistent, OneShot):
             pass
 
-    with pytest.raises(
-        TypeError, match="ReverseShot derives from the schedules ReverseStatic, OneShot; a "
-    ):
+    with pytest.raises(TypeError, match="ReverseShot derives from the schedules ReverseStatic, OneShot; a "):
 
         class ReverseShot(ReverseStatic, OneShot):
             pass
@@ -156,9 +151,7 @@ def test_a_schedule_has_one_kind():
 
     assert WorkStream(schedule=InheritedProtocol()).get_key() == "inheritedprotocol0_m1"
 
-    with pytest.raises(
-        TypeError, match="MixedProtocol derives from the schedules StaticPersistent, OneShot; a "
-    ):
+    with pytest.raises(TypeError, match="MixedProtocol derives from the schedules StaticPersistent, OneShot; a "):
 
         class MixedProtocol(ExplicitProtocol, OneShot):
             pass
@@ -192,9 +185,7 @@ def test_custom_schedule_keys_and_launch_needs():
     assert stream.get_key() == "clusterlaunchcontrol2_m8"
     assert WorkStream().get_key() == "oneshot0_m1"
     # Every built-in schedule (and its stage count) has its own key.
-    keys = {
-        WorkStream(mapping=Raster(swizzle=8), schedule=p).get_key() for p in SCHEDULES.values()
-    }
+    keys = {WorkStream(mapping=Raster(swizzle=8), schedule=p).get_key() for p in SCHEDULES.values()}
     assert len(keys) == len(SCHEDULES)
     # A mapping without describe() is named by its class.
     assert WorkStream(mapping=SplitK()).describe() == "OneShot(), SplitK"
@@ -388,29 +379,15 @@ def test_decode_state_follows_each_site(requires_blackwell, schedule, mapping, c
 
 
 @pytest.mark.parametrize("cluster", [SingleCta(), CtaPair()], ids=["single", "pair"])
-@pytest.mark.parametrize(
-    "schedule", [ReverseStatic(), ReverseBroadcast()], ids=["reverse_static", "reverse_broadcast"]
-)
-def test_swapped_schedules_cover_empty_and_overflowing_spaces(
-    requires_blackwell, schedule, cluster
-):
+@pytest.mark.parametrize("schedule", [ReverseStatic(), ReverseBroadcast()], ids=["reverse_static", "reverse_broadcast"])
+def test_swapped_schedules_cover_empty_and_overflowing_spaces(requires_blackwell, schedule, cluster):
     """Every CTA in a unit sees its items; empty spaces run no work.
 
     Reject spaces past Int32 at launch, using the custom schedule's default index_limit
     and the mapping's Int64 count64. Built-in schedules on the guarded CheckedRaster are
     covered by test_empty_and_overflowing_spaces.
     """
-    mapping = Raster(along="n", swizzle=3)
-    op = CountToy(schedule, mapping, cluster)
-    fn = compile_count_toy(op)
-    ws, _ = op.work.launch_args("cuda")
-    for space in EMPTY_SPACES:
-        assert _count_items(fn, ws, space, 148) == [0, 0], space
-    for space in OVERFLOWING_SPACES:
-        with pytest.raises(Exception, match=INVALID_LAUNCH):
-            _count_items(fn, ws, space, 148)
-    want = 5 * 3 * 2 * cluster.size
-    assert _count_items(fn, ws, (5, 3, 2), 4) == [want, want]
+    check_space_bounds(schedule, Raster(along="n", swizzle=3), cluster)
 
 
 # Raw roles: the OneShot work item without a cursor
@@ -507,23 +484,27 @@ def test_raw_role_single_item(requires_blackwell, mapping, mode, ext, cluster, s
     check_raw_role_single_item(mapping, mode, ext, cluster, schedule)
 
 
+def expected_tile_hits(ext: tuple[int, int, int], mapping: WorkMap | None, ctas: int = 1) -> torch.Tensor:
+    """Each CTA in a unit counts every kept tile, in (l, n, m) buffer order."""
+    if min(ext) <= 0:
+        return torch.zeros(1, dtype=torch.int32)  # the idle unit must count nothing
+    keep = getattr(mapping, "kept", None)
+    if keep is None:
+        return torch.full((math.prod(ext),), ctas, dtype=torch.int32)
+    em, en, el = ext
+    return torch.tensor(
+        [ctas if keep((m, n, li)) else 0 for li in range(el) for n in range(en) for m in range(em)],
+        dtype=torch.int32,
+    )
+
+
 def check_raw_role_single_item(mapping, mode, ext, cluster, schedule=None):
     op = RawItemToy(mapping, mode, cluster, schedule)
-    em, en, el = ext
-    total = max(em * en * el, 0)
-    hits = torch.zeros(2, max(total, 1), dtype=torch.int32, device="cuda")
-    fn = compile_raw_item_toy(op)
-    fn(hits, em, en, el)
+    hits = torch.zeros(2, max(math.prod(ext), 1), dtype=torch.int32, device="cuda")
+    compile_raw_item_toy(op)(hits, *ext)
     torch.cuda.synchronize()
-    kept = [
-        0 if hasattr(mapping, "kept") and not mapping.kept((m, n, li)) else cluster.size
-        for li in range(el)
-        for n in range(en)
-        for m in range(em)
-    ]
-    # The whole buffer: the idle unit of an empty space must count nothing.
-    kept = torch.tensor(kept or [0], dtype=torch.int32)
-    assert torch.equal(hits[0].cpu(), kept) and torch.equal(hits[1].cpu(), kept)
+    expected = expected_tile_hits(ext, mapping, cluster.size)
+    assert torch.equal(hits.cpu(), expected.expand_as(hits))
 
 
 # Static OneShot grids, and kernels without roles
@@ -537,9 +518,7 @@ def test_oneshot_grid_is_a_static_choice():
         "oneshot0_grid2d_m1",
         "oneshot0_grid1d_m1",
     ]
-    assert WorkStream(schedule=OneShot(grid="3d")).describe() == "OneShot(grid='3d'), " + (
-        Raster().describe()
-    )
+    assert WorkStream(schedule=OneShot(grid="3d")).describe() == "OneShot(grid='3d'), " + (Raster().describe())
     with pytest.raises(ValueError, match="'auto', '3d', '2d' or '1d'"):
         OneShot(grid="bogus")
 
@@ -562,9 +541,8 @@ def test_oneshot_grid_is_a_static_choice():
     assert flat.get_key() == "shifted0_grid1d_m2"
     assert flat.describe().startswith("Shifted(grid='1d')")
     assert WorkStream(schedule=Shifted()).get_key() == "shifted0_m1"
-    for mapping in (SkipOdd(),):
-        with pytest.raises(ValueError, match=r"OneShot\(grid='1d'\) chooses the grid"):
-            WorkStream(mapping=mapping, schedule=OneShot(grid="1d"))
+    with pytest.raises(ValueError, match=r"OneShot\(grid='1d'\) chooses the grid"):
+        WorkStream(mapping=SkipOdd(), schedule=OneShot(grid="1d"))
 
 
 @pytest.mark.parametrize(
@@ -727,24 +705,24 @@ def _plain_hits(op, ext, max_ctas=148):
         (StaticPersistent(), None, "static_mn", (9, 7, 2)),
         (StaticPersistent(), Raster(along="n", swizzle=3), "static_m", (9, 7, 2)),
         # One axis walked per CTA (max_ctas=4 units along it), the others from blockIdx.
-        (TilePersistent("m"), None, "cursor", (9, 3, 2)),
-        (TilePersistent("n"), None, "cursor", (3, 9, 2)),
-        (TilePersistent("l"), None, "cursor", (3, 2, 9)),
-        (TilePersistent("n"), None, "static_mn", (3, 2, 2)),
-        (TilePersistent("m"), None, "cursor", (0, 3, 2)),
-        (TilePersistent("n"), None, "cursor", (3, 9, 0)),
+        (TilePersistent("x"), None, "cursor", (9, 3, 2)),
+        (TilePersistent("y"), None, "cursor", (3, 9, 2)),
+        (TilePersistent("z"), None, "cursor", (3, 2, 9)),
+        (TilePersistent("y"), None, "static_mn", (3, 2, 2)),
+        (TilePersistent("x"), None, "cursor", (0, 3, 2)),
+        (TilePersistent("y"), None, "cursor", (3, 9, 0)),
         # A compile-time stride: the grid's axis is exactly `units`, idle CTAs run nothing.
-        (TilePersistent("m", units=4), None, "cursor", (9, 3, 2)),
-        (TilePersistent("n", units=16), None, "cursor", (3, 9, 2)),
-        (TilePersistent("l", units=3), None, "cursor", (2, 3, 7)),
+        (TilePersistent("x", units=4), None, "cursor", (9, 3, 2)),
+        (TilePersistent("y", units=16), None, "cursor", (3, 9, 2)),
+        (TilePersistent("z", units=3), None, "cursor", (2, 3, 7)),
         # Counted loops (unroll=2): 126 items over 4 CTAs, not a multiple; empty spaces.
         (StaticPersistent(), None, "counted", (9, 7, 2)),
         (StaticPersistent(), None, "counted", (3, 1, 1)),  # fewer items than max_ctas
         (StaticPersistent(), None, "counted", (0, 7, 2)),
-        (TilePersistent("n"), None, "counted", (3, 9, 2)),
-        (TilePersistent("l"), None, "counted", (2, 3, 2)),  # stride 4 past the extent of 2
-        (TilePersistent("m"), None, "counted", (0, 3, 2)),
-        (TilePersistent("l", units=3), None, "counted", (2, 3, 7)),  # constant stride
+        (TilePersistent("y"), None, "counted", (3, 9, 2)),
+        (TilePersistent("z"), None, "counted", (2, 3, 2)),  # stride 4 past the extent of 2
+        (TilePersistent("x"), None, "counted", (0, 3, 2)),
+        (TilePersistent("z", units=3), None, "counted", (2, 3, 7)),  # constant stride
     ],
     ids=lambda v: v if isinstance(v, str) else None,
 )
@@ -756,15 +734,7 @@ def test_plain_kernel_reads_its_work(requires_blackwell, schedule, mapping, mode
     if mode.startswith("static"):
         mode = "cursor" if schedule.persistent else "item"
     op = PlainToy(schedule, mapping, mode, static)
-    em, en, el = ext
-    kept = [
-        int(mapping is None or not mapping.skips or mapping.kept((m, n, li)))
-        for li in range(el)
-        for n in range(en)
-        for m in range(em)
-    ]
-    kept = torch.tensor(kept or [0], dtype=torch.int32)
-    assert torch.equal(_plain_hits(op, ext, max_ctas=4), kept)
+    assert torch.equal(_plain_hits(op, ext, max_ctas=4), expected_tile_hits(ext, mapping))
 
 
 @pytest.mark.parametrize(
@@ -781,30 +751,17 @@ def test_static_grid_rejects_an_oversized_dynamic_space(requires_blackwell, grid
     assert _plain_hits(op, (5, 3, 2)).tolist() == [1] * 30
 
 
-def test_static_3d_grid_reads_block_idx_without_a_fallback(
-    requires_blackwell, tmp_path, monkeypatch
-):
+def plain_toy_ptx(directory: Path, op: PlainToy) -> str:
+    return compile_ptx(directory / op.get_name(), compile_plain_toy, op)
+
+
+def test_static_3d_grid_reads_block_idx_without_a_fallback(requires_blackwell, tmp_path):
     """``grid="3d"`` takes the item from ``blockIdx`` alone: no branch on the launch shape
     and no division, where ``"auto"`` keeps both for its 1-D fallback. ``"2d"`` adds one
     division."""
-    from cutlass.base_dsl.compiler import Compiler
-
-    compile_fn = Compiler.compile
 
     def ptx_of(grid: str, static=(None, None)) -> str:
-        label = grid + "".join(f"_{e}" for e in static if e is not None)
-        (tmp_path / label).mkdir()
-
-        def dump_ptx(self, module, pipeline, *args, **kwargs):
-            option = f"dump-ptx-path='{tmp_path / label / 'kernel'}' "
-            pipeline = pipeline.replace("cute-to-nvvm{", "cute-to-nvvm{" + option, 1)
-            return compile_fn(self, module, pipeline, *args, **kwargs)
-
-        monkeypatch.setattr(Compiler, "compile", dump_ptx)
-        # Bypass the cache: the PTX needs a compile.
-        compile_plain_toy.__wrapped__(PlainToy(OneShot(grid=grid), static=static))
-        (ptx,) = (tmp_path / label).glob("*.ptx")
-        return ptx.read_text(errors="ignore")
+        return plain_toy_ptx(tmp_path, PlainToy(OneShot(grid=grid), static=static))
 
     decodes = re.compile(r"^\s*(div|rem)\.", re.MULTILINE)
     tiles = ptx_of("3d")
@@ -849,8 +806,8 @@ class LimitToy(StreamToy):
     ``single_item()`` count each item of a stream bound with ``limit=LastEntry(table)`` in
     ``hits[role, tile]``."""
 
-    def __init__(self, schedule, mode: str = "cursor"):
-        super().__init__(schedule)
+    def __init__(self, schedule, mode: str = "cursor", cluster=None):
+        super().__init__(schedule, cluster=cluster)
         self.mode = mode
 
     def get_name(self) -> str:
@@ -935,13 +892,13 @@ def compile_limit_toy(op):
         (OneShot(grid="3d"), "item", True),
         (OneShot(grid="1d"), "cursor", True),
         (OneShot(grid="2d"), "item", True),
-        (TilePersistent("n"), "cursor", False),
-        (TilePersistent("m"), "cursor", True),
+        (TilePersistent("y"), "cursor", False),
+        (TilePersistent("x"), "cursor", True),
         (StaticPersistent(), "counted", True),
-        (TilePersistent("n"), "counted", True),
+        (TilePersistent("y"), "counted", True),
     ],
     ids=["static_roles", "static_plain", "auto_roles", "3d_roles", "3d_plain", "1d_plain",
-         "2d_plain", "tile_n_roles", "tile_m_plain", "static_counted", "tile_n_counted"],
+         "2d_plain", "tile_y_roles", "tile_x_plain", "static_counted", "tile_y_counted"],
 )  # fmt: skip
 def test_limit_ends_every_role_at_the_device_count(requires_blackwell, schedule, mode, plain):
     """Every decoding site reads the limit once and ends at ``min(total, limit)``: the first
@@ -952,7 +909,7 @@ def test_limit_ends_every_role_at_the_device_count(requires_blackwell, schedule,
     fn = compile_limit_toy(op)
     em, en, el = 5, 3, 2
     total = em * en * el
-    for limit in (-3, 0, 7, total, total + 9):
+    for limit in (-3, 0, 2, 7, total, total + 9):  # 2 cuts every walked axis, 7 the linear index
         pad = 64  # an item past the stream's end would count in the padding
         hits = torch.zeros(3, total + pad, dtype=torch.int32, device="cuda")
         # A prefix-sum table: only its last entry is read.
@@ -962,7 +919,7 @@ def test_limit_ends_every_role_at_the_device_count(requires_blackwell, schedule,
         # Plain Raster: the linear index is the tile id ((l * en + n) * em + m).
         tiles = itertools.product(range(el), range(en), range(em))
         index = {
-            TilePersistent: lambda li, n, m: (m, n, li)["mnl".index(schedule.axis)],
+            TilePersistent: lambda li, n, m: (m, n, li)["xyz".index(schedule.axis)],
         }.get(type(schedule), lambda li, n, m: (li * en + n) * em + m)
         expect = torch.tensor([int(index(*t) < limit) for t in tiles] + [0] * pad)
         rows = [0] if plain else [0, 1, 2] if mode == "item" else [0, 1]
@@ -973,29 +930,17 @@ def test_limit_ends_every_role_at_the_device_count(requires_blackwell, schedule,
             )
 
 
-def test_tile_persistent_reads_without_division(requires_blackwell, tmp_path, monkeypatch):
+def test_tile_persistent_reads_without_division(requires_blackwell, tmp_path):
     """``TilePersistent`` reads two coordinates from ``blockIdx`` and steps the third by
     ``gridDim``: no division anywhere, and ``max_ctas`` is a runtime value."""
-    from cutlass.base_dsl.compiler import Compiler
-
-    compile_fn = Compiler.compile
-
-    def dump_ptx(self, module, pipeline, *args, **kwargs):
-        option = f"dump-ptx-path='{tmp_path / 'kernel'}' "
-        pipeline = pipeline.replace("cute-to-nvvm{", "cute-to-nvvm{" + option, 1)
-        return compile_fn(self, module, pipeline, *args, **kwargs)
-
-    monkeypatch.setattr(Compiler, "compile", dump_ptx)
-    compile_plain_toy.__wrapped__(PlainToy(TilePersistent("n"), mode="cursor"))
-    (ptx,) = tmp_path.glob("*.ptx")
-    text = ptx.read_text(errors="ignore")
+    text = plain_toy_ptx(tmp_path, PlainToy(TilePersistent("y"), mode="cursor"))
     assert "%nctaid.y" in text and all(f"%ctaid.{a}" in text for a in "xyz")
     assert not re.search(r"^\s*(div|rem)\.", text, re.MULTILINE)
 
 
 def test_tile_persistent_cap_is_runtime(requires_blackwell):
     """One compile serves every ``max_ctas`` (here, the SM count's stand-in) and every space."""
-    op = PlainToy(TilePersistent("n"), mode="cursor")
+    op = PlainToy(TilePersistent("y"), mode="cursor")
     _plain_hits(op, (3, 9, 2), max_ctas=4)
     before = compile_plain_toy.cache_info()
     for max_ctas, ext in [(1, (3, 9, 2)), (3, (2, 17, 3)), (148, (3, 9, 2)), (7, (1, 1, 1))]:
@@ -1006,14 +951,12 @@ def test_tile_persistent_cap_is_runtime(requires_blackwell):
 
 
 def test_tile_persistent_assignment_keeps_a_folded_grid_order():
-    """``TilePersistent("n")`` over ``(pairs, chunks, heads)`` lists its CTAs with the pair
+    """``TilePersistent("y")`` over ``(pairs, chunks, heads)`` lists its CTAs with the pair
     fastest, then the worker, then the head: CTA ``x + pairs * workers * head`` with
     ``x = worker * pairs + pair`` runs chunks ``worker, worker + workers, ...`` of that pair and
     head."""
     pairs, chunks, heads, workers = 6, 11, 3, 4
-    rows = WorkStream(schedule=TilePersistent("n")).assignment(
-        (pairs, chunks, heads), max_ctas=workers
-    )
+    rows = WorkStream(schedule=TilePersistent("y")).assignment((pairs, chunks, heads), max_ctas=workers)
     expected = []
     for head in range(heads):
         for x in range(workers * pairs):
@@ -1052,9 +995,7 @@ def test_persistent_gemm_swaps_schedules(requires_blackwell, case, cluster):
 
 def serialized_launches() -> bool:
     """Launches are serialized by ``CUDA_LAUNCH_BLOCKING`` or an injected CUDA tool."""
-    return os.environ.get("CUDA_LAUNCH_BLOCKING") == "1" or bool(
-        os.environ.get("CUDA_INJECTION64_PATH")
-    )
+    return os.environ.get("CUDA_LAUNCH_BLOCKING") == "1" or bool(os.environ.get("CUDA_INJECTION64_PATH"))
 
 
 def _packed_keep(m, n, li):
@@ -1079,9 +1020,7 @@ class PackedToy(StreamToy):
         _hit(r, item, ctx)
 
     @cute.kernel
-    def produce(
-        self, table: cute.Tensor, length: cute.Tensor, stamp: cute.Tensor, em, en, el, delay
-    ):
+    def produce(self, table: cute.Tensor, length: cute.Tensor, stamp: cute.Tensor, em, en, el, delay):
         cute.arch.griddepcontrol_launch_dependents()
         tidx, _, _ = cute.arch.thread_idx()
         start = cute.arch.globaltimer_lo()
@@ -1131,9 +1070,7 @@ class PackedToy(StreamToy):
         )
         bound = self.work.bind((table, length), workspace, max_ctas)
         self.kernel.set_name_prefix(self.get_name())
-        self.kernel(hits, entry, em, en, bound).launch(
-            **self.launch_config(bound), stream=stream, use_pdl=True
-        )
+        self.kernel(hits, entry, em, en, bound).launch(**self.launch_config(bound), stream=stream, use_pdl=True)
 
 
 @jit_cache
@@ -1186,12 +1123,7 @@ def test_device_built_list_under_pdl(requires_blackwell, schedule, cluster, mapp
     total = em * en * el
     capacity = total + 23
     want = torch.tensor(
-        [
-            cluster.size if _packed_keep(m, n, li) else 0
-            for li in range(el)
-            for n in range(en)
-            for m in range(em)
-        ],
+        [cluster.size if _packed_keep(m, n, li) else 0 for li in range(el) for n in range(en) for m in range(em)],
         dtype=torch.int32,
     )
     ws, _ = op.work.launch_args("cuda")
@@ -1220,8 +1152,7 @@ def test_device_built_list_under_pdl(requires_blackwell, schedule, cluster, mapp
                 break
         else:
             pytest.fail(
-                f"the consumer did not overlap the producer in 5 attempts (max_ctas={max_ctas}); "
-                "PDL not exercised"
+                f"the consumer did not overlap the producer in 5 attempts (max_ctas={max_ctas}); PDL not exercised"
             )
 
 
@@ -1310,9 +1241,7 @@ class SplitKToy(StreamToy):
     ):
         bound = self.work.bind(((em, en, el), splits, k_tiles), workspace, max_ctas)
         self.kernel.set_name_prefix(self.get_name())
-        self.kernel(x, partial, hits, em, en, bound).launch(
-            **self.launch_config(bound), stream=stream
-        )
+        self.kernel(x, partial, hits, em, en, bound).launch(**self.launch_config(bound), stream=stream)
 
 
 @jit_cache
@@ -1345,9 +1274,7 @@ def test_split_k_partials_reduce_on_the_host(requires_blackwell, schedule, clust
         hits = torch.zeros(splits * tiles, dtype=torch.int32, device="cuda")
         fn(x, partial, hits, ws, em, en, el, splits, k_tiles, max_ctas)
         torch.cuda.synchronize()
-        nonempty = torch.tensor(
-            [s * k_tiles // splits < (s + 1) * k_tiles // splits for s in range(splits)]
-        )
+        nonempty = torch.tensor([s * k_tiles // splits < (s + 1) * k_tiles // splits for s in range(splits)])
         want_hits = (nonempty.view(-1, 1).int() * cluster.size).expand(splits, tiles)
         assert torch.equal(hits.view(splits, tiles).cpu(), want_hits)
         written = partial.cpu() != sentinel
@@ -1360,7 +1287,7 @@ def test_split_k_partials_reduce_on_the_host(requires_blackwell, schedule, clust
 def test_tile_persistent_units_fix_the_grid_and_stride():
     """``units`` launches exactly that many CTAs along the axis, reads no ``max_ctas`` and
     names itself in the compile key."""
-    schedule = TilePersistent("n", units=4)
+    schedule = TilePersistent("y", units=4)
     assert not schedule.uses_max_ctas and schedule.get_key().endswith("_units4")
     rows = WorkStream(schedule=schedule).assignment((2, 3, 1))
     assert len(rows) == 2 * 4 * 1
@@ -1368,7 +1295,7 @@ def test_tile_persistent_units_fix_the_grid_and_stride():
     assert rows[-1] == []  # y=3 is past the 3 chunks
     for units in (0, -1, 2.0):
         with pytest.raises(ValueError, match="units must be a positive int"):
-            TilePersistent("m", units=units)
+            TilePersistent("x", units=units)
 
 
 def test_tile_persistent_assignment_follows_the_launch():
@@ -1384,40 +1311,176 @@ def test_tile_persistent_assignment_follows_the_launch():
 
     space = (5, 4, 3)
     for schedule, max_ctas in [
-        (TilePersistent("n"), 2),
-        (TilePersistent("l", units=2), None),
-        (Uncapped("m"), None),
+        (TilePersistent("y"), 2),
+        (TilePersistent("z", units=2), None),
+        (Uncapped("x"), None),
     ]:
         stream = WorkStream(schedule=schedule)
         rows = stream.assignment(space, max_ctas)
         assert len(rows) == math.prod(stream.bind(space, max_ctas=max_ctas).grid())
         items = sorted(item for row in rows for _, item in row)
         assert items == sorted(itertools.product(*map(range, space)))
-    reference = WorkStream(schedule=TilePersistent("m")).assignment(space, 2)
-    assert WorkStream(schedule=WithWorkspace("m")).assignment(space, 2) == reference
+    reference = WorkStream(schedule=TilePersistent("x")).assignment(space, 2)
+    assert WorkStream(schedule=WithWorkspace("x")).assignment(space, 2) == reference
 
 
 def test_tile_persistent_rejections():
-    with pytest.raises(ValueError, match="axis must be one of"):
-        TilePersistent("k")
+    for axis in ("k", "m"):  # the work-item letters are not grid axes
+        with pytest.raises(ValueError, match="axis must be one of"):
+            TilePersistent(axis)
     for mapping in (Raster(swizzle=2), Raster(along="n"), SkipOdd()):
         with pytest.raises(ValueError, match="plain Raster"):
-            WorkStream(mapping=mapping, schedule=TilePersistent("m"))
+            WorkStream(mapping=mapping, schedule=TilePersistent("x"))
     for max_ctas in (4, Int32(4)):  # a static l past gridDim.z raises with any cap
-        bound = WorkStream(schedule=TilePersistent("n")).bind((2, 3, 70000), None, max_ctas)
+        bound = WorkStream(schedule=TilePersistent("y")).bind((2, 3, 70000), None, max_ctas)
         with pytest.raises(ValueError, match="gridDim.y/z are limited"):
             bound.grid()
     with pytest.raises(ValueError, match="units on gridDim.y/z"):
-        TilePersistent("n", units=70000)
+        TilePersistent("y", units=70000)
     with pytest.raises(ValueError, match="drop decode"):
-        WorkStream(schedule=TilePersistent("m")).assignment((2, 2, 1), 2, decode=lambda i: i)
+        WorkStream(schedule=TilePersistent("x")).assignment((2, 2, 1), 2, decode=lambda i: i)
+    for axis in ("y", "z"):
+        stream = StreamToy(TilePersistent(axis), cluster=CtaPair()).work
+        with pytest.raises(ProtocolError, match=r"TilePersistent\('x'\)"):
+            stream.bind((4, 4, 2), None, 4).grid()
+        with pytest.raises(ProtocolError, match=r"TilePersistent\('x'\)"):
+            stream.assignment((4, 4, 2), 4)
+
+
+@pytest.mark.parametrize("axis,space", [("y", (1, 65536, 1)), ("z", (1, 1, 65536))])
+def test_tile_persistent_caps_workers_at_the_grid_limit(axis, space):
+    stream = WorkStream(schedule=TilePersistent(axis))
+    grid = stream.bind(space, max_ctas=65536).grid()
+    assert grid["xyz".index(axis)] == 65535
+    assert int(stream.schedule.launch_units(Int32(65536), Int32(65536))) == 65535
+    rows = stream.assignment(space, max_ctas=65536)
+    assert len(rows) == 65535
+    assert [i for i, _ in rows[0]] == [0, 65535]
 
 
 def test_tile_persistent_launch_bounds_the_axis_not_the_space():
     """The Int32 launch check bounds the axis coordinate: a space of 3e9 items whose
     coordinates all fit launches."""
-    bound = WorkStream(schedule=TilePersistent("n")).bind((16, 3_000_000, 64), None, 152)
+    bound = WorkStream(schedule=TilePersistent("y")).bind((16, 3_000_000, 64), None, 152)
     assert bound.grid() == (16, 152, 64)
+
+
+def test_tile_persistent_cta_pair_assignment_and_int32_bounds():
+    """`TilePersistent("x")` on a cluster launches `units * cs` CTAs along x; both CTAs of
+    cluster `u` walk `u, u + units, ...`. Terminal indices (`total + units - 1`) and fixed
+    units past Int32 CTAs are rejected."""
+    space = (9, 3, 2)
+    for schedule, max_ctas, want_units in [(TilePersistent(), 6, 3), (TilePersistent("x", units=4), None, 4)]:
+        stream = StreamToy(schedule, cluster=CtaPair()).work
+        assert stream.bind(space, None, max_ctas).grid() == (want_units * 2, 3, 2)
+        assert stream.bind((0, 3, 2), None, max_ctas).grid() == (2, 1, 1)
+        rows = stream.assignment(space, max_ctas)
+        assert len(rows) == want_units * 2 * 3 * 2
+        assert all(rows[i] == rows[i + 1] for i in range(0, len(rows), 2))
+        for u in range(want_units):  # the first (n, l) slice: strided ownership
+            assert rows[2 * u] == [(c, (c, 0, 0)) for c in range(u, space[0], want_units)]
+        cluster_items = sorted(item for row in rows[::2] for _, item in row)
+        assert cluster_items == sorted(itertools.product(*map(range, space)))
+        assert stream.assignment((0, 3, 2), max_ctas) == [[], []]
+
+    # Terminal index `total + units - 1` exceeds Int32 on both single-CTA and CtaPair launches.
+    for cluster in (SingleCta(), CtaPair()):
+        stream = StreamToy(TilePersistent("x"), cluster=cluster).work
+        assert stream.bind((2**31 - 1, 1, 1), None, 4).grid()[0] == 0
+        with pytest.raises(ValueError, match="exceed what a launch indexes in Int32"):
+            stream.assignment((2**31 - 1, 1, 1), 4)
+
+    # Fixed units whose CTAs along x pass Int32 raise.
+    for units, cluster in [(2**31, SingleCta()), (2**30 + 1, CtaPair())]:
+        oversized = StreamToy(TilePersistent("x", units=units), cluster=cluster).work
+        with pytest.raises(ValueError, match=r"CTAs on gridDim\.x"):
+            oversized.bind((1, 1, 1), None, None).grid()
+        with pytest.raises(ValueError, match=r"CTAs on gridDim\.x"):
+            oversized.assignment((1, 1, 1), None)
+
+
+class _TilePairCountedToy(WarpSpecialized):
+    """`CtaPair` kernel walking `TilePersistent("x")` via `trip_count()`/`item_at()`."""
+
+    def __init__(self, schedule):
+        self.cluster = CtaPair()
+        self.work = WorkStream(mapping=Raster(), schedule=schedule)
+
+    def get_name(self) -> str:
+        return f"warpdrive_tilepaircounted_{self.work.get_key()}"
+
+    @role(warps=0)
+    @cute.jit
+    def a(self, work: WorkCursor, ctx):
+        for k in cutlass.range(work.trip_count(), unroll=2):
+            item = work.item_at(k)
+            if cute.arch.lane_idx() == 0:
+                _hit(0, item, ctx)
+        return work
+
+    @cute.kernel
+    def kernel(self, hits: cute.Tensor, em: Int32, en: Int32, bound):
+        self.begin_roles(work=bound)
+        self.run_roles(SimpleNamespace(hits=hits, em=em, en=en))
+
+    @cute.jit
+    def __call__(self, hits: cute.Tensor, em: Int32, en: Int32, el: Int32, max_ctas: Int32, stream: cuda.CUstream):
+        bound = self.work.bind((em, en, el), None, max_ctas)
+        self.kernel.set_name_prefix(self.get_name())
+        self.kernel(hits, em, en, bound).launch(**self.launch_config(bound), stream=stream)
+
+
+@jit_cache
+def _compile_tile_pair_counted(op: _TilePairCountedToy):
+    return compile_tvm_ffi(
+        op,
+        make_fake_compact_tensor(cutlass.Int32, (1, cute.sym_int())),
+        Int32(1),
+        Int32(1),
+        Int32(1),
+        Int32(1),
+        name=op.get_name(),
+    )
+
+
+@pytest.mark.parametrize("schedule", [TilePersistent("x"), TilePersistent("x", units=3)], ids=["dynamic", "fixed"])
+def test_tile_persistent_x_cta_pair_on_gpu(requires_blackwell, schedule):
+    """`TilePersistent("x")` on `CtaPair` covers every tile in both CTAs of each cluster for
+    both cursor loops (with `LastEntry` limits and Int32 overflow rejection) and counted loops."""
+    em, en, el = 9, 3, 2
+    total = em * en * el
+    pad = 64
+
+    # Cursor loop with LastEntry limit, empty space, and Int32 overflow rejection.
+    op = LimitToy(schedule, mode="cursor", cluster=CtaPair())
+    fn = compile_limit_toy(op)
+    for limit in (-1, 0, 4, em, em + 5):
+        hits = torch.zeros(3, total + pad, dtype=torch.int32, device="cuda")
+        table = torch.tensor([0, limit], dtype=torch.int32, device="cuda")
+        fn(hits, table, em, en, el, 6)
+        torch.cuda.synchronize()
+        tiles = itertools.product(range(el), range(en), range(em))
+        expect = torch.tensor([2 * int(m < limit) for _, _, m in tiles] + [0] * pad, dtype=torch.int32)
+        assert torch.equal(hits[0].cpu(), expect) and torch.equal(hits[1].cpu(), expect)
+    empty_hits = torch.zeros(3, pad, dtype=torch.int32, device="cuda")
+    fn(empty_hits, torch.tensor([em], dtype=torch.int32, device="cuda"), 0, en, el, 6)
+    torch.cuda.synchronize()
+    assert not empty_hits.any()
+    with pytest.raises(Exception, match=INVALID_LAUNCH):
+        fn(empty_hits, torch.tensor([em], dtype=torch.int32, device="cuda"), 2**31 - 1, 1, 1, 6)
+
+    # Counted loop (trip_count / item_at) on CtaPair, including empty space.
+    cop = _TilePairCountedToy(schedule)
+    cfn = _compile_tile_pair_counted(cop)
+    chits = torch.zeros(1, total + pad, dtype=torch.int32, device="cuda")
+    cfn(chits, em, en, el, 6)
+    torch.cuda.synchronize()
+    assert torch.equal(chits[0, :total].cpu(), torch.full((total,), 2, dtype=torch.int32))
+    assert not chits[0, total:].any()
+    cempty = torch.zeros(1, pad, dtype=torch.int32, device="cuda")
+    cfn(cempty, 0, en, el, 6)
+    torch.cuda.synchronize()
+    assert not cempty.any()
 
 
 @pytest.mark.parametrize(
@@ -1482,17 +1545,13 @@ class CountedRoleToy(StreamToy):
         self.run_roles(SimpleNamespace(hits=hits, em=em, en=en))
 
     @cute.jit
-    def __call__(
-        self, hits: cute.Tensor, em: Int32, en: Int32, el: Int32, max_ctas: Int32, stream
-    ):
+    def __call__(self, hits: cute.Tensor, em: Int32, en: Int32, el: Int32, max_ctas: Int32, stream):
         bound = self.work.bind((em, en, el), None, max_ctas)
         self.kernel.set_name_prefix(self.get_name())
         self.kernel(hits, em, en, bound).launch(**self.launch_config(bound), stream=stream)
 
 
-@pytest.mark.parametrize(
-    "schedule", [StaticPersistent(), TilePersistent("n"), TilePersistent("m", units=3)]
-)
+@pytest.mark.parametrize("schedule", [StaticPersistent(), TilePersistent("y"), TilePersistent("x", units=3)])
 def test_counted_loop_in_roles(requires_blackwell, schedule):
     """Every role of a warp-specialized kernel runs each item once through a counted loop."""
     fn = compile_tvm_ffi(

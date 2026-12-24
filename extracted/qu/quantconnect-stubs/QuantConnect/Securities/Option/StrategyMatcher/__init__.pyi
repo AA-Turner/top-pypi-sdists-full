@@ -107,7 +107,7 @@ class OptionPosition(System.IEquatable[QuantConnect_Securities_Option_StrategyMa
     @overload
     def __imul__(self, factor: int) -> QuantConnect.Securities.Option.StrategyMatcher.OptionPosition:
         """
-        OptionPosition * Operator, will multiple quantity by given factor
+        OptionPosition * Operator, will multiply quantity by given factor
         
         :param factor: Factor to multiply by
         :returns: Resulting OptionPosition.
@@ -117,7 +117,7 @@ class OptionPosition(System.IEquatable[QuantConnect_Securities_Option_StrategyMa
     @overload
     def __imul__(self, right: QuantConnect.Securities.Option.StrategyMatcher.OptionPosition) -> QuantConnect.Securities.Option.StrategyMatcher.OptionPosition:
         """
-        OptionPosition * Operator, will multiple quantity by given factor
+        OptionPosition * Operator, will multiply quantity by given factor
         
         :param right: OptionPosition to operate on
         :returns: Resulting OptionPosition.
@@ -144,7 +144,7 @@ class OptionPosition(System.IEquatable[QuantConnect_Securities_Option_StrategyMa
     @overload
     def __mul__(self, factor: int) -> QuantConnect.Securities.Option.StrategyMatcher.OptionPosition:
         """
-        OptionPosition * Operator, will multiple quantity by given factor
+        OptionPosition * Operator, will multiply quantity by given factor
         
         :param factor: Factor to multiply by
         :returns: Resulting OptionPosition.
@@ -154,7 +154,7 @@ class OptionPosition(System.IEquatable[QuantConnect_Securities_Option_StrategyMa
     @overload
     def __mul__(self, right: QuantConnect.Securities.Option.StrategyMatcher.OptionPosition) -> QuantConnect.Securities.Option.StrategyMatcher.OptionPosition:
         """
-        OptionPosition * Operator, will multiple quantity by given factor
+        OptionPosition * Operator, will multiply quantity by given factor
         
         :param right: OptionPosition to operate on
         :returns: Resulting OptionPosition.
@@ -248,7 +248,7 @@ class OptionPositionCollection(System.Object, typing.Iterable[QuantConnect.Secur
 
     @property
     def is_empty(self) -> bool:
-        """Gets whether or not there's any positions in this collection."""
+        """Gets whether or not there are any positions in this collection."""
         ...
 
     @property
@@ -475,7 +475,7 @@ class IOptionPositionCollectionEnumerator(metaclass=abc.ABCMeta):
     Enumerates an OptionPositionCollection. The intent is to evaluate positions that
     may be more important sooner. Positions appearing earlier in the enumeration are evaluated before
     positions showing later. This effectively prioritizes individual positions. This should not be
-    used filter filtering, but it could also be used to split a position, for example a position with
+    used for filtering, but it could also be used to split a position, for example a position with
     10 could be changed to two 5s and they don't need to be enumerated back to-back either. In this
     way you could prioritize the first 5 and then delay matching of the final 5.
     """
@@ -512,7 +512,7 @@ class FunctionalOptionPositionCollectionEnumerator(System.Object, QuantConnect.S
 class OptionStrategyMatch(System.Object):
     """
     Defines a complete result from running the matcher on a collection of positions.
-    The matching process will return one these matches for every potential combination
+    The matching process will return one of these matches for every potential combination
     of strategies conforming to the search settings and the positions provided.
     """
 
@@ -641,7 +641,7 @@ class OptionStrategyMatcherOptions(System.Object):
         abide by all the previous legs. This parameter defines how many potential matches to evaluate at
         each leg. For the first leg, we'll evaluate counts<0> matches. For the second leg we'll evaluate
         counts<1> matches and so on. By decreasing this parameter we can evaluate more total, complete
-        solutions for the entire portfolio rather than evaluation every single permutation of matches for
+        solutions for the entire portfolio rather than evaluating every single permutation of matches for
         a particular strategy definition, which grows in absurd exponential fashion as the portfolio grows.
         """
         ...
@@ -665,7 +665,7 @@ class OptionStrategyMatcherOptions(System.Object):
         """
         Specifies the order in which positions are evaluated. Positions evaluated sooner are more likely to
         find matches than ones evaluated later. A good implementation for this is its stand-alone margin required,
-        which would encourage the algorithm to match higher margin positions before matching lower margin positiosn.
+        which would encourage the algorithm to match higher margin positions before matching lower margin positions.
         """
         ...
 
@@ -781,7 +781,7 @@ class OptionStrategyLegDefinitionMatch(System.IEquatable[QuantConnect_Securities
 
 class PredicateTargetValue(IntEnum):
     """
-    Specifies the type of value being compared against in a OptionStrategyLegPredicate.
+    Specifies the type of value being compared against in an OptionStrategyLegPredicate.
     These values define the limits of what can be filtered and must match available slice methods in
     OptionPositionCollection
     """
@@ -790,7 +790,7 @@ class PredicateTargetValue(IntEnum):
     """Predicate matches on OptionPosition.right (0)"""
 
     QUANTITY = 1
-    """Predicate match on OptionPosition.quantity (1)"""
+    """Predicate matches on OptionPosition.quantity (1)"""
 
     STRIKE = 2
     """Predicate matches on OptionPosition.strike (2)"""
@@ -803,7 +803,7 @@ class IOptionStrategyLegPredicateReferenceValue(metaclass=abc.ABCMeta):
     """
     When decoding leg predicates, we extract the value we're comparing against
     If we're comparing against another leg's value (such as legs<0>.Strike), then
-    we'll create a OptionStrategyLegPredicateReferenceValue. If we're comparing against a literal/constant value,
+    we'll create an OptionStrategyLegPredicateReferenceValue. If we're comparing against a literal/constant value,
     then we'll create a ConstantOptionStrategyLegPredicateReferenceValue. These reference values are used to slice
     the OptionPositionCollection to only include positions matching the
     predicate.
@@ -828,7 +828,7 @@ class IOptionStrategyLegPredicateReferenceValue(metaclass=abc.ABCMeta):
 class OptionStrategyLegPredicate(System.Object):
     """
     Defines a condition under which a particular OptionPosition can be combined with
-    a preceding list of leg (also of type OptionPosition) to achieve a particular
+    a preceding list of legs (also of type OptionPosition) to achieve a particular
     option strategy.
     """
 
@@ -959,7 +959,7 @@ class OptionStrategyLegDefinition(System.Object, typing.Iterable[QuantConnect.Se
 
 
 class OptionStrategyDefinitionMatch(System.Object, System.IEquatable[QuantConnect_Securities_Option_StrategyMatcher_OptionStrategyDefinitionMatch]):
-    """Defines a match of OptionPosition to a OptionStrategyDefinition"""
+    """Defines a match of OptionPosition to an OptionStrategyDefinition"""
 
     @property
     def definition(self) -> QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition:
@@ -1191,7 +1191,7 @@ class OptionStrategyDefinition(System.Object, typing.Iterable[QuantConnect.Secur
     def try_match_once(self, options: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyMatcherOptions, positions: QuantConnect.Securities.Option.StrategyMatcher.OptionPositionCollection, match: typing.Optional[QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinitionMatch]) -> typing.Tuple[bool, QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinitionMatch]:
         """
         Attempts to match the positions to this definition exactly once, by evaluating the enumerable and
-        taking the first entry matched. If not match is found, then false is returned and match
+        taking the first entry matched. If no match is found, then false is returned and match
         will be null.
         """
         ...
@@ -1300,13 +1300,13 @@ class OptionStrategyDefinitions(System.Object):
     CONVERSION: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition
     """
     Hold 1 lot of the underlying, sell 1 call contract and buy 1 put contract.
-    The strike price of the call and put are the same, with the same expiration.
+    The strike prices of the call and put are the same, with the same expiration.
     """
 
     REVERSE_CONVERSION: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition
     """
     Hold 1 lot of the underlying, sell 1 call contract and buy 1 put contract.
-    The strike price of the call and put are the same, with the same expiration.
+    The strike prices of the call and put are the same, with the same expiration.
     """
 
     NAKED_CALL: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition
@@ -1390,7 +1390,7 @@ class OptionStrategyDefinitions(System.Object):
 
     CALL_CALENDAR_SPREAD: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition
     """
-    Call Calendar Spread strategy is a short one call option and long a second call option with a more distant
+    Call Calendar Spread strategy is short one call option and long a second call option with a more distant
     expiration.
     """
 
@@ -1402,7 +1402,7 @@ class OptionStrategyDefinitions(System.Object):
 
     PUT_CALENDAR_SPREAD: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition
     """
-    Put Calendar Spread strategy is a short one put option and long a second put option with a more distant
+    Put Calendar Spread strategy is short one put option and long a second put option with a more distant
     expiration.
     """
 
@@ -1415,13 +1415,13 @@ class OptionStrategyDefinitions(System.Object):
     IRON_BUTTERFLY: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition
     """
     Iron Butterfly strategy consists of a short ATM call, a short ATM put, a long OTM call, and a long OTM put.
-    The strike spread between ATM and OTM call and put are the same. All at the same expiration date.
+    The strike spreads between ATM and OTM call and put are the same. All at the same expiration date.
     """
 
     SHORT_IRON_BUTTERFLY: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition
     """
     Short Iron Butterfly strategy consists of a long ATM call, a long ATM put, a short OTM call, and a short OTM put.
-    The strike spread between ATM and OTM call and put are the same. All at the same expiration date.
+    The strike spreads between ATM and OTM call and put are the same. All at the same expiration date.
     """
 
     IRON_CONDOR: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition
@@ -1439,14 +1439,14 @@ class OptionStrategyDefinitions(System.Object):
     BOX_SPREAD: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition
     """
     Long Box Spread strategy is long 1 call and short 1 put with the same strike,
-    while short 1 call and long 1 put with a higher, same strike. All options have the same expiry.
+    while short 1 call and long 1 put with a higher, same strike. All options have the same
     expiration.
     """
 
     SHORT_BOX_SPREAD: QuantConnect.Securities.Option.StrategyMatcher.OptionStrategyDefinition
     """
     Short Box Spread strategy is short 1 call and long 1 put with the same strike,
-    while long 1 call and short 1 put with a higher, same strike. All options have the same expiry.
+    while long 1 call and short 1 put with a higher, same strike. All options have the same
     expiration.
     """
 

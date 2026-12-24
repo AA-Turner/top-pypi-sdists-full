@@ -2,13 +2,26 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "click",
+    "pathlib",
+    "singer_sdk.singerlib",
+    "singer_sdk.singerlib.encoding.base",
+}
+
 import abc
+import sys
 import typing as t
 
 import click
 
 from singer_sdk.helpers.capabilities import PluginCapabilities
 from singer_sdk.plugin_base import BaseSingerReader, BaseSingerWriter, _ConfigInput
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 if t.TYPE_CHECKING:
     from pathlib import PurePath
@@ -25,7 +38,7 @@ class InlineMapper(BaseSingerReader, BaseSingerWriter, abc.ABC):
     """Abstract base class for inline mappers."""
 
     #: A list of plugin capabilities.
-    capabilities: t.ClassVar[list[CapabilitiesEnum]] = [
+    capabilities: t.ClassVar[t.Sequence[CapabilitiesEnum]] = [
         PluginCapabilities.ABOUT,
         PluginCapabilities.STREAM_MAPS,
         PluginCapabilities.FLATTENING,
@@ -54,18 +67,23 @@ class InlineMapper(BaseSingerReader, BaseSingerWriter, abc.ABC):
         for message in messages:
             self.write_message(message)
 
+    @override
     def _process_schema_message(self, message_dict: dict) -> None:
         self._write_messages(self.map_schema_message(message_dict))
 
+    @override
     def _process_record_message(self, message_dict: dict) -> None:
         self._write_messages(self.map_record_message(message_dict))
 
+    @override
     def _process_state_message(self, message_dict: dict) -> None:
         self._write_messages(self.map_state_message(message_dict))
 
+    @override
     def _process_activate_version_message(self, message_dict: dict) -> None:
         self._write_messages(self.map_activate_version_message(message_dict))
 
+    @override
     def _process_batch_message(self, message_dict: dict) -> None:
         self._write_messages(self.map_batch_message(message_dict))
 
@@ -126,6 +144,7 @@ class InlineMapper(BaseSingerReader, BaseSingerWriter, abc.ABC):
     # CLI handler
 
     @classmethod
+    @override
     def invoke(  # type: ignore[override]
         cls,
         *,
@@ -133,7 +152,7 @@ class InlineMapper(BaseSingerReader, BaseSingerWriter, abc.ABC):
         about_format: str | None = None,
         config: _ConfigInput | None = None,
         file_input: t.IO[str] | None = None,
-    ) -> None:  # ty:ignore[invalid-method-override]
+    ) -> None:  # ty:ignore[incompatible-method-override]
         """Invoke the mapper.
 
         Args:
@@ -155,6 +174,7 @@ class InlineMapper(BaseSingerReader, BaseSingerWriter, abc.ABC):
         mapper.listen(file_input)
 
     @classmethod
+    @override
     def get_singer_command(cls) -> click.Command:
         """Execute standard CLI handler for inline mappers.
 

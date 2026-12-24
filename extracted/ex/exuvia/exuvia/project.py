@@ -62,7 +62,7 @@ VIEW_DIR = "views"
 VIEW_MANIFEST = "view.json"
 VIEW_RUNTIMES = ("react",)
 VIEW_DEFAULT_ENTRY = "App.tsx"
-# The files a view is made of: text the browser-side runtime compiles or serves,
+# The files a view is made of: text the server compiles or serves,
 VIEW_TEXT_SUFFIXES = (".tsx", ".ts", ".jsx", ".js", ".css", ".json", ".html", ".md", ".svg")
 # and its assets: pictures, fonts, sounds and 3D models, by media type. Bytes on
 # disk; wherever a view's file is text (the API, its saved versions, the frame
@@ -90,7 +90,7 @@ VIEW_CARD_SUFFIXES = (".png", ".jpg", ".jpeg")
 # What a view may ask the page to do (`actions` in view.json), by the name of
 # the `exuvia` function that asks. The page does each in its own UI, after a
 # click in the view, and only for someone allowed to.
-VIEW_ACTIONS = ("copyLink", "share", "run")
+VIEW_ACTIONS = ("copyLink", "share", "run", "openExternal")
 # A view pinned on the canvas (``"canvas": true`` or ``{"width", "height"}``)
 # renders live in a card of this size, in pixels, unless it names its own.
 VIEW_CANVAS_DEFAULT = {"width": 560, "height": 360}
@@ -145,6 +145,8 @@ class Node:
     # Its output is uploaded (``exuvia push``), never computed here: for data
     # only another machine has or can read, such as a licensed terminal's.
     push: bool = False
+    # Optional declared table schema ({column: type_name}) checked on push (#740).
+    schema: dict[str, str] | None = None
     # The label of the runners (``exuvia runner --label``) that run it on
     # someone's own machine instead of the project's executor (runners.py).
     runs_on: str | None = None
@@ -571,8 +573,8 @@ class Project:
             missing = [d for d in n.deps if d not in names]
             if missing and n.parse_error is None:
                 n.parse_error = f"Unknown upstream node(s): {', '.join(missing)}"
-            if n.runs_on and n.deps and n.parse_error is None:
-                n.parse_error = RUNS_ON_DEPS
+            if n.runs_on and n.deps and not missing and n.parse_error is None:
+                n.parse_error = _runs_on_deps_error(n, graph.nodes)
             clash = sorted(a for a in n.attach if a.lower() in names)
             if clash and n.parse_error is None:
                 n.parse_error = (
@@ -1221,6 +1223,8 @@ def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None
                 if not isinstance(value, bool):
                     raise ValueError(f"`push` must be True or False, not {value!r}.")
                 node.push = value
+            elif kw.arg == "schema":
+                node.schema = _schema_value(value)
             elif kw.arg == "runs_on":
                 node.runs_on = runs_on_label(value)
             elif kw.arg == "live":
@@ -1273,6 +1277,33 @@ def _merge_value(value: Any) -> bool:
     return value
 
 
+def _schema_value(value: Any) -> dict[str, str] | None:
+    """``schema``: declared table schema as ``{column: type}`` or ``[column, ...]``."""
+    if value is None:
+        return None
+    if isinstance(value, list):
+        out: dict[str, str] = {}
+        for item in value:
+            if not isinstance(item, str) or not item.strip():
+                raise ValueError(f"`schema` list entries must be non-empty column names, not {item!r}.")
+            out[item.strip()] = "any"
+        if not out:
+            raise ValueError("`schema` cannot be empty.")
+        return out
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if not isinstance(k, str) or not k.strip():
+                raise ValueError(f"`schema` column names must be non-empty text, not {k!r}.")
+            if not isinstance(v, str) or not v.strip():
+                raise ValueError(f"`schema[{k!r}]` must be a non-empty type name, not {v!r}.")
+            out[k.strip()] = v.strip()
+        if not out:
+            raise ValueError("`schema` cannot be empty.")
+        return out
+    raise ValueError("`schema` must be a dict of {column: type} or a list of column names.")
+
+
 def _check_push(node: Node) -> None:
     """A push node's output comes from outside, so nothing here can make it:
     no upstream nodes to compute it from, no schedule to compute it on."""
@@ -1320,10 +1351,24 @@ def _check_runs_on(node: Node) -> None:
         raise ValueError("A `runs_on` node can't be live: opening a view would wait on someone's desktop.")
 
 
-RUNS_ON_DEPS = (
-    "A `runs_on` node takes no upstream nodes: the runner on someone's machine gets the node's code, "
-    "not other nodes' outputs. Have it fetch the data, and read it from other nodes downstream."
-)
+def _runs_on_deps_error(node: Node, nodes: dict[str, Node]) -> str | None:
+    """Why a runs_on node can't read its upstream nodes, as far as their code
+    says: a runner is sent small JSON outputs, never tables. What a Python
+    upstream returns is only known once it has run (runners.pack_inputs)."""
+    if node.kind == "sql":
+        return (
+            "A `runs_on` SQL node takes no upstream nodes: SQL reads tables, and only small JSON outputs are "
+            "sent to a runner. Join its output with other nodes downstream."
+        )
+    tables = [d for d in node.deps if nodes[d].kind == "sql" or nodes[d].partition_by or nodes[d].schema]
+    if tables:
+        return (
+            f"A `runs_on` node reads only small JSON outputs of other nodes, and {', '.join(tables)} "
+            f"{'is a table' if len(tables) == 1 else 'are tables'}: tables are not sent to a runner. "
+            "Read them from a node downstream, or put what the runner needs in a node that returns JSON."
+        )
+    return None
+
 
 MAX_LIVE_SECONDS = 7 * 24 * 3600
 

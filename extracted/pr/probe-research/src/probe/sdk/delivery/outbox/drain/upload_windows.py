@@ -64,8 +64,8 @@ def _prefetch_uploads(
             alone.append(item)
         else:
             upload = item[1]["upload"]
-            # One request carries one session, one date and one origin (`_delivery_scope`): ops of
-            # other sessions, another 5-minute bucket, or a run's beside the agent's own, go apart.
+            # One request carries one session, one date, one origin and one keep reason
+            # (`_delivery_scope`): ops that differ in any of them go apart.
             key = (
                 id(item[2]),
                 str(upload["anchor_id"]),
@@ -73,6 +73,7 @@ def _prefetch_uploads(
                 item[1].get("agent_session", ""),
                 _queued_bucket(item[1]),
                 item[1].get("write_origin", ""),
+                item[1].get("keep_secrets"),
             )
             groups.setdefault(key, []).append((item, many))
     for key in [k for k, members in groups.items() if len(members) < 2]:

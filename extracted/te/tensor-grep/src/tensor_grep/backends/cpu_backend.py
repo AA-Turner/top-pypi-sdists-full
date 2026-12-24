@@ -34,7 +34,6 @@ from tensor_grep.core.config import (
 from tensor_grep.core.result import (
     MatchLine,
     SearchResult,
-    split_source_lines,
     strip_line_terminator,
 )
 
@@ -64,9 +63,17 @@ _FileSignature = tuple[int, int, int, int, int, str]
 
 
 @contextmanager
-def _open_search_file(path: Path) -> Iterator[BinaryIO]:
-    """Open one regular file without following any path component."""
-    if sys.platform == "win32":
+def _open_search_file(path: Path, *, follow_symlinks: bool = False) -> Iterator[BinaryIO]:
+    """Open one regular file; refuse link components unless ``follow_symlinks`` is True."""
+    if follow_symlinks:
+        descriptor = os.open(
+            path,
+            os.O_RDONLY
+            | getattr(os, "O_BINARY", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_CLOEXEC", 0),
+        )
+    elif sys.platform == "win32":
         if _native_open_search_file_handle is None:
             raise OSError("safe search-file opening requires the native extension on Windows")
         import msvcrt
@@ -91,7 +98,9 @@ def _open_search_file(path: Path) -> Iterator[BinaryIO]:
         descriptor = _open_search_file_posix(path)
     try:
         opened = os.fstat(descriptor)
-        if not stat.S_ISREG(opened.st_mode) or getattr(opened, "st_file_attributes", 0) & 0x400:
+        if not stat.S_ISREG(opened.st_mode) or (
+            not follow_symlinks and getattr(opened, "st_file_attributes", 0) & 0x400
+        ):
             raise OSError(f"refusing non-regular search target: {path}")
         with os.fdopen(descriptor, "rb") as stream:
             descriptor = -1
@@ -258,11 +267,15 @@ class CPUBackend(ComputeBackend):
             cls._shared_literal_index_cache.popitem(last=False)
 
     @staticmethod
-    def _build_file_signature(file_path: str) -> _FileSignature:
+    def _build_file_signature(file_path: str, *, follow_symlinks: bool = False) -> _FileSignature:
         # Bind identity and digest to the same safely opened object. The digest is required on
         # Windows (st_ctime is creation time on supported runtimes) and remains load-bearing on
         # filesystems where change time can be restored, aliased, or observed too coarsely.
-        with _open_search_file(Path(file_path)) as file_obj:
+        with (
+            _open_search_file(Path(file_path), follow_symlinks=True)
+            if follow_symlinks
+            else _open_search_file(Path(file_path))
+        ) as file_obj:
             stat_result = os.fstat(file_obj.fileno())
             content_digest = content_fingerprint(file_obj)
         return (
@@ -279,9 +292,13 @@ class CPUBackend(ComputeBackend):
         return bool(config and (config.text or config.binary))
 
     @staticmethod
-    def _is_binary_file(path: Path) -> bool:
+    def _is_binary_file(path: Path, *, follow_symlinks: bool = False) -> bool:
         try:
-            with _open_search_file(path) as file_obj:
+            with (
+                _open_search_file(path, follow_symlinks=True)
+                if follow_symlinks
+                else _open_search_file(path)
+            ) as file_obj:
                 return b"\x00" in file_obj.read(4096)
         except OSError as exc:
             raise BackendExecutionError(
@@ -317,8 +334,14 @@ class CPUBackend(ComputeBackend):
         file_path: str,
         ignore_case: bool,
         file_signature: _FileSignature | None = None,
+        *,
+        follow_symlinks: bool = False,
     ) -> Path:
-        signature = file_signature or cls._build_file_signature(file_path)
+        signature = file_signature or (
+            cls._build_file_signature(file_path, follow_symlinks=True)
+            if follow_symlinks
+            else cls._build_file_signature(file_path)
+        )
         key = (
             f"{lexical_absolute_path(file_path)}::{signature[0]}::{signature[1]}::"
             f"{int(ignore_case)}"
@@ -387,13 +410,17 @@ class CPUBackend(ComputeBackend):
         return literal if len(literal) >= 3 else None
 
     def _load_literal_index(
-        self, file_path: str, ignore_case: bool
+        self, file_path: str, ignore_case: bool, *, follow_symlinks: bool = False
     ) -> tuple[list[str], dict[str, list[int]]] | None:
         cache_key = (file_path, ignore_case)
         cache_signature: _FileSignature | None = None
         cached = self._shared_literal_index_cache.get(cache_key)
         if cached:
-            cache_signature = self._build_file_signature(file_path)
+            cache_signature = (
+                self._build_file_signature(file_path, follow_symlinks=True)
+                if follow_symlinks
+                else self._build_file_signature(file_path)
+            )
             if cached[0] == cache_signature:
                 self._shared_literal_index_cache.move_to_end(cache_key)
                 return cached[1], cached[2]
@@ -401,30 +428,46 @@ class CPUBackend(ComputeBackend):
         if not self._is_persistent_prefilter_enabled():
             return None
         if cache_signature is None:
-            cache_signature = self._build_file_signature(file_path)
-        cache_path = self._get_prefilter_cache_path(file_path, ignore_case, cache_signature)
+            cache_signature = (
+                self._build_file_signature(file_path, follow_symlinks=True)
+                if follow_symlinks
+                else self._build_file_signature(file_path)
+            )
+        cache_path = (
+            self._get_prefilter_cache_path(
+                file_path, ignore_case, cache_signature, follow_symlinks=True
+            )
+            if follow_symlinks
+            else self._get_prefilter_cache_path(file_path, ignore_case, cache_signature)
+        )
         try:
             payload = json.loads(read_persisted_search_cache(cache_path).decode("utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if not isinstance(payload, dict) or payload.get("file_signature") != list(cache_signature):
             return None
         if payload.get("format_version") != _CPU_LITERAL_INDEX_CACHE_FORMAT_VERSION:
             # Stale (pre-#262, or any future incompatible) cache -- treat as a miss so the
             # caller recomputes and overwrites this file with the current format.
             return None
-        if payload.get("file_signature") != list(cache_signature):
-            return None
         raw_lines = payload.get("lines")
         raw_index = payload.get("trigram_index")
         if not isinstance(raw_lines, list) or not isinstance(raw_index, dict):
             return None
-        lines = [str(line) for line in raw_lines]
+        if not all(isinstance(line, str) for line in raw_lines):
+            return None
         trigram_index: dict[str, list[int]] = {}
         for trigram, values in raw_index.items():
             if not isinstance(trigram, str) or not isinstance(values, list):
                 return None
-            trigram_index[trigram] = [int(v) for v in values]
-        self._remember_literal_index(cache_key, (cache_signature, lines, trigram_index))
-        return lines, trigram_index
+            parsed_values: list[int] = []
+            for v in values:
+                if isinstance(v, bool) or not isinstance(v, int) or not (0 <= v < len(raw_lines)):
+                    return None
+                parsed_values.append(v)
+            trigram_index[trigram] = parsed_values
+        self._remember_literal_index(cache_key, (cache_signature, raw_lines, trigram_index))
+        return raw_lines, trigram_index
 
     def _store_literal_index(
         self,
@@ -433,8 +476,14 @@ class CPUBackend(ComputeBackend):
         lines: list[str],
         trigram_index: dict[str, list[int]],
         content_digest: str,
+        *,
+        follow_symlinks: bool = False,
     ) -> None:
-        cache_signature = self._build_file_signature(file_path)
+        cache_signature = (
+            self._build_file_signature(file_path, follow_symlinks=True)
+            if follow_symlinks
+            else self._build_file_signature(file_path)
+        )
         if cache_signature[-1] != content_digest:
             return
         self._remember_literal_index(
@@ -447,7 +496,13 @@ class CPUBackend(ComputeBackend):
         )
         if not self._is_persistent_prefilter_enabled():
             return
-        cache_path = self._get_prefilter_cache_path(file_path, ignore_case, cache_signature)
+        cache_path = (
+            self._get_prefilter_cache_path(
+                file_path, ignore_case, cache_signature, follow_symlinks=True
+            )
+            if follow_symlinks
+            else self._get_prefilter_cache_path(file_path, ignore_case, cache_signature)
+        )
         payload = {
             "format_version": _CPU_LITERAL_INDEX_CACHE_FORMAT_VERSION,
             "file_signature": list(cache_signature),
@@ -554,7 +609,7 @@ class CPUBackend(ComputeBackend):
             )
 
         path = Path(file_path)
-        follow_symlinks = bool(getattr(config, "follow", False))
+        follow_symlinks = bool(config.follow and not config.no_follow)
         try:
             lstat_res = os.lstat(file_path)
         except FileNotFoundError:
@@ -587,7 +642,9 @@ class CPUBackend(ComputeBackend):
                 routing_worker_count=1,
             )
 
-        if not self._should_search_binary_as_text(config) and self._is_binary_file(path):
+        if not self._should_search_binary_as_text(config) and self._is_binary_file(
+            path, follow_symlinks=follow_symlinks
+        ):
             return SearchResult(
                 matches=[],
                 total_files=0,
@@ -660,7 +717,11 @@ class CPUBackend(ComputeBackend):
             # decoding path (latin-1/replace) for compatibility.
             if not rust_results:
                 try:
-                    with _open_search_file(Path(file_path)) as file_obj:
+                    with (
+                        _open_search_file(Path(file_path), follow_symlinks=True)
+                        if follow_symlinks
+                        else _open_search_file(Path(file_path))
+                    ) as file_obj:
                         file_obj.read().decode("utf-8")
                 except UnicodeDecodeError as exc:
                     raise _RustUtf8DecodeMismatch(
@@ -822,7 +883,11 @@ class CPUBackend(ComputeBackend):
                 exc,
             )
 
-        if effective_ignore_case(config, pattern) and not ascii_fold_exact(pattern, file_path):
+        if effective_ignore_case(config, pattern) and not (
+            ascii_fold_exact(pattern, file_path, follow_symlinks=True)
+            if follow_symlinks
+            else ascii_fold_exact(pattern, file_path)
+        ):
             # re.IGNORECASE is not rg's Unicode case folding (U+0130/U+0131 vs i): rg decides
             return delegate_to_rg(file_path, pattern, config)
 
@@ -871,7 +936,16 @@ class CPUBackend(ComputeBackend):
         ):
             prefilter_literal = self._extract_required_literal(pattern)
             if prefilter_literal:
-                cached_index = self._load_literal_index(file_path, ignore_case)
+                try:
+                    cached_index = (
+                        self._load_literal_index(file_path, ignore_case, follow_symlinks=True)
+                        if follow_symlinks
+                        else self._load_literal_index(file_path, ignore_case)
+                    )
+                except OSError as exc:
+                    raise BackendExecutionError(
+                        f"CPU backend search failed for {file_path}: {exc}"
+                    ) from exc
                 if cached_index is None:
                     # `Path.read_text(...).splitlines()` (the old code here) reads in Python's
                     # default universal-newlines TEXT mode, which translates every `\r\n` (and a
@@ -881,25 +955,46 @@ class CPUBackend(ComputeBackend):
                     # only (never `str.splitlines()`, same reasoning) so a genuine trailing `\r`
                     # survives, matching how the Rust engine and real `rg` both treat it.
                     try:
-                        with _open_search_file(path) as file_obj:
+                        with (
+                            _open_search_file(path, follow_symlinks=True)
+                            if follow_symlinks
+                            else _open_search_file(path)
+                        ) as file_obj:
                             source_bytes = file_obj.read()
                     except OSError as exc:
                         raise BackendExecutionError(
                             f"CPU backend search failed for {file_path}: {exc}"
                         ) from exc
-                    decoded = source_bytes.decode("utf-8", errors="replace")
-                    source_lines = split_source_lines(decoded)
+                    raw_lines = (
+                        source_bytes.removesuffix(b"\n").split(b"\n") if source_bytes else []
+                    )
+                    source_lines = [self._decode_line_body(raw) for raw in raw_lines]
                     normalized_lines = (
                         [line.lower() for line in source_lines] if ignore_case else source_lines
                     )
                     trigram_index = self._build_line_trigram_index(normalized_lines)
-                    self._store_literal_index(
-                        file_path,
-                        ignore_case,
-                        source_lines,
-                        trigram_index,
-                        hashlib.sha256(source_bytes).hexdigest(),
-                    )
+                    try:
+                        if follow_symlinks:
+                            self._store_literal_index(
+                                file_path,
+                                ignore_case,
+                                source_lines,
+                                trigram_index,
+                                hashlib.sha256(source_bytes).hexdigest(),
+                                follow_symlinks=True,
+                            )
+                        else:
+                            self._store_literal_index(
+                                file_path,
+                                ignore_case,
+                                source_lines,
+                                trigram_index,
+                                hashlib.sha256(source_bytes).hexdigest(),
+                            )
+                    except OSError as exc:
+                        raise BackendExecutionError(
+                            f"CPU backend search failed for {file_path}: {exc}"
+                        ) from exc
                     routing_reason = "cpu_python_regex_prefilter"
                 else:
                     source_lines, trigram_index = cached_index
@@ -931,7 +1026,11 @@ class CPUBackend(ComputeBackend):
                         if self._max_count_reached(total_matches_count, config.max_count):
                             break
             else:
-                with _open_search_file(path) as f:
+                with (
+                    _open_search_file(path, follow_symlinks=True)
+                    if follow_symlinks
+                    else _open_search_file(path)
+                ) as f:
                     for line_idx, line_bytes in enumerate(f, 1):
                         line_body = line_bytes.removesuffix(b"\n")
                         if _bytes_exact_on_all_lines or (
@@ -1114,7 +1213,7 @@ class CPUBackend(ComputeBackend):
                 ignore_case,
                 rust_query_fixed_strings,
                 config.invert_match,
-                follow_symlinks=bool(getattr(config, "follow", False)),
+                follow_symlinks=bool(config.follow and not config.no_follow),
             )
         except Exception as exc:
             raise BackendExecutionError(
@@ -1151,7 +1250,14 @@ class CPUBackend(ComputeBackend):
             )
 
         matched_line_numbers = {int(r[0]) for r in rust_results}
-        return self._assemble_context_matches(path, file_path, config, matched_line_numbers)
+        follow_symlinks = bool(config.follow and not config.no_follow)
+        return (
+            self._assemble_context_matches(
+                path, file_path, config, matched_line_numbers, follow_symlinks=True
+            )
+            if follow_symlinks
+            else self._assemble_context_matches(path, file_path, config, matched_line_numbers)
+        )
 
     def _assemble_context_matches(
         self,
@@ -1159,6 +1265,8 @@ class CPUBackend(ComputeBackend):
         file_path: str,
         config: SearchConfig,
         matched_line_numbers: set[int],
+        *,
+        follow_symlinks: bool = False,
     ) -> SearchResult:
         """Build -A/-B/-C context windows around a PRECOMPUTED match-line-number set (produced
         by the linear-time Rust engine, already reflecting -w/-x wrapping and invert_match).
@@ -1177,54 +1285,63 @@ class CPUBackend(ComputeBackend):
         context_after_remaining = 0
         limit_reached = False
 
-        with _open_search_file(path) as file_obj:
-            for line_idx, line_bytes in enumerate(file_obj, 1):
-                line_text = self._decode_line(line_bytes)
-                matched = False if limit_reached else line_idx in matched_line_numbers
+        try:
+            with (
+                _open_search_file(path, follow_symlinks=True)
+                if follow_symlinks
+                else _open_search_file(path)
+            ) as file_obj:
+                for line_idx, line_bytes in enumerate(file_obj, 1):
+                    line_text = self._decode_line(line_bytes)
+                    matched = False if limit_reached else line_idx in matched_line_numbers
 
-                if matched:
-                    while before_queue:
-                        b_idx, b_text = before_queue.popleft()
+                    if matched:
+                        while before_queue:
+                            b_idx, b_text = before_queue.popleft()
+                            matches.append(
+                                MatchLine(
+                                    line_number=b_idx,
+                                    text=b_text,
+                                    file=file_path,
+                                    citation_matched=False,
+                                )
+                            )
                         matches.append(
                             MatchLine(
-                                line_number=b_idx,
-                                text=b_text,
+                                line_number=line_idx,
+                                text=line_text,
+                                file=file_path,
+                                citation_matched=True,
+                            )
+                        )
+                        total_matches_count += 1
+                        context_after_remaining = after_lines
+
+                        if self._max_count_reached(total_matches_count, config.max_count):
+                            limit_reached = True
+                            if context_after_remaining == 0:
+                                break
+                    elif context_after_remaining > 0:
+                        matches.append(
+                            MatchLine(
+                                line_number=line_idx,
+                                text=line_text,
                                 file=file_path,
                                 citation_matched=False,
                             )
                         )
-                    matches.append(
-                        MatchLine(
-                            line_number=line_idx,
-                            text=line_text,
-                            file=file_path,
-                            citation_matched=True,
-                        )
-                    )
-                    total_matches_count += 1
-                    context_after_remaining = after_lines
-
-                    if self._max_count_reached(total_matches_count, config.max_count):
-                        limit_reached = True
-                        if context_after_remaining == 0:
+                        context_after_remaining -= 1
+                        if limit_reached and context_after_remaining == 0:
                             break
-                elif context_after_remaining > 0:
-                    matches.append(
-                        MatchLine(
-                            line_number=line_idx,
-                            text=line_text,
-                            file=file_path,
-                            citation_matched=False,
-                        )
-                    )
-                    context_after_remaining -= 1
-                    if limit_reached and context_after_remaining == 0:
+                    elif limit_reached:
                         break
-                elif limit_reached:
-                    break
-                else:
-                    if before_lines > 0:
-                        before_queue.append((line_idx, line_text))
+                    else:
+                        if before_lines > 0:
+                            before_queue.append((line_idx, line_text))
+        except OSError as exc:
+            raise BackendExecutionError(
+                f"cannot read {file_path!r} to assemble context matches: {exc}"
+            ) from exc
 
         return SearchResult(
             matches=matches,
@@ -1243,7 +1360,10 @@ class CPUBackend(ComputeBackend):
         if ltl_match is None:
             raise ValueError("Unsupported LTL query. Use: 'A -> eventually B'")
         left_expr, right_expr = ltl_match.group(1), ltl_match.group(2)
-        return re.compile(left_expr, flags), re.compile(right_expr, flags)
+        try:
+            return re.compile(left_expr, flags), re.compile(right_expr, flags)
+        except re.error as exc:
+            raise InvalidRegexError(f"invalid regex pattern: {exc}") from exc
 
     def _search_ltl(self, path: Path, pattern: str, config: SearchConfig) -> SearchResult:
         if config.invert_match and not config.no_invert_match:
@@ -1262,20 +1382,25 @@ class CPUBackend(ComputeBackend):
         # driven by set-membership instead of a live regex call.
         left_regex, right_regex = self._compile_ltl(pattern, flags)
         ignore_case = bool(flags & re.IGNORECASE)
+        follow_symlinks = bool(config.follow and not config.no_follow)
 
         try:
-            left_match_lines = {
-                int(r[0])
-                for r in self._rust_match_set(
+            if follow_symlinks:
+                left_rows = self._rust_match_set(
+                    str(path), left_regex.pattern, ignore_case, False, False, follow_symlinks=True
+                )
+                right_rows = self._rust_match_set(
+                    str(path), right_regex.pattern, ignore_case, False, False, follow_symlinks=True
+                )
+            else:
+                left_rows = self._rust_match_set(
                     str(path), left_regex.pattern, ignore_case, False, False
                 )
-            }
-            right_match_lines = {
-                int(r[0])
-                for r in self._rust_match_set(
+                right_rows = self._rust_match_set(
                     str(path), right_regex.pattern, ignore_case, False, False
                 )
-            }
+            left_match_lines = {int(r[0]) for r in left_rows}
+            right_match_lines = {int(r[0]) for r in right_rows}
         except Exception as exc:
             # THE RESIDUAL (rust-absent or any Rust-side failure): Python `re` is the only other
             # engine, but running it unbounded on --ltl sub-expressions is exactly the hazard
@@ -1288,9 +1413,18 @@ class CPUBackend(ComputeBackend):
             ) from exc
 
         lines: list[tuple[int, str]] = []
-        with _open_search_file(path) as file_obj:
-            for line_idx, line_bytes in enumerate(file_obj, 1):
-                lines.append((line_idx, self._decode_line(line_bytes)))
+        try:
+            with (
+                _open_search_file(path, follow_symlinks=True)
+                if follow_symlinks
+                else _open_search_file(path)
+            ) as file_obj:
+                for line_idx, line_bytes in enumerate(file_obj, 1):
+                    lines.append((line_idx, self._decode_line(line_bytes)))
+        except OSError as exc:
+            raise BackendExecutionError(
+                f"cannot read {str(path)!r} for --ltl search: {exc}"
+            ) from exc
 
         matches: list[MatchLine] = []
         sequence_count = 0

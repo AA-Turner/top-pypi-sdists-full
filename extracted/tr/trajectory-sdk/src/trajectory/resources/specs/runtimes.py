@@ -33,7 +33,7 @@ class Runtimes(APIResource):
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> BenchmarkRuntimesPage:
     """Runtimes used by the spec's tasks, in ascending runtime-ID order. Build status is the
-    stored value; listBenchmarkImages refreshes in-flight provider builds.
+    stored value; listSpecImages refreshes in-flight provider builds.
 
     Args:
       include_build_error: Look up safe failure summaries for failed Modal builds on this page.

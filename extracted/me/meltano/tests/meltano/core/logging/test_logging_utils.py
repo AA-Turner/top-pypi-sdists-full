@@ -1,19 +1,20 @@
 from __future__ import annotations
 
-import asyncio
 import datetime
+import io
 import logging
 import typing as t
 import zoneinfo
 
 import pytest
+import structlog.testing
 import time_machine
 
 from meltano.core.logging.utils import (
     LEVELS,
     LogFormat,
     SafeStreamHandler,
-    capture_subprocess_output,
+    _showwarning,
     default_config,
     parse_log_level,
     setup_logging,
@@ -21,32 +22,6 @@ from meltano.core.logging.utils import (
 
 if t.TYPE_CHECKING:
     from pathlib import Path
-
-
-class AsyncReader(asyncio.StreamReader):
-    def __init__(self, lines: list[bytes]):
-        self.lines = lines
-
-    def at_eof(self) -> bool:
-        return not self.lines
-
-    async def readline(self) -> bytes:
-        return self.lines.pop(0) if self.lines else b""
-
-
-@pytest.mark.asyncio
-async def test_capture_subprocess_output() -> None:
-    input_lines = [b"LINE\n", b"LINE 2\n", b"\xed\n"]
-    output_lines = []
-
-    class LineWriter:
-        def writeline(self, line: str) -> None:
-            output_lines.append(line)
-
-    reader = AsyncReader(input_lines)
-
-    await capture_subprocess_output(reader, LineWriter())
-    assert output_lines == ["LINE\n", "LINE 2\n", "�\n"]
 
 
 @pytest.mark.parametrize(
@@ -346,3 +321,27 @@ class TestSafeStreamHandler:
         handler.emit(record)
 
         handler.handleError.assert_called_once_with(record)
+
+
+def test_showwarning_logs_structured_event() -> None:
+    with structlog.testing.capture_logs() as logs:
+        _showwarning(UserWarning("careful"), UserWarning, "foo.py", 7)
+
+    assert logs == [
+        {
+            "event": "careful",
+            "log_level": "warning",
+            "category": "UserWarning",
+            "filename": "foo.py",
+            "lineno": 7,
+        },
+    ]
+
+
+def test_showwarning_writes_to_explicit_stream() -> None:
+    stream = io.StringIO()
+    with structlog.testing.capture_logs() as logs:
+        _showwarning(UserWarning("careful"), UserWarning, "foo.py", 7, file=stream)
+
+    assert not logs
+    assert "UserWarning: careful" in stream.getvalue()

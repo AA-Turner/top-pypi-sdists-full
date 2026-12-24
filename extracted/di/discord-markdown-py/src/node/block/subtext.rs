@@ -5,9 +5,9 @@ use crate::{
 	context::Context,
 	error::PResult,
 	lossless::TokenKind,
-	node::{Element, Sequence, block::inline_block},
+	node::{Container, Events, Sequence, block::inline_block},
 	scope::Scope,
-	span::{Span, Syntax},
+	span::{InputExt, Span, Syntax},
 };
 
 pub const PREFIX: &str = "-#";
@@ -26,28 +26,32 @@ pub struct Subtext<S: Span, N> {
 	pub content: Sequence<S, N>,
 }
 
-/// Parse subtext content.
+/// Parse subtext content, writing it to `events`.
 ///
 /// # Errors
 /// If the data does not begin with subtext content.
 pub fn subtext<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
-) -> PResult<Subtext<S, Element<'data, S>>> {
+	events: &mut Events<'data, S>,
+) -> PResult<()> {
+	let start = input.start;
 	let marker = input.token::<S, _>(TokenKind::SubtextMarker, |input| input.tag(PREFIX))?;
 	let space = input.token::<S, _>(TokenKind::Whitespace, Input::space1)?;
-	let mut text = inline_block::<S>(input, &context.clone().with_scope(Scope::Block))?;
-	text.span.attach(marker.join(space));
-	Ok(Subtext { content: text })
+	let subtext = events.open(Container::Subtext);
+	let mut text = inline_block::<S>(input, &context.clone().with_scope(Scope::Block), events)?;
+	text.attach(marker.join(space));
+	events.close(subtext, input.span(start), text);
+	Ok(())
 }
 
 #[cfg(test)]
 mod test {
 	use crate::{
 		context::Context,
-		node::{Block, Element},
+		node::Block,
 		spanned_vec,
-		test_utils::{resolved_block, run},
+		test_utils::{resolved_block, run_events},
 		text,
 	};
 
@@ -56,12 +60,14 @@ mod test {
 	#[test]
 	fn basic_subtext() {
 		let s = "-# foo";
-		let (rem, res) =
-			run(s, |input| subtext::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			subtext::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_block(Element::Subtext(res)),
+			resolved_block(res),
 			Block::Subtext(Subtext {
 				content: spanned_vec![text!("foo")]
 			})

@@ -13,9 +13,11 @@ from openlit.__helpers import (
     safe_detach,
 )
 from openlit.instrumentation.anthropic.utils import (
+    normalize_system_blocks,
     process_chunk,
     process_chat_response,
     process_streaming_chat_response,
+    set_anthropic_request_span_attributes,
 )
 from openlit.semcov import SemanticConvention
 
@@ -73,16 +75,30 @@ def messages(
             self._server_address = server_address
             self._server_port = server_port
             self._event_provider = event_provider
+            self._streaming_response_processed = False
+            self._streaming_failed = False
 
         def __enter__(self):
             self.__wrapped__.__enter__()
             return self
 
         def __exit__(self, exc_type, exc_value, traceback):
-            self.__wrapped__.__exit__(exc_type, exc_value, traceback)
+            try:
+                self.__wrapped__.__exit__(exc_type, exc_value, traceback)
+            finally:
+                # Finalize on every exit: a break before exhaustion, or an
+                # exception propagating through the with-block, never hits
+                # StopIteration, so the span would leak otherwise. Pass the
+                # exception so the span records ERROR status and error.type.
+                self._finalize_streaming_span(exc_value if exc_type else None)
 
         def __iter__(self):
             return self
+
+        @property
+        def __class__(self):
+            """Report the wrapped SDK stream class to keep isinstance() checks working (#1704)."""
+            return self.__wrapped__.__class__
 
         def __getattr__(self, name):
             """Delegate attribute access to the wrapped object."""
@@ -94,22 +110,54 @@ def messages(
                 process_chunk(self, chunk)
                 return chunk
             except StopIteration:
-                try:
-                    with self._span:
-                        process_streaming_chat_response(
-                            self,
-                            pricing_info=pricing_info,
-                            environment=environment,
-                            application_name=application_name,
-                            metrics=metrics,
-                            capture_message_content=capture_message_content,
-                            disable_metrics=disable_metrics,
-                            version=version,
-                            event_provider=self._event_provider,
-                        )
-                except Exception as e:
-                    handle_exception(self._span, e)
+                self._finalize_streaming_span()
                 raise
+            except BaseException as e:
+                # A read error or Ctrl-C mid-stream never reaches
+                # StopIteration; end the span with the error instead of leaking it.
+                self._fail_streaming_span(e)
+                raise
+
+        def _fail_streaming_span(self, error):
+            """Finalize received telemetry without clearing the read error."""
+            self._finalize_streaming_span(error)
+
+        def _finalize_streaming_span(self, error=None):
+            """Complete and end the span exactly once.
+
+            Called on stream exhaustion and again from close()/manager exit;
+            the flag keeps the double call a no-op so early exits that never
+            see StopIteration still export the span instead of leaking it.
+            """
+            if self._streaming_response_processed:
+                return
+            self._streaming_response_processed = True
+            self._streaming_failed = error is not None
+            try:
+                with self._span:
+                    if error is not None:
+                        handle_exception(self._span, error)
+                    process_streaming_chat_response(
+                        self,
+                        pricing_info=pricing_info,
+                        environment=environment,
+                        application_name=application_name,
+                        metrics=metrics,
+                        capture_message_content=capture_message_content,
+                        disable_metrics=disable_metrics,
+                        version=version,
+                        event_provider=self._event_provider,
+                    )
+            except Exception as e:
+                if error is None:
+                    handle_exception(self._span, e)
+
+        def close(self):
+            """Close the wrapped stream and finalize the span if not ended."""
+            try:
+                self.__wrapped__.close()
+            finally:
+                self._finalize_streaming_span()
 
     def wrapper(wrapped, instance, args, kwargs):
         """
@@ -118,6 +166,8 @@ def messages(
 
         if is_framework_llm_active():
             return wrapped(*args, **kwargs)
+
+        normalize_system_blocks(kwargs)
 
         streaming = kwargs.get("stream", False)
         server_address, server_port = set_server_address_and_port(
@@ -130,12 +180,44 @@ def messages(
         # pylint: disable=no-else-return
         if streaming:
             span = tracer.start_span(span_name, kind=SpanKind.CLIENT)
+            start_time = time.time()
+            set_anthropic_request_span_attributes(
+                span,
+                server_address,
+                server_port,
+                request_model,
+                environment,
+                application_name,
+                True,
+                version,
+                kwargs,
+            )
             ctx = trace_api.set_span_in_context(span)
             token = context_api.attach(ctx)
             try:
                 awaited_wrapped = wrapped(*args, **kwargs)
             except Exception as e:
                 handle_exception(span, e)
+                if not disable_metrics and metrics:
+                    record_completion_metrics(
+                        metrics,
+                        SemanticConvention.GEN_AI_OPERATION_TYPE_CHAT,
+                        SemanticConvention.GEN_AI_SYSTEM_ANTHROPIC,
+                        server_address,
+                        server_port,
+                        request_model,
+                        "unknown",
+                        environment,
+                        application_name,
+                        start_time,
+                        time.time(),
+                        0,
+                        0,
+                        0,
+                        None,
+                        None,
+                        error_type=type(e).__name__ or "_OTHER",
+                    )
                 safe_detach(token)
                 span.end()
                 raise
@@ -152,9 +234,46 @@ def messages(
             )
 
         else:
-            with tracer.start_as_current_span(span_name, kind=SpanKind.CLIENT) as span:
+            with tracer.start_as_current_span(
+                span_name, kind=SpanKind.CLIENT, record_exception=False
+            ) as span:
                 start_time = time.time()
-                response = wrapped(*args, **kwargs)
+                set_anthropic_request_span_attributes(
+                    span,
+                    server_address,
+                    server_port,
+                    request_model,
+                    environment,
+                    application_name,
+                    False,
+                    version,
+                    kwargs,
+                )
+                try:
+                    response = wrapped(*args, **kwargs)
+                except Exception as e:
+                    handle_exception(span, e)
+                    if not disable_metrics and metrics:
+                        record_completion_metrics(
+                            metrics,
+                            SemanticConvention.GEN_AI_OPERATION_TYPE_CHAT,
+                            SemanticConvention.GEN_AI_SYSTEM_ANTHROPIC,
+                            server_address,
+                            server_port,
+                            request_model,
+                            "unknown",
+                            environment,
+                            application_name,
+                            start_time,
+                            time.time(),
+                            0,
+                            0,
+                            0,
+                            None,
+                            None,
+                            error_type=type(e).__name__ or "_OTHER",
+                        )
+                    raise
 
                 try:
                     response = process_chat_response(
@@ -256,9 +375,15 @@ def messages_stream(
             self._server_address = server_address
             self._server_port = server_port
             self._event_provider = event_provider
+            self._streaming_response_processed = False
 
         def __iter__(self):
             return self
+
+        @property
+        def __class__(self):
+            """Report the wrapped SDK stream class to keep isinstance() checks working (#1704)."""
+            return self.__wrapped__.__class__
 
         def __getattr__(self, name):
             """Delegate attribute access to the wrapped stream object."""
@@ -304,22 +429,41 @@ def messages_stream(
                 process_chunk(self, chunk)
                 return chunk
             except StopIteration:
-                try:
-                    with self._span:
-                        process_streaming_chat_response(
-                            self,
-                            pricing_info=pricing_info,
-                            environment=environment,
-                            application_name=application_name,
-                            metrics=metrics,
-                            capture_message_content=capture_message_content,
-                            disable_metrics=disable_metrics,
-                            version=version,
-                            event_provider=self._event_provider,
-                        )
-                except Exception as e:
-                    handle_exception(self._span, e)
+                self._finalize_streaming_span()
                 raise
+
+        def _finalize_streaming_span(self):
+            """Complete and end the span exactly once.
+
+            Called on stream exhaustion and again from close()/manager exit;
+            the flag keeps the double call a no-op so early exits that never
+            see StopIteration still export the span instead of leaking it.
+            """
+            if self._streaming_response_processed:
+                return
+            self._streaming_response_processed = True
+            try:
+                with self._span:
+                    process_streaming_chat_response(
+                        self,
+                        pricing_info=pricing_info,
+                        environment=environment,
+                        application_name=application_name,
+                        metrics=metrics,
+                        capture_message_content=capture_message_content,
+                        disable_metrics=disable_metrics,
+                        version=version,
+                        event_provider=self._event_provider,
+                    )
+            except Exception as e:
+                handle_exception(self._span, e)
+
+        def close(self):
+            """Close the wrapped stream and finalize the span if not ended."""
+            try:
+                self.__wrapped__.close()
+            finally:
+                self._finalize_streaming_span()
 
     class TracedMessageStreamManager:
         """
@@ -344,6 +488,7 @@ def messages_stream(
             self._server_port = server_port
             self._event_provider = event_provider
             self._token = None
+            self._traced_stream = None
 
         def __enter__(self):
             """
@@ -352,9 +497,21 @@ def messages_stream(
             ctx = trace_api.set_span_in_context(self._span)
             self._token = context_api.attach(ctx)
 
-            stream = self._original_manager.__enter__()
+            try:
+                stream = self._original_manager.__enter__()
+            except Exception as e:
+                # The request failed before the stream opened: Python never
+                # calls __exit__, so detach and end the span here or it leaks
+                # and later calls nest under the failed one (#1765).
+                if self._token:
+                    safe_detach(self._token)
+                    self._token = None
+                handle_exception(self._span, e)
+                if self._span.is_recording():
+                    self._span.end()
+                raise
 
-            return TracedMessageStream(
+            self._traced_stream = TracedMessageStream(
                 stream,
                 self._span,
                 self._span_name,
@@ -363,6 +520,7 @@ def messages_stream(
                 self._server_port,
                 self._event_provider,
             )
+            return self._traced_stream
 
         def __exit__(self, exc_type, exc_val, exc_tb):
             """
@@ -376,8 +534,19 @@ def messages_stream(
                 handle_exception(self._span, exc_val)
                 if self._span.is_recording():
                     self._span.end()
+            else:
+                # Early exit from the `with` block (e.g. a break before the
+                # stream is exhausted): __next__ never hit StopIteration, so
+                # finalize the span here or it is never exported (#1454).
+                if self._traced_stream is not None:
+                    self._traced_stream._finalize_streaming_span()
 
             return self._original_manager.__exit__(exc_type, exc_val, exc_tb)
+
+        @property
+        def __class__(self):
+            """Report the wrapped manager class to keep isinstance() checks working (#1704)."""
+            return type(self._original_manager)
 
         def __getattr__(self, name):
             """Delegate attribute access to the original manager."""
@@ -390,6 +559,8 @@ def messages_stream(
 
         if is_framework_llm_active():
             return wrapped(*args, **kwargs)
+
+        normalize_system_blocks(kwargs)
 
         server_address, server_port = set_server_address_and_port(
             instance, "api.anthropic.com", 443

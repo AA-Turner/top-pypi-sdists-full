@@ -1171,6 +1171,167 @@ fn a_guess_reads_each_part_at_its_least() {
     assert_eq!(RegularSet::a_text_of("a)|(b"), None);
 }
 
+/// The words `pattern` lists, in the order it writes them.
+fn listed(pattern: &str) -> Option<Vec<Box<str>>> {
+    let parsed = regex_syntax::parse(pattern).expect("a pattern");
+    crate::words_listed(&parsed, pattern.len())
+}
+
+/// A pattern lists its words where they are few beside its text: every branch of an
+/// alternation, every character of a class, every count of a repetition, and a part of no
+/// word none, however often it repeats. `^` before everything and `$` after it hold of the
+/// whole text, and what may be empty outside them is; any other assertion lists nothing,
+/// and so does a repetition without end.
+#[test]
+fn a_pattern_lists_its_words() {
+    for (pattern, words) in [
+        ("", Some(&[""][..])),
+        ("^$", Some(&[""])),
+        ("^(?:circle|abcdef)$", Some(&["circle", "abcdef"])),
+        (
+            "(?s:.*)(?:^(circle|abcdef)$)(?s:.*)",
+            Some(&["circle", "abcdef"]),
+        ),
+        ("a?b*^c$d*", Some(&["c"])),
+        ("(?s:.*)^", Some(&[""])),
+        ("(?s:.*)(?:circle)(?s:.*)", None),
+        ("(?s:.*)(?:^circle)(?s:.*)", None),
+        ("(?s:.*)(?:circle$)", None),
+        ("a^b", None),
+        ("(?s:.+)^b", None),
+        (r"\B^b", None),
+        ("red|green|red", Some(&["red", "green", "red"])),
+        ("a|b|c", Some(&["a", "b", "c"])),
+        ("(?:|a)", Some(&["", "a"])),
+        ("(?i:ab)", Some(&["AB", "Ab", "aB", "ab"])),
+        ("(a|b)c(d|e)", Some(&["acd", "ace", "bcd", "bce"])),
+        ("(?:ab|a)(?:c|bc)", Some(&["abc", "abbc", "ac", "abc"])),
+        ("https?", Some(&["http", "https"])),
+        ("a{2,3}", Some(&["aa", "aaa"])),
+        (r"\x{1F600}|é|\.", Some(&[".", "é", "\u{1F600}"])),
+        ("(?-u:a)c|b", Some(&["ac", "b"])),
+        ("[a&&b]", Some(&[])),
+        ("a[a&&b]|c", Some(&["c"])),
+        ("[a&&b]{0,4000000000}", Some(&[""])),
+        ("[a&&b]{2,4000000000}", Some(&[])),
+        ("(?:|[a&&b]){4000000000}", None),
+        ("a+", None),
+        (r"a\bb", None),
+        ("^a|b$", None),
+        ("(?m)^a", None),
+        ("a$$", None),
+        ("[^a]", None),
+        ("[a-z]{2}", None),
+    ] {
+        let read = listed(pattern);
+        let read = read
+            .as_ref()
+            .map(|words| words.iter().map(AsRef::as_ref).collect());
+        assert_eq!(read, words.map(<[&str]>::to_vec), "{pattern}");
+    }
+}
+
+/// A list is written in [`LISTED_PER_BYTE`] bytes for each byte of the text and one byte
+/// more of it, forty here. A character costs its byte and one as a word of its class, and
+/// both again behind what stands before the class, so ten are listed and eleven are not. A
+/// repetition writes each count up to its most and none past it: `a{6}` takes 36 bytes, and a
+/// seventh count would pass the forty. A literal costs as a character does: one of sixteen
+/// behind another takes 39, and one of seventeen 41.
+#[test]
+fn a_list_is_written_in_the_bytes_its_text_allows() {
+    let listed = |pattern: &str| {
+        let parsed = regex_syntax::parse(pattern).expect("a pattern");
+        crate::words_listed(&parsed, 4).map(|words| words.len())
+    };
+    assert_eq!((4 + 1) * super::LISTED_PER_BYTE, 40);
+    assert_eq!(listed("[0-9]"), Some(10));
+    assert_eq!(listed("[0-:]"), None);
+    assert_eq!(listed("a{6}"), Some(1));
+    assert_eq!(listed("a{7}"), None);
+    assert_eq!(listed(&format!("(a){}", "b".repeat(16))), Some(1));
+    assert_eq!(listed(&format!("(a){}", "b".repeat(17))), None);
+}
+
+proptest! {
+    /// The words a pattern lists are its language's: a table built of the pattern holds
+    /// them and no other.
+    #[test]
+    fn a_pattern_lists_the_words_of_its_language(
+        parts in proptest::collection::vec(proptest::sample::select(vec![
+            "", "a", "ab", "é", "[ab]", "(?:a|bc)", "(?:|b)", "b?", "(?:ab){1,2}", "[a&&b]", "(a|(b|c))", "a*", "^", "$",
+            "(?s:.*)", "(?s:.*)^", "$(?s:.*)", "^(?:a|bc)$",
+        ]), 0..5),
+        or in proptest::sample::select(vec!["", "|"]),
+    ) {
+        let pattern = parts.join(or);
+        if let Some(words) = listed(&pattern) {
+            let mut words: Vec<_> = words.iter().map(|word| word.as_bytes().to_vec()).collect();
+            let mut held = language(&pattern).words(4096).expect("a list is finite");
+            words.sort_unstable();
+            words.dedup();
+            held.sort_unstable();
+            prop_assert_eq!(words, held);
+        }
+    }
+
+    /// The table built of a pattern's words is the one its text determinizes to, and a
+    /// pattern of words is inside another where its words are among the other's.
+    #[test]
+    fn a_table_of_the_words_is_the_table_of_the_pattern(
+        ours in proptest::collection::vec("[ab]{0,3}|é", 0..12),
+        theirs in proptest::collection::vec("[ab]{0,3}|é", 0..12),
+    ) {
+        let spelled = |words: &[String]| match words {
+            [] => "[a&&b]".to_owned(),
+            words => format!("^(?:{})$", words.join("|")),
+        };
+        let (narrow, wide) = (spelled(&ours), spelled(&theirs));
+        prop_assert!(listed(&narrow).is_some());
+        let determinized = RegularSet::compile(&format!("({narrow})"), true);
+        prop_assert_eq!(Some(language(&narrow)), determinized);
+        let is_inside = ours.iter().all(|word| theirs.contains(word));
+        let outside = language(&narrow).intersect(&language(&wide).complement());
+        prop_assert_eq!(outside.map(|set| set.is_empty()), Some(is_inside));
+    }
+
+    /// An alternation of words lists every one, however many it holds and
+    /// whatever they share.
+    #[test]
+    fn an_alternation_of_words_lists_each(
+        words in proptest::collection::vec("[ab.|é\u{1F600}\n]{0,12}", 1..200),
+    ) {
+        let escaped: Vec<String> = words.iter().map(|word| regex_syntax::escape(word)).collect();
+        let pattern = format!("^(?:{})$", escaped.join("|"));
+        let mut read = listed(&pattern).expect("an alternation of words lists them");
+        let mut words: Vec<Box<str>> = words.into_iter().map(Into::into).collect();
+        for list in [&mut read, &mut words] {
+            list.sort_unstable();
+            list.dedup();
+        }
+        prop_assert_eq!(read, words);
+    }
+}
+
+/// A pattern's table is kept for every later question, so the table of its words draws on
+/// no allowance of the question that first asks for it: one with nothing left builds it,
+/// where a union of as many constants is refused.
+#[test]
+fn a_table_of_the_words_is_built_past_the_allowance() {
+    let mut words: Vec<String> = (1..500_u64)
+        .map(|word| format!("{:x}", word * 0x9e37_79b9))
+        .collect();
+    words.sort_unstable();
+    let pattern = words.join("|");
+    let each: Vec<Vec<u8>> = words.iter().map(|word| word.as_bytes().to_vec()).collect();
+    let (built, beside) = crate::descr::budget::under(0, || {
+        let built = RegularSet::pattern(&pattern, Alphabet::Text);
+        (built, RegularSet::of_words(&each))
+    });
+    assert!(beside.is_none(), "a table of these words is charged for");
+    let built = built.expect("a pattern's table is not");
+    assert!(each.iter().all(|word| built.holds(word)) && !built.holds(b"9"));
+}
+
 /// A word is written where the pattern is sure to match it: `^` before everything and
 /// `$` after it hold of the whole text, and any other assertion, a class of no
 /// character, a pattern that does not parse and a word past the bound write none. No
@@ -1774,4 +1935,13 @@ fn the_crates_guess_at_a_text_is_the_regular_sets() {
     assert_eq!(crate::a_text_of(r"(?:\w{3,4})+").as_deref(), Some("000"));
     assert_eq!(crate::a_text_of("(a)(?:b)?c*").as_deref(), Some("a"));
     assert_eq!(crate::a_text_of("(unclosed"), None);
+}
+
+/// The crate's texts of a pattern are the words it lists, in order and once each, and
+/// none where it lists no words.
+#[test]
+fn the_crates_texts_of_a_pattern_are_the_words_it_lists() {
+    let texts = crate::every_text_of("^(?:red|é|green|red)$");
+    assert_eq!(texts, Some(["green", "red", "é"].map(str::to_owned).into()));
+    assert_eq!(crate::every_text_of("[a-z]+"), None);
 }

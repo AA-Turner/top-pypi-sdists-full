@@ -87,8 +87,11 @@ class Gateway(httpx.AsyncBaseTransport):
         )
 
 
-async def _post(transport: httpx.AsyncBaseTransport, method: str) -> Dict[str, Any]:
-    async with httpx.AsyncClient(transport=transport) as client:
+async def _post(
+    transport: httpx.AsyncBaseTransport, method: str, bearer: str = ""
+) -> Dict[str, Any]:
+    headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
+    async with httpx.AsyncClient(transport=transport, headers=headers) as client:
         answer = await client.post(
             "https://gateway.test/mcp",
             json={
@@ -111,13 +114,73 @@ def test_a_held_call_answered_with_a_task_becomes_a_held_result_the_sdk_reads() 
     assert result.is_error is True
     assert result.meta == {HELD_META_KEY: {"taskId": "tsk_1"}}
     text = result.content[0].text
-    assert (
-        f"'{DRAFT}' was not run" in text
-        and "the person who asked cannot approve it" in text
-    )
+    # Whose it is was not read (nobody's token): nobody is named who may not be the one.
+    assert f"'{DRAFT}' was not run" in text and "Whoever its rules name" in text
     # As the gateway answers it, the SDK refuses it.
     with pytest.raises(Exception, match="content"):
         _CallToolResultAdapter.validate_python(HELD_WIRE["result"], by_name=False)
+
+
+@pytest.mark.parametrize(
+    "whose,said,unsaid",
+    [
+        (
+            held_calls.ORGANIZATION,
+            "the person who asked cannot approve it themselves",
+            "own to approve",
+        ),
+        (
+            held_calls.OWN,
+            "It is the person's own to approve: the tool changed",
+            "cannot approve it themselves",
+        ),
+    ],
+)
+def test_the_model_is_told_who_settles_a_held_call(
+    whose: str, said: str, unsaid: str
+) -> None:
+    asked: List[tuple[str, str]] = []
+
+    async def reader(bearer: str, task_id: str) -> str:
+        asked.append((bearer, task_id))
+        return whose
+
+    held_calls.use_whose(reader)
+    answer = asyncio.run(_post(HeldAnswers(Gateway(HELD_WIRE)), "tools/call", LEO))
+
+    text = answer["result"]["content"][0]["text"]
+    # Read with the asker's own token, for the task the gateway answered.
+    assert asked == [(LEO, "tsk_1")]
+    assert said in text and unsaid not in text
+    assert "do not call it again" in text
+
+
+def test_whose_a_held_call_is_reads_the_askers_own_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agent_runtimes.commands import tool_approvals
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        level = request.url.params.get("level")
+        task = {"asked": "tsk_org", "personal": "tsk_own"}[str(level)]
+        return httpx.Response(200, json={"items": [{"id": "h", "taskId": task}]})
+
+    real = tool_approvals.ApprovalsClient.__init__
+
+    def init(self: Any, base_url: str, token: str, **kw: Any) -> None:
+        real(self, base_url, token, transport=httpx.MockTransport(answer))
+
+    monkeypatch.setattr(tool_approvals.ApprovalsClient, "__init__", init)
+    monkeypatch.setattr(
+        tool_approvals, "_resolve_base_url", lambda url: "https://ai-agents.test"
+    )
+
+    async def read(task: str) -> str:
+        return await held_calls._whose_at_ai_agents(LEO, task)
+
+    assert asyncio.run(read("tsk_org")) == held_calls.ORGANIZATION
+    assert asyncio.run(read("tsk_own")) == held_calls.OWN
+    assert asyncio.run(read("tsk_unknown")) == ""
 
 
 @pytest.mark.parametrize(
@@ -325,6 +388,66 @@ def test_an_approved_call_is_made_once_with_its_exact_arguments_and_told_to_the_
     assert len(books.calls) == 1
 
 
+def test_an_approved_call_is_made_again_on_a_connection_that_offers_only_some_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A connection declared with `only` is a filtered toolset: the approved call is made on it too.
+
+    Live, a shared agent whose books connection names its tools (`only`) told
+    the person the approved draft had failed: the filter had no call of its
+    server's own (`direct_call_tool`), so the call never left the runtime.
+    """
+    monkeypatch.setattr(
+        datalayer_gateway,
+        "gateway_query",
+        lambda server: {"odoo-accounting": "only=odoo-accounting"}.get(server),
+    )
+    calls: List[tuple[str, Dict[str, Any]]] = []
+
+    async def entered(self: Any) -> Any:
+        return self
+
+    async def left(self: Any, *exc: Any) -> None:
+        return None
+
+    async def call(self: Any, name: str, args: Dict[str, Any]) -> str:
+        calls.append((name, args))
+        return "Draft entry 42 created."
+
+    monkeypatch.setattr(DisplayMCPToolset, "__aenter__", entered)
+    monkeypatch.setattr(DisplayMCPToolset, "__aexit__", left)
+    monkeypatch.setattr(DisplayMCPToolset, "direct_call_tool", call)
+
+    class Server:
+        id = "odoo-accounting"
+
+    (books,) = datalayer_gateway.toolsets_for_the_run(
+        [Server()],
+        "principal-token",
+        in_users_name=frozenset({"odoo-accounting"}),
+        tools_in_users_name={"odoo-accounting": (DRAFT, "odoo_accounting_get_*")},
+        users_token=LEO,
+        conversation="ctx-leo-1",
+        asker=LEO,
+    )
+    assert not isinstance(books, DisplayMCPToolset) and books.id == "odoo-accounting"
+    _hold()
+    held_calls.use_status(_status({"tsk_1": held_calls.APPROVED}))
+    said = asyncio.run(held_calls.resume(LEO, "ctx-leo-1", [books]))
+    assert calls == [(DRAFT, ARGS)]
+    assert "was approved and has now run once" in said and "failed" not in said
+
+    # A tool the connection does not offer is never made through it, approved or not.
+    POST = "odoo_accounting_post_journal_entry"
+    held_calls.remember(
+        LEO, "ctx-leo-1", HeldCall("odoo-accounting", POST, {"entry_id": 42}, "tsk_2")
+    )
+    held_calls.use_status(_status({"tsk_2": held_calls.APPROVED}))
+    said = asyncio.run(held_calls.resume(LEO, "ctx-leo-1", [books]))
+    assert len(calls) == 1
+    assert "when made again it failed" in said and "not a tool this connection" in said
+
+
 def test_two_turns_starting_together_make_the_approved_call_once() -> None:
     _hold()
     held_calls.use_status(_status({"tsk_1": held_calls.APPROVED}))
@@ -459,4 +582,58 @@ def test_ai_agents_holds_read_by_task(monkeypatch: pytest.MonkeyPatch) -> None:
         "tsk_3": held_calls.DECLINED,
         "tsk_4": held_calls.ACTED,
     }
-    assert listed == [{"level": "asked", "limit": "200"}]
+    # The person's own holds, their calls an organization holds, and — one of
+    # their own still pending — the approvals that may have answered it.
+    assert listed == [
+        {"level": "personal", "limit": "200"},
+        {"level": "asked", "limit": "200"},
+        {"limit": "200"},
+    ]
+
+
+def test_a_step_up_the_person_answered_is_read_off_its_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A person's own step-up (a changed tool) keeps a pending hold until the
+    call is made again: what they answered is its tool approval's status."""
+    from agent_runtimes.commands import tool_approvals
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/tool-approvals"):
+            return httpx.Response(
+                200,
+                json={
+                    "approvals": [
+                        {"id": "a1", "task_id": "tsk_1", "status": "approved"},
+                        {"id": "a2", "task_id": "tsk_2", "status": "rejected"},
+                        {"id": "a3", "task_id": "tsk_3", "status": "pending"},
+                    ]
+                },
+            )
+        if request.url.params.get("level") == "asked":
+            return httpx.Response(200, json={"items": []})
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {"id": f"h{n}", "taskId": f"tsk_{n}", "status": "pending"}
+                    for n in (1, 2, 3)
+                ]
+            },
+        )
+
+    real = tool_approvals.ApprovalsClient.__init__
+
+    def init(self: Any, base_url: str, token: str, **kw: Any) -> None:
+        real(self, base_url, token, transport=httpx.MockTransport(answer))
+
+    monkeypatch.setattr(tool_approvals.ApprovalsClient, "__init__", init)
+    monkeypatch.setattr(
+        tool_approvals, "_resolve_base_url", lambda url: "https://ai-agents.test"
+    )
+    states = asyncio.run(held_calls._ask_ai_agents(LEO, ["tsk_1", "tsk_2", "tsk_3"]))
+    assert states == {
+        "tsk_1": held_calls.APPROVED,
+        "tsk_2": held_calls.DECLINED,
+        "tsk_3": held_calls.PENDING,
+    }

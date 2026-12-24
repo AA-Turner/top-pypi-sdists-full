@@ -444,14 +444,14 @@ class IPositionGroupBuyingPowerModel(System.IEquatable[QuantConnect_Securities_P
         Gets the margin currently allocated to the specified holding
         
         :param parameters: An object containing the security
-        :returns: The maintenance margin required for the.
+        :returns: The maintenance margin required for the holding.
         """
         ...
 
     def get_maximum_lots_for_delta_buying_power(self, parameters: QuantConnect.Securities.Positions.GetMaximumLotsForDeltaBuyingPowerParameters) -> QuantConnect.Securities.Positions.GetMaximumLotsResult:
         """
         Get the maximum market position group order quantity to obtain a delta in the buying power used by a position group.
-        The deltas sign defines the position side to apply it to, positive long, negative short.
+        The delta's sign defines the position side to apply it to, positive long, negative short.
         
         :param parameters: An object containing the portfolio, the position group and the delta buying power
         :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
@@ -820,7 +820,7 @@ class IPositionGroup(typing.Sequence[QuantConnect.Securities.Positions.IPosition
 
     def closes(self, initial_group: QuantConnect.Securities.Positions.IPositionGroup) -> bool:
         """
-        Checks whether the provided groups are closing/reducing each other, that is, each of their positions are in opposite sides.
+        Checks whether the provided groups are closing/reducing each other, that is, all of their positions are on opposite sides.
         
         :param initial_group: The initial position group before a trade
         :returns: Whether final resulting position group is a reduction of the initial one.
@@ -829,7 +829,7 @@ class IPositionGroup(typing.Sequence[QuantConnect.Securities.Positions.IPosition
 
     def create_unit_group(self, position_mananger: QuantConnect.Securities.Positions.SecurityPositionGroupModel) -> QuantConnect.Securities.Positions.IPositionGroup:
         """
-        Creates a new IPositionGroup with each position's quantity equaling it's unit quantity
+        Creates a new IPositionGroup with each position's quantity equaling its unit quantity
         
         :returns: A position group with the same position ratios as the template but with the specified group quantity.
         """
@@ -857,7 +857,7 @@ class IPositionGroup(typing.Sequence[QuantConnect.Securities.Positions.IPosition
 
     def is_inverted_of(self, other: QuantConnect.Securities.Positions.IPositionGroup) -> bool:
         """
-        Checks whether the provided groups are in opposite sides, that is, each of their positions are in opposite sides.
+        Checks whether the provided groups are on opposite sides, that is, all of their positions are on opposite sides.
         
         :param other: The group to check against
         :returns: Whether the position groups are the inverted version of each other, that is, contain the same positions each on the opposite side.
@@ -904,7 +904,7 @@ class PositionGroupCollection(System.Object, typing.Sequence[QuantConnect.Securi
 
     @property
     def keys(self) -> typing.Sequence[QuantConnect.Securities.Positions.PositionGroupKey]:
-        """Gets the position groups keys in this collection"""
+        """Gets the position groups' keys in this collection"""
         ...
 
     @property
@@ -1071,7 +1071,7 @@ class IPositionGroupResolver(metaclass=abc.ABCMeta):
 
     def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
         """
-        Determines the position groups that would be evaluated for grouping of the specified
+        Determines the position groups that would be evaluated for grouping if the specified
         positions were passed into the resolve method.
         
         :param groups: The existing position groups
@@ -1117,13 +1117,13 @@ class OptionStrategyPositionGroupResolver(System.Object, QuantConnect.Securities
         Creates a custom option strategy group resolver
         
         :param strategy_matcher_options: The option strategy matcher options instance to use
-        :param securities: The algorithms securities
+        :param securities: The algorithm's securities
         """
         ...
 
     def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
         """
-        Determines the position groups that would be evaluated for grouping of the specified
+        Determines the position groups that would be evaluated for grouping if the specified
         positions were passed into the resolve method.
         
         :param groups: The existing position groups
@@ -1204,7 +1204,7 @@ class PositionGroupInitialMarginParameters(System.Object):
 class ReservedBuyingPowerImpact(System.Object):
     """
     Specifies the impact on buying power from changing security holdings that affects current IPositionGroup,
-    including the current reserved buying power, without the change, and a contemplate reserved buying power, which takes
+    including the current reserved buying power, without the change, and a contemplated reserved buying power, which takes
     into account a contemplated change to the algorithm's positions that impacts current position groups.
     """
 
@@ -1279,7 +1279,7 @@ class GetMaximumLotsForTargetBuyingPowerParameters(System.Object):
 
     @property
     def minimum_order_margin_portfolio_percentage(self) -> float:
-        """Configurable minimum order margin portfolio percentage to ignore bad orders, orders with unrealistic small sizes"""
+        """Configurable minimum order margin portfolio percentage to ignore bad orders, orders with unrealistically small sizes"""
         ...
 
     def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, target_buying_power: float, minimum_order_margin_portfolio_percentage: float, silence_non_error_reasons: bool = False) -> None:
@@ -1289,9 +1289,9 @@ class GetMaximumLotsForTargetBuyingPowerParameters(System.Object):
         :param portfolio: The algorithm's portfolio manager
         :param position_group: The position group
         :param target_buying_power: The target buying power
-        :param minimum_order_margin_portfolio_percentage: Configurable minimum order margin portfolio percentage to ignore orders with unrealistic small sizes
+        :param minimum_order_margin_portfolio_percentage: Configurable minimum order margin portfolio percentage to ignore orders with unrealistically small sizes
         :param silence_non_error_reasons: True will not return GetMaximumLotsResult.reason
-        set for non error situation, this is for performance
+        set for non error situations, this is for performance
         """
         ...
 
@@ -1342,7 +1342,7 @@ class GetMaximumLotsForDeltaBuyingPowerParameters(System.Object):
 
     @property
     def minimum_order_margin_portfolio_percentage(self) -> float:
-        """Configurable minimum order margin portfolio percentage to ignore bad orders, orders with unrealistic small sizes"""
+        """Configurable minimum order margin portfolio percentage to ignore bad orders, orders with unrealistically small sizes"""
         ...
 
     def __init__(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, position_group: QuantConnect.Securities.Positions.IPositionGroup, delta_buying_power: float, minimum_order_margin_portfolio_percentage: float, silence_non_error_reasons: bool = False) -> None:
@@ -1352,9 +1352,9 @@ class GetMaximumLotsForDeltaBuyingPowerParameters(System.Object):
         :param portfolio: The algorithm's portfolio manager
         :param position_group: The position group
         :param delta_buying_power: The delta buying power to apply. Sign defines the position side to apply the delta
-        :param minimum_order_margin_portfolio_percentage: Configurable minimum order margin portfolio percentage to ignore orders with unrealistic small sizes
+        :param minimum_order_margin_portfolio_percentage: Configurable minimum order margin portfolio percentage to ignore orders with unrealistically small sizes
         :param silence_non_error_reasons: True will not return GetMaximumLotsResult.reason
-        set for non error situation, this is for performance
+        set for non error situations, this is for performance
         """
         ...
 
@@ -1424,7 +1424,7 @@ class PositionGroupBuyingPowerModel(System.Object, QuantConnect.Securities.Posit
     def get_contemplated_groups_initial_margin(self, portfolio: QuantConnect.Securities.SecurityPortfolioManager, contemplated_groups: QuantConnect.Securities.Positions.PositionGroupCollection, orders_positions: typing.List[QuantConnect.Securities.Positions.IPosition]) -> float:
         """
         Gets the initial margin required for the specified contemplated position group.
-        Used by get_reserved_buying_power_impact to get the contemplated groups margin.
+        Used by get_reserved_buying_power_impact to get the contemplated group's margin.
         
         
         This Class is protected.
@@ -1461,14 +1461,14 @@ class PositionGroupBuyingPowerModel(System.Object, QuantConnect.Securities.Posit
         Gets the margin currently allocated to the specified holding
         
         :param parameters: An object containing the security
-        :returns: The maintenance margin required for the.
+        :returns: The maintenance margin required for the holding.
         """
         ...
 
     def get_maximum_lots_for_delta_buying_power(self, parameters: QuantConnect.Securities.Positions.GetMaximumLotsForDeltaBuyingPowerParameters) -> QuantConnect.Securities.Positions.GetMaximumLotsResult:
         """
         Get the maximum market position group order quantity to obtain a delta in the buying power used by a position group.
-        The deltas sign defines the position side to apply it to, positive long, negative short.
+        The delta's sign defines the position side to apply it to, positive long, negative short.
         
         :param parameters: An object containing the portfolio, the position group and the delta buying power
         :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
@@ -1612,14 +1612,14 @@ class SecurityPositionGroupBuyingPowerModel(QuantConnect.Securities.Positions.Po
         Gets the margin currently allocated to the specified holding
         
         :param parameters: An object containing the security
-        :returns: The maintenance margin required for the.
+        :returns: The maintenance margin required for the holding.
         """
         ...
 
     def get_maximum_lots_for_delta_buying_power(self, parameters: QuantConnect.Securities.Positions.GetMaximumLotsForDeltaBuyingPowerParameters) -> QuantConnect.Securities.Positions.GetMaximumLotsResult:
         """
         Get the maximum market position group order quantity to obtain a delta in the buying power used by a position group.
-        The deltas sign defines the position side to apply it to, positive long, negative short.
+        The delta's sign defines the position side to apply it to, positive long, negative short.
         
         :param parameters: An object containing the portfolio, the position group and the delta buying power
         :returns: Returns the maximum allowed market order quantity and if zero, also the reason.
@@ -1670,7 +1670,7 @@ class PositionGroupState(System.Object):
 
     @property
     def margin_used(self) -> float:
-        """Currently margin used"""
+        """Current margin used"""
         ...
 
     @margin_used.setter
@@ -1697,7 +1697,7 @@ class PositionGroupState(System.Object):
 
 
 class PortfolioState(System.Object):
-    """Snapshot of an algorithms portfolio state"""
+    """Snapshot of an algorithm's portfolio state"""
 
     @property
     def time(self) -> datetime.datetime:
@@ -1728,7 +1728,7 @@ class PortfolioState(System.Object):
 
     @property
     def position_groups(self) -> typing.List[QuantConnect.Securities.Positions.PositionGroupState]:
-        """The different positions groups"""
+        """The different position groups"""
         ...
 
     @position_groups.setter
@@ -1769,7 +1769,7 @@ class PortfolioMarginChart(System.Object):
 
     @staticmethod
     def remove_single_point_series(portfolio_chart: QuantConnect.Chart) -> None:
-        """Helper method to set the tooltip values after we've sampled and filter series with a single value"""
+        """Helper method to set the tooltip values after we've sampled and filtered series with a single value"""
         ...
 
 
@@ -1921,7 +1921,7 @@ class Position(System.Object, QuantConnect.Securities.Positions.IPosition):
     def __init__(self, security: QuantConnect.Securities.Security, quantity: typing.Optional[float] = None) -> None:
         """
         Initializes a new instance of the Position class using the security's lot size
-        as it's unit quantity. If quantity is null, then the security's holdings quantity is used.
+        as its unit quantity. If quantity is null, then the security's holdings quantity is used.
         
         :param security: The security
         :param quantity: The quantity, if null, the security's holdings quantity is used
@@ -1943,7 +1943,7 @@ class PositionGroupExtensions(System.Object):
     @staticmethod
     def closes(final_group: QuantConnect.Securities.Positions.IPositionGroup, initial_group: QuantConnect.Securities.Positions.IPositionGroup) -> bool:
         """
-        Checks whether the provided groups are closing/reducing each other, that is, each of their positions are in opposite sides.
+        Checks whether the provided groups are closing/reducing each other, that is, all of their positions are on opposite sides.
         
         :param final_group: The final position group that would result from a trade
         :param initial_group: The initial position group before a trade
@@ -1954,7 +1954,7 @@ class PositionGroupExtensions(System.Object):
     @staticmethod
     def create_unit_group(template: QuantConnect.Securities.Positions.IPositionGroup, position_mananger: QuantConnect.Securities.Positions.SecurityPositionGroupModel) -> QuantConnect.Securities.Positions.IPositionGroup:
         """
-        Creates a new IPositionGroup with each position's quantity equaling it's unit quantity
+        Creates a new IPositionGroup with each position's quantity equaling its unit quantity
         
         :param template: The group template
         :returns: A position group with the same position ratios as the template but with the specified group quantity.
@@ -1988,7 +1988,7 @@ class PositionGroupExtensions(System.Object):
     @staticmethod
     def is_inverted_of(group: QuantConnect.Securities.Positions.IPositionGroup, other: QuantConnect.Securities.Positions.IPositionGroup) -> bool:
         """
-        Checks whether the provided groups are in opposite sides, that is, each of their positions are in opposite sides.
+        Checks whether the provided groups are on opposite sides, that is, all of their positions are on opposite sides.
         
         :param group: The group to check
         :param other: The group to check against
@@ -2159,14 +2159,14 @@ class CompositePositionGroupResolver(System.Object, QuantConnect.Securities.Posi
         
         :param resolver: The resolver to be inserted
         :param index: The zero based index indicating where to insert the resolver, zero inserts to the beginning
-        of the list making this resolver un first and count inserts the resolver to the end of the list
+        of the list making this resolver run first and count inserts the resolver to the end of the list
         making this resolver run last
         """
         ...
 
     def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
         """
-        Determines the position groups that would be evaluated for grouping of the specified
+        Determines the position groups that would be evaluated for grouping if the specified
         positions were passed into the resolve method.
         
         :param groups: The existing position groups
@@ -2218,7 +2218,7 @@ class SecurityPositionGroupResolver(System.Object, QuantConnect.Securities.Posit
 
     def get_impacted_groups(self, groups: QuantConnect.Securities.Positions.PositionGroupCollection, positions: typing.Sequence[QuantConnect.Securities.Positions.IPosition]) -> typing.Sequence[QuantConnect.Securities.Positions.IPositionGroup]:
         """
-        Determines the position groups that would be evaluated for grouping of the specified
+        Determines the position groups that would be evaluated for grouping if the specified
         positions were passed into the IPositionGroupresolver.resolve method.
         
         :param groups: The existing position groups

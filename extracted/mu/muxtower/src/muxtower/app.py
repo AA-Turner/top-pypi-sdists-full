@@ -6,6 +6,7 @@ import socket
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from muxtower.agents.home import agent_home, shipped_spec
 from muxtower.agents.plugins import process_plugins
 from muxtower.agents.processes import AgentProcesses
 from muxtower.approval.auto import AutoApprover
+from muxtower.approval.plans import wire_plan_approval
 from muxtower.approval.service import ApprovalService
 from muxtower.asr.dictionary import DictionaryStore
 from muxtower.attachments.store import AttachmentStore
@@ -125,7 +127,9 @@ from muxtower.sessions.finding import StoredFinder
 from muxtower.sessions.former_bridges import FormerBridges
 from muxtower.sessions.fresh_start import FreshStartRepository, FreshStarts
 from muxtower.sessions.held_repository import SqliteHeldInputs
+from muxtower.sessions.launch_prefs import LaunchPrefsStore
 from muxtower.sessions.launcher import Launcher
+from muxtower.sessions.left_running import LeftRunning
 from muxtower.sessions.linking import Linker
 from muxtower.sessions.marks import SessionMarks, SqliteMarksRepository
 from muxtower.sessions.models import Session
@@ -156,11 +160,12 @@ from muxtower.teams.remote_places import RemotePlaces
 from muxtower.teams.renaming import ProjectRenames
 from muxtower.teams.repository import SqliteTaskRepository, SqliteTeamRepository
 from muxtower.teams.service import TeamService
-from muxtower.teams.tasks import TaskService, corrected_text, stuck_text, undelivered_text
+from muxtower.teams.tasks import TaskService, corrected_text, stuck_text, undelivered_text, waiting_text
 from muxtower.teamtrust.conversed import ConversedWatch
 from muxtower.teamtrust.marks import TeamFolders, TeamMarks
 from muxtower.teamtrust.service import TeamTrust
 from muxtower.terminal.images import ImageDrop
+from muxtower.terminal.models import Sender
 from muxtower.terminal.ports import TmuxPort
 from muxtower.terminal.service import TerminalService
 from muxtower.terminal.session_frames import SessionFrames
@@ -366,6 +371,7 @@ def create_app(
             default_folder=settings.sessions.folder(), home_folder=directory.folder_paths.home,
             accounts=sessions.account_infos(),
             icons=[node_protocol.IconFrame(svg=icon.svg.decode()) for icon in icons],
+            launch_prefs=True,
         ),
         Updater(settings.hub.update),
     )  # fmt: skip
@@ -399,6 +405,7 @@ def create_app(
     plan_reader, plan_book = wire_plan_usage(
         settings, daemon_name, hub, nodes, node_api, feature_settings, push, remote_control, accounts, specs
     )
+    wire_plan_approval(settings, hub, nodes, feature_settings, sessions, bus.publish)
     update_check = wire_update_check(settings, db, hub_store, feature_settings)
     restarter = Restarter()
     hub_installer = wire_hub_installer(settings, db, update_check, hub_store, audit, restarter.request)
@@ -429,8 +436,10 @@ def create_app(
     linker = sessions.linker = Linker(
         sessions, sessions.tmux, lambda topic: bus.publish(topic, None), monitor.wake, news=bus.publish
     )
-    sessions.stopping = StopEscalation(ProcfsReaper())  # does nothing for a runtime without `[stop] escalate`
+    sessions.stopping = StopEscalation(ProcfsReaper())
+    sessions.left = LeftRunning(sessions.repo, ProcfsReaper())
     sessions.launch_defaults = lambda runtime: settings.launch.of(runtime)  # read each time: settings change
+    sessions.launch_prefs = LaunchPrefsStore(db)
     sessions.default_folder = lambda: settings.sessions.folder()
     directory.writing = Writing(writes, lambda sid: r.name if (r := sessions.repo.get(sid)) else None).of
     team_tasks = TaskService(teams, directory, SqliteTaskRepository(db))
@@ -450,8 +459,8 @@ def create_app(
             team_tasks.bounce(sender, f"Fresh start of {sid} failed: {why}")
 
     push.fresh_failed = fresh_failed
-    fresh_starts.send = lambda sid, body: directory.send_input(sid, body, fresh_start=True)
-    fresh_starts.box_taken = directory.terminal.box_taken
+    fresh_starts.send = partial(directory.send_input, fresh_start=True, sender=Sender.MUXTOWER)
+    fresh_starts.box = directory.terminal.box_state
     fresh_starts.resuming = lambda: archive.repo.holds().keys()
     directory.fresh_start_message = lambda: settings.fresh_start.message  # read each time: settings change
 
@@ -467,6 +476,10 @@ def create_app(
             await asyncio.to_thread(sessions.sweep_leftovers)
         except OSError as exc:  # the next launch sweeps again; the daemon still starts
             logger.warning("launch files: %s", exc)
+        try:
+            await asyncio.to_thread(sessions.finish_endings)
+        except Exception:  # kept: tried again at the next start; the daemon still starts
+            logger.exception("agents still being stopped")
         if run_loops:
             try:  # live panes linked before a restart link again (`sessions/linking.py`)
                 await asyncio.to_thread(linker.relink)
@@ -560,6 +573,14 @@ def create_app(
     team_tasks.changed = lambda: bus.publish("sessions", None)  # the team diagram follows (activity)
     team_tasks.undelivered = lambda task, why: bus.publish(f"undelivered:{task.to_id}", undelivered_text(task, why))
     team_tasks.corrected = lambda task: bus.publish(f"undelivered:{task.to_id}", corrected_text(task))
+    team_tasks.waiting = lambda task: bus.publish(f"undelivered:{task.to_id}", waiting_text(task.to_id))
+    watches.box_unseen = lambda sid: bus.publish(f"undelivered:{sid}", waiting_text(sid))
+
+    def box_unseen(sid: str) -> None:
+        bus.publish(f"undelivered:{sid}", waiting_text(sid))
+        bus.publish(f"box_unseen:{sid}", None)  # a node's: its hub tells the owner
+
+    directory.box_unseen = box_unseen
     terminal.submits.proved = team_tasks.proved
     terminal.submits.stuck = lambda sid: bus.publish(f"undelivered:{sid}", stuck_text(sid))
     if concierge is not None:  # events it was never told, dropped past KEEP_UNTOLD: the owner told, once an episode

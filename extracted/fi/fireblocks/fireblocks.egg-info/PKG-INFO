@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fireblocks
-Version: 38.1.0
+Version: 39.0.0
 Summary: Fireblocks API
 Home-page: https://github.com/fireblocks/py-sdk/tree/master
 Author: Fireblocks
@@ -11,13 +11,16 @@ Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Topic :: Software Development
 Classifier: License :: OSI Approved :: MIT License
-Classifier: Programming Language :: Python :: 3.8
-Requires-Python: >= 3.8
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Requires-Python: >= 3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE.txt
-Requires-Dist: urllib3<3.0.0,>=2.1.0
+Requires-Dist: urllib3<3.0.0,>=2.7.0
 Requires-Dist: python-dateutil>=2.8.2
-Requires-Dist: pydantic>=2
+Requires-Dist: pydantic>=2.11
 Requires-Dist: typing-extensions>=4.7.1
 Requires-Dist: PyJWT>=2.3.0
 Requires-Dist: cryptography>=2.7
@@ -43,7 +46,7 @@ For detailed API documentation please refer to the [Fireblocks API Reference](ht
 
 ## Requirements.
 
-Python 3.8+
+Python 3.11+
 
 ## Installation
 
@@ -123,7 +126,6 @@ configuration = ClientConfiguration(
         secret_key=secret_key_value,
         base_path=BasePath.Sandbox, # or set it directly to a string "https://sandbox-api.fireblocks.io/v1"
 )
-
 # Enter a context with an instance of the API client
 with Fireblocks(configuration) as fireblocks:
     pass
@@ -193,7 +195,6 @@ configuration = ClientConfiguration(
         secret_key=secret_key_value,
         base_path=BasePath.Sandbox, # or set it directly to a string "https://sandbox-api.fireblocks.io/v1"
 )
-
 # Enter a context with an instance of the API client
 with Fireblocks(configuration) as fireblocks:
     create_vault_account_request: CreateVaultAccountRequest = CreateVaultAccountRequest(
@@ -234,7 +235,6 @@ configuration = ClientConfiguration(
         secret_key=secret_key_value,
         base_path=BasePath.Sandbox, # or set it directly to a string "https://sandbox-api.fireblocks.io/v1"
 )
-
 # Enter a context with an instance of the API client
 with Fireblocks(configuration) as fireblocks:
     try:
@@ -273,7 +273,6 @@ configuration = ClientConfiguration(
         secret_key=secret_key_value,
         base_path=BasePath.Sandbox, # or set it directly to a string "https://sandbox-api.fireblocks.io/v1"
 )
-
 # Enter a context with an instance of the API client
 with Fireblocks(configuration) as fireblocks:
     transaction_request: TransactionRequest = TransactionRequest(
@@ -557,6 +556,13 @@ Class | Method | HTTP request | Description
 *InternalWalletsApi* | [**get_internal_wallet_assets_paginated**](https://github.com/fireblocks/py-sdk/tree/master/docs/InternalWalletsApi.md#get_internal_wallet_assets_paginated) | **GET** /internal_wallets/{walletId}/assets | List assets in an internal wallet (Paginated)
 *InternalWalletsApi* | [**get_internal_wallets**](https://github.com/fireblocks/py-sdk/tree/master/docs/InternalWalletsApi.md#get_internal_wallets) | **GET** /internal_wallets | List internal wallets
 *InternalWalletsApi* | [**set_customer_ref_id_for_internal_wallet**](https://github.com/fireblocks/py-sdk/tree/master/docs/InternalWalletsApi.md#set_customer_ref_id_for_internal_wallet) | **POST** /internal_wallets/{walletId}/set_customer_ref_id | Set an AML/KYT customer reference ID for internal wallet
+*InvestApi* | [**get_invest_eligibility**](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestApi.md#get_invest_eligibility) | **GET** /invest/eligibility | Get list of invest eligibility verdicts
+*InvestApi* | [**get_invest_position**](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestApi.md#get_invest_position) | **GET** /invest/positions/{positionId} | Get an invest position
+*InvestApi* | [**get_invest_positions**](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestApi.md#get_invest_positions) | **GET** /invest/positions | Get list of invest positions
+*InvestApi* | [**get_invest_product**](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestApi.md#get_invest_product) | **GET** /invest/products/{productId} | Get an invest product
+*InvestApi* | [**get_invest_product_nav**](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestApi.md#get_invest_product_nav) | **GET** /invest/products/{productId}/nav | Get the latest net asset value of an invest product
+*InvestApi* | [**get_invest_products**](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestApi.md#get_invest_products) | **GET** /invest/products | Get list of invest products
+*InvestApi* | [**get_invest_providers**](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestApi.md#get_invest_providers) | **GET** /invest/providers | Get list of invest providers
 *KeyLinkApi* | [**create_bulk_signing_keys**](https://github.com/fireblocks/py-sdk/tree/master/docs/KeyLinkApi.md#create_bulk_signing_keys) | **POST** /key_link/signing_keys/bulk | Register signing keys in bulk
 *KeyLinkApi* | [**create_signing_key**](https://github.com/fireblocks/py-sdk/tree/master/docs/KeyLinkApi.md#create_signing_key) | **POST** /key_link/signing_keys | Add a new signing key
 *KeyLinkApi* | [**create_validation_key**](https://github.com/fireblocks/py-sdk/tree/master/docs/KeyLinkApi.md#create_validation_key) | **POST** /key_link/validation_keys | Add a new validation key
@@ -783,7 +789,7 @@ Class | Method | HTTP request | Description
 *UserGroupsApi* | [**update_user_group**](https://github.com/fireblocks/py-sdk/tree/master/docs/UserGroupsApi.md#update_user_group) | **PUT** /management/user_groups/{groupId} | Update user group
 *UsersApi* | [**get_users**](https://github.com/fireblocks/py-sdk/tree/master/docs/UsersApi.md#get_users) | **GET** /users | List users
 *VaultsApi* | [**activate_asset_for_vault_account**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#activate_asset_for_vault_account) | **POST** /vault/accounts/{vaultAccountId}/{assetId}/activate | Activate a wallet in a vault account
-*VaultsApi* | [**activate_usdc_gateway_wallet_beta**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#activate_usdc_gateway_wallet_beta) | **POST** /vault/accounts/{vaultAccountId}/usdc_gateway/activate | Activate a USDC Gateway wallet
+*VaultsApi* | [**activate_usdc_gateway_wallet**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#activate_usdc_gateway_wallet) | **POST** /vault/accounts/{vaultAccountId}/usdc_gateway/activate | Activate a USDC Gateway wallet
 *VaultsApi* | [**attach_or_detach_tags_from_vault_accounts**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#attach_or_detach_tags_from_vault_accounts) | **POST** /vault/accounts/attached_tags | Attach or detach tags from vault accounts
 *VaultsApi* | [**create_legacy_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#create_legacy_address) | **POST** /vault/accounts/{vaultAccountId}/{assetId}/addresses/{addressId}/create_legacy | Convert a segwit address to legacy format
 *VaultsApi* | [**create_multiple_accounts**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#create_multiple_accounts) | **POST** /vault/accounts/bulk | Bulk creation of new vault accounts
@@ -792,8 +798,8 @@ Class | Method | HTTP request | Description
 *VaultsApi* | [**create_vault_account**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#create_vault_account) | **POST** /vault/accounts | Create a new vault account
 *VaultsApi* | [**create_vault_account_asset**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#create_vault_account_asset) | **POST** /vault/accounts/{vaultAccountId}/{assetId} | Create a new vault wallet
 *VaultsApi* | [**create_vault_account_asset_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#create_vault_account_asset_address) | **POST** /vault/accounts/{vaultAccountId}/{assetId}/addresses | Create new asset deposit address
-*VaultsApi* | [**deactivate_usdc_gateway_wallet_beta**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#deactivate_usdc_gateway_wallet_beta) | **POST** /vault/accounts/{vaultAccountId}/usdc_gateway/deactivate | Deactivate a USDC Gateway wallet
-*VaultsApi* | [**disable_usdc_gateway_deposit_automation_schedule_beta**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#disable_usdc_gateway_deposit_automation_schedule_beta) | **DELETE** /vault/accounts/{vaultAccountId}/virtual_asset_wallet/usdc_gateway/deposit_automation/{automationId} | Stop a USDC Gateway deposit automation&#39;s schedule
+*VaultsApi* | [**deactivate_usdc_gateway_wallet**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#deactivate_usdc_gateway_wallet) | **POST** /vault/accounts/{vaultAccountId}/usdc_gateway/deactivate | Deactivate a USDC Gateway wallet
+*VaultsApi* | [**disable_usdc_gateway_deposit_automation_schedule**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#disable_usdc_gateway_deposit_automation_schedule) | **DELETE** /vault/accounts/{vaultAccountId}/virtual_asset_wallet/usdc_gateway/deposit_automation/{automationId} | Stop a USDC Gateway deposit automation&#39;s schedule
 *VaultsApi* | [**get_asset_wallets**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_asset_wallets) | **GET** /vault/asset_wallets | Get vault wallets (Paginated)
 *VaultsApi* | [**get_create_multiple_deposit_addresses_job_status**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_create_multiple_deposit_addresses_job_status) | **GET** /vault/accounts/addresses/bulk/{jobId} | Get the job status of the bulk deposit address creation
 *VaultsApi* | [**get_create_multiple_vault_accounts_job_status**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_create_multiple_vault_accounts_job_status) | **GET** /vault/accounts/bulk/{jobId} | Get job status of bulk creation of new vault accounts
@@ -805,8 +811,8 @@ Class | Method | HTTP request | Description
 *VaultsApi* | [**get_public_key_info**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_public_key_info) | **GET** /vault/public_key_info | Get the public key for a derivation path
 *VaultsApi* | [**get_public_key_info_for_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_public_key_info_for_address) | **GET** /vault/accounts/{vaultAccountId}/{assetId}/{change}/{addressIndex}/public_key_info | Get an asset&#39;s public key
 *VaultsApi* | [**get_unspent_inputs**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_unspent_inputs) | **GET** /vault/accounts/{vaultAccountId}/{assetId}/unspent_inputs | Get UTXO unspent inputs information
-*VaultsApi* | [**get_usdc_gateway_deposit_automation_beta**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_usdc_gateway_deposit_automation_beta) | **GET** /vault/accounts/{vaultAccountId}/virtual_asset_wallet/usdc_gateway/deposit_automation | Read the USDC Gateway deposit automations for a vault account
-*VaultsApi* | [**get_usdc_gateway_wallet_info_beta**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_usdc_gateway_wallet_info_beta) | **GET** /vault/accounts/{vaultAccountId}/usdc_gateway | Get USDC Gateway wallet info
+*VaultsApi* | [**get_usdc_gateway_deposit_automation**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_usdc_gateway_deposit_automation) | **GET** /vault/accounts/{vaultAccountId}/virtual_asset_wallet/usdc_gateway/deposit_automation | Read the USDC Gateway deposit automations for a vault account
+*VaultsApi* | [**get_usdc_gateway_wallet_info**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_usdc_gateway_wallet_info) | **GET** /vault/accounts/{vaultAccountId}/usdc_gateway | Get USDC Gateway wallet info
 *VaultsApi* | [**get_vault_account**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_vault_account) | **GET** /vault/accounts/{vaultAccountId} | Get a vault account by ID
 *VaultsApi* | [**get_vault_account_asset**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_vault_account_asset) | **GET** /vault/accounts/{vaultAccountId}/{assetId} | Get the asset balance for a vault account
 *VaultsApi* | [**get_vault_account_asset_addresses**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#get_vault_account_asset_addresses) | **GET** /vault/accounts/{vaultAccountId}/{assetId}/addresses | Get asset addresses
@@ -818,13 +824,13 @@ Class | Method | HTTP request | Description
 *VaultsApi* | [**lookup_vault_by_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#lookup_vault_by_address) | **GET** /vault/lookup_by_address | Look up a vault account by blockchain address
 *VaultsApi* | [**register_tempo_omnibus_wallet**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#register_tempo_omnibus_wallet) | **POST** /vault/accounts/{vaultAccountId}/omnibus/TEMPO/{assetId}/register | Register a Tempo omnibus wallet
 *VaultsApi* | [**set_customer_ref_id_for_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#set_customer_ref_id_for_address) | **POST** /vault/accounts/{vaultAccountId}/{assetId}/addresses/{addressId}/set_customer_ref_id | Assign AML customer reference ID
-*VaultsApi* | [**set_usdc_gateway_deposit_automation_beta**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#set_usdc_gateway_deposit_automation_beta) | **POST** /vault/accounts/{vaultAccountId}/virtual_asset_wallet/usdc_gateway/deposit_automation | Set up a USDC Gateway deposit automation for a vault account
+*VaultsApi* | [**set_usdc_gateway_deposit_automation**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#set_usdc_gateway_deposit_automation) | **POST** /vault/accounts/{vaultAccountId}/virtual_asset_wallet/usdc_gateway/deposit_automation | Set up a USDC Gateway deposit automation for a vault account
 *VaultsApi* | [**set_vault_account_auto_fuel**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#set_vault_account_auto_fuel) | **POST** /vault/accounts/{vaultAccountId}/set_auto_fuel | Set auto fueling to on or off
 *VaultsApi* | [**set_vault_account_customer_ref_id**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#set_vault_account_customer_ref_id) | **POST** /vault/accounts/{vaultAccountId}/set_customer_ref_id | Set an AML/KYT ID for a vault account
 *VaultsApi* | [**trigger_omnibus_sweep**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#trigger_omnibus_sweep) | **POST** /vault/accounts/{vaultAccountId}/omnibus/EVM/{assetId}/sweep | Sweep omnibus deposit addresses
 *VaultsApi* | [**unhide_vault_account**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#unhide_vault_account) | **POST** /vault/accounts/{vaultAccountId}/unhide | Unhide a vault account in the console
 *VaultsApi* | [**update_omnibus_address_description**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#update_omnibus_address_description) | **PATCH** /vault/accounts/{vaultAccountId}/omnibus/{protocol}/{assetId}/addresses/{addressIndex} | Update an omnibus deposit address description
-*VaultsApi* | [**update_usdc_gateway_deposit_automation_beta**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#update_usdc_gateway_deposit_automation_beta) | **PATCH** /vault/accounts/{vaultAccountId}/virtual_asset_wallet/usdc_gateway/deposit_automation/{automationId} | Change a USDC Gateway deposit automation
+*VaultsApi* | [**update_usdc_gateway_deposit_automation**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#update_usdc_gateway_deposit_automation) | **PATCH** /vault/accounts/{vaultAccountId}/virtual_asset_wallet/usdc_gateway/deposit_automation/{automationId} | Change a USDC Gateway deposit automation
 *VaultsApi* | [**update_vault_account**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#update_vault_account) | **PUT** /vault/accounts/{vaultAccountId} | Rename a vault account
 *VaultsApi* | [**update_vault_account_asset_address**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#update_vault_account_asset_address) | **PUT** /vault/accounts/{vaultAccountId}/{assetId}/addresses/{addressId} | Update address description
 *VaultsApi* | [**update_vault_account_asset_balance**](https://github.com/fireblocks/py-sdk/tree/master/docs/VaultsApi.md#update_vault_account_asset_balance) | **POST** /vault/accounts/{vaultAccountId}/{assetId}/balance | Refresh asset balance data
@@ -1102,8 +1108,6 @@ Class | Method | HTTP request | Description
  - [ChainDescriptor](https://github.com/fireblocks/py-sdk/tree/master/docs/ChainDescriptor.md)
  - [ChainInfoResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/ChainInfoResponse.md)
  - [ChannelDvnConfigWithConfirmations](https://github.com/fireblocks/py-sdk/tree/master/docs/ChannelDvnConfigWithConfirmations.md)
- - [ChannelDvnConfigWithConfirmationsReceiveConfig](https://github.com/fireblocks/py-sdk/tree/master/docs/ChannelDvnConfigWithConfirmationsReceiveConfig.md)
- - [ChannelDvnConfigWithConfirmationsSendConfig](https://github.com/fireblocks/py-sdk/tree/master/docs/ChannelDvnConfigWithConfirmationsSendConfig.md)
  - [ChapsAddress](https://github.com/fireblocks/py-sdk/tree/master/docs/ChapsAddress.md)
  - [ChapsDestination](https://github.com/fireblocks/py-sdk/tree/master/docs/ChapsDestination.md)
  - [ChapsPaymentInfo](https://github.com/fireblocks/py-sdk/tree/master/docs/ChapsPaymentInfo.md)
@@ -1222,7 +1226,6 @@ Class | Method | HTTP request | Description
  - [CreateInternalTransferRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateInternalTransferRequest.md)
  - [CreateInternalWalletAssetRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateInternalWalletAssetRequest.md)
  - [CreateMultichainTokenRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateMultichainTokenRequest.md)
- - [CreateMultichainTokenRequestCreateParams](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateMultichainTokenRequestCreateParams.md)
  - [CreateMultipleAccountsRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateMultipleAccountsRequest.md)
  - [CreateMultipleDepositAddressesJobStatus](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateMultipleDepositAddressesJobStatus.md)
  - [CreateMultipleDepositAddressesRequest](https://github.com/fireblocks/py-sdk/tree/master/docs/CreateMultipleDepositAddressesRequest.md)
@@ -1385,6 +1388,9 @@ Class | Method | HTTP request | Description
  - [ExtraParameters](https://github.com/fireblocks/py-sdk/tree/master/docs/ExtraParameters.md)
  - [Failure](https://github.com/fireblocks/py-sdk/tree/master/docs/Failure.md)
  - [FailureReason](https://github.com/fireblocks/py-sdk/tree/master/docs/FailureReason.md)
+ - [FedwireAddress](https://github.com/fireblocks/py-sdk/tree/master/docs/FedwireAddress.md)
+ - [FedwireDestination](https://github.com/fireblocks/py-sdk/tree/master/docs/FedwireDestination.md)
+ - [FedwirePaymentInfo](https://github.com/fireblocks/py-sdk/tree/master/docs/FedwirePaymentInfo.md)
  - [Fee](https://github.com/fireblocks/py-sdk/tree/master/docs/Fee.md)
  - [FeeBreakdown](https://github.com/fireblocks/py-sdk/tree/master/docs/FeeBreakdown.md)
  - [FeeInfo](https://github.com/fireblocks/py-sdk/tree/master/docs/FeeInfo.md)
@@ -1484,6 +1490,40 @@ Class | Method | HTTP request | Description
  - [InternalTransferDestination](https://github.com/fireblocks/py-sdk/tree/master/docs/InternalTransferDestination.md)
  - [InternalTransferResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/InternalTransferResponse.md)
  - [InvalidParamaterValueError](https://github.com/fireblocks/py-sdk/tree/master/docs/InvalidParamaterValueError.md)
+ - [InvestAssetClass](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestAssetClass.md)
+ - [InvestAverageAnnualTotalReturns](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestAverageAnnualTotalReturns.md)
+ - [InvestBpsFee](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestBpsFee.md)
+ - [InvestCostBasisMethod](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestCostBasisMethod.md)
+ - [InvestEligibility](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestEligibility.md)
+ - [InvestEligibilityGranularity](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestEligibilityGranularity.md)
+ - [InvestEligibilitySource](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestEligibilitySource.md)
+ - [InvestEligibilityState](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestEligibilityState.md)
+ - [InvestExpenseRatio](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestExpenseRatio.md)
+ - [InvestFee](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestFee.md)
+ - [InvestFeeType](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestFeeType.md)
+ - [InvestFixedFee](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestFixedFee.md)
+ - [InvestGetEligibilityResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestGetEligibilityResponse.md)
+ - [InvestGetPositionsResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestGetPositionsResponse.md)
+ - [InvestGetProductsResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestGetProductsResponse.md)
+ - [InvestGetProvidersResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestGetProvidersResponse.md)
+ - [InvestMinimumAmountRange](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestMinimumAmountRange.md)
+ - [InvestOrderExecutionStep](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestOrderExecutionStep.md)
+ - [InvestOrderSide](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestOrderSide.md)
+ - [InvestOrderTicketDisclosures](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestOrderTicketDisclosures.md)
+ - [InvestPosition](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestPosition.md)
+ - [InvestPositionLatestOrder](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestPositionLatestOrder.md)
+ - [InvestPositionOrderSummary](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestPositionOrderSummary.md)
+ - [InvestPositionStatus](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestPositionStatus.md)
+ - [InvestProduct](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestProduct.md)
+ - [InvestProductDisclosures](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestProductDisclosures.md)
+ - [InvestProductPerformance](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestProductPerformance.md)
+ - [InvestProvider](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestProvider.md)
+ - [InvestProviderDisclosures](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestProviderDisclosures.md)
+ - [InvestProviderType](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestProviderType.md)
+ - [InvestPurchaseType](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestPurchaseType.md)
+ - [InvestSecuritiesStatus](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestSecuritiesStatus.md)
+ - [InvestTradingPair](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestTradingPair.md)
+ - [InvestYieldBasis](https://github.com/fireblocks/py-sdk/tree/master/docs/InvestYieldBasis.md)
  - [IssueApiUserPairingTokenResponse](https://github.com/fireblocks/py-sdk/tree/master/docs/IssueApiUserPairingTokenResponse.md)
  - [JobCreated](https://github.com/fireblocks/py-sdk/tree/master/docs/JobCreated.md)
  - [JsActiveContract](https://github.com/fireblocks/py-sdk/tree/master/docs/JsActiveContract.md)
@@ -2263,3 +2303,7 @@ Authentication schemes defined for the API:
 developers@fireblocks.com
 
 
+## Request headers
+
+Header names are case-insensitive: `accept` and `Accept` are the same header, and only one is sent.
+The `_headers` dict you pass to an API method is copied, so the SDK never modifies it.

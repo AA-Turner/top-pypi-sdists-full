@@ -267,6 +267,12 @@ class RunReadsMixin:
     def run_lineage(self, run_id: str) -> dict:
         return self.transport.get(f"/v1/runs/{run_id}/lineage")
 
+    def get_old_code_copy(self, run_id: str, *, paths: list[str] | None = None, cursor: str | None = None) -> dict:
+        """One page of the copy of its code a run of an older Probe holds: ``archives`` and ``files``, only those at
+        ``paths`` (at most 100) when given. A newer run holds none: its code is a commit and a diff."""
+        query = {key: value for key, value in (("path", paths), ("cursor", cursor)) if value}
+        return self.transport.get(f"/v1/runs/{run_id}/code/old-copy", params=query or None)
+
     def get_run_data(self, run_id: str) -> dict:
         """``GET /v1/runs/{id}/data``: the datasets and checkpoints a run used and made (Uses / Used by)."""
         return self.transport.get(f"/v1/runs/{run_id}/data")

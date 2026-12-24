@@ -387,7 +387,7 @@ class ScrapeConfig(BaseApiConfig):
             if self.rendering_stage:
                 params['rendering_stage'] = self.rendering_stage
 
-            if self.screenshots is not None:
+            if self.screenshots:
                 for name, element in self.screenshots.items():
                     params['screenshots[%s]' % name] = element
 
@@ -462,8 +462,8 @@ class ScrapeConfig(BaseApiConfig):
             params['extraction_template'] = 'persistent:' + self.extraction_template
 
         if self.extraction_ephemeral_template:
-            self.extraction_ephemeral_template = json.dumps(self.extraction_ephemeral_template)
-            params['extraction_template'] = 'ephemeral:' + urlsafe_b64encode(self.extraction_ephemeral_template.encode('utf-8')).decode('utf-8')
+            template_json = json.dumps(self.extraction_ephemeral_template)
+            params['extraction_template'] = 'ephemeral:' + urlsafe_b64encode(template_json.encode('utf-8')).decode('utf-8')
 
         if self.extraction_prompt:
             params['extraction_prompt'] = self.extraction_prompt
@@ -586,12 +586,13 @@ class ScrapeConfig(BaseApiConfig):
             'extraction_prompt': self.extraction_prompt,
             'extraction_model': self.extraction_model,
             'correlation_id': self.correlation_id,
-            'cookies': CaseInsensitiveDict(self.cookies),
+            'cookies': dict(self.cookies),
             'body': self.body,
             'data': None if self.body else self.data,
-            'headers': CaseInsensitiveDict(self.headers),
+            'headers': dict(self.headers),
             'js': self.js,
             'rendering_wait': self.rendering_wait,
+            'rendering_stage': self.rendering_stage,
             'wait_for_selector': self.wait_for_selector,
             'session_sticky_proxy': self.session_sticky_proxy,
             'screenshots': self.screenshots,
@@ -605,13 +606,37 @@ class ScrapeConfig(BaseApiConfig):
             'auto_scroll': self.auto_scroll,
             'cost_budget': self.cost_budget,
             'browser_brand': self.browser_brand,
+            'geolocation': self.geolocation,
+            'proxified_response': self.proxified_response,
         }
+
+    @staticmethod
+    def _unmerged_headers(headers: Optional[Dict], cookies: Optional[Dict]) -> CaseInsensitiveDict:
+        """The exported headers without the cookies the constructor merges into them."""
+        headers = CaseInsensitiveDict(headers or {})
+
+        if not cookies or 'cookie' not in headers:
+            return headers
+
+        merged = sorted(pair.strip() for pair in ';'.join(name + '=' + value for name, value in cookies.items()).split(';'))
+        pairs = headers['cookie'].split(';')
+
+        # Exported more than once, the header ends with as many copies, in any order of the cookies.
+        while sorted(pair.strip() for pair in pairs[-len(merged):]) == merged:
+            del pairs[-len(merged):]
+
+        if ''.join(pairs).strip():
+            headers['cookie'] = ';'.join(pairs)
+        else:
+            del headers['cookie']
+
+        return headers
 
     @staticmethod
     def from_dict(scrape_config_dict: Dict) -> 'ScrapeConfig':
         """Create a ScrapeConfig instance from a dictionary."""
         url = scrape_config_dict.get('url', None)
-        retry = scrape_config_dict.get('retry', False)
+        retry = scrape_config_dict.get('retry', True)
         method = scrape_config_dict.get('method', 'GET')
         country = scrape_config_dict.get('country', None)
         render_js = scrape_config_dict.get('render_js', False)
@@ -644,11 +669,12 @@ class ScrapeConfig(BaseApiConfig):
         cookies = scrape_config_dict.get('cookies', {})
         body = scrape_config_dict.get('body', None)
         data = scrape_config_dict.get('data', None)
-        headers = scrape_config_dict.get('headers', {})
+        headers = ScrapeConfig._unmerged_headers(scrape_config_dict.get('headers', {}), cookies)
         js = scrape_config_dict.get('js', None)
         rendering_wait = scrape_config_dict.get('rendering_wait', None)
+        rendering_stage = scrape_config_dict.get('rendering_stage', 'complete')
         wait_for_selector = scrape_config_dict.get('wait_for_selector', None)
-        screenshots = scrape_config_dict.get('screenshots', [])
+        screenshots = scrape_config_dict.get('screenshots', None)
         
         screenshot_flags = scrape_config_dict.get('screenshot_flags', [])
         screenshot_flags = [ScreenshotFlag(flag) for flag in screenshot_flags] if screenshot_flags else None
@@ -663,6 +689,8 @@ class ScrapeConfig(BaseApiConfig):
         auto_scroll = scrape_config_dict.get('auto_scroll', None)
         cost_budget = scrape_config_dict.get('cost_budget', None)
         browser_brand = scrape_config_dict.get('browser_brand', None)
+        geolocation = scrape_config_dict.get('geolocation', None)
+        proxified_response = scrape_config_dict.get('proxified_response', None)
 
         return ScrapeConfig(
             url=url,
@@ -694,6 +722,7 @@ class ScrapeConfig(BaseApiConfig):
             headers=headers,
             js=js,
             rendering_wait=rendering_wait,
+            rendering_stage=rendering_stage,
             wait_for_selector=wait_for_selector,
             screenshots=screenshots,
             screenshot_flags=screenshot_flags,
@@ -707,5 +736,7 @@ class ScrapeConfig(BaseApiConfig):
             auto_scroll=auto_scroll,
             cost_budget=cost_budget,
             browser_brand=browser_brand,
+            geolocation=geolocation,
+            proxified_response=proxified_response,
             unblocker=unblocker,
         )

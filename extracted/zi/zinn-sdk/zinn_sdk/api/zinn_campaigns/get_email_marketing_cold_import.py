@@ -87,7 +87,7 @@ def sync_detailed(
     """One lead import, its progress and the verdict of every refused row.
 
      Gated on `email_marketing.view`. A refused row carries one verdict: `countryRefused`,
-    `notBusinessAddress`, `suppressed`, `invalid` or `duplicate`.
+    `notBusinessAddress`, `suppressed`, `invalid`, `duplicate`, `overAllowance` or `ownDomain`.
 
     Args:
         import_id (UUID):
@@ -123,7 +123,7 @@ def sync(
     """One lead import, its progress and the verdict of every refused row.
 
      Gated on `email_marketing.view`. A refused row carries one verdict: `countryRefused`,
-    `notBusinessAddress`, `suppressed`, `invalid` or `duplicate`.
+    `notBusinessAddress`, `suppressed`, `invalid`, `duplicate`, `overAllowance` or `ownDomain`.
 
     Args:
         import_id (UUID):
@@ -154,7 +154,7 @@ async def asyncio_detailed(
     """One lead import, its progress and the verdict of every refused row.
 
      Gated on `email_marketing.view`. A refused row carries one verdict: `countryRefused`,
-    `notBusinessAddress`, `suppressed`, `invalid` or `duplicate`.
+    `notBusinessAddress`, `suppressed`, `invalid`, `duplicate`, `overAllowance` or `ownDomain`.
 
     Args:
         import_id (UUID):
@@ -188,7 +188,7 @@ async def asyncio(
     """One lead import, its progress and the verdict of every refused row.
 
      Gated on `email_marketing.view`. A refused row carries one verdict: `countryRefused`,
-    `notBusinessAddress`, `suppressed`, `invalid` or `duplicate`.
+    `notBusinessAddress`, `suppressed`, `invalid`, `duplicate`, `overAllowance` or `ownDomain`.
 
     Args:
         import_id (UUID):

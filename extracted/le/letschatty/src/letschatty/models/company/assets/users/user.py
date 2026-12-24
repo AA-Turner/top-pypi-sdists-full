@@ -80,6 +80,7 @@ class UserPreview(ChattyAssetPreview):
     auto_assign_chats: bool = Field(default=False)
     account_ids: Optional[List[StrObjectId]] = Field(default=None, description="WhatsApp accounts this user is limited to; None = all of them (see User.account_ids)")
     lucia_desactivada: bool = Field(default=False, description="True = an admin turned Lucía off for this user (see User.lucia_desactivada)")
+    entrenamiento_ia_desactivado: bool = Field(default=False, description="True = an admin took away this user's permission to train the AI (see User.entrenamiento_ia_desactivado)")
 
     @classmethod
     def not_found(cls, id: StrObjectId, company_id: StrObjectId) -> 'UserPreview':
@@ -111,6 +112,7 @@ class UserPreview(ChattyAssetPreview):
         projection["auto_assign_chats"] = 1
         projection["account_ids"] = 1
         projection["lucia_desactivada"] = 1
+        projection["entrenamiento_ia_desactivado"] = 1
         return projection
 
     @classmethod
@@ -129,7 +131,8 @@ class UserPreview(ChattyAssetPreview):
             updated_at=asset.updated_at,
             auto_assign_chats=asset.auto_assign_chats,
             account_ids=asset.account_ids,
-            lucia_desactivada=asset.lucia_desactivada
+            lucia_desactivada=asset.lucia_desactivada,
+            entrenamiento_ia_desactivado=asset.entrenamiento_ia_desactivado
         )
 
 class User(CompanyAssetModel):
@@ -188,6 +191,13 @@ class User(CompanyAssetModel):
     # self-service user update (`UserUpdateInfo` has no such field). Absent in Mongo = False = Lucía on.
     # Readers outside this package check the raw document with `is True` (cintia-lambdas, the asistente MCP).
     lucia_desactivada: bool = Field(default=False, description="True = Lucía is turned off for this user")
+
+    # Every user of the company may train the AI (their corrections and accepted suggestions teach it); an admin can take
+    # that away from one user. Written ONLY by the admin endpoint
+    # `PUT /company_workspace/{id}/users/{user_id}/entrenamiento_ia`; never by the self-service user update
+    # (`UserUpdateInfo` has no such field). Absent in Mongo = False = may train.
+    # cintia-lambdas reads it from the raw document (spec 2026-12-23-entrenamiento-automatico.md).
+    entrenamiento_ia_desactivado: bool = Field(default=False, description="True = this user may not train the AI")
 
     # Home layout (frontend 'inicio por rol', spec 2026-10-01)
     home_layout: Optional[List[HomeWidget]] = Field(default=None, description="El inicio que armó el usuario; None = el de su rol")

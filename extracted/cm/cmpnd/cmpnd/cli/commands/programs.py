@@ -44,7 +44,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         description=(
             "List your organization's live programs, newest first, with each program's name and p_ id. A named "
             "program lists from its creation on, before anything runs under it, and an unnamed one once it has a "
-            "version or a trace. --tag keeps the programs whose traces carry every tag named, and --untagged those "
+            "version or a trace. --tag keeps the programs whose traces carry any tag named, and --untagged those "
             "whose traces carry none. With --trashed, list the Trash instead."
         ),
     )
@@ -59,7 +59,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         action="append",
         default=None,
         metavar="TAG",
-        help="Only the programs whose traces carry this tag. Repeat it to require every tag named",
+        help="Only the programs whose traces carry this tag. Repeat it to keep the programs that carry any tag named",
     )
     ls.add_argument(
         "--untagged",

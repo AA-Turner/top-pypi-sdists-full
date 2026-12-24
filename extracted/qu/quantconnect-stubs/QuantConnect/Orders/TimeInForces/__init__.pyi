@@ -72,7 +72,7 @@ class DayTimeInForce(QuantConnect.Orders.TimeInForce):
 
 
 class GoodTilCanceledTimeInForce(QuantConnect.Orders.TimeInForce):
-    """Good Til Canceled Time In Force - order does never expires"""
+    """Good Til Canceled Time In Force - order never expires"""
 
     def is_fill_valid(self, security: QuantConnect.Securities.Security, order: QuantConnect.Orders.Order, fill: QuantConnect.Orders.OrderEvent) -> bool:
         """

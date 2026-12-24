@@ -30,9 +30,9 @@ SAMPLES_MAX_BYTES = 4 * 1024 * 1024
 
 def _delivery_headers(op: dict) -> list:
     """What one request carries once for every op in it (`_delivery_scope`): the queuing agent
-    session, its 5-minute effort bucket and the write origin. Ops differing here go apart
-    (review of #3785, I13), as an upload window's do."""
-    return [op.get("agent_session"), _queued_bucket(op), op.get("write_origin")]
+    session, its 5-minute effort bucket, the write origin and why its text is kept. Ops differing
+    here go apart (review of #3785, I13), as an upload window's do."""
+    return [op.get("agent_session"), _queued_bucket(op), op.get("write_origin"), op.get("keep_secrets")]
 
 
 def _merge_key(op: dict) -> str | None:

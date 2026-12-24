@@ -73,6 +73,23 @@ class OtherMeta(type):
     @classmethod
     def first_arg_mcs_allowed(mcs, value): ...
 
+    @classmethod
+    def first_arg_mcls_allowed(mcls, value): ...
+
+    def instance_method(mcls): ... # B902: 24, "'mcls'", "metaclass instance", "cls"
+
+
+# As in `abc.ABCMeta`, `enum.EnumType` and `typing._ProtocolMeta`.
+class MetaWithMcls(type):
+    def __new__(mcls, name, bases, namespace, /, **kwargs): ...
+
+    @classmethod
+    def __prepare__(mcls, name, bases): ...
+
+
+class NotAMetaclass:
+    def __new__(mcls): ... # B902: 16, "'mcls'", "class", "cls"
+
 
 def type_factory():
     return object
@@ -94,6 +111,11 @@ class ImplicitClassMethods:
     def __class_getitem__(cls, key): ...
 
 
+# enum calls _generate_next_value_ as a static method, with or without the decorator.
+class AutoName(enum.Enum):
+    def _generate_next_value_(name, start, count, last_values): ...
+
+
 # A metaclass written with a dotted base (abc.ABCMeta / enum.EnumMeta) is
 # still a metaclass, so cls/metacls/mcs first args are fine here.
 class DottedABCMeta(abc.ABCMeta):
@@ -108,6 +130,19 @@ class DottedABCMeta(abc.ABCMeta):
 
 class DottedEnumMeta(enum.EnumMeta):
     def __new__(mcs, name, bases, namespace): ...
+
+
+# EnumMeta is called EnumType since Python 3.11.
+class DottedEnumType(enum.EnumType):
+    def __new__(mcs, name, bases, namespace): ...
+
+    def __call__(cls, value): ...
+
+
+class BareEnumType(EnumType):
+    def __call__(cls, value): ...
+
+    def __contains__(self, value): ... # B902: 21, "'self'", "metaclass instance", "cls"
 
 
 # Detection stays precise: a wrong first arg on a dotted metaclass is still

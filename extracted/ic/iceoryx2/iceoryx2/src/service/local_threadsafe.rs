@@ -59,12 +59,15 @@ impl crate::service::Service for Service {
     type Event = event::recommended::Local;
     type Monitoring = monitoring::recommended::Local;
     type Reactor = reactor::recommended::Local;
+    type LocalTrigger = trigger::recommended::Recommended;
     type ArcThreadSafetyPolicy<T: Send + Debug + Abandonable> =
         arc_sync_policy::mutex_protected::MutexProtected<T>;
     type BlackboardMgmt<KeyType: Send + Sync + Debug + ZeroCopySend + 'static> =
         dynamic_storage::recommended::Local<KeyType>;
     type BlackboardPayload = shared_memory::recommended::Local<BumpAllocator>;
-    type UniqueId = crate::unique_id_generator::unique_system_id::UniqueSystemId;
+    type UniqueId = crate::unique_id_generator::unique_system_id::UniqueSystemIdGenerator<Service>;
+    type NameGenerator = crate::name_generator::default_name_generator::DefaultNameGenerator;
+    type Clock = clock::posix::PosixClock<Self::Event>;
 }
 
 impl crate::service::internal::ServiceInternal<Service> for Service {}

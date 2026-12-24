@@ -26,6 +26,10 @@ from trajectory.types.specs.ingestion.ingestion_create_session_params import (
   IngestionCreateSessionParams,
 )
 from trajectory.types.specs.ingestion.ingestion_finalize_params import IngestionFinalizeParams
+from trajectory.types.specs.ingestion.ingestion_validate_task_part_params import (
+  IngestionValidateTaskPartParams,
+)
+from trajectory.types.specs.task_spec_param import TaskSpecParam
 
 
 class Ingestion(APIResource):
@@ -140,6 +144,43 @@ class Ingestion(APIResource):
           "upload_method": upload_method,
         },
         IngestionAllocateUploadsParams,
+      ),
+      options=make_request_options(
+        extra_headers=extra_headers,
+        extra_query=extra_query,
+        extra_body=extra_body,
+        timeout=timeout,
+      ),
+    )
+
+  def validate_task_part(
+    self,
+    *,
+    tasks: Iterable[TaskSpecParam],
+    extra_headers: Headers | None = None,
+    extra_query: dict[str, Any] | None = None,
+    extra_body: dict[str, Any] | None = None,
+    timeout: float | httpx2.Timeout | None | NotGiven = not_given,
+  ) -> httpx2.Response:
+    """Validate task fields before upload. Cross-task and artifact checks run during ingestion.
+
+    Args:
+      extra_headers: Send extra headers
+
+      extra_query: Add additional query parameters to the request
+
+      extra_body: Add additional JSON properties to the request
+
+      timeout: Override the client-level default timeout for this request, in seconds
+    """
+    return self._post(
+      "/api/v1/specs/ingestion/task-parts/validate",
+      cast_to=None,
+      body=maybe_transform(
+        {
+          "tasks": tasks,
+        },
+        IngestionValidateTaskPartParams,
       ),
       options=make_request_options(
         extra_headers=extra_headers,
@@ -328,6 +369,7 @@ class IngestionWithRawResponse:
     self._resource = resource
     self.create_session = to_raw_response_wrapper(resource.create_session)
     self.allocate_uploads = to_raw_response_wrapper(resource.allocate_uploads)
+    self.validate_task_part = to_raw_response_wrapper(resource.validate_task_part)
     self.cancel = to_raw_response_wrapper(resource.cancel)
     self.finalize = to_raw_response_wrapper(resource.finalize)
     self.retrieve = to_raw_response_wrapper(resource.retrieve)

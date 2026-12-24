@@ -3,8 +3,8 @@
 //! placements), and the `workspace-active` follow that re-seeds in place.
 
 use super::control::{
-    command, command_with_generation, parse_cwd_token, parse_cwdhost_token, parse_pane_info,
-    MuxLines,
+    command, command_with_generation, pane_title, parse_cwd_token, parse_cwdhost_token,
+    parse_pane_info, MuxLines,
 };
 use super::lifecycle::{debug_log_active_workspace, query_active_workspace_pane};
 use super::stream::{chunk_for, forward, send_chunk};
@@ -45,51 +45,60 @@ pub(super) struct MirrorTarget {
     pub(super) cwd: Option<(String, Option<String>)>,
 }
 
-/// Status queries still unanswered, and how many of the next replies are older
+/// Status queries still unanswered, per pane, so a link that leaves a pane and
+/// returns still knows which of its replies are out of date.
+#[derive(Default)]
+pub(super) struct CwdPolls(HashMap<u32, PanePolls>);
+
+/// One pane's unanswered queries, and how many of the next replies are older
 /// than a row a re-seed or retarget has since read on its own connection.
 #[derive(Default)]
-pub(super) struct CwdPolls {
-    /// The pane the counted queries named. A query for a pane that died is
-    /// answered with an error and no row, so the counts restart per pane.
-    pane: u32,
+struct PanePolls {
     unanswered: u32,
     stale: u32,
 }
 
 impl CwdPolls {
     pub(super) fn sent(&mut self, pane: u32) {
-        if pane != self.pane {
-            *self = Self {
-                pane,
-                ..Self::default()
-            };
-        }
-        self.unanswered += 1;
+        self.0.entry(pane).or_default().unanswered += 1;
     }
 
     /// Take back the count of a query whose write failed.
-    fn unsent(&mut self) {
-        self.unanswered = self.unanswered.saturating_sub(1);
-        self.stale = self.stale.min(self.unanswered);
+    fn unsent(&mut self, pane: u32) {
+        if let Some(polls) = self.0.get_mut(&pane) {
+            polls.unanswered = polls.unanswered.saturating_sub(1);
+            polls.stale = polls.stale.min(polls.unanswered);
+        }
     }
 
-    /// A row newer than every query still unanswered was applied.
-    fn superseded(&mut self) {
-        self.stale = self.unanswered;
+    /// A row newer than every query still unanswered for `pane` was applied.
+    fn superseded(&mut self, pane: u32) {
+        if let Some(polls) = self.0.get_mut(&pane) {
+            polls.stale = polls.unanswered;
+        }
     }
 
-    /// [`CwdPolls::answered`] for a row naming the counted pane; other rows
-    /// count nothing.
+    /// Count the reply `row` is; `false` when its directory is out of date.
     fn answered_by(&mut self, row: &str) -> bool {
-        row.starts_with(&format!("%{} ", self.pane)) && self.answered()
+        let pane = row
+            .strip_prefix('%')
+            .and_then(|r| r.split(' ').next())
+            .and_then(|id| id.parse::<u32>().ok());
+        let Some((pane, polls)) = pane.and_then(|p| Some((p, self.0.get_mut(&p)?))) else {
+            return true;
+        };
+        polls.unanswered = polls.unanswered.saturating_sub(1);
+        let fresh = polls.stale == 0;
+        polls.stale = polls.stale.saturating_sub(1);
+        if polls.unanswered == 0 {
+            self.0.remove(&pane);
+        }
+        fresh
     }
 
-    /// Count one reply; `false` when its directory is out of date.
-    fn answered(&mut self) -> bool {
-        self.unanswered = self.unanswered.saturating_sub(1);
-        let fresh = self.stale == 0;
-        self.stale = self.stale.saturating_sub(1);
-        fresh
+    #[cfg(test)]
+    fn unanswered(&self, pane: u32) -> u32 {
+        self.0.get(&pane).map_or(0, |polls| polls.unanswered)
     }
 }
 
@@ -109,6 +118,8 @@ pub(super) struct MirrorLink {
     pub(super) target: Mutex<MirrorTarget>,
     /// Orders the status poll's directory against newer rows.
     pub(super) cwd_polls: Mutex<CwdPolls>,
+    /// The daemon's `upload-commit` takes a drop cell.
+    pub(super) drop_commits: bool,
     /// Set at creation: only [`ACTIVE_WORKSPACE_SESSION_ID`](super::ACTIVE_WORKSPACE_SESSION_ID) mirrors
     /// re-resolve on `%workspaces-changed`; `pane-N` mirrors stay pinned.
     pub(super) follows_active: bool,
@@ -417,7 +428,7 @@ impl MirrorLink {
             if writeln!(writer, "pane-info -t %{pane} -M").is_ok() {
                 let _ = writer.flush();
             } else {
-                self.cwd_polls.lock().unsent();
+                self.cwd_polls.lock().unsent(pane);
             }
         }
     }
@@ -431,7 +442,8 @@ pub(super) fn query_viewer_status(link: &MirrorLink) -> io::Result<()> {
     let pane = link.pane();
     // Counted before the write, as in `wake_drain`.
     link.cwd_polls.lock().sent(pane);
-    writeln!(writer, "pane-info -t %{pane} -M").inspect_err(|_| link.cwd_polls.lock().unsent())?;
+    writeln!(writer, "pane-info -t %{pane} -M")
+        .inspect_err(|_| link.cwd_polls.lock().unsent(pane))?;
     writer.flush()
 }
 
@@ -480,6 +492,8 @@ struct WorkspaceTarget {
     /// The `pane-info -M` reply line, re-parsed into the viewer-status
     /// snapshot the viewers of the new pane start from.
     status_line: String,
+    /// The new pane's title, empty when it has none.
+    title: String,
     /// The `refresh-client -t %NEW -G` replay's screen part — the reply
     /// with its graphics section split off.
     screen: String,
@@ -662,9 +676,11 @@ fn resolve_workspace_target(
         .and_then(|l| parse_pane_info(l))
         .ok_or_else(|| io::Error::other(format!("bad pane-info reply {info:?}")))?;
     let status_line = info.first().cloned().unwrap_or_default();
+    let title = pane_title(&mut writer, &reader, pane, timeout)?;
     let seed = seed_reply(&mut writer, &reader, pane, timeout)?;
     let (screen, graphics) = split_graphics_seed(&seed.0);
     Ok(Some(WorkspaceTarget {
+        title,
         session,
         pane,
         window,
@@ -701,9 +717,11 @@ fn apply_workspace_target(
     let mut batches = Vec::new();
     let mut resized = false;
     let had_badge;
+    let retitled;
     let ingested: Vec<u64>;
     {
         let mut term = link.terminal.write();
+        let old_title = term.title().to_string();
         term.reset();
         // The reset keeps the badge and the colors, and the seed names
         // neither.
@@ -720,6 +738,8 @@ fn apply_workspace_target(
         let seeded = default_tab_stops(target.cols) + RESET_COLORS + &target.screen;
         batches.push(term.process_deferred(seeded.as_bytes()));
         term.drain_responses();
+        term.set_title(target.title.clone());
+        retitled = old_title != target.title;
         ingested = ingest_graphics_seed(&mut term, &target.graphics);
         // The re-seed's export generation re-arms the fence: chunks the
         // daemon stamped at or before this replay are on the screen just
@@ -788,7 +808,7 @@ fn apply_workspace_target(
             None => (None, None),
         }
     };
-    link.cwd_polls.lock().superseded();
+    link.cwd_polls.lock().superseded(target.pane);
     link.set_target(MirrorTarget {
         pane: target.pane,
         window: target.window.clone(),
@@ -837,6 +857,11 @@ fn apply_workspace_target(
             OutputChunk::resize(target.cols as u16, target.rows as u16),
         );
     }
+    if retitled {
+        if let Some(server) = server.as_ref().and_then(std::sync::Weak::upgrade) {
+            server.send_to_session(session_id, ServerMessage::title(target.title));
+        }
+    }
     // The old pane's partial UTF-8 and parser state cannot carry over.
     link.pending_utf8.lock().clear();
     let tabs = default_tab_stops(target.cols);
@@ -880,6 +905,16 @@ fn same_screen(mirror: &str, pane: &str) -> bool {
     my_screen == their_screen
         && (common > 0 || mine.len() == theirs.len())
         && mine[mine.len() - common..] == theirs[theirs.len() - common..]
+}
+
+/// The pane's replay as a mirror that was fed it exports it. The pane keeps a
+/// history row at the width it scrolled off at, and a narrower mirror wraps it.
+pub(super) fn redrawn(term: &Terminal, replay: &str) -> String {
+    let (cols, rows) = term.size();
+    let mut drawn = Terminal::with_scrollback(cols, rows, term.grid().max_scrollback());
+    drawn.set_cell_border_features(term.cell_border_features());
+    drawn.process(replay.as_bytes());
+    drawn.export_screen_restore_sequence()
 }
 
 /// What a reset drops and a replay does not name, as the sequences that set it
@@ -931,9 +966,11 @@ pub(super) fn apply_resize_seed(link: &Arc<MirrorLink>, reply: &[String], genera
             && term.unfinished_character().is_empty()
             && !term.synchronized_updates()
             && link.pending_utf8.lock().is_empty()
-            && same_screen(&term.export_screen_restore_sequence(), &screen)
         {
-            return;
+            let mine = term.export_screen_restore_sequence();
+            if same_screen(&mine, &screen) || same_screen(&mine, &redrawn(&term, &screen)) {
+                return;
+            }
         }
         let kept = unreplayed_state(&term);
         term.reset();
@@ -998,9 +1035,11 @@ pub(super) fn reseed_after_respawn(
             .and_then(|l| parse_pane_info(l))
             .ok_or_else(|| io::Error::other(format!("bad pane-info reply {info:?}")))?;
         let status_line = info.first().cloned().unwrap_or_default();
+        let title = pane_title(&mut writer, &reader, pane, timeout)?;
         let seed = seed_reply(&mut writer, &reader, pane, timeout)?;
         let (screen, graphics) = split_graphics_seed(&seed.0);
         Ok(WorkspaceTarget {
+            title,
             session: String::new(),
             pane,
             window,
@@ -1199,6 +1238,7 @@ mod retarget_tests {
                 screen: "retargeted".to_string(),
                 graphics: Vec::new(),
                 generation: None,
+                title: String::new(),
             },
         );
 
@@ -1266,6 +1306,7 @@ mod retarget_tests {
                 screen: "retargeted".to_string(),
                 graphics: Vec::new(),
                 generation: None,
+                title: String::new(),
             },
         );
 
@@ -1285,6 +1326,31 @@ mod retarget_tests {
         assert_eq!(viewer.screen.get_tab_stops(), pane, "viewer");
         viewer.screen.process(b"\r\t");
         assert_eq!(viewer.screen.cursor().col, 8);
+    }
+
+    #[test]
+    fn a_reseed_takes_the_new_panes_title() {
+        let link = buffering_link();
+        link.terminal.write().set_title("old".to_string());
+
+        apply_workspace_target(
+            &link,
+            "s",
+            &None,
+            WorkspaceTarget {
+                session: String::new(),
+                pane: 2,
+                window: "@0".to_string(),
+                cols: 80,
+                rows: 24,
+                status_line: String::new(),
+                screen: String::new(),
+                graphics: Vec::new(),
+                generation: None,
+                title: "next".to_string(),
+            },
+        );
+        assert_eq!(link.terminal.read().title(), "next");
     }
 
     /// A respawn re-seed whose row has the new directory, with a reply from
@@ -1315,6 +1381,7 @@ mod retarget_tests {
                 screen: String::new(),
                 graphics: Vec::new(),
                 generation: None,
+                title: String::new(),
             },
         );
         assert!(apply_polled_row(&link, "%1 @0 80x24 cwd=L29sZA==", "%1 ").is_none());
@@ -1336,7 +1403,40 @@ mod retarget_tests {
         let link = buffering_link();
         link.cwd_polls.lock().sent(1);
         assert!(apply_polled_row(&link, "%1 @0 80x24 cwd=L29sZA==", "%2 ").is_none());
-        assert_eq!(link.cwd_polls.lock().unanswered, 0);
+        assert_eq!(link.cwd_polls.lock().unanswered(1), 0);
+    }
+
+    /// The link goes from pane 1 to 2 and back while a reply from the first
+    /// visit is unread. That reply must not replace the directory the return
+    /// read, and the next one must.
+    #[test]
+    fn a_reply_from_an_earlier_visit_does_not_restore_the_old_directory() {
+        let link = buffering_link();
+        let visit = |pane: u32, cwd: &str| {
+            let target = WorkspaceTarget {
+                session: String::new(),
+                pane,
+                window: "@0".to_string(),
+                cols: 80,
+                rows: 24,
+                status_line: format!("%{pane} @0 80x24 cwd={cwd}"),
+                screen: String::new(),
+                graphics: Vec::new(),
+                generation: None,
+                title: String::new(),
+            };
+            apply_workspace_target(&link, "s", &None, target);
+        };
+        link.cwd_polls.lock().sent(1);
+        visit(2, "L290aGVy");
+        link.cwd_polls.lock().sent(2);
+        visit(1, "L25ldw==");
+        link.cwd_polls.lock().sent(1);
+
+        assert!(apply_polled_row(&link, "%1 @0 80x24 cwd=L29sZA==", "%1 ").is_none());
+        assert!(apply_polled_row(&link, "%2 @0 80x24 cwd=L290aGVy", "%1 ").is_none());
+        let update = apply_polled_row(&link, "%1 @0 80x24 cwd=L21vdmVk", "%1 ");
+        assert_eq!(update.map(|u| u.new).as_deref(), Some("/moved"));
     }
 
     /// A query must be counted before its line is written, or the drain can
@@ -1381,7 +1481,7 @@ mod retarget_tests {
                 .expect("timeout");
             assert!(daemon.read(&mut bytes).expect("query line") > 0);
         }
-        assert_eq!(link.cwd_polls.lock().unanswered, 2);
+        assert_eq!(link.cwd_polls.lock().unanswered(link.pane()), 2);
     }
 
     /// The old pane's badge and colors stay behind; a viewer's theme returns.
@@ -1427,6 +1527,7 @@ mod retarget_tests {
                 screen: "retargeted".to_string(),
                 graphics: Vec::new(),
                 generation: None,
+                title: String::new(),
             },
         );
 

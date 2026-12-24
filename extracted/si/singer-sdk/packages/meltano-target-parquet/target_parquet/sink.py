@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import sys
 import typing as t
 
 from singer_sdk.sinks import BatchSink
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
+
 
 try:
     import pyarrow as pa
@@ -47,7 +54,7 @@ def _json_schema_to_arrow_fields(
     return fields
 
 
-def _json_type_to_arrow_field(  # noqa: PLR0911
+def _json_type_to_arrow_field(  # noqa: PLR0911  # ruff: ignore[complex-structure, too-many-branches]
     schema_type: dict[str, t.Any],
 ) -> pa.DataType:
     """Convert a JSON Schema to an Arrow struct.
@@ -59,6 +66,7 @@ def _json_type_to_arrow_field(  # noqa: PLR0911
         An Arrow struct.
     """
     property_type = schema_type.get("type")
+    string_format = schema_type.get("format")
 
     if isinstance(property_type, list):
         try:
@@ -76,7 +84,15 @@ def _json_type_to_arrow_field(  # noqa: PLR0911
         return pa.struct(_json_schema_to_arrow_fields(schema_type))
 
     if main_type == "string":
-        return pa.string()
+        match string_format:
+            case "date-time":
+                return pa.timestamp("ms", tz="UTC")
+            case "date":
+                return pa.date32()
+            case "time":
+                return pa.time32("ms")
+            case _:
+                return pa.string()
 
     if main_type == "integer":
         return pa.int64()
@@ -98,6 +114,7 @@ class ParquetSink(BatchSink):
 
     max_size = 100000  # Max records to write in any batch
 
+    @override
     def process_batch(self, context: dict) -> None:
         """Write any prepped records out and return only once fully written."""
         records_to_drain = context["records"]

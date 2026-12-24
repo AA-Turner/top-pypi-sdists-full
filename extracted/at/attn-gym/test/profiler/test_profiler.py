@@ -50,9 +50,7 @@ def _kernel_full(prof_buf: cute.Tensor, max_events: cutlass.Int32):
                 event_stop(prof_buf, bidx, Int32(i), start, Int32(1), Int32(1), max_events)
             else:
                 payload = (Int32(i) - 4) * Int32(1000) + bidx
-                event_stop(
-                    prof_buf, bidx, Int32(i), start, Int32(2), Int32(1), max_events, payload
-                )
+                event_stop(prof_buf, bidx, Int32(i), start, Int32(2), Int32(1), max_events, payload)
 
 
 @cute.jit()
@@ -83,9 +81,7 @@ def test_full_record_roundtrip(tmp_path):
         else:
             assert (r.name, r.payload) == ("item", (r.slot - 4) * 1000 + r.cta[0])
     slices = read_slices(trace_path)
-    assert {(s.process, s.track) for s in slices} == {
-        (f"Block {block}", "warp 1") for block in range(NUM_BLOCKS)
-    }
+    assert {(s.process, s.track) for s in slices} == {(f"Block {block}", "warp 1") for block in range(NUM_BLOCKS)}
     assert sorted(s.args["payload"] for s in slices if "payload" in s.args) == sorted(
         r.payload for r in ranges if r.payload is not None
     )
@@ -106,37 +102,7 @@ def _kernel_compact_gmem(prof_buf: cute.Tensor, max_events: cutlass.Int32):
 
 @cute.jit()
 def _launch_compact_gmem(prof_buf, max_events):
-    _kernel_compact_gmem(prof_buf, max_events).launch(
-        grid=(NUM_BLOCKS, 1, 1), block=(THREADS, 1, 1)
-    )
-
-
-def test_compact_gmem_roundtrip(tmp_path):
-    """Compact records decode with their static slots; the trace has one track per tag."""
-    trace_path = tmp_path / "compact_gmem.pftrace"
-    with profile_session(
-        max_events_per_unit=NUM_ITERS + 1,
-        num_units=(NUM_BLOCKS, "Block"),
-        tag_names=[f"t{i}" for i in range(NUM_ITERS)],
-        compact=True,
-        expected_events_per_unit=NUM_ITERS,
-        trace_path=trace_path,
-    ) as session:
-        _launch_compact_gmem(
-            from_dlpack(session.prof.tensor), Int32(session.prof.max_events_per_unit)
-        )
-
-    ranges = session.ranges
-    assert len(ranges) == NUM_BLOCKS * NUM_ITERS
-    for unit in range(NUM_BLOCKS):
-        assert {r.slot for r in ranges if r.cta == (unit,)} == set(range(NUM_ITERS))
-    for r in ranges:
-        # Anchors put all ranges near the same 64-bit timer band.
-        assert r.start_ns > (1 << 40), "start_ns should be a reconstructed 64-bit globaltimer"
-    slices = read_slices(trace_path)
-    assert {(s.process, s.track, s.args["slot"]) for s in slices} == {
-        (f"Block {r.cta[0]}", r.name, r.slot) for r in ranges
-    }
+    _kernel_compact_gmem(prof_buf, max_events).launch(grid=(NUM_BLOCKS, 1, 1), block=(THREADS, 1, 1))
 
 
 def test_expected_event_count_validation_rejects_missing_events():
@@ -151,9 +117,7 @@ def test_expected_event_count_validation_rejects_missing_events():
             expected_events_per_unit=NUM_ITERS + 1,
         ) as session,
     ):
-        _launch_compact_gmem(
-            from_dlpack(session.prof.tensor), Int32(session.prof.max_events_per_unit)
-        )
+        _launch_compact_gmem(from_dlpack(session.prof.tensor), Int32(session.prof.max_events_per_unit))
 
 
 # Compact 1xi64 smem mode (the cheap-hot-path variant)
@@ -185,31 +149,37 @@ def _kernel_compact_smem(prof_gmem: cute.Tensor, max_events: cutlass.Int32):
 
 @cute.jit()
 def _launch_compact_smem(prof_gmem, max_events):
-    _kernel_compact_smem(prof_gmem, max_events).launch(
-        grid=(NUM_BLOCKS, 1, 1), block=(THREADS, 1, 1)
-    )
+    _kernel_compact_smem(prof_gmem, max_events).launch(grid=(NUM_BLOCKS, 1, 1), block=(THREADS, 1, 1))
 
 
-def test_compact_smem_roundtrip():
-    """Shared-memory records flush to global memory and decode like records written there."""
+@pytest.mark.parametrize(
+    "launch,capacity",
+    [(_launch_compact_gmem, NUM_ITERS + 1), (_launch_compact_smem, NUM_ITERS)],
+    ids=["gmem", "smem"],
+)
+def test_compact_record_roundtrip(tmp_path, launch, capacity):
+    """Records flushed from shared memory decode like those written directly to global memory.
+    Both keep their static slots and emit one trace track per tag.
+    """
+    trace_path = tmp_path / "compact.pftrace"
     with profile_session(
-        max_events_per_unit=NUM_ITERS,
+        max_events_per_unit=capacity,
         num_units=(NUM_BLOCKS, "Block"),
         tag_names=[f"t{i}" for i in range(NUM_ITERS)],
         compact=True,
+        expected_events_per_unit=NUM_ITERS,
+        trace_path=trace_path,
     ) as session:
-        _launch_compact_smem(
-            from_dlpack(session.prof.tensor), Int32(session.prof.max_events_per_unit)
-        )
+        launch(from_dlpack(session.prof.tensor), Int32(capacity))
 
-    ranges = session.ranges
-    assert len(ranges) == NUM_BLOCKS * NUM_ITERS
-    assert {r.cta for r in ranges} == {(unit,) for unit in range(NUM_BLOCKS)}
-    assert {r.name for r in ranges} == {f"t{i}" for i in range(NUM_ITERS)}
-    for unit in range(NUM_BLOCKS):
-        assert {r.slot for r in ranges if r.cta == (unit,)} == set(range(NUM_ITERS))
-    for r in ranges:
-        assert r.start_ns > (1 << 40)
+    expected = {((b,), i, f"t{i}") for b in range(NUM_BLOCKS) for i in range(NUM_ITERS)}
+    assert len(session.ranges) == len(expected)
+    assert {(r.cta, r.slot, r.name) for r in session.ranges} == expected
+    # Anchors put all ranges near the same 64-bit timer band.
+    assert all(r.start_ns > (1 << 40) for r in session.ranges)
+    assert {(s.process, s.track, s.args["slot"]) for s in read_slices(trace_path)} == {
+        (f"Block {b}", name, slot) for (b,), slot, name in expected
+    }
 
 
 # Out-of-range slots are dropped, not written over neighboring records
@@ -233,9 +203,7 @@ def _launch_compact_slots(prof_buf, max_events):
 
 
 def test_compact_out_of_range_slots_are_dropped():
-    with profile_session(
-        max_events_per_unit=2, num_units=2, tag_names=["t"], compact=True
-    ) as session:
+    with profile_session(max_events_per_unit=2, num_units=2, tag_names=["t"], compact=True) as session:
         _launch_compact_slots(from_dlpack(session.prof.tensor), Int32(2))
     # Block 0 records slot 0 of unit 1 twice; block 1's slots -1 and 2 of unit 0 are dropped.
     assert [(r.cta, r.slot) for r in session.ranges] == [((1,), 0)]
@@ -274,9 +242,7 @@ def _launch_compact_smem_slot(prof_gmem, out):
 
 def test_compact_smem_slot_past_the_slice_is_dropped():
     out = torch.zeros(1, dtype=torch.int64, device="cuda")
-    with profile_session(
-        max_events_per_unit=1, num_units=1, tag_names=["t"], compact=True
-    ) as session:
+    with profile_session(max_events_per_unit=1, num_units=1, tag_names=["t"], compact=True) as session:
         _launch_compact_smem_slot(from_dlpack(session.prof.tensor), from_dlpack(out))
     assert session.ranges == []
     assert out.item() == SENTINEL

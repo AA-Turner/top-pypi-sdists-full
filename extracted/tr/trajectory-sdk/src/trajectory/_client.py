@@ -10,6 +10,7 @@ import httpx2
 
 from trajectory._base_client import (
   _AUTH_ORIGIN_EXTENSION,
+  _ORIGIN_BOUND_HEADERS,
   DEFAULT_MAX_RETRIES,
   APIClient,
   _merge_headers,
@@ -124,9 +125,7 @@ class Client(APIClient):
     ):
       copied_api_key = ""
       headers = {
-        name: value
-        for name, value in headers.items()
-        if name.lower() not in {"x-api-key", "authorization", "x-model-endpoint-access-token"}
+        name: value for name, value in headers.items() if name.lower() not in _ORIGIN_BOUND_HEADERS
       }
     if api_key is not None:
       copied_api_key = api_key
@@ -154,7 +153,7 @@ class Client(APIClient):
   def _send_request(self, request: httpx2.Request, stream: bool = False) -> httpx2.Response:
     request.extensions[_AUTH_ORIGIN_EXTENSION] = self._credential_origin
     if self._discard_transport_auth:
-      for header in ("Authorization", "X-API-Key", "X-Model-Endpoint-Access-Token", "Cookie"):
+      for header in (*_ORIGIN_BOUND_HEADERS, "Cookie"):
         request.headers.pop(header, None)
       if self.api_key:
         request.headers["X-API-Key"] = self.api_key

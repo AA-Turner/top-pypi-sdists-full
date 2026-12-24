@@ -34,13 +34,23 @@ from functools import partial
 from typing import Any
 
 from muxtower.auth.ports import CLI_TOKEN_NAME
-from muxtower.errors import Conflict, Invalid, NotFound, box_taken, input_disabled
+from muxtower.errors import (
+    NOT_SEEN,
+    Conflict,
+    Invalid,
+    NotFound,
+    box_in_shell,
+    box_not_known,
+    box_taken,
+    input_disabled,
+)
 from muxtower.infra.bus import EventBus
 from muxtower.runtimes.errors import OWNERS, SAID, ErrorKind
 from muxtower.runtimes.models import AgentState
 from muxtower.sessions.directory import SessionDirectory, by_remote_control
 from muxtower.sessions.failures import prompt_digest
 from muxtower.sessions.models import Session
+from muxtower.sessions.unseen import Unseen
 from muxtower.teams.heads import (
     EVENT,
     TASK,
@@ -53,7 +63,7 @@ from muxtower.teams.heads import (
 from muxtower.teams.ports import HeldReason, Task, TaskRepository
 from muxtower.teams.releases import Releases
 from muxtower.teams.service import Member, TeamService
-from muxtower.terminal.models import SendInput
+from muxtower.terminal.models import Sender, SendInput
 
 logger = logging.getLogger("muxtower.teams")
 
@@ -64,6 +74,9 @@ RETRY_SECONDS = 30.0  # held tasks are tried again this often, besides on a new 
 MISSING_SECONDS = 120.0  # a receiver not found is waited for this long before its task is undeliverable
 EXCERPT_CHARS = 200  # how much of a task not delivered is quoted back
 BOUNCE_LABEL = "muxtower event"  # who a task back about one not delivered is from (`bounce`)
+WAITS = frozenset({  # still held (`_send`)
+    "waiting", "box_taken", "box_in_shell", "input_disabled", "box_not_known", "failed",
+})  # fmt: skip
 READY_SECONDS = 120.0  # how long a session just started again is waited for to be idle (`after_start`)
 
 
@@ -83,11 +96,22 @@ def box_note(name: str, receiver: Session | None) -> str:
     return f"{name}'s input box holds text (a draft or a message not sent): it gets the task once the box is empty"
 
 
+def shell_note(name: str) -> str:
+    return (
+        f"{name}'s input box is in shell mode, where the task would run as a command: it gets the task once shell mode "
+        "is left there and the box is empty"
+    )
+
+
 def disabled_note(name: str) -> str:
     return (
         f"{name}'s input box takes no messages now (its terminal shows a sub-agent, or something to answer or wait "
         "for): it gets the task once the box takes them again"
     )
+
+
+def unseen_note(name: str) -> str:
+    return f"{name}: {NOT_SEEN}. It gets the task by itself once the box shows, empty"
 
 
 def held_note(task: Task, receiver: Session | None) -> str | None:
@@ -97,8 +121,12 @@ def held_note(task: Task, receiver: Session | None) -> str | None:
     name = receiver.name if receiver else task.to_id
     if task.held_reason == HeldReason.INPUT_BOX:
         return box_note(name, receiver)
+    if task.held_reason == HeldReason.INPUT_BOX_SHELL:
+        return shell_note(name)
     if task.held_reason == HeldReason.INPUT_DISABLED:
         return disabled_note(name)
+    if task.held_reason == HeldReason.INPUT_BOX_NOT_KNOWN:
+        return unseen_note(name)
     if task.held_reason == HeldReason.PROMPT:
         return f"{name} is waiting on the owner (a prompt): it gets the task as soon as that is answered"
     if task.held_reason == HeldReason.ERROR:
@@ -126,6 +154,11 @@ def undelivered_text(task: Task, why: str) -> tuple[str, str]:
 def corrected_text(task: Task) -> tuple[str, str]:
     """The owner's push once a task said not delivered went (`TaskService.corrected`)."""
     return f"Task delivered to {task.to_id} after all", f"From {task.from_label}: {excerpt(task.text)}"
+
+
+def waiting_text(session_id: str) -> tuple[str, str]:
+    """The owner's push about what waits for a session whose input box is not seen (`sessions/unseen.py`)."""
+    return f"Messages for {session_id} wait", f"{NOT_SEEN[0].upper()}{NOT_SEEN[1:]}. They go once it shows, empty."
 
 
 def stuck_text(session_id: str) -> tuple[str, str]:
@@ -168,6 +201,8 @@ class TaskService:
         # The owner told of a task not delivered whose sender cannot be (a device, a trigger, the Inbox, a session
         # gone): (the task, why). Set by the app (a push); unset: logged only.
         self.undelivered: Callable[[Task, str], None] = lambda task, why: None
+        self.unseen = Unseen(lambda: self.clock())  # tasks that wait for an input box that is not seen, by their id
+        self.waiting: Callable[[Task], None] = lambda task: None  # the owner told of one of theirs (set by the app)
         self.clock: Callable[[], float] = time.monotonic
         # The owner told that a task said not delivered went after all (set by the app: a push).
         self.corrected: Callable[[Task], None] = lambda task: None
@@ -318,15 +353,32 @@ class TaskService:
             queues[task.to_id].append(task)
         for to_id, queue in queues.items():
             session = self.directory.find(to_id)
-            for task in queue:
+            for at, task in enumerate(queue):
                 outcome = self._send(task, session)
                 self._answer(task.id, outcome)
-                if outcome in ("waiting", "box_taken", "input_disabled", "failed"):
+                if outcome == "box_not_known":
+                    for behind in queue[at:]:
+                        self._tell_unseen(behind, session)
+                elif outcome in WAITS:
+                    for behind in queue[at + 1 :]:  # they waited for the box: it is something else now
+                        if behind.held_reason == HeldReason.INPUT_BOX_NOT_KNOWN:
+                            self._held(behind, None)
+                if outcome in WAITS:
                     break  # the rest of this receiver's queue waits behind it
+
+    def _tell_unseen(self, task: Task, session: Session | None) -> None:
+        """A task that waits, or waits behind one that does, for an input box that is not seen: its sender is told
+        once, after a while (`Unseen`). Not that it failed: it is still held, and goes by itself."""
+        self._held(task, HeldReason.INPUT_BOX_NOT_KNOWN)
+        if self.unseen.due(str(task.id)):
+            name = f"{session.name} ({session.id})" if session else task.to_id
+            told = f"Your task {task.id} to {name} waits. {unseen_note(session.name if session else task.to_id)}."
+            self._say(task, f"{told} Do not send it again.", partial(self.waiting, task))
 
     def _send(self, task: Task, session: Session | None) -> str:
         """Blocking. delivered, undeliverable, waiting (on the owner), box_taken (its input box holds text),
-        input_disabled (it takes no message now) or failed: the last four, it stays held."""
+        box_in_shell (it is in shell mode), input_disabled (it takes no message now), box_not_known (the box is not
+        seen) or failed: the last six, it stays held."""
         if session is None:
             since = self._missing.setdefault(task.id, self.clock())
             if self.clock() - since < MISSING_SECONDS:  # not listed (yet, again): its source may be catching up
@@ -354,7 +406,7 @@ class TaskService:
 
         def send() -> bool:
             if by_remote_control(session):
-                self.directory.send_input(session.id, body)
+                self.directory.send_input(session.id, body, sender=Sender.TEAM)
                 return True
             return self.directory.send_if_no_dialog(session.id, body)
 
@@ -363,12 +415,18 @@ class TaskService:
                 self._held(task, HeldReason.ERROR if failed else HeldReason.PROMPT)
                 return "waiting"
         except Exception as exc:  # noqa: BLE001 - held, and tried again: the loop must go on
+            if box_in_shell(exc):
+                self._held(task, HeldReason.INPUT_BOX_SHELL)
+                return "box_in_shell"
             if box_taken(exc):
                 self._held(task, HeldReason.INPUT_BOX)
                 return "box_taken"
             if input_disabled(exc):
                 self._held(task, HeldReason.INPUT_DISABLED)
                 return "input_disabled"
+            if box_not_known(exc):
+                self._held(task, HeldReason.INPUT_BOX_NOT_KNOWN)
+                return "box_not_known"
             logger.warning("task %s to %s not delivered yet: %s", task.id, session.id, exc)
             self._held(task, None)  # the box (or a prompt) was not what held it this time: nothing known now
             return "failed"
@@ -381,6 +439,7 @@ class TaskService:
                 " Do not send it again: muxtower presses Enter on it again before the next message, the owner can "
                 "send it too, and you are told if it goes.",
             )
+        self.unseen.look(str(task.id), seen=True)
         task.status, task.delivered_at, task.held_reason = "delivered", datetime.now(UTC), None
         task.prompt = prompt_digest(message)
         error = session.pending.error if failed and session.pending else None
@@ -427,6 +486,7 @@ class TaskService:
         """Marked so, and said: to its sender, a session still there (a task back), else to the owner. `then`:
         what the sender should do about it, said after the task's words."""
         self._missing.pop(task.id, None)
+        self.unseen.look(str(task.id), seen=True)
         said = excerpt(task.text)
         task.status = "undeliverable"
         self.repo.update(task)
@@ -444,6 +504,7 @@ class TaskService:
 
     def _held(self, task: Task, reason: HeldReason | None) -> None:
         """Kept on the task, and said once (not at every round) while the reason stays. None: no reason known."""
+        self.unseen.look(str(task.id), seen=reason != HeldReason.INPUT_BOX_NOT_KNOWN)
         if task.held_reason == reason:
             return
         if reason is not None:
@@ -485,7 +546,8 @@ class TaskService:
                 except Exception:
                     logger.exception("could not deliver held tasks")
                 try:
-                    await asyncio.wait_for(self._wake.wait(), RETRY_SECONDS)
+                    due = self.unseen.next_due()  # someone to be told by then
+                    await asyncio.wait_for(self._wake.wait(), RETRY_SECONDS if due is None else min(due, RETRY_SECONDS))
                 except TimeoutError:
                     pass
                 self._wake.clear()

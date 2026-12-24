@@ -40,20 +40,16 @@ _BACKEND_EXPORTS = {
     # over them. Ownership plans live in attn_gym.linear.context_parallel.
     "ChunkKDASaved": "attn_gym.linear.kda.stages",
     "ChunkKDAWarpdriveSaved": "attn_gym.linear.kda.stages",
-    "ChunkKDACudnnSaved": "attn_gym.linear.kda.stages",  # deprecated alias
     "chunk_kda_prepare": "attn_gym.linear.kda.stages",
     "chunk_kda_prepare_backward": "attn_gym.linear.kda.stages",
     "context_parallel_kda": "attn_gym.linear.kda.context_parallel",
 }
-# Backward compat: these moved to attn_gym.linear.short_conv, whose own lazy resolution supplies
-# the error message; import them from attn_gym.linear instead.
+# Backward compat: these moved to attn_gym.linear.short_conv, which exports the operations eagerly and
+# supplies its own error message for register_activation; import them from attn_gym.linear instead.
 _SHORT_CONV_BC = {
-    name: "attn_gym.linear.short_conv"
-    for name in ("causal_conv1d", "causal_conv1d_decode", "register_activation")
+    name: "attn_gym.linear.short_conv" for name in ("causal_conv1d", "causal_conv1d_decode", "register_activation")
 }
-__getattr__ = lazy_exports(
-    __name__, _BACKEND_EXPORTS | _SHORT_CONV_BC, requirement="CUDA kernel backends"
-)
+__getattr__ = lazy_exports(__name__, _BACKEND_EXPORTS | _SHORT_CONV_BC, requirement="CUDA kernel backends")
 
 
 __all__ = sorted(  # noqa: PLE0605 -- backend exports resolve lazily

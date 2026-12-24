@@ -103,6 +103,7 @@ __all__ = (
     "AssociatedSystemOutputTypeDef",
     "AssociatedSystemTypeDef",
     "AssociatedSystemUnionTypeDef",
+    "AttributedResourceTypeDef",
     "AvailabilitySloTypeDef",
     "CreateAssertionRequestTypeDef",
     "CreateAssertionResponseTypeDef",
@@ -494,6 +495,13 @@ class AssociatedSystemTypeDef(TypedDict):
     systemArn: str
     systemName: NotRequired[str]
     userJourneyIds: NotRequired[Sequence[str]]
+
+class AttributedResourceTypeDef(TypedDict):
+    identifier: str
+    resourceType: str
+    awsRegion: str
+    queryCount: int
+    name: NotRequired[str]
 
 class AvailabilitySloTypeDef(TypedDict):
     target: NotRequired[float]
@@ -1081,6 +1089,7 @@ class PolicySharingRevokedMetadataTypeDef(TypedDict):
 class QueryDataPointTypeDef(TypedDict):
     timestamp: datetime
     queryCount: int
+    attributedResourceCount: NotRequired[int]
 
 class S3ReportOutputConfigurationTypeDef(TypedDict):
     bucketPath: str
@@ -2193,6 +2202,8 @@ class DependencySummaryTypeDef(TypedDict):
     criticality: DependencyCriticalityType
     provider: NotRequired[str]
     comment: NotRequired[str]
+    topAttributedResources: NotRequired[list[AttributedResourceTypeDef]]
+    attributedResourceCount: NotRequired[int]
 
 class ServiceReportConfigurationOutputTypeDef(TypedDict):
     reportOutputs: list[ReportOutputConfigurationTypeDef]

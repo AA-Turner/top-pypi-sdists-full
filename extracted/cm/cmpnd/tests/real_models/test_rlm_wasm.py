@@ -64,6 +64,7 @@ import requests
 from dspy.predict.rlm import RLM
 
 import cmpnd
+from cmpnd_ingest.endpoints import Endpoints
 from tests.e2e.helpers import named_program, platform_client
 from tests.real_models import _provider
 from tests.real_models._reliability import (
@@ -228,7 +229,7 @@ PORTFOLIO_TOTAL = sum(RATES[code] * units for code, units in HOLDINGS)
 
 def _deployment_is_ready(deployment: str) -> None:
     resp = requests.get(
-        f"{PLATFORM_ENDPOINT}/api/v1/deployments/{deployment}",
+        Endpoints(PLATFORM_ENDPOINT, PLATFORM_API_KEY).url("GET", f"/api/v1/deployments/{deployment}"),
         headers={"X-API-Key": PLATFORM_API_KEY or ""},
         timeout=30,
     )

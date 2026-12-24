@@ -91,8 +91,8 @@ pub(crate) fn analyze_file(
     let syntax_error = |line: u32, column: u32, name: String| {
         Finding::new(path.to_path_buf(), line, column, Rule::InvalidSyntax, name)
     };
-    // A file that cannot be read, such as a given path that does not exist, has its own code, as
-    // ruff's `io-error`. A file that is read but cannot be decoded is a syntax error, as in Python.
+    // A file that cannot be read, such as a given path that does not exist, has its own code,
+    // `io-error`. A file that is read but cannot be decoded is a syntax error, as in Python.
     let bytes = std::fs::read(path).map_err(|error| Finding {
         code: Rule::IoError,
         ..syntax_error(1, 1, error.to_string())
@@ -110,7 +110,8 @@ pub(crate) fn analyze_file(
     let positions = SourcePositions::new(&text);
     let parsed = ruff_python_parser::parse_module(&text).map_err(|error| {
         let (line, column) = positions.line_column(error.location.start());
-        syntax_error(line, column, error.error.to_string())
+        let (end_line, end_column) = positions.line_column(error.location.end());
+        syntax_error(line, column, error.error.to_string()).ending_at(end_line, end_column)
     })?;
 
     let (definitions, mut references, hints) = walk_module(parsed.syntax(), &positions, false);

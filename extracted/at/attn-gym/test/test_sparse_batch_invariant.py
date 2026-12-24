@@ -11,7 +11,8 @@ from attn_gym.sparse import (
 )
 from attn_gym.testing import cumulative_sequence_offsets
 from attn_gym.testing.gather_attn import make_gather_attn_test_inputs, make_inputs
-from attn_gym.testing.paged_decode import make_paged_sparse_decode_inputs
+from attn_gym.testing.kda import relative_rms_error
+from attn_gym.testing.paged_decode import make_paged_sparse_decode_inputs, paged_decode_op_args
 
 OPTIONS = {"batch_invariant": True}
 CUDA = torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 8
@@ -34,16 +35,11 @@ def test_paged_batch_bits_and_reference(dtype, separate, no_benchmarking):
         topk_length=False,
         attention_sink=True,
     )
-    expected, expected_aux = paged_sparse_decode(
-        **inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-    )
+    expected, expected_aux = paged_sparse_decode(**inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
     assert torch.equal(paged_sparse_decode(**inputs, kernel_options=OPTIONS), expected)
     ref = paged_sparse_decode(**inputs, impl="reference")
     torch.testing.assert_close(expected, ref, atol=2e-3, rtol=2e-2)
-    relative_rms = (
-        expected.float() - ref.float()
-    ).square().mean().sqrt() / ref.float().square().mean().sqrt()
-    assert relative_rms < 0.01
+    assert relative_rms_error(expected, ref) < 0.01
     for batch in (2, 16, 17, 64):
         kwargs = dict(inputs)
         for name in ("query", "indices"):
@@ -53,12 +49,8 @@ def test_paged_batch_bits_and_reference(dtype, separate, no_benchmarking):
         for name in ("kv", "window_kv"):
             source = inputs[name]
             if source is not None:
-                kwargs[name] = PagedKV(
-                    source.key_cache, source.value_cache, source.block_table.repeat(batch, 1)
-                )
-        actual, aux = paged_sparse_decode(
-            **kwargs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-        )
+                kwargs[name] = PagedKV(source.key_cache, source.value_cache, source.block_table.repeat(batch, 1))
+        actual, aux = paged_sparse_decode(**kwargs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
         assert torch.equal(actual, expected.expand_as(actual))
         assert torch.equal(aux.lse, expected_aux.lse.expand_as(aux.lse))
 
@@ -89,9 +81,7 @@ def test_paged_uses_query_device():
 @gpu
 def test_paged_query_chunking_bits():
     inputs = make_paged_sparse_decode_inputs([71], [3], head_dim=32, topk=7)
-    expected, ea = paged_sparse_decode(
-        **inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-    )
+    expected, ea = paged_sparse_decode(**inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
     for row in range(3):
         single = {
             **inputs,
@@ -99,9 +89,7 @@ def test_paged_query_chunking_bits():
             "cu_seqlens_q": cumulative_sequence_offsets([1], device="cuda"),
             "seqused_k": inputs["seqused_k"] - (2 - row),
         }
-        actual, aa = paged_sparse_decode(
-            **single, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-        )
+        actual, aa = paged_sparse_decode(**single, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
         assert torch.equal(actual, expected[row : row + 1])
         assert torch.equal(aa.lse, ea.lse[row : row + 1])
 
@@ -247,38 +235,21 @@ def test_empty_row_keeps_sink_bits(op):
 @gpu
 def test_dominant_sink_preserves_fp16_value():
     inputs = make_paged_sparse_decode_inputs(
-        [1],
-        [1],
-        heads=1,
-        kv_heads=1,
-        head_dim=16,
-        index_block_size=1,
-        topk=1,
-        dtype=torch.float16,
+        [1], [1], heads=1, kv_heads=1, head_dim=16, index_block_size=1, topk=1, dtype=torch.float16
     )
-    inputs["query"].zero_()
+    query = inputs["query"].zero_()[0]
     inputs["kv"].key_cache.fill_(65504)
     inputs["kv"].value_cache.fill_(65504)
     sink = inputs["attention_sink"] = torch.tensor([20.0], device="cuda")
     # The FP16 probability rounds to zero, but its product with the value is representable.
-    expected = (65504 * torch.sigmoid(-sink.double())).half()
-    query = inputs["query"].unsqueeze(0)
-    gather, ga = gather_attn(
-        query,
-        None,
-        torch.full_like(query, 65504),
-        inputs["indices"][None],
-        sink,
-        sliding_window_size=0,
-        kernel_options=OPTIONS,
-        return_aux=AuxRequest(lse=True),
+    expected = (65504 * torch.sigmoid(-sink.double())).half().expand_as(query)
+    gather, gather_lse = _shared_kv_forward(
+        gather_attn, query, torch.full_like(query, 65504), inputs["indices"][0], sink
     )
-    paged, pa = paged_sparse_decode(
-        **inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-    )
-    assert torch.equal(gather, expected.expand_as(gather))
-    assert torch.equal(paged, expected.expand_as(paged))
-    assert torch.equal(ga.lse.flatten(), pa.lse.flatten())
+    paged, aux = paged_sparse_decode(**inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
+    assert torch.equal(gather, expected)
+    assert torch.equal(paged[0], expected)
+    assert torch.equal(gather_lse, aux.lse[0])
 
 
 @gpu
@@ -291,9 +262,7 @@ def test_gather_matches_paged_across_selection_window_boundary():
     kv[-1, 1] = -1.46875  # Cancels 4 * bf16(exp(-1)), but not 4 * exp(-1).
     indices = torch.arange(5, device="cuda", dtype=torch.int32)
     gather, gather_lse = _shared_kv_forward(gather_attn, query, kv, indices)
-    paged, paged_lse = _shared_kv_forward(
-        paged_sparse_decode, query, kv, indices[:1], index_block_size=4
-    )
+    paged, paged_lse = _shared_kv_forward(paged_sparse_decode, query, kv, indices[:1], index_block_size=4)
     torch.testing.assert_close(paged, gather, atol=0, rtol=0)
     torch.testing.assert_close(paged_lse, gather_lse, atol=0, rtol=0)
 
@@ -331,15 +300,14 @@ def test_gather_matches_paged_bits(tail, grouped):
         kernel_options=OPTIONS,
         return_aux=AuxRequest(lse=True),
     )
-    expected, ea = paged_sparse_decode(
-        **inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-    )
+    expected, ea = paged_sparse_decode(**inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
     assert torch.equal(actual[0, :, 0], expected[0])
     assert torch.equal(aa.lse[0, :, 0], ea.lse[0])
 
 
 @blackwell
-def test_gather_backward_and_fullgraph(no_benchmarking):
+@pytest.mark.parametrize("batch_invariant", [False, True])
+def test_gather_backward_and_fullgraph(batch_invariant, no_benchmarking):
     inputs = make_gather_attn_test_inputs(
         batch=1,
         heads=6,
@@ -353,18 +321,18 @@ def test_gather_backward_and_fullgraph(no_benchmarking):
         device="cuda",
     )
     inputs.pop("attention_sink", None)
-    leaves = [
-        x.requires_grad_() for x in inputs.values() if x is not None and x.is_floating_point()
-    ]
-    # Backward tuning follows autotune as usual; pin it so no_benchmarking can hold.
-    actual = torch.compile(gather_attn, fullgraph=True)(
-        **inputs, sliding_window_size=3, kernel_options={**OPTIONS, "autotune": False}
-    )
-    expected = gather_attn(**inputs, sliding_window_size=3, impl="reference")
-    grad = torch.randn_like(actual)
-    actual_grads = torch.autograd.grad(actual, leaves, grad)
-    expected_grads = torch.autograd.grad(expected, leaves, grad)
+    leaves = [x.requires_grad_() for x in inputs.values() if x is not None and x.is_floating_point()]
+    options = {"batch_invariant": batch_invariant, "autotune": False}
+    actual = torch.compile(gather_attn, fullgraph=True)(**inputs, sliding_window_size=3, kernel_options=options)
+    expected = gather_attn(**inputs, sliding_window_size=3, impl="reference", kernel_options=options)
     torch.testing.assert_close(actual, expected, rtol=0.03, atol=0.01)
+    grad = torch.randn_like(actual)
+    expected_grads = torch.autograd.grad(expected, leaves, grad)
+    if batch_invariant:
+        with pytest.raises(RuntimeError, match="gather_attn backward.*batch_invariant"):
+            torch.autograd.grad(actual, leaves, grad)
+        return
+    actual_grads = torch.autograd.grad(actual, leaves, grad)
     for a, e in zip(actual_grads, expected_grads):
         torch.testing.assert_close(a, e, rtol=0.06, atol=0.06)
         assert (a.float() - e.float()).norm() / e.float().norm().clamp_min(1e-6) < 0.03
@@ -388,8 +356,7 @@ def test_gather_operator_contract(permuted, no_benchmarking):
     )
     if permuted:
         inputs = {
-            name: x.transpose(0, -1).contiguous().transpose(0, -1) if x.ndim > 1 else x
-            for name, x in inputs.items()
+            name: x.transpose(0, -1).contiguous().transpose(0, -1) if x.ndim > 1 else x for name, x in inputs.items()
         }
     args = (
         inputs["query"],
@@ -403,13 +370,11 @@ def test_gather_operator_contract(permuted, no_benchmarking):
         True,
         32**-0.5,
     )
-    options = {**OPTIONS, "autotune": True}
-    torch.library.opcheck(_gather_attn_fwd_op, (*args, True, "triton"), options)
-    out, lse, state = _gather_attn_fwd_op(*args, True, "triton", **options)
+    torch.library.opcheck(_gather_attn_fwd_op, (*args, False, "triton"), {**OPTIONS, "autotune": True})
+    out, lse, state = _gather_attn_fwd_op(*args, True, "triton", autotune=False)
     torch.library.opcheck(
         _gather_attn_bwd_op,
         (*args[:4], state, *args[4:7], out, lse, torch.randn_like(out), *args[7:], "triton"),
-        # The fixed forward above never tunes; backward tunes unless pinned.
         {"autotune": False},
     )
 
@@ -466,9 +431,7 @@ def test_paged_opcheck_and_wide_equivalence(permuted, monkeypatch):
     from attn_gym.sparse.paged_decode.ops import decode_with_lse_op
 
     inputs = make_paged_sparse_decode_inputs([37, 25], [3, 1], head_dim=32, topk=7)
-    expected, ea = paged_sparse_decode(
-        **inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-    )
+    expected, ea = paged_sparse_decode(**inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
     kv = inputs["kv"]
     if permuted:
         kv = PagedKV(
@@ -477,30 +440,10 @@ def test_paged_opcheck_and_wide_equivalence(permuted, monkeypatch):
             kv.block_table.T.contiguous().T,
         )
         inputs["kv"] = kv
-    args = (
-        inputs["query"],
-        kv.key_cache,
-        kv.value_cache,
-        kv.block_table,
-        inputs["indices"],
-        inputs["cu_seqlens_q"],
-        inputs["seqused_k"],
-        inputs["topk_length"],
-        None,
-        None,
-        None,
-        None,
-        inputs["index_block_size"],
-        inputs["window_size"],
-        32**-0.5,
-    )
-    torch.library.opcheck(decode_with_lse_op, args, {"batch_invariant": True})
-    # The raw operator handles arbitrary table strides; the public API requires unit inner stride.
-    inputs["kv"] = PagedKV(kv.key_cache, kv.value_cache, kv.block_table.contiguous())
-    monkeypatch.setattr(utils, "requires_int64_offsets", lambda *args: True)
-    actual, aa = paged_sparse_decode(
-        **inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-    )
+    torch.library.opcheck(decode_with_lse_op, paged_decode_op_args(inputs), OPTIONS)
+    # The batch-invariant kernel reads tables through both strides.
+    monkeypatch.setattr(utils, "force_int64_offsets", True)
+    actual, aa = paged_sparse_decode(**inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
     assert torch.equal(actual, expected)
     assert torch.equal(aa.lse, ea.lse)
 
@@ -513,22 +456,16 @@ def test_empty_duplicate_and_padded_selections(sink):
     )
     inputs["indices"][0] = torch.tensor([0, 0, -1], device="cuda", dtype=torch.int32)
     inputs["topk_length"] = None
-    expected, ea = paged_sparse_decode(
-        **inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-    )
+    expected, ea = paged_sparse_decode(**inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
     ref, ra = paged_sparse_decode(**inputs, impl="reference", return_aux=AuxRequest(lse=True))
     torch.testing.assert_close(expected, ref, atol=2e-3, rtol=2e-2)
     torch.testing.assert_close(ea.lse, ra.lse, atol=2e-5, rtol=2e-5)
     inputs["indices"] = torch.nn.functional.pad(inputs["indices"], (5, 73), value=-1)
-    actual, aa = paged_sparse_decode(
-        **inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-    )
+    actual, aa = paged_sparse_decode(**inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
     assert torch.equal(actual, expected)
     assert torch.equal(aa.lse, ea.lse)
     inputs["indices"] = inputs["indices"][:, :0]
-    actual, aa = paged_sparse_decode(
-        **inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True)
-    )
+    actual, aa = paged_sparse_decode(**inputs, kernel_options=OPTIONS, return_aux=AuxRequest(lse=True))
     assert torch.count_nonzero(actual) == 0
     if sink:
         assert torch.equal(aa.lse, inputs["attention_sink"].expand_as(aa.lse))
@@ -539,9 +476,7 @@ def test_empty_duplicate_and_padded_selections(sink):
 @gpu
 @pytest.mark.parametrize("window", [0, 7])
 def test_gather_rope_and_selection_padding(window, no_benchmarking):
-    inputs = make_inputs(
-        heads=17, latent_dim=96, rope_dim=32, seq_len=19, topk=9, local=bool(window)
-    ).kwargs()
+    inputs = make_inputs(heads=17, latent_dim=96, rope_dim=32, seq_len=19, topk=9, local=bool(window)).kwargs()
     kwargs = {"sliding_window_size": window, "scale": 0.0625, "return_aux": AuxRequest(lse=True)}
     expected, ea = gather_attn(**inputs, **kwargs, kernel_options=OPTIONS)
     ref, ra = gather_attn(**inputs, **kwargs, impl="reference")
@@ -554,9 +489,9 @@ def test_gather_rope_and_selection_padding(window, no_benchmarking):
 
 
 @gpu
-@pytest.mark.parametrize("dtype,dim", [(torch.float32, 256), (torch.float32, 512)])
+@pytest.mark.parametrize("dim", [256, 512])
 @pytest.mark.parametrize("small_head_tile", [False, True])
-def test_large_fp32_gather(dtype, dim, small_head_tile, monkeypatch):
+def test_large_fp32_gather(dim, small_head_tile, monkeypatch):
     if small_head_tile:
         from attn_gym.sparse import _batch_invariant
 
@@ -569,12 +504,13 @@ def test_large_fp32_gather(dtype, dim, small_head_tile, monkeypatch):
         sparse_tokens=3,
         topk=2,
         separate_values=False,
-        dtype=dtype,
+        dtype=torch.float32,
         device="cuda",
     )
     actual = gather_attn(**inputs, sliding_window_size=0, kernel_options=OPTIONS)
     expected = gather_attn(**inputs, sliding_window_size=0, impl="reference")
     torch.testing.assert_close(actual, expected, atol=2e-5, rtol=2e-5)
+    assert relative_rms_error(actual, expected) <= 2e-5
 
 
 @gpu
@@ -608,31 +544,24 @@ def test_attention_tiles_fit_target(capability, budget, dtype, dim, rope):
 
 def test_paged_rejects_expanded_width_outside_int32(monkeypatch):
     from attn_gym.sparse import _batch_invariant
+    from attn_gym.sparse.paged_decode.ops import decode
 
     # Meta storage can describe the 8 GiB scratch buffer; never launch a kernel on it.
-    q = torch.empty((1, 1, 16), device="meta", dtype=torch.float16)
-    indices = torch.empty((1, 65536), device="meta", dtype=torch.int32)
-    table = indices[:, :1]
+    inputs = make_paged_sparse_decode_inputs(
+        [1],
+        [1],
+        heads=1,
+        kv_heads=1,
+        head_dim=16,
+        topk=65536,
+        index_block_size=32768,
+        topk_length=False,
+        dtype=torch.float16,
+        device="meta",
+    )
     monkeypatch.setattr(_batch_invariant, "_paged_rows", None)
     with pytest.raises(ValueError, match=r"topk \* index_block_size must fit in int32"):
-        _batch_invariant.paged_forward(
-            q,
-            q[None],
-            q[None],
-            table,
-            indices,
-            indices[0, :2],
-            indices[0, :1],
-            None,
-            None,
-            None,
-            None,
-            None,
-            32768,
-            0,
-            1.0,
-            return_lse=False,
-        )
+        decode(*paged_decode_op_args(inputs), return_lse=False, batch_invariant=True)
 
 
 @gpu

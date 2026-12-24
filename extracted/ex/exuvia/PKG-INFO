@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exuvia
-Version: 0.4.152
+Version: 0.4.167
 Summary: An AI-first, file-backed DAG workbench for analysts: Python/SQL nodes, per-node schedules, a live graph UI, and a Claude agent that builds pipelines with you.
 License-Expression: Apache-2.0
 License-File: LICENSE
@@ -10,6 +10,7 @@ Requires-Dist: botocore>=1.34
 Requires-Dist: croniter>=3.0
 Requires-Dist: cryptography>=42
 Requires-Dist: duckdb>=2.0.1
+Requires-Dist: exuvia-rolldown>=0.1.0
 Requires-Dist: fastapi>=0.115
 Requires-Dist: httpx>=0.27
 Requires-Dist: markdown-it-py>=3
@@ -162,6 +163,10 @@ the built-in agent; a Portkey gateway or any OpenAI-compatible server works
 too. See [The agent](https://github.com/rlancer/exuvia/blob/main/docs/agent.md) for
 providers. Or let the coding agent you already use do the setup and the
 building: see below.
+
+To run agents as nodes, try the [local Codex CLI example](https://github.com/rlancer/exuvia/blob/main/examples/cli_agents/README.md).
+Push a brief and two Codex sessions review it in parallel. A third uses both
+answers to recommend a next step. All three use your local ChatGPT login.
 
 ## Set up with your agent
 

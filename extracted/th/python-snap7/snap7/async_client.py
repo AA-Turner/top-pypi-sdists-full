@@ -10,27 +10,37 @@ import asyncio
 import logging
 import struct
 import time
+import warnings
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from typing import List, Any, Optional, Tuple, Type, Union
 from types import TracebackType
 from datetime import datetime
 
-from .connection import TPDUSize
-from .s7protocol import S7Protocol, S7UserDataGroup, S7UserDataSubfunction, get_return_code_description
+from .connection import TPDUSize, build_routing_tsaps, parse_subnet_id, routing_address
+from .s7protocol import S7Protocol, S7UserDataGroup, S7UserDataSubfunction, get_return_code_description, mc7_code
 from .datatypes import S7DataTypes, S7WordLen
 from .error import S7Error, S7ConnectionError, S7ProtocolError, S7TimeoutError
 from .client_base import ClientMixin, _instrumented
 from .tags import Tag, decode_tag, encode_tag
 from .client import Client
-from .szl import parse_cp_info_szl, parse_cpu_info_szl, parse_cpu_state_szl, parse_order_code_szl, parse_protection_szl
-from .client import _parse_force_szl
+from .szl import (
+    diagnostic_buffer_records,
+    szl_list_ids,
+    parse_cp_info_szl,
+    parse_cpu_info_szl,
+    parse_cpu_state_szl,
+    parse_order_code_szl,
+    parse_process_image_partitions_szl,
+    parse_protection_szl,
+)
 from .rate_limiter import RateLimitAlgorithm, RateLimitBehavior, RequestRateLimiter
 from .type import (
     Area,
     Block,
     BlocksList,
     ForceEntry,
+    ProcessImagePartition,
     S7CpuInfo,
     TS7BlockInfo,
     S7CpInfo,
@@ -65,8 +75,6 @@ class AsyncISOTCPConnection:
     COTP_PARAM_PDU_SIZE = 0xC0
     COTP_PARAM_CALLING_TSAP = 0xC1
     COTP_PARAM_CALLED_TSAP = 0xC2
-    COTP_PARAM_SUBNET_ID = 0xC6
-    COTP_PARAM_ROUTING_TSAP = 0xC7
 
     def __init__(
         self,
@@ -93,18 +101,29 @@ class AsyncISOTCPConnection:
 
         # Routing parameters (set via set_routing)
         self._routing: bool = False
-        self._subnet_id: int = 0
+        self._subnet_id: tuple[int, int] = (0, 0)
+        self._routing_address: bytes = b""
         self._routing_tsap: int = 0
 
     def set_receive_timeout(self, timeout: float) -> None:
         """Set how long a receive waits for data, in seconds, from now on."""
         self.timeout = timeout
 
-    def set_routing(self, subnet_id: int, dest_rack: int, dest_slot: int) -> None:
-        """Configure S7 routing parameters for multi-subnet access (experimental)."""
+    def set_routing(
+        self,
+        subnet_id: Union[int, str],
+        dest_rack: int,
+        dest_slot: int,
+        dest_address: Union[int, str, bytes],
+        connection_type: int = 1,
+    ) -> None:
+        """Configure S7 routing parameters for multi-subnet access (experimental).
+
+        See :meth:`snap7.connection.ISOTCPConnection.set_routing`."""
+        self._subnet_id = parse_subnet_id(subnet_id)
+        self._routing_address = routing_address(dest_address)
+        self._routing_tsap = (connection_type << 8) | (dest_rack << 5) | dest_slot
         self._routing = True
-        self._subnet_id = subnet_id & 0xFFFF
-        self._routing_tsap = 0x0100 | (dest_rack << 5) | dest_slot
 
     async def connect(self, timeout: float = 5.0) -> None:
         """Establish ISO on TCP connection."""
@@ -273,10 +292,11 @@ class AsyncISOTCPConnection:
         calling_tsap = struct.pack(">BBH", self.COTP_PARAM_CALLING_TSAP, 2, self.local_tsap)
         called_tsap = struct.pack(">BBH", self.COTP_PARAM_CALLED_TSAP, 2, self.remote_tsap)
         pdu_size_param = struct.pack(">BBB", self.COTP_PARAM_PDU_SIZE, 1, self.tpdu_size)
-        parameters = calling_tsap + called_tsap + pdu_size_param
         if self._routing:
-            parameters += struct.pack(">BBH", self.COTP_PARAM_SUBNET_ID, 2, self._subnet_id)
-            parameters += struct.pack(">BBH", self.COTP_PARAM_ROUTING_TSAP, 2, self._routing_tsap)
+            calling, called = build_routing_tsaps(self.local_tsap, self._subnet_id, self._routing_address, self._routing_tsap)
+            calling_tsap = struct.pack(">BB", self.COTP_PARAM_CALLING_TSAP, len(calling)) + calling
+            called_tsap = struct.pack(">BB", self.COTP_PARAM_CALLED_TSAP, len(called)) + called
+        parameters = calling_tsap + called_tsap + pdu_size_param
         total_length = 6 + len(parameters)
         cr_pdu = struct.pack(">B", total_length) + base_pdu[1:] + parameters
 
@@ -417,6 +437,9 @@ class AsyncClient(ClientMixin):
         self._operation_depth: ContextVar[int] = ContextVar("snap7_async_client_operation_depth", default=0)
 
         self._lock = asyncio.Lock()
+        # Sequence numbers of requests that were sent but whose caller was
+        # cancelled before the reply came: their replies are still on the way.
+        self._abandoned_sequences: set[int] = set()
         self._rate_limiter = RequestRateLimiter(
             max_requests_per_second,
             algorithm=rate_limit_algorithm,
@@ -458,6 +481,12 @@ class AsyncClient(ClientMixin):
         a concurrent coroutine between request building and lock acquisition.
         Instead, we extract the expected sequence directly from the request
         bytes (S7 header bytes 4-5).
+
+        A caller cancelled after its request was sent leaves a reply on the
+        way. Its sequence number is remembered, and the next request skips that
+        reply without counting it against ``max_stale_retries``, so any number
+        of cancelled requests (for example by ``asyncio.wait_for``) cannot make
+        a later request fail although its own reply is next.
         """
         conn = self._get_connection()
 
@@ -466,26 +495,38 @@ class AsyncClient(ClientMixin):
         expected_seq = struct.unpack(">H", request[4:6])[0]
 
         async with self._lock:
-            await self._send_data(conn, request)
+            # The sequence counter wraps; a reply to this request is not an abandoned one.
+            self._abandoned_sequences.discard(expected_seq)
+            try:
+                await self._send_data(conn, request)
 
-            for attempt in range(max_stale_retries + 1):
-                response_data = await conn.receive_data()
-                response = self.protocol.parse_response(response_data)
+                stale = 0
+                while True:
+                    response_data = await conn.receive_data()
+                    response = self.protocol.parse_response(response_data)
 
-                resp_seq = response.get("sequence", 0)
-                if resp_seq == expected_seq:
-                    return response
+                    resp_seq = response.get("sequence", 0)
+                    if resp_seq == expected_seq:
+                        return response
 
-                # Stale packet — response is for an older request
-                if attempt < max_stale_retries:
-                    logger.warning(
-                        f"Stale packet: expected seq {expected_seq}, got {resp_seq} "
-                        f"(attempt {attempt + 1}/{max_stale_retries}), retrying receive"
-                    )
-                    continue
-                raise S7ProtocolError(f"Max stale packet retries ({max_stale_retries}) exceeded")
+                    if resp_seq in self._abandoned_sequences:
+                        # The late reply to a request whose caller was cancelled.
+                        self._abandoned_sequences.discard(resp_seq)
+                        logger.debug(f"Skipped the reply to cancelled request seq {resp_seq}")
+                        continue
 
-        raise S7ProtocolError("Failed to receive valid response")  # Should not reach here
+                    # Stale packet — response is for an older request
+                    if stale < max_stale_retries:
+                        stale += 1
+                        logger.warning(
+                            f"Stale packet: expected seq {expected_seq}, got {resp_seq} "
+                            f"(attempt {stale}/{max_stale_retries}), retrying receive"
+                        )
+                        continue
+                    raise S7ProtocolError(f"Max stale packet retries ({max_stale_retries}) exceeded")
+            except asyncio.CancelledError:
+                self._abandoned_sequences.add(expected_seq)
+                raise
 
     async def connect(self, address: str, rack: int, slot: int, tcp_port: int = 102) -> "AsyncClient":
         """Connect to S7 PLC.
@@ -510,6 +551,7 @@ class AsyncClient(ClientMixin):
         try:
             start_time = time.time()
 
+            self._abandoned_sequences.clear()
             self.connection = AsyncISOTCPConnection(
                 host=address, port=tcp_port, local_tsap=self.local_tsap, remote_tsap=self.remote_tsap
             )
@@ -546,11 +588,13 @@ class AsyncClient(ClientMixin):
         host: str,
         router_rack: int,
         router_slot: int,
-        subnet: int,
+        subnet: Union[int, str],
         dest_rack: int,
         dest_slot: int,
         port: int = 102,
         timeout: float = 5.0,
+        *,
+        dest_address: Union[int, str, bytes],
     ) -> "AsyncClient":
         """Connect to an S7 PLC via a routing gateway on another subnet.
 
@@ -560,11 +604,14 @@ class AsyncClient(ClientMixin):
             host: IP address of the routing gateway PLC
             router_rack: Rack number of the gateway PLC
             router_slot: Slot number of the gateway PLC
-            subnet: Subnet ID of the target network (0x0000-0xFFFF)
+            subnet: S7 subnet ID of the target network, as shown in STEP 7 or TIA Portal
+                (``"0152-0013"``), or as one 32-bit ``int`` (``0x01520013``)
             dest_rack: Rack number of the destination PLC
             dest_slot: Slot number of the destination PLC
             port: TCP port (default 102)
             timeout: Connection timeout in seconds
+            dest_address: Address of the destination PLC on its subnet: an MPI/PROFIBUS
+                address (``int``) or an IPv4 address (``str``)
 
         Returns:
             Self for method chaining
@@ -581,10 +628,11 @@ class AsyncClient(ClientMixin):
         try:
             start_time = time.time()
 
+            self._abandoned_sequences.clear()
             self.connection = AsyncISOTCPConnection(
                 host=host, port=port, local_tsap=self.local_tsap, remote_tsap=self.remote_tsap
             )
-            self.connection.set_routing(subnet, dest_rack, dest_slot)
+            self.connection.set_routing(subnet, dest_rack, dest_slot, dest_address, self.connection_type)
             await self.connection.connect(timeout=timeout)
 
             await self._setup_communication()
@@ -593,7 +641,7 @@ class AsyncClient(ClientMixin):
             self._exec_time = int((time.time() - start_time) * 1000)
             logger.info(
                 f"Connected (routed) to {host}:{port} via rack {router_rack} slot {router_slot}, "
-                f"subnet {subnet:#06x} -> rack {dest_rack} slot {dest_slot}"
+                f"subnet {subnet} -> {dest_address!r} rack {dest_rack} slot {dest_slot}"
             )
         except Exception as e:
             await self.disconnect()
@@ -614,6 +662,7 @@ class AsyncClient(ClientMixin):
             await self.connection.disconnect()
             self.connection = None
 
+        self._abandoned_sequences.clear()
         self.connected = False
         logger.info(f"Disconnected from {self.host}:{self.port}")
         return 0
@@ -862,11 +911,12 @@ class AsyncClient(ClientMixin):
         resolved = Tag.from_string(tag) if isinstance(tag, str) else tag
         if resolved.is_symbolic:
             raise NotImplementedError("Symbolic (LID-based) tag access is not supported by the classic S7 client.")
-        buf = bytearray(resolved.size)
+        size = resolved.size
+        buf = bytearray(size)
         if resolved.datatype.upper() == "BOOL":
-            # Preserve the other bits of the byte
-            current = await self.read_area(Area(resolved.area), resolved.db_number, resolved.byte_offset, 1)
-            buf[0] = current[0]
+            # Preserve the other bits of the bytes
+            current = await self.read_area(Area(resolved.area), resolved.db_number, resolved.byte_offset, size)
+            buf[:] = current[:size]
         encode_tag(resolved, buf, value, encoding=encoding)
         return await self.write_area(Area(resolved.area), resolved.db_number, resolved.byte_offset, buf)
 
@@ -1122,6 +1172,7 @@ class AsyncClient(ClientMixin):
         params = response.get("parameters", {})
         last_data_unit = params.get("last_data_unit", 0x00) if isinstance(params, dict) else 0x00
         sequence_number = params.get("sequence_number", 0) if isinstance(params, dict) else 0
+        data_unit_reference = params.get("data_unit_reference") if isinstance(params, dict) else None
         group = params.get("group", 0x03) if isinstance(params, dict) else 0x03
         subfunction = params.get("subfunction", 0x02) if isinstance(params, dict) else 0x02
 
@@ -1141,6 +1192,7 @@ class AsyncClient(ClientMixin):
             accumulated_data.extend(data_info.get("data", b"") if isinstance(data_info, dict) else b"")
 
             params = response.get("parameters", {})
+            self.protocol.check_data_unit_reference(params, data_unit_reference)
             last_data_unit = params.get("last_data_unit", 0x00) if isinstance(params, dict) else 0x00
             sequence_number = params.get("sequence_number", 0) if isinstance(params, dict) else 0
 
@@ -1221,7 +1273,9 @@ class AsyncClient(ClientMixin):
         for fragment_index in range(1000):
             request = self.protocol.build_upload_request(upload_id)
             response = await self._send_receive(request)
-            fragment, is_last = self.protocol.parse_upload_fragment(response, first_fragment=fragment_index == 0)
+            fragment, is_last = self.protocol.parse_upload_fragment(
+                response, first_fragment=fragment_index == 0, include_block_header=True
+            )
             block_data.extend(fragment)
             if is_last:
                 break
@@ -1232,8 +1286,9 @@ class AsyncClient(ClientMixin):
         response = await self._send_receive(request)
         self.protocol.check_end_upload_response(response)
 
-        logger.info(f"Uploaded {len(block_data)} bytes from block {block_num}")
-        return block_data
+        code = mc7_code(block_data)
+        logger.info(f"Uploaded {len(code)} bytes of MC7 code from block {block_num}")
+        return code
 
     @_instrumented("download")
     async def download(self, data: bytearray, block_num: int = -1) -> int:
@@ -1258,25 +1313,34 @@ class AsyncClient(ClientMixin):
             if response["sequence"] != int.from_bytes(request[4:6], "big") or response.get("raw_parameters") != bytes((0x1A,)):
                 raise S7ProtocolError("Invalid request-download acknowledgement")
 
-            offset = 0
-            max_slice = self.pdu_length - 18
-            if max_slice <= 0:
-                raise S7ProtocolError("Negotiated PDU is too small for download")
-            for _ in range(1000):
-                request_data = await conn.receive_data()
-                sequence = self.protocol.parse_download_service_request(request_data, 0x1B, block_num)
-                fragment = bytes(data[offset : offset + max_slice])
-                offset += len(fragment)
-                is_last = offset == len(data)
-                await self._send_data(conn, self.protocol.build_download_fragment_response(sequence, is_last, fragment))
-                if is_last:
-                    break
-            else:
-                raise S7ProtocolError("Download exceeded fragment limit")
+            # The PLC has started the download and now drives it. If it fails
+            # here, the PLC's download stays open on this connection, and the PLC
+            # refuses every other job on it, so the connection is closed.
+            try:
+                offset = 0
+                max_slice = self.pdu_length - 18
+                if max_slice <= 0:
+                    raise S7ProtocolError("Negotiated PDU is too small for download")
+                for _ in range(1000):
+                    request_data = await conn.receive_data()
+                    sequence = self.protocol.parse_download_service_request(request_data, 0x1B, block_num)
+                    fragment = bytes(data[offset : offset + max_slice])
+                    offset += len(fragment)
+                    is_last = offset == len(data)
+                    await self._send_data(conn, self.protocol.build_download_fragment_response(sequence, is_last, fragment))
+                    if is_last:
+                        break
+                else:
+                    raise S7ProtocolError("Download exceeded fragment limit")
 
-            request_data = await conn.receive_data()
-            sequence = self.protocol.parse_download_service_request(request_data, 0x1C, block_num)
-            await self._send_data(conn, self.protocol.build_download_ended_response(sequence))
+                request_data = await conn.receive_data()
+                sequence = self.protocol.parse_download_service_request(request_data, 0x1C, block_num)
+                await self._send_data(conn, self.protocol.build_download_ended_response(sequence))
+            except BaseException:
+                logger.warning("Download failed after the PLC started it; closing the connection")
+                await conn.disconnect()
+                self.connected = False
+                raise
 
         logger.info(f"Downloaded {len(data)} bytes to block {block_num}")
         return 0
@@ -1436,6 +1500,7 @@ class AsyncClient(ClientMixin):
         params = response.get("parameters", {})
         last_data_unit = params.get("last_data_unit", 0x00) if isinstance(params, dict) else 0x00
         sequence_number = params.get("sequence_number", 0) if isinstance(params, dict) else 0
+        data_unit_reference = params.get("data_unit_reference") if isinstance(params, dict) else None
         group = params.get("group", 0x04) if isinstance(params, dict) else 0x04
         subfunction = params.get("subfunction", 0x01) if isinstance(params, dict) else 0x01
 
@@ -1456,6 +1521,7 @@ class AsyncClient(ClientMixin):
             accumulated_data.extend(fragment["data"])
 
             params = response.get("parameters", {})
+            self.protocol.check_data_unit_reference(params, data_unit_reference)
             last_data_unit = params.get("last_data_unit", 0x00) if isinstance(params, dict) else 0x00
             sequence_number = params.get("sequence_number", 0) if isinstance(params, dict) else 0
 
@@ -1474,7 +1540,7 @@ class AsyncClient(ClientMixin):
         Each entry is a dict with keys ``event_id``, ``timestamp`` and ``info``.
         """
         szl = await self.read_szl(0x00A0, 0)
-        return Client._parse_diagnostic_buffer(bytes(szl.Data[: szl.Header.LengthDR]))
+        return Client._parse_diagnostic_buffer(diagnostic_buffer_records(szl))
 
     async def read_szl_list(self) -> bytes:
         """Read list of available SZL IDs."""
@@ -1482,7 +1548,7 @@ class AsyncClient(ClientMixin):
             raise S7ConnectionError("Not connected to PLC")
 
         szl = await self.read_szl(0x0000, 0)
-        return bytes(szl.Data[: szl.Header.LengthDR])
+        return szl_list_ids(szl)
 
     # ---------------------------------------------------------------
     # Misc info
@@ -1546,21 +1612,31 @@ class AsyncClient(ClientMixin):
         logger.info(f"Cancelled force on {area.name} byte {byte_offset} bit {bit}")
 
     async def read_force_table(self) -> list[ForceEntry]:
-        """Read the PLC force table via SZL 0x0025.
+        """Return an empty list: no S7 CPU reports its forced bits through an SZL.
 
         Async equivalent of :meth:`snap7.client.Client.read_force_table`.
+
+        .. deprecated::
+            Use :meth:`read_process_image_partitions` to read SZL 0x0025.
         """
-        if not self.get_connected():
-            raise S7ConnectionError("Not connected to PLC")
+        warnings.warn(
+            "read_force_table() is deprecated: SZL 0x0025 is not a force table; it always returns []. "
+            "Use read_process_image_partitions() to read SZL 0x0025.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return []
 
-        try:
-            szl = await self.read_szl(0x0025, 0x0000)
-        except (S7ProtocolError, RuntimeError):
-            logger.debug("SZL 0x0025 not available; returning empty force table")
-            return []
+    async def read_process_image_partitions(self, ob: Optional[int] = None) -> list[ProcessImagePartition]:
+        """Read which process image partitions are assigned to which OBs (SZL 0x0025).
 
-        raw = bytes(szl.Data[: szl.Header.LengthDR])
-        return _parse_force_szl(raw)
+        Async equivalent of :meth:`snap7.client.Client.read_process_image_partitions`.
+        """
+        if ob is None:
+            return parse_process_image_partitions_szl(await self.read_szl(0x0025, 0x0000))
+        if not 0 <= ob <= 0xFFFF:
+            raise ValueError(f"OB number {ob} is out of range")
+        return parse_process_image_partitions_szl(await self.read_szl(0x0225, ob))
 
     async def set_session_password(self, password: str) -> int:
         """Set the session password to unlock a password-protected PLC.

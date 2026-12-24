@@ -1,5 +1,6 @@
 pub use block::Block;
-pub use element::{Element, Elements, SpannedElement, merge_text};
+pub use element::{Element, Elements, SpannedElement};
+pub use event::{Container, Event, Events, SpannedEvent};
 pub use id::{Id, Ids};
 pub use inline::{Inline, flatten, flatten_owned};
 pub use iter::Iter;
@@ -8,6 +9,7 @@ use super::span::Spanned;
 
 pub mod block;
 mod element;
+pub mod event;
 mod id;
 pub mod inline;
 mod iter;

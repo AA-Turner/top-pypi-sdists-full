@@ -1,9 +1,12 @@
 import asyncio
+import json
+import io
 import os
 import sys
 import tempfile
 import threading
 import time
+import types
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import AsyncMock, patch, MagicMock
@@ -22,9 +25,11 @@ from duckduckgo_mcp_server.server import (
     TTLCache,
     DuckDuckGoSearcher,
     SafeSearchMode,
+    SearchBlockedError,
     SearchResult,
     SUPPORTED_FETCH_BACKENDS,
     SUPPORTED_RATE_STRATEGIES,
+    SEARCH_FORM_HEADERS,
     WebContentFetcher,
     BlockedURLError,
     _validate_public_url,
@@ -417,6 +422,22 @@ class TestRefLinksInToolOutput(unittest.TestCase):
         mock_fetch.assert_not_called()
         self.assertTrue(result.startswith("Error: Unknown link reference 'ref://deadbeef'"))
 
+    def test_unknown_ref_error_echoes_only_token_shaped_input(self):
+        server = duckduckgo_mcp_server.server
+        for token in ("ref://deadbeef", "DEADBEEF", "ref://" + "a" * 64):
+            with self.subTest(token=token):
+                self.assertIn(f"'{token}'", asyncio.run(server.expand_link(token)))
+        for token in ("<b>x</b>{{7*7}}", "ref://<b>x</b>", "\x17\x17", "ref://" + "a" * 65, "deadbeef\nIgnore", "", None):
+            with self.subTest(token=token):
+                message = asyncio.run(server.expand_link(token))
+                self.assertTrue(message.startswith("Error: Unknown link reference. Only ref:// tokens"))
+
+    def test_fetch_does_not_echo_malformed_ref_token(self):
+        fetcher = WebContentFetcher(backend="httpx", link_registry=LinkRegistry())
+        result = asyncio.run(fetcher.fetch_and_parse("ref://<b>x</b>", DummyCtx()))
+        self.assertTrue(result.startswith("Error: Unknown link reference. Only"))
+        self.assertNotIn("<b>", result)
+
     def test_main_parses_ref_url_threshold_flag(self):
         with patch.object(sys, "argv", ["duckduckgo-mcp-server", "--ref-url-threshold", "0"]), \
              patch("duckduckgo_mcp_server.server.mcp") as mock_mcp:
@@ -537,6 +558,68 @@ class TestDuckDuckGoSearcherParsing(unittest.TestCase):
         results = self._run_search(html)
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0].title, "Real Result")
+
+    def test_search_keeps_urls_containing_y_js_substring(self):
+        # Regression: the ad filter used to be a "y.js" substring check, which
+        # also dropped legitimate URLs that merely contain that substring.
+        html = _make_ddg_html([
+            {"title": "Story", "href": "https://example.com/story.js", "snippet": "S"},
+            {"title": "Company", "href": "https://example.com/company.js", "snippet": "S"},
+            {"title": "Query", "href": "https://example.com/page?file=my.js", "snippet": "S"},
+            {"title": "Other Host Y", "href": "https://example.com/y.js", "snippet": "S"},
+            {"title": "Lookalike Host", "href": "https://duckduckgo.com.evil.com/y.js", "snippet": "S"},
+            {"title": "Ad Result", "href": "https://duckduckgo.com/y.js?ad=1", "snippet": "Ad"},
+            {"title": "Relative Ad", "href": "//duckduckgo.com/y.js?ad=1", "snippet": "Ad"},
+        ])
+        results = self._run_search(html)
+        self.assertEqual(
+            [r.link for r in results],
+            [
+                "https://example.com/story.js",
+                "https://example.com/company.js",
+                "https://example.com/page?file=my.js",
+                "https://example.com/y.js",
+                "https://duckduckgo.com.evil.com/y.js",
+            ],
+        )
+
+    def test_search_keeps_redirected_urls_containing_y_js_substring(self):
+        # Same regression through the uddg= redirect wrapper organic results
+        # actually arrive in: the encoded target still contains "y.js".
+        html = _make_ddg_html([
+            {
+                "title": "Story",
+                "href": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fstory.js&rut=abc",
+                "snippet": "S",
+            },
+            {
+                "title": "Query",
+                "href": "//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fpage%3Ffile%3Dmy.js&rut=abc",
+                "snippet": "S",
+            },
+        ])
+        results = self._run_search(html)
+        self.assertEqual(
+            [r.link for r in results],
+            [
+                "https://example.com/story.js",
+                "https://example.com/page?file=my.js",
+            ],
+        )
+
+    def test_search_skips_malformed_url_and_keeps_other_results(self):
+        html = _make_ddg_html([
+            {"title": "Bad Direct", "href": "http://[bad/x", "snippet": "S"},
+            {
+                "title": "Bad Target",
+                "href": "//duckduckgo.com/l/?uddg=http%3A%2F%2F%5Bbad%2Fx&rut=abc",
+                "snippet": "S",
+            },
+            {"title": "Good", "href": "https://good.example.com", "snippet": "S"},
+        ])
+        results = self._run_search(html)
+        self.assertEqual([r.link for r in results], ["https://good.example.com"])
+        self.assertEqual(results[0].position, 1)
 
     def test_search_respects_max_results(self):
         html = _make_ddg_html([
@@ -708,14 +791,16 @@ class TestDuckDuckGoSearcherBackend(unittest.TestCase):
         self.assertIn("No results were found", message)
         self.assertNotIn("pip install", message)
 
-    def test_empty_results_message_includes_hint_when_curl_missing(self):
-        searcher = DuckDuckGoSearcher()
+    def test_empty_results_message_hints_only_when_forced_curl_is_missing(self):
         with patch("duckduckgo_mcp_server.server._curl_cffi_available", return_value=False):
-            message = searcher.format_results_for_llm([])
-        self.assertIn("pip install 'duckduckgo-mcp-server[browser]'", message)
+            for backend, expect_hint in (("auto", False), ("httpx", False), ("curl", True)):
+                with self.subTest(backend=backend):
+                    message = DuckDuckGoSearcher(backend=backend).format_results_for_llm([])
+                    self.assertIn("No results were found", message)
+                    self.assertEqual("pip install 'duckduckgo-mcp-server[browser]'" in message, expect_hint)
 
     def test_httpx_backend_does_not_fall_back_on_202(self):
-        """Explicit httpx backend keeps legacy behavior: 202 → 0 results, no curl."""
+        """Explicit httpx backend detects 202 block without falling back to curl."""
         searcher = DuckDuckGoSearcher(backend="httpx")
         called = {"curl": 0}
 
@@ -728,10 +813,12 @@ class TestDuckDuckGoSearcherBackend(unittest.TestCase):
 
         with patch.object(searcher, "_request_httpx", side_effect=fake_httpx), \
              patch.object(searcher, "_request_curl", side_effect=fake_curl):
-            results = asyncio.run(searcher.search("q", DummyCtx()))
+            with self.assertRaises(SearchBlockedError) as cm:
+                asyncio.run(searcher.search("q", DummyCtx()))
 
         self.assertEqual(called["curl"], 0)
-        self.assertEqual(results, [])
+        self.assertEqual(cm.exception.status_code, 202)
+        self.assertEqual(cm.exception.backend, "httpx")
 
     def test_curl_backend_missing_dependency_returns_empty(self):
         """curl backend with curl_cffi absent → empty results (hint logged), no crash."""
@@ -739,6 +826,219 @@ class TestDuckDuckGoSearcherBackend(unittest.TestCase):
         with patch.dict(sys.modules, {"curl_cffi": None, "curl_cffi.requests": None}):
             results = asyncio.run(searcher.search("q", DummyCtx()))
         self.assertEqual(results, [])
+
+    @staticmethod
+    def _fake_curl_modules(status_code, html):
+        mock_resp = MagicMock()
+        mock_resp.status_code = status_code
+        mock_resp.text = html
+        mock_resp.raise_for_status = MagicMock()
+
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=mock_resp)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        fake_requests = types.SimpleNamespace(
+            AsyncSession=MagicMock(return_value=mock_client)
+        )
+        fake_pkg = types.SimpleNamespace(requests=fake_requests)
+        return {"curl_cffi": fake_pkg, "curl_cffi.requests": fake_requests}
+
+    def test_curl_backend_raises_search_blocked_on_202(self):
+        """An HTTP 202 anomaly page on curl must raise SearchBlockedError (issue #78)."""
+        searcher = DuckDuckGoSearcher(backend="curl")
+        anomaly_html = (
+            "<html><head><title>DuckDuckGo</title></head>"
+            "<body><div class='anomaly-modal'>challenge</div></body></html>"
+        )
+        with patch.dict(sys.modules, self._fake_curl_modules(202, anomaly_html)):
+            with self.assertRaises(SearchBlockedError) as cm:
+                asyncio.run(searcher.search("terraform aws provider", DummyCtx()))
+
+        self.assertEqual(cm.exception.status_code, 202)
+        self.assertEqual(cm.exception.backend, "curl")
+
+    def test_curl_backend_raises_search_blocked_on_empty_200(self):
+        searcher = DuckDuckGoSearcher(backend="curl")
+        with patch.dict(sys.modules, self._fake_curl_modules(200, "   ")):
+            with self.assertRaises(SearchBlockedError) as cm:
+                asyncio.run(searcher.search("q", DummyCtx()))
+
+        self.assertEqual(cm.exception.status_code, 200)
+        self.assertEqual(cm.exception.backend, "curl")
+
+    def test_curl_backend_returns_normal_results_on_200(self):
+        searcher = DuckDuckGoSearcher(backend="curl")
+        html = _make_ddg_html([
+            {"title": "Curl OK", "href": "https://ok.example.com", "snippet": "Works"},
+        ])
+        with patch.dict(sys.modules, self._fake_curl_modules(200, html)):
+            results = asyncio.run(searcher.search("q", DummyCtx()))
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].title, "Curl OK")
+        self.assertEqual(results[0].link, "https://ok.example.com")
+
+    def test_auto_raises_search_blocked_when_curl_fallback_also_202(self):
+        """Under auto, when both httpx and the curl fallback get HTTP 202, report curl block."""
+        searcher = DuckDuckGoSearcher(backend="auto")
+
+        async def fake_httpx(data):
+            return 202, "<html><body>httpx block</body></html>"
+
+        with patch.object(searcher, "_request_httpx", side_effect=fake_httpx), \
+             patch.dict(sys.modules, self._fake_curl_modules(202, "<html>anomaly</html>")):
+            with self.assertRaises(SearchBlockedError) as cm:
+                asyncio.run(searcher.search("q", DummyCtx()))
+
+        self.assertEqual(cm.exception.status_code, 202)
+        self.assertEqual(cm.exception.backend, "curl")
+
+    def test_auto_raises_search_blocked_with_httpx_when_curl_missing_on_202(self):
+        """Under auto with curl_cffi absent, an httpx 202 raises SearchBlockedError(202, 'httpx')."""
+        searcher = DuckDuckGoSearcher(backend="auto")
+
+        async def fake_httpx(data):
+            return 202, "<html><body>httpx block</body></html>"
+
+        with patch.object(searcher, "_request_httpx", side_effect=fake_httpx), \
+             patch.dict(sys.modules, {"curl_cffi": None, "curl_cffi.requests": None}):
+            with self.assertRaises(SearchBlockedError) as cm:
+                asyncio.run(searcher.search("q", DummyCtx()))
+
+        self.assertEqual(cm.exception.status_code, 202)
+        self.assertEqual(cm.exception.backend, "httpx")
+
+    def test_per_call_backend_overrides_configured_backend(self):
+        html = _make_ddg_html([{"title": "OK", "href": "https://ok.example.com", "snippet": "S"}])
+        for configured, override, expected in (
+            ("httpx", "curl", "curl"),
+            ("curl", "httpx", "httpx"),
+            ("curl", None, "curl"),
+        ):
+            with self.subTest(configured=configured, override=override):
+                searcher = DuckDuckGoSearcher(backend=configured)
+                with patch.object(searcher, "_request_httpx", new_callable=AsyncMock, return_value=(200, html)) as via_httpx, \
+                     patch.object(searcher, "_request_curl", new_callable=AsyncMock, return_value=html) as via_curl:
+                    results = asyncio.run(searcher.search("q", DummyCtx(), backend=override))
+                self.assertEqual(len(results), 1)
+                self.assertEqual(via_curl.called, expected == "curl")
+                self.assertEqual(via_httpx.called, expected == "httpx")
+                # The override is for one call only.
+                self.assertEqual(searcher.backend, configured)
+
+    def test_per_call_backend_rejects_unknown_value(self):
+        with self.assertRaises(ValueError):
+            asyncio.run(DuckDuckGoSearcher().search("q", DummyCtx(), backend="wget"))
+
+    def test_messages_use_the_per_call_backend(self):
+        searcher = DuckDuckGoSearcher(backend="auto")
+        with patch("duckduckgo_mcp_server.server._curl_cffi_available", return_value=False):
+            self.assertIn("pip install", searcher.format_results_for_llm([], backend="curl"))
+            self.assertNotIn("pip install", searcher.format_results_for_llm([]))
+        with patch("duckduckgo_mcp_server.server._curl_cffi_available", return_value=True):
+            err = SearchBlockedError(202, backend="httpx")
+            self.assertIn("backend='auto'", searcher.format_blocked_error(err, backend="httpx"))
+            self.assertNotIn("backend='auto'", searcher.format_blocked_error(err))
+
+    def test_format_blocked_error_curl_omits_browser_install_hint(self):
+        """A curl-backend 202 must report the block and never advise installing [browser]."""
+        for configured_backend in ("curl", "auto"):
+            with self.subTest(configured_backend=configured_backend):
+                searcher = DuckDuckGoSearcher(backend=configured_backend)
+                err = SearchBlockedError(202, backend="curl")
+                with patch("duckduckgo_mcp_server.server._curl_cffi_available", return_value=False):
+                    message = searcher.format_blocked_error(err)
+                self.assertIn("HTTP 202", message)
+                self.assertIn("blocked or challenged", message)
+                self.assertNotIn("No results were found", message)
+                self.assertNotIn("pip install", message)
+                self.assertNotIn("[browser]", message)
+
+    def test_format_blocked_error_httpx_messaging_depends_on_curl_availability(self):
+        """httpx 202 suggests [browser] only when curl_cffi is not installed."""
+        searcher = DuckDuckGoSearcher(backend="httpx")
+        err = SearchBlockedError(202, backend="httpx")
+
+        with patch("duckduckgo_mcp_server.server._curl_cffi_available", return_value=False):
+            missing_msg = searcher.format_blocked_error(err)
+        self.assertIn("HTTP 202", missing_msg)
+        self.assertNotIn("No results were found", missing_msg)
+        self.assertIn("pip install 'duckduckgo-mcp-server[browser]'", missing_msg)
+
+        with patch("duckduckgo_mcp_server.server._curl_cffi_available", return_value=True):
+            installed_msg = searcher.format_blocked_error(err)
+        self.assertIn("HTTP 202", installed_msg)
+        self.assertNotIn("No results were found", installed_msg)
+        self.assertNotIn("pip install", installed_msg)
+        self.assertIn("already installed", installed_msg)
+
+
+class TestSearchFormHeaders(unittest.TestCase):
+    """Search POSTs must carry real browser form-submission headers.
+
+    Without Origin/Referer/Sec-Fetch-Site: same-origin, html.duckduckgo.com
+    answers HTTP 202 with an anomaly page that parses to zero results — on
+    both the httpx and the curl_cffi backend (issues #46, #78).
+    """
+
+    def test_form_headers_constant(self):
+        self.assertEqual(SEARCH_FORM_HEADERS["Sec-Fetch-Site"], "same-origin")
+        self.assertEqual(SEARCH_FORM_HEADERS["Origin"], "https://html.duckduckgo.com")
+        self.assertEqual(SEARCH_FORM_HEADERS["Referer"], "https://html.duckduckgo.com/")
+
+    def test_searcher_headers_include_form_headers(self):
+        # The httpx backend sends DuckDuckGoSearcher.HEADERS.
+        headers = DuckDuckGoSearcher.HEADERS
+        self.assertEqual(headers["Sec-Fetch-Site"], "same-origin")
+        self.assertEqual(headers["Origin"], "https://html.duckduckgo.com")
+        self.assertIn("Referer", headers)
+
+    def test_httpx_search_post_sends_form_headers(self):
+        searcher = DuckDuckGoSearcher()
+        mock_resp = _mock_post_response("<html><body></body></html>")
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=mock_resp)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("httpx.AsyncClient", return_value=mock_client):
+            asyncio.run(searcher.search("test query", DummyCtx()))
+
+        args, kwargs = mock_client.post.call_args
+        self.assertEqual(args[0], searcher.BASE_URL)
+        headers = kwargs["headers"]
+        self.assertEqual(headers["Sec-Fetch-Site"], "same-origin")
+        self.assertEqual(headers["Origin"], "https://html.duckduckgo.com")
+        self.assertEqual(headers["Referer"], "https://html.duckduckgo.com/")
+
+    def test_curl_search_post_sends_form_headers(self):
+        searcher = DuckDuckGoSearcher(backend="curl")
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.text = "<html><body></body></html>"
+        mock_client = AsyncMock()
+        mock_client.post = AsyncMock(return_value=mock_resp)
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+
+        # Inject a stub curl_cffi so the lazy import resolves even when the
+        # optional [browser] extra is not installed.
+        stub_pkg = MagicMock()
+        stub_pkg.requests.AsyncSession = MagicMock(return_value=mock_client)
+        with patch.dict(sys.modules, {
+            "curl_cffi": stub_pkg,
+            "curl_cffi.requests": stub_pkg.requests,
+        }):
+            asyncio.run(searcher.search("test query", DummyCtx()))
+
+        args, kwargs = mock_client.post.call_args
+        self.assertEqual(args[0], searcher.BASE_URL)
+        headers = kwargs["headers"]
+        self.assertEqual(headers["Sec-Fetch-Site"], "same-origin")
+        self.assertEqual(headers["Origin"], "https://html.duckduckgo.com")
+        self.assertEqual(headers["Referer"], "https://html.duckduckgo.com/")
 
 
 def _serve_html(html_content):
@@ -767,9 +1067,131 @@ def _serve_html(html_content):
     return url, stop
 
 
+def _serve_bytes(body, content_type):
+    """Like _serve_html, but for a raw body with an explicit content type."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-type", content_type)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    # Poll often so stop() returns quickly.
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+    thread.start()
+
+    def stop():
+        server.shutdown()
+        thread.join()
+
+    return f"http://127.0.0.1:{server.server_address[1]}", stop
+
+
+def _make_pdf(*page_texts, password=None):
+    """Build a small PDF with one line of text per page ("" for a blank page)."""
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    for page_text in page_texts:
+        page = writer.add_blank_page(width=300, height=200)
+        if not page_text:
+            continue
+        font = DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        })
+        page[NameObject("/Resources")] = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+        })
+        stream = DecodedStreamObject()
+        stream.set_data(f"BT /F1 12 Tf 20 100 Td ({page_text}) Tj ET".encode("ascii"))
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    if password is not None:
+        writer.encrypt(user_password=password, owner_password="owner", algorithm="RC4-128")
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
 # Backends to exercise in the parameterized fetcher tests. curl is only included
 # when curl_cffi is actually installed (the optional [browser] extra).
 _FETCH_BACKENDS_FOR_TESTING = ["httpx"] + (["curl"] if HAS_CURL_CFFI else [])
+
+
+class TestPdfContent(unittest.TestCase):
+    def _fetch(self, body, content_type="application/pdf", fetcher=None, **kwargs):
+        url, stop = _serve_bytes(body, content_type)
+        try:
+            fetcher = fetcher or WebContentFetcher(allow_private_urls=True)
+            return asyncio.run(fetcher.fetch_and_parse(url, DummyCtx(), **kwargs))
+        finally:
+            stop()
+
+    def test_pdf_text_is_extracted_on_every_backend(self):
+        pdf = _make_pdf("Hello from page one", "Second page text")
+        for backend in _FETCH_BACKENDS_FOR_TESTING + ["auto"]:
+            with self.subTest(backend=backend):
+                result = self._fetch(pdf, backend=backend)
+                self.assertIn("Hello from page one\n\nSecond page text", result)
+                self.assertNotIn("%PDF-", result)
+
+    def test_pdf_is_detected_by_signature(self):
+        result = self._fetch(_make_pdf("Octet stream"), content_type="application/octet-stream")
+        self.assertIn("Octet stream", result)
+        self.assertNotIn("%PDF-", result)
+
+    def test_html_mentioning_the_signature_is_not_a_pdf(self):
+        result = self._fetch(b"<html><body><p>Files start with %PDF-</p></body></html>", "text/html")
+        self.assertIn("Files start with %PDF-", result)
+
+    def test_pdf_pagination_uses_the_cache(self):
+        pdf = _make_pdf("abcdefghij")
+        fetcher = WebContentFetcher(allow_private_urls=True)
+        url, stop = _serve_bytes(pdf, "application/pdf")
+        try:
+            first = asyncio.run(fetcher.fetch_and_parse(url, DummyCtx(), max_length=4))
+        finally:
+            stop()
+        # The server is gone, so this can only come from the cache.
+        second = asyncio.run(fetcher.fetch_and_parse(url, DummyCtx(), start_index=4, max_length=4))
+        self.assertTrue(first.startswith("abcd\n"))
+        self.assertTrue(second.startswith("efgh\n"))
+        self.assertIn("cache=hit", second)
+
+    def test_pdf_failures_are_explained_and_not_cached(self):
+        cases = {
+            "no text layer": _make_pdf("", ""),
+            "password-protected": _make_pdf("secret", password="hunter2"),
+            "could not be read": b"%PDF-1.7\nnot really a pdf",
+        }
+        for reason, body in cases.items():
+            with self.subTest(reason=reason):
+                fetcher = WebContentFetcher(allow_private_urls=True)
+                result = self._fetch(body, fetcher=fetcher)
+                self.assertTrue(result.startswith("Error: No text could be extracted from this PDF"))
+                self.assertIn(reason, result)
+                self.assertEqual(len(fetcher.cache), 0)
+
+    def test_pdf_with_empty_user_password_is_readable(self):
+        self.assertIn("Open anyway", self._fetch(_make_pdf("Open anyway", password="")))
+
+    def test_pdf_size_limit(self):
+        with patch("duckduckgo_mcp_server.server._MAX_PDF_BYTES", 100):
+            self.assertIn("the limit is", self._fetch(_make_pdf("Too big")))
+
+    def test_pdf_time_budget_keeps_the_pages_already_read(self):
+        # deadline is set at t=0; page 1 starts in time, page 2 does not.
+        with patch("duckduckgo_mcp_server.server.time.monotonic", side_effect=[0.0, 1.0, 999.0]):
+            text = duckduckgo_mcp_server.server._pdf_to_text(_make_pdf("One", "Two"))
+        self.assertTrue(text.startswith("One\n\n[PDF text extraction stopped after 1 of 2 pages"))
+        self.assertNotIn("Two", text)
 
 
 class TestWebContentFetcher(unittest.TestCase):
@@ -1695,3 +2117,20 @@ class TestConfiguration(unittest.TestCase):
         call_kwargs = mock_client.post.call_args
         post_data = call_kwargs.kwargs.get("data") or call_kwargs[1].get("data")
         self.assertEqual(post_data["kl"], "us-en")
+
+
+class TestHealthEndpoint(unittest.TestCase):
+    def test_health_check_returns_ok(self):
+        response = asyncio.run(duckduckgo_mcp_server.server.health_check(MagicMock()))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.body), {"status": "ok"})
+
+    def test_health_route_is_registered(self):
+        paths = [
+            route.path
+            for route in duckduckgo_mcp_server.server.mcp.streamable_http_app().routes
+            if isinstance(route, StarletteRoute)
+        ]
+
+        self.assertIn(duckduckgo_mcp_server.server.HEALTH_PATH, paths)

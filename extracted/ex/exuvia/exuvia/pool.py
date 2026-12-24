@@ -127,9 +127,9 @@ class WarmPool:
         # One thread refills at a time: with one per take(), a burst of
         # takes from many projects each saw the pool short and each started
         # a runner, leaving far more than ``size`` idle afterwards.
-        self._refilling = False
+        self._refilling: threading.Thread | None = None
 
-    def _spawn(self) -> subprocess.Popen[bytes]:
+    def _spawn_mode(self, mode: str) -> subprocess.Popen[bytes]:
         env = {**node_environ(), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         self.cwd.mkdir(parents=True, exist_ok=True)
@@ -139,7 +139,7 @@ class WarmPool:
         # (LocalExecutor.close).
         popen = winjob.popen if sys.platform == "win32" else subprocess.Popen
         return popen(
-            [sys.executable, "-m", "exuvia.runner", "--warm", *_stacks_args()],
+            [sys.executable, "-m", "exuvia.runner", mode, *_stacks_args()],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -149,32 +149,31 @@ class WarmPool:
             start_new_session=sys.platform != "win32",
         )
 
+    def _spawn(self) -> subprocess.Popen[bytes]:
+        return self._spawn_mode("--warm")
+
     def _refill(self) -> None:
         try:
             while True:
                 with self._lock:
                     self._idle = [p for p in self._idle if p.poll() is None]
                     if self._closed or len(self._idle) >= self.size:
-                        self._refilling = False
+                        self._refilling = None
                         return
                 proc = self._spawn()
                 with self._lock:
-                    if self._closed:
-                        kill(proc)
-                        self._refilling = False
-                        return
                     self._idle.append(proc)
         except BaseException:
             with self._lock:
-                self._refilling = False
+                self._refilling = None
             raise
 
     def _start_refill(self) -> None:
         with self._lock:
             if self._refilling or self._closed or not self.size:
                 return
-            self._refilling = True
-        threading.Thread(target=self._refill, daemon=True).start()
+            self._refilling = threading.Thread(target=self._refill, daemon=True)
+            self._refilling.start()
 
     def start(self) -> None:
         self._start_refill()
@@ -194,11 +193,28 @@ class WarmPool:
             else:
                 proc = None
         self._start_refill()
-        return proc or self._spawn()
+        if proc is not None:
+            return proc
+        # On-demand spawn (pool empty or size 0): skip eager WARM_IMPORTS so
+        # SQL and plain-Python nodes don't wait ~1s to import pandas. Respect
+        # test monkeypatches of `_spawn`.
+        if type(self)._spawn is WarmPool._spawn and "_spawn" not in self.__dict__:
+            return self._spawn_mode("--stdin")
+        return self._spawn()
 
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            refill = self._refilling
+        # Let a refill finish adding the runner it may already be starting.
+        if refill is not None:
+            refill.join()
+        with self._lock:
             idle, self._idle = self._idle, []
         for p in idle:
             kill(p)
+        # On Windows wait() can return when the venv launcher exits but
+        # Python still holds the project directory. Close stdin and wait
+        # for the runner's end of the output pipe to close too.
+        for p in idle:
+            p.communicate()

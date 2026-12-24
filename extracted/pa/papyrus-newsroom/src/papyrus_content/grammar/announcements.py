@@ -8,12 +8,15 @@ from ._wrapped import wrapped
 from ..command_registry import CLI_ANY, Group, Positional, Verb
 
 GROUP = Group("announcements", "Knowledge & Distribution", "Social announcements.",
-              ("Discover", "Edit Deliveries", "Send & Correct", "Control & Budget"), cli_migrated=True, guide="announcements", sub_nouns={"scheduled": "Deliveries waiting for a time.", "history": "Announcements already made.", "deliveries": "Deliveries of an Announcement.", "stories": "The Announcements of a Story.", "blocked": "Announcements that cannot go.", "hashtags": "Hashtags in use.", "versions": "The saved versions of an announcement.", "candidates": "The candidate posts of a draft.", "pins": "Pinned blocks of an announcement.", "threads": "X threads.", "examples": "Examples that teach the post style.", "posts": "Posts made by hand.", "budget": "The announcement budget.", "settings": "The announcement settings.", "lists": "The newsletter and subscription lists.", "issues": "Newsletter issues: the roundup emails of the site's lists.", "review": "The announcement review policy.", "connection": "The X account connection.", "opportunities": "Places on X to reply to, found for a Reference."})
+              ("Discover", "Edit Deliveries", "Send & Correct", "Control & Budget"), cli_migrated=True, guide="announcements", sub_nouns={"scheduled": "Deliveries waiting for a time.", "history": "Announcements already made.", "deliveries": "Deliveries of an Announcement.", "testers": "Who may be sent a test copy besides you.", "copies": "Test copies of newsletter issues.", "stories": "The Announcements of a Story.", "blocked": "Announcements that cannot go.", "hashtags": "Hashtags in use.", "versions": "The saved versions of an announcement.", "candidates": "The candidate posts of a draft.", "pins": "Pinned blocks of an announcement.", "threads": "X threads.", "examples": "Examples that teach the post style.", "posts": "Posts made by hand.", "budget": "The announcement budget.", "settings": "The announcement settings.", "lists": "The newsletter and subscription lists.", "learned": "What the drafter learned from people's edits, and whether an admin accepted it.", "issues": "Newsletter issues: the roundup emails of the site's lists.", "review": "The announcement review policy.", "connection": "The X account connection.", "linkedin": "The LinkedIn connection.", "opportunities": "Places on X to reply to, found for a Reference."})
 
 S = Positional("story", "story")
 D = Positional("delivery", "delivery")
+MESSAGE = Positional("message", "message id")
+ADDRESS = Positional("address", "address")
 C = Positional("candidate", "candidate")
 L = Positional("list", "list")
+RULE = Positional("rule", "learned rule")
 REF = Positional("reference", "reference")
 PAGE = " --limit sets the size of a page; pass the next value of the last page to continue."
 
@@ -141,13 +144,37 @@ VERBS: tuple[Verb, ...] = (
     _v("lists assemble", "Edit Deliveries", "Make or refill a list's coming issue now.",
        "Run the assembler for one periodic list on demand: it makes the coming issue's Announcement and a draft email Delivery, or adds what is new to the one that exists, from the Stories that qualify (best rated first; "
        "a list that never sent reads its own last week or day). It prints the issue's entries, the Stories it left out and why, and the Delivery's id. It is draft work and never approves or sends: look at the issue "
-       "with deliveries preview and release it with release. A list set to a rung below draft only says what it would add.",
-       ("papyrus announcements lists assemble weekly",), positionals=(L,)),
+       "with deliveries preview and release it with release. A list set to a rung below draft only says what it would add. A draft that is over the list's size limit is rebuilt to fit: the machine's own "
+       "unpinned Stories leave it, the worst ranked first, and are listed as left out for size; a Story a person wrote or pinned stays (the answer says when those alone are too big), and an issue a person "
+       "approved is not touched. --dry-run says what the run would keep, take out and leave out, and writes nothing.",
+       ("papyrus announcements lists assemble weekly", "papyrus announcements lists assemble weekly --dry-run"), positionals=(L,)),
     _v("lists update", "Control & Budget", "Add a list or replace one whole.",
        "Add a list or replace one whole with the entry in the body (or --body-file; required), with a --reason. A new list has no readers until they choose it; a change to its time is the next send's, never one already decided. "
        "There is no --dry-run: run lists check with the same entry first. An editor or an admin, a person or an agent acting for one.", ("papyrus announcements lists update daily --reason \"The daily summary\"",), positionals=(L,), body="entry"),
     _v("lists delete", "Control & Budget", "Remove a list from the site's settings.",
        "Remove a list, with a --reason. Its schedule entry goes at the next reconcile; what it already decided stays. An editor or an admin, a person or an agent acting for one.", ("papyrus announcements lists delete daily --reason \"Not wanted\"",), positionals=(L,)),
+    _v("learned show", "Control & Budget", "Show the learned rules.",
+       "Show the rules the announce drafter learned from people's edits, each with the Deliveries that show it and where it stands (proposed, accepted, rejected or retired). Name a rule, or --state, to narrow. "
+       "Only an accepted rule reaches the drafter.", ("papyrus announcements learned show", "papyrus announcements learned show --state proposed"), flags={"rule": "rule"}),
+    _v("learned propose", "Control & Budget", "Propose a rule for the drafter.",
+       "Propose a rule with --channel, --kind, --guidance, --reason and the Deliveries that show it (--evidence, their ids separated by commas; --against for any that argue against it). It starts as guidance or warn, never as a check that "
+       "refuses a post, and has no effect until an admin accepts it. The same words for the same channel and kind are one rule; a rejected one is refused unless a new Delivery shows it.",
+       ("papyrus announcements learned propose --channel x --kind story_published --guidance \"Open with what changed.\" --reason \"Two edits agree\" --evidence delivery-1,delivery-2",)),
+    _v("learned list", "Control & Budget", "List everything the drafter has learned, and how each is doing.",
+       "List the active examples and the learned rules (accepted or retired) for a channel (--channel x, and --kind for the kind of announcement), each with who, when and its health: of the drafts written under it, how many "
+       "were sent unedited, how many a person changed and how many have not gone out. Health is read from the stored Deliveries each time.", ("papyrus announcements learned list",)),
+    _v("examples stop", "Control & Budget", "Turn an example off.",
+       "Turn an example off with a --reason: the next draft does not read it, and the Delivery's history records who and why. Only an active example can be turned off; to retire a learned rule use learned retire.",
+       ("papyrus announcements examples stop announcement-1#x#handle#g1 --reason \"It no longer matches how we write\"",), positionals=(D,)),
+    _v("learned learn", "Control & Budget", "Run the learner now.",
+       "Read what people changed in earlier posts and propose the rules those edits teach, each tested against the posts people approved unchanged. It only proposes: one edit with no stated reason proposes nothing, "
+       "and nothing it proposes has any effect until an admin accepts it. Shows what it proposed and what it left out, with why.", ("papyrus announcements learned learn", "papyrus announcements learned learn --channel x --kind story_published")),
+    _v("learned accept", "Control & Budget", "Accept a proposed rule.", "Accept a proposed rule, with a --reason: from the next draft the drafter for its channel reads it. An admin only, a person or an agent in that admin's session.",
+       ("papyrus announcements learned accept rule-0123 --reason \"Matches how we write\"",), positionals=(RULE,)),
+    _v("learned reject", "Control & Budget", "Reject a proposed rule.", "Reject a proposed rule, with a --reason. It is remembered: the same words are not proposed again unless a Delivery not seen before shows them. An admin only.",
+       ("papyrus announcements learned reject rule-0123 --reason \"Too narrow\"",), positionals=(RULE,)),
+    _v("learned retire", "Control & Budget", "Retire an accepted rule.", "Retire an accepted rule at any time, with a --reason: the next draft does not read it. Drafts already made keep their text. An admin only.",
+       ("papyrus announcements learned retire rule-0123 --reason \"No longer wanted\"",), positionals=(RULE,)),
     _v("review show", "Control & Budget", "Show the announcement review policy.", "Show the publication's announcement review and each override, and what a channel, kind and list would get with --channel, --kind and --list.",
        ("papyrus announcements review show --channel x",)),
     _v("set-review", "Control & Budget", "Set the announcement review.",
@@ -171,6 +198,43 @@ VERBS: tuple[Verb, ...] = (
        "unsubscribe headers and nothing is recorded as a send. It does not approve, schedule or release the issue and reaches no reader. It is the console's Test send, for editors and admins; "
        "the site's postal address must be set, the issue must have entries and your account must have a verified email address. The copy is rendered as a real issue is: the site's name, theme, footer and "
        "postal address. --dry-run checks and renders it and sends nothing. Preview first with deliveries preview.", ("papyrus announcements deliveries test-send delivery-9", "papyrus announcements deliveries test-send delivery-9 --dry-run"), positionals=(D,)),
+    _v("deliveries render", "Discover", "Show the exact HTML and text of an issue's email as it would go.",
+       "Return the subject, the HTML, the plain text and the size of the issue's email, rendered by the site as a real issue is (its name, theme, footer and postal address; the footer links are the "
+       "inactive ones of a test copy). Nothing is mailed, recorded, approved or scheduled. Look at it, and render the HTML at phone and tablet width, before any deliveries test-send. "
+       "For editors and admins, signed in with papyrus login. Unlike deliveries preview, it needs no email settings from you.",
+       ("papyrus announcements deliveries render delivery-9",), positionals=(D,)),
+    _v("copies show", "Send & Correct", "Show what the mail provider reported for one test copy.",
+       "Show what became of one test copy, by the message id that deliveries test-send answered with: delivered, delayed, bounced, complained, rejected, or not confirmed (the provider has said nothing yet), "
+       "with each event and its time. Only copies sent after this was kept are known. It reads nothing about readers' mail.",
+       ("papyrus announcements copies show 0100019b-example",), positionals=(MESSAGE,)),
+    _v("testers list", "Send & Correct", "List the addresses besides yours that may be sent a test copy.",
+       "List the site's tester list: the addresses an admin allowed to be sent a test copy with deliveries test-send --to, in addition to your own verified address.",
+       ("papyrus announcements testers list",)),
+    _v("testers create", "Send & Correct", "Allow an address to be sent test copies (admins).",
+       "Put one address on the site's tester list (admins only, at most 10). A test copy goes only to the signed-in account's own verified address or to a listed one, never to any address given on the command.",
+       ("papyrus announcements testers create reviewer@example.com",), positionals=(ADDRESS,)),
+    _v("testers delete", "Send & Correct", "Stop allowing an address to be sent test copies (admins).",
+       "Take one address off the site's tester list (admins only).", ("papyrus announcements testers delete reviewer@example.com",), positionals=(ADDRESS,)),
+    _v("linkedin show", "Control & Budget", "Show the LinkedIn connection and how long its access lasts.",
+       "Show who posts on LinkedIn (a company page or a member), whether it is connected, the permissions LinkedIn granted, the days of access left and the warning that comes ten days before they run out. Never a secret.",
+       ("papyrus announcements linkedin show",)),
+    _v("linkedin author", "Control & Budget", "Choose who posts on LinkedIn: a company page or a member.",
+       "Choose who posts on LinkedIn: --author-type organization with --author-id <the company page's numeric id> (the default), or --author-type person for the member who signs in. Changing it forgets the earlier connection.",
+       ("papyrus announcements linkedin author --author-type organization --author-id 5515715",)),
+    _v("linkedin mode", "Control & Budget", "Choose whether Stories are announced on LinkedIn.",
+       "Choose --mode off (the default), as a dry run (builds and checks the posts, sends nothing; type the value with an underscore) or on. Dry run and On need LinkedIn connected. LinkedIn's mode is its own: X's mode does not turn it on.",
+       ("papyrus announcements linkedin mode --mode dry_run",)),
+    _v("linkedin connect", "Control & Budget", "Start signing in to LinkedIn and print the address to open.",
+       "Print the address to open, signed in to LinkedIn as the company page's admin (or as the member), the redirect address to register at LinkedIn and the state to bring back. Needs the app's keys and the author first.",
+       ("papyrus announcements linkedin connect",)),
+    _v("linkedin complete", "Control & Budget", "Finish signing in to LinkedIn with the code LinkedIn gave.",
+       "Finish signing in with --code (the code in the address LinkedIn sent you to), --state and --redirect-uri (both printed by linkedin connect). Checks the permission granted and stores the tokens.",
+       ("papyrus announcements linkedin complete --code CODE --state STATE --redirect-uri URL",)),
+    _v("linkedin disconnect", "Control & Budget", "Forget the LinkedIn tokens and pause LinkedIn announcements.",
+       "Forget the LinkedIn tokens and pause LinkedIn announcements. Sign in again with linkedin connect.", ("papyrus announcements linkedin disconnect",)),
+    wrapped("announcements", "save-linkedin-app-keys", "announcements.cli:save_linkedin_app_keys_command", "Control & Budget", "Save the LinkedIn app's client ID and secret.",
+            "Save the LinkedIn app's client ID and secret together (admins). At a terminal it asks for the ID and the hidden secret; otherwise the secret is read from PAPYRUS_LINKEDIN_CLIENT_SECRET or "
+            "standard input, never a flag.", lane=CLI_ANY, writes=True, note="", options={"client-id": TEXT, "dry-run": SWITCH, "input-file": TEXT}),
     wrapped("announcements", "save-x-app-keys", "announcements.cli:save_app_keys_command", "Control & Budget", "Save the X app's client ID and secret.",
             "Save the X app's client ID and secret together (admins). At a terminal it asks for the ID and the hidden secret; otherwise the secret is read from PAPYRUS_X_CLIENT_SECRET or "
             "standard input, never a flag.", lane=CLI_ANY, writes=True, note="", options={"client-id": TEXT, "dry-run": SWITCH, "input-file": TEXT}),

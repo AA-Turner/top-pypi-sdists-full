@@ -529,11 +529,11 @@ def awkward_IndexedArray_unique_next_index_and_offsets_64(
             toindex[k] = ll
             k += 1
             ll += 1
-            if fromnulls[k] == 1:
-                toindex[k] = -1
-                k += 1
-                shift += 1
-            tooffsets[i + 1] = fromoffsets[i + 1] + shift
+        if fromnulls[k] == 1:
+            toindex[k] = -1
+            k += 1
+            shift += 1
+        tooffsets[i + 1] = fromoffsets[i + 1] + shift
 
 awkward_IndexedArray_unique_next_index_and_offsets_64 = awkward_IndexedArray_unique_next_index_and_offsets_64
 
@@ -1121,9 +1121,11 @@ def awkward_ListArray_rpad_axis1(
     for i in range(length):
         tostarts[i] = offset
         rangeval = fromstops[i] - fromstarts[i]
+        # Decreasing intervals contain no elements to copy. Padding
+        # starts at zero, never at a negative output index.
         for j in range(rangeval):
             toindex[offset + j] = fromstarts[i] + j
-        for j in range(rangeval, target):
+        for j in range(max(0, rangeval), target):
             toindex[offset + j] = -1
         offset = tostarts[i] + target if target > rangeval else tostarts[i] + rangeval
         tostops[i] = offset
@@ -1151,6 +1153,8 @@ awkward_ListArrayU32_validity = awkward_ListArray_validity
 
 
 def awkward_ListOffsetArray_drop_none_indexes(tooffsets, noneindexes, fromoffsets, length_offsets, length_indexes):
+    if length_offsets > 0 and fromoffsets[length_offsets - 1] > length_indexes:
+        raise ValueError("offsets[i] > len(content)")
     nr_of_nones, offset1, offset2 = 0, 0, 0
     for i in range(length_offsets):
       offset2 = fromoffsets[i]
@@ -1181,19 +1185,6 @@ def awkward_ListOffsetArray_local_preparenext_64(tocarry, fromindex, length):
         tocarry[i] = array[i]
 
 awkward_ListOffsetArray_local_preparenext_64 = awkward_ListOffsetArray_local_preparenext_64
-
-
-def awkward_ListOffsetArray_reduce_local_nextparents_64(nextparents, offsets, length, nextparents_length):
-    initialoffset = offsets[0]
-    for i in range(length):
-        j = offsets[i] - initialoffset
-        while j < (offsets[i + 1] - initialoffset) and j < nextparents_length:
-            nextparents[j] = i
-            j = j + 1
-
-awkward_ListOffsetArray32_reduce_local_nextparents_64 = awkward_ListOffsetArray_reduce_local_nextparents_64
-awkward_ListOffsetArray64_reduce_local_nextparents_64 = awkward_ListOffsetArray_reduce_local_nextparents_64
-awkward_ListOffsetArrayU32_reduce_local_nextparents_64 = awkward_ListOffsetArray_reduce_local_nextparents_64
 
 
 def awkward_ListOffsetArray_reduce_nonlocal_maxcount_offsetscopy_64(
@@ -1427,6 +1418,111 @@ def awkward_NumpyArray_reduce_mask_ByteMaskedArray_64(
           toptr[i] = 1
 
 awkward_NumpyArray_reduce_mask_ByteMaskedArray_64 = awkward_NumpyArray_reduce_mask_ByteMaskedArray_64
+
+
+def awkward_ListOffsetArray_argsort_strings(
+    tocarry, offsets, outlength, stringdata, stringstarts, stringstops,
+    is_stable, is_ascending, is_local
+):
+    for i in range(outlength):
+        start = offsets[i]
+        stop = offsets[i + 1]
+        indices = sorted(
+            range(start, stop),
+            key=lambda j: bytes(stringdata[stringstarts[j]:stringstops[j]]),
+            reverse=not is_ascending,
+        )
+        for j, index in enumerate(indices):
+            tocarry[start + j] = index - start if is_local else index
+
+awkward_ListOffsetArray_argsort_strings = awkward_ListOffsetArray_argsort_strings
+
+
+def awkward_NumpyArray_sort_asstrings_uint8(toptr, fromptr, offsets,
+                                          offsetslength, outoffsets,
+                                          ascending, stable):
+    words = [bytes(fromptr[offsets[i]:offsets[i + 1]])
+             for i in range(offsetslength - 1)]
+    words.sort(reverse=not ascending)
+    outoffsets[0] = 0
+    position = 0
+    for i, word in enumerate(words):
+        for byte in word:
+            toptr[position] = byte
+            position += 1
+        outoffsets[i + 1] = position
+
+awkward_NumpyArray_sort_asstrings_uint8 = awkward_NumpyArray_sort_asstrings_uint8
+
+
+def awkward_NumpyArray_unique_strings(toptr, offsets, offsetslength,
+                                        outoffsets, tolength):
+    previous = None
+    position = 0
+    count = 1
+    outoffsets[0] = offsets[0]
+    for i in range(offsetslength - 1):
+        word = bytes(toptr[offsets[i]:offsets[i + 1]])
+        if word != previous:
+            for byte in word:
+                toptr[position] = byte
+                position += 1
+            outoffsets[count] = position
+            count += 1
+            previous = word
+    tolength[0] = count
+
+awkward_NumpyArray_unique_strings_uint8 = awkward_NumpyArray_unique_strings
+
+
+def awkward_NumpyArray_prepare_utf8_to_utf32_padded(fromptr, fromoffsets, offsetslength, outmaxcodepoints):
+    outmaxcodepoints[0] = 0
+    for row in range(offsetslength - 1):
+        position = fromoffsets[row]
+        stop = fromoffsets[row + 1]
+        count = 0
+        while position < stop:
+            byte = fromptr[position]
+            width = (1 if byte & 0x80 == 0 else 2 if byte & 0xE0 == 0xC0 else 3 if byte & 0xF0 == 0xE0 else 4 if byte & 0xF8 == 0xF0 else 0)
+            position += 1 if width == 0 else min(width, stop - position)
+            count += 1
+        outmaxcodepoints[0] = max(outmaxcodepoints[0], count)
+
+awkward_NumpyArray_prepare_utf8_to_utf32_padded_int32 = awkward_NumpyArray_prepare_utf8_to_utf32_padded
+awkward_NumpyArray_prepare_utf8_to_utf32_padded_int64 = awkward_NumpyArray_prepare_utf8_to_utf32_padded
+awkward_NumpyArray_prepare_utf8_to_utf32_padded_uint32 = awkward_NumpyArray_prepare_utf8_to_utf32_padded
+
+
+def awkward_NumpyArray_utf8_to_utf32_padded(fromptr, fromoffsets, offsetslength, maxcodepoints, toptr):
+    output = 0
+    for row in range(offsetslength - 1):
+        position = fromoffsets[row]
+        stop = fromoffsets[row + 1]
+        count = 0
+        while position < stop:
+            byte = fromptr[position]
+            width = (1 if byte & 0x80 == 0 else 2 if byte & 0xE0 == 0xC0 else 3 if byte & 0xF0 == 0xE0 else 4 if byte & 0xF8 == 0xF0 else 0)
+            if width == 0:
+                toptr[output] = 0xFFFD
+                position += 1
+            elif width > stop - position:
+                toptr[output] = 0xFFFD
+                position = stop
+            else:
+                value = byte & (0x7F if width == 1 else (1 << (7 - width)) - 1)
+                for j in range(1, width):
+                    value = (value << 6) | (fromptr[position + j] & 0x3F)
+                toptr[output] = value
+                position += width
+            output += 1
+            count += 1
+        for j in range(maxcodepoints - count):
+            toptr[output] = 0
+            output += 1
+
+awkward_NumpyArray_utf8_to_utf32_padded_int32 = awkward_NumpyArray_utf8_to_utf32_padded
+awkward_NumpyArray_utf8_to_utf32_padded_int64 = awkward_NumpyArray_utf8_to_utf32_padded
+awkward_NumpyArray_utf8_to_utf32_padded_uint32 = awkward_NumpyArray_utf8_to_utf32_padded
 
 
 def awkward_NumpyArray_pad_zero_to_length(
@@ -1847,9 +1943,23 @@ awkward_UnionArray8_64_validity = awkward_UnionArray_validity
 awkward_UnionArray8_U32_validity = awkward_UnionArray_validity
 
 
+def _validate_sort_offsets(offsets, offsetslength, length):
+    if length < 0:
+        raise ValueError("length must be non-negative")
+    if offsetslength < 0:
+        raise ValueError("offsetslength must be non-negative")
+    for i in range(offsetslength):
+        if offsets[i] < 0:
+            raise ValueError("offsets must be non-negative")
+        if offsets[i] > length:
+            raise ValueError("offsets exceed length")
+        if i > 0 and offsets[i] < offsets[i - 1]:
+            raise ValueError("offsets must be nondecreasing")
+
 def awkward_argsort(
   toptr, fromptr, length, offsets, offsetslength, ascending, stable
 ):
+    _validate_sort_offsets(offsets, offsetslength, length)
     result = list(range(length))
     for i in range(offsetslength - 1):
         sub_indices = result[offsets[i]:offsets[i+1]]
@@ -2412,14 +2522,13 @@ awkward_reduce_sum_int64_bool_64 = awkward_reduce_sum_int64_bool_64
 def awkward_sort(
     toptr, fromptr, length, offsets, offsetslength, ascending, stable
 ):
-    result = []
+    _validate_sort_offsets(offsets, offsetslength, length)
+    covered = offsets[offsetslength - 1] if offsetslength > 0 else 0
+    result = list(fromptr[:covered])
     for i in range(offsetslength - 1):
-        sub_list = sorted(fromptr[offsets[i]:offsets[i+1]], reverse=not ascending)
-        if stable:
-            result += sub_list
-        else:
-            result += sorted(sub_list, reverse=not ascending)
-    for i in range(len(result)):
+        start, stop = offsets[i], offsets[i + 1]
+        result[start:stop] = sorted(fromptr[start:stop], reverse=not ascending)
+    for i in range(covered):
         toptr[i] = result[i]
 
 awkward_sort_bool = awkward_sort

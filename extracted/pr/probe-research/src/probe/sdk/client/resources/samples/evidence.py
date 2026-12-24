@@ -22,14 +22,14 @@ class SampleEvidenceMixin:
 
     def stage_sample_evidence(self, run_id, sample_id, *, write_epoch, sample_key, document):
         from probe.generated.samples.evidence import SampleEvidence
-        from probe.sdk.redaction import default_scrub
+        from probe.sdk.keep_secrets import scrub_unless_kept
 
         value = (
             document.model_dump(mode="json", exclude_none=True)
             if hasattr(document, "model_dump")
             else document
         )
-        clean = SampleEvidence.model_validate(default_scrub(value))
+        clean = SampleEvidence.model_validate(scrub_unless_kept(value, "sample evidence", run=run_id))
         body = dict(
             write_epoch=write_epoch,
             sample_key=sample_key,

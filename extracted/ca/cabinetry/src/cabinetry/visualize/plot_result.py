@@ -3,42 +3,32 @@
 import logging
 import math
 import pathlib
-from typing import List, Optional, Union
 
 import matplotlib as mpl
+import matplotlib.layout_engine
 import matplotlib.pyplot as plt
 import numpy as np
-import packaging.version
 
 from cabinetry.visualize import utils
 
-
 log = logging.getLogger(__name__)
-
-# handling of matplotlib<3.6
-if packaging.version.parse(mpl.__version__) < packaging.version.parse("3.6"):
-    MPL_GEQ_36 = False  # pragma: no cover
-    MPL_STYLE = "seaborn-colorblind"  # pragma: no cover
-else:
-    MPL_GEQ_36 = True
-    MPL_STYLE = "seaborn-v0_8-colorblind"
 
 
 def correlation_matrix(
     corr_mat: np.ndarray,
-    labels: Union[List[str], np.ndarray],
+    labels: list[str] | np.ndarray,
     *,
-    figure_path: Optional[pathlib.Path] = None,
+    figure_path: pathlib.Path | None = None,
     close_figure: bool = False,
 ) -> mpl.figure.Figure:
     """Draws a correlation matrix.
 
     Args:
         corr_mat (np.ndarray): the correlation matrix to plot
-        labels (Union[List[str], np.ndarray]): names of parameters in the correlation
+        labels (list[str] | np.ndarray): names of parameters in the correlation
             matrix
-        figure_path (Optional[pathlib.Path], optional): path where figure should be
-            saved, or None to not save it, defaults to None
+        figure_path (pathlib.Path | None, optional): path where figure should be saved,
+            or None to not save it, defaults to None
         close_figure (bool, optional): whether to close each figure immediately after
             saving it, defaults to False (enable when producing many figures to avoid
             memory issues, prevents rendering in notebooks)
@@ -75,9 +65,9 @@ def correlation_matrix(
 def pulls(
     bestfit: np.ndarray,
     uncertainty: np.ndarray,
-    labels: Union[List[str], np.ndarray],
+    labels: list[str] | np.ndarray,
     *,
-    figure_path: Optional[pathlib.Path] = None,
+    figure_path: pathlib.Path | None = None,
     close_figure: bool = False,
 ) -> mpl.figure.Figure:
     """Draws a pull plot.
@@ -85,9 +75,9 @@ def pulls(
     Args:
         bestfit (np.ndarray): best-fit parameter results
         uncertainty (np.ndarray): parameter uncertainties
-        labels (Union[List[str], np.ndarray]): parameter names
-        figure_path (Optional[pathlib.Path], optional): path where figure should be
-            saved, or None to not save it, defaults to None
+        labels (list[str] | np.ndarray): parameter names
+        figure_path (pathlib.Path | None, optional): path where figure should be saved,
+            or None to not save it, defaults to None
         close_figure (bool, optional): whether to close each figure immediately after
             saving it, defaults to False (enable when producing many figures to avoid
             memory issues, prevents rendering in notebooks)
@@ -104,9 +94,9 @@ def pulls(
     ax.fill_between([-1, 1], -0.5, len(bestfit) - 0.5, color="limegreen")
     ax.vlines(0, -0.5, len(bestfit) - 0.5, linestyles="dotted", color="black")
 
-    ax.set_xlim([-3, 3])
+    ax.set_xlim(-3, 3)
     ax.set_xlabel(r"$\left(\hat{\theta} - \theta_0\right) / \Delta \theta$")
-    ax.set_ylim([-0.5, num_pars - 0.5])
+    ax.set_ylim(-0.5, num_pars - 0.5)
     ax.set_yticks(y_positions)
     ax.set_yticklabels(labels)
     ax.xaxis.set_minor_locator(mpl.ticker.AutoMinorLocator())  # minor ticks
@@ -120,13 +110,13 @@ def pulls(
 def ranking(
     bestfit: np.ndarray,
     uncertainty: np.ndarray,
-    labels: Union[List[str], np.ndarray],
+    labels: list[str] | np.ndarray,
     impact_prefit_up: np.ndarray,
     impact_prefit_down: np.ndarray,
     impact_postfit_up: np.ndarray,
     impact_postfit_down: np.ndarray,
     *,
-    figure_path: Optional[pathlib.Path] = None,
+    figure_path: pathlib.Path | None = None,
     close_figure: bool = False,
 ) -> mpl.figure.Figure:
     """Draws a ranking plot.
@@ -134,15 +124,15 @@ def ranking(
     Args:
         bestfit (np.ndarray): best-fit parameter results
         uncertainty (np.ndarray): parameter uncertainties
-        labels (Union[List[str], np.ndarray]): parameter labels
+        labels (list[str] | np.ndarray): parameter labels
         impact_prefit_up (np.ndarray): pre-fit impact in "up" direction per parameter
         impact_prefit_down (np.ndarray): pre-fit impact in "down" direction per
             parameter
         impact_postfit_up (np.ndarray): post-fit impact in "up" direction per parameter
         impact_postfit_down (np.ndarray): post-fit impact in "down" direction per
             parameter
-        figure_path (Optional[pathlib.Path], optional): path where figure should be
-            saved, or None to not save it, defaults to None
+        figure_path (pathlib.Path | None, optional): path where figure should be saved,
+            or None to not save it, defaults to None
         close_figure (bool, optional): whether to close each figure immediately after
             saving it, defaults to False (enable when producing many figures to avoid
             memory issues, prevents rendering in notebooks)
@@ -154,16 +144,11 @@ def ranking(
 
     # layout to make space for legend on top
     leg_space = 1.0 / (num_pars + 3) + 0.03
-    if MPL_GEQ_36:
-        import matplotlib.layout_engine
+    layout = matplotlib.layout_engine.ConstrainedLayoutEngine(
+        rect=(0, 0, 1.0, 1 - leg_space)
+    )
 
-        layout = matplotlib.layout_engine.ConstrainedLayoutEngine(
-            rect=[0, 0, 1.0, 1 - leg_space]
-        )
-    else:
-        layout = None  # pragma: no cover  # layout set after figure creation instead
-
-    mpl.style.use(MPL_STYLE)
+    mpl.style.use("petroff10")
     fig, ax_pulls = plt.subplots(
         figsize=(8, 2.5 + num_pars * 0.45), dpi=100, layout=layout
     )
@@ -203,24 +188,36 @@ def ranking(
     )
     # pre-fit down
     pre_down = ax_impact.barh(
-        y_pos, impact_prefit_down, fill=False, linewidth=1, edgecolor="C5"
+        y_pos, impact_prefit_down, fill=False, linewidth=1, edgecolor="C9"
     )
     # post-fit up
     post_up = ax_impact.barh(y_pos, impact_postfit_up, color="C0")
     # post-fit down
-    post_down = ax_impact.barh(y_pos, impact_postfit_down, color="C5")
+    post_down = ax_impact.barh(y_pos, impact_postfit_down, color="C9")
     # nuisance parameter pulls
     pulls = ax_pulls.errorbar(bestfit, y_pos, xerr=uncertainty, fmt="o", color="k")
 
     ax_pulls.set_xlabel(r"$\left(\hat{\theta} - \theta_0\right) / \Delta \theta$")
     ax_impact.set_xlabel(r"$\Delta \mu$")
-    ax_pulls.set_xlim([-2, 2])
-    ax_impact.set_xlim([-5, 5])
-    ax_pulls.set_ylim([-1, num_pars])
+    ax_pulls.set_xlim(-2, 2)
+    ax_impact.set_xlim(-5, 5)
+    ax_pulls.set_ylim(-1, num_pars)
 
-    # impact axis limits: need largest pre-fit impact
-    impact_max = np.amax(np.fabs(np.hstack((impact_prefit_up, impact_prefit_down))))
-    ax_impact.set_xlim([-impact_max * 1.1, impact_max * 1.1])
+    # impact axis limits: need largest impact
+    # consider also post-fit, normalization factors have no pre-fit impact defined
+    impact_max = np.amax(
+        np.fabs(
+            np.hstack(
+                (
+                    impact_prefit_up,
+                    impact_prefit_down,
+                    impact_postfit_up,
+                    impact_postfit_down,
+                )
+            )
+        )
+    )
+    ax_impact.set_xlim(-impact_max * 1.1, impact_max * 1.1)
 
     # minor ticks
     for axis in [ax_pulls.xaxis, ax_impact.xaxis]:
@@ -233,7 +230,7 @@ def ranking(
     ax_impact.tick_params(direction="in", which="both")
 
     fig.legend(
-        (pre_up, pre_down, post_up, post_down, pulls),
+        (pre_up, pre_down, post_up, post_down, pulls),  # type: ignore[call-overload]
         (
             r"pre-fit impact: $\theta = \hat{\theta} + \Delta \theta$",
             r"pre-fit impact: $\theta = \hat{\theta} - \Delta \theta$",
@@ -247,9 +244,6 @@ def ranking(
         fontsize="large",
     )
 
-    if not MPL_GEQ_36:
-        fig.tight_layout(rect=[0, 0, 1.0, 1 - leg_space])  # pragma: no cover
-
     utils._save_and_close(fig, figure_path, close_figure)
     return fig
 
@@ -261,7 +255,7 @@ def scan(
     par_vals: np.ndarray,
     par_nlls: np.ndarray,
     *,
-    figure_path: Optional[pathlib.Path] = None,
+    figure_path: pathlib.Path | None = None,
     close_figure: bool = False,
 ) -> mpl.figure.Figure:
     """Draws a figure showing the results of a likelihood scan.
@@ -272,8 +266,8 @@ def scan(
         par_unc (float): best-fit parameter uncertainty
         par_vals (np.ndarray): values used in scan over parameter
         par_nlls (np.ndarray): -2 log(L) offset at each scan point
-        figure_path (Optional[pathlib.Path], optional): path where figure should be
-            saved, or None to not save it, defaults to None
+        figure_path (pathlib.Path | None, optional): path where figure should be saved,
+            or None to not save it, defaults to None
         close_figure (bool, optional): whether to close each figure immediately after
             saving it, defaults to False (enable when producing many figures to avoid
             memory issues, prevents rendering in notebooks)
@@ -281,7 +275,7 @@ def scan(
     Returns:
         matplotlib.figure.Figure: the likelihood scan figure
     """
-    mpl.style.use(MPL_STYLE)
+    mpl.style.use("petroff10")
     fig, ax = plt.subplots(layout="constrained")
 
     y_lim = max(par_nlls) * 1.2  # upper y-axis limit, 20% headroom
@@ -294,14 +288,14 @@ def scan(
     text_x_pos = par_vals[-1] - 0.01 * (par_vals[-1] - par_vals[0])
     # only draw text if it fits in the figure
     if y_lim >= 1:
-        ax.text(text_x_pos, 1.0, "68% CL", ha="right", va="bottom", color="gray")
+        ax.text(text_x_pos, 1.0, "68.3% CL", ha="right", va="bottom", color="gray")
     if y_lim >= 4:
-        ax.text(text_x_pos, 4.0, "95% CL", ha="right", va="bottom", color="gray")
+        ax.text(text_x_pos, 4.0, "95.5% CL", ha="right", va="bottom", color="gray")
 
     # Gaussian at best-fit parameter value for reference
     val_grid = np.linspace(par_vals[0], par_vals[-1], 100)
     gaussian_approx = [((par_val - par_mle) / par_unc) ** 2 for par_val in val_grid]
-    ax.plot(val_grid, gaussian_approx, "--", color="C5", label="Gaussian approximation")
+    ax.plot(val_grid, gaussian_approx, "--", color="C9", label="Gaussian approximation")
 
     # scan results
     ax.plot(par_vals, par_nlls, "-", color="C0")
@@ -336,7 +330,7 @@ def limit(
     poi_values: np.ndarray,
     cls_target: float,
     *,
-    figure_path: Optional[pathlib.Path] = None,
+    figure_path: pathlib.Path | None = None,
     close_figure: bool = False,
 ) -> mpl.figure.Figure:
     """Draws observed and expected CLs values as function of the parameter of interest.
@@ -346,8 +340,8 @@ def limit(
         expected_CLs (np.ndarray): expected CLs values, including 1 and 2 sigma bands
         poi_values (np.ndarray): parameter of interest values used in scan
         cls_target (float): target CLs value to visualize as horizontal line
-        figure_path (Optional[pathlib.Path], optional): path where figure should be
-            saved, or None to not save it, defaults to None
+        figure_path (pathlib.Path | None, optional): path where figure should be saved,
+            or None to not save it, defaults to None
         close_figure (bool, optional): whether to close each figure immediately after
             saving it, defaults to False (enable when producing many figures to avoid
             memory issues, prevents rendering in notebooks)
@@ -414,8 +408,8 @@ def limit(
 
     ax.set_xlabel(r"$\mu$")
     ax.set_ylabel(r"$\mathrm{CL}_{s}$")
-    ax.set_xlim([xmin, xmax])
-    ax.set_ylim([0, 1])
+    ax.set_xlim(xmin, xmax)
+    ax.set_ylim(0, 1)
     ax.tick_params(axis="both", which="major", pad=8)
     ax.tick_params(direction="in", top=True, right=True, which="both")
 

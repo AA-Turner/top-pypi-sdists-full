@@ -12,6 +12,16 @@ class SheetOperationResponse(UniversalBaseModel):
     The ID of the spreadsheet asset
     """
 
+    citations_stored: typing.Optional[int] = pydantic.Field(default=None)
+    """
+    How many citations were stored with the values, each with all it carried (its quote and highlight region included). Only `range/update` sets it, and only when the request carried `citations`: compare `citations_stored` plus `citations_stored_as_link_only` with the number of citations sent. Absent means the request carried none, or the server does not take citations on this route. Citations not stored are named in `warnings` ('citations_not_written: ...', or 'citations_pending: ...' for citations that are attached by themselves within minutes).
+    """
+
+    citations_stored_as_link_only: typing.Optional[int] = pydantic.Field(default=None)
+    """
+    How many citations were stored as their link alone, without the quote and highlight region they carried: this deployment cannot seal them to their source ('citation_quotes_not_kept: ...' in `warnings`). Not counted in `citations_stored`. Set with `citations_stored`.
+    """
+
     message: str = pydantic.Field()
     """
     Success message or error description
@@ -25,6 +35,11 @@ class SheetOperationResponse(UniversalBaseModel):
     success: bool = pydantic.Field()
     """
     Whether the operation was successful
+    """
+
+    warnings: typing.Optional[typing.List[str]] = pydantic.Field(default=None)
+    """
+    Things the caller should know about an operation that succeeded. Each entry starts with a stable code and a colon, e.g. 'formula_dependents_not_recalculated: ...' when a write, a clear or a delete landed on a workbook past the calculation engine's size caps, so formulas that depend on the changed cells kept their previous values until they are next read. Absent when there is nothing to report.
     """
 
     if IS_PYDANTIC_V2:

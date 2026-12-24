@@ -30,6 +30,7 @@ import pytest
 import cmpnd
 import cmpnd.exporter
 from cmpnd_ingest.exporter_http import BatchExporter
+from tests._platform_http import PlatformHTTP
 from tests.e2e.helpers import named_program, platform_client
 from tests.real_models import _provider, _readiness
 from tests.real_models._reliability import soft_content_check, tolerate_external_outage
@@ -139,11 +140,7 @@ def _lookup_capital(country: str) -> str:
 
 @pytest.fixture(scope="module")
 def server_client():
-    client = httpx.Client(
-        base_url=PLATFORM_ENDPOINT,
-        headers={"X-API-Key": PLATFORM_API_KEY or "", "Content-Type": "application/json"},
-        timeout=30.0,
-    )
+    client = PlatformHTTP(PLATFORM_ENDPOINT, PLATFORM_API_KEY or "")
     yield client
     client.close()
 

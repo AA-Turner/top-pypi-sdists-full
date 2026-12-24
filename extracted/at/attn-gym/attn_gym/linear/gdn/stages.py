@@ -7,10 +7,10 @@
 """Staged GDN around the affine state boundary; see ``attn_gym.linear.kda.stages``.
 
 The gated delta rule is KDA with one scalar decay per head instead of a per-channel vector, so
-the fused summaries reuse the per-channel summary kernels with the gate broadcast across
-channels. ``kernel_options={"backend": "warpdrive"}`` runs the local pass and the summaries with
-warpdrive's GDN kernels instead. The handles follow the same protocol as the KDA stages and plug
-into ``attn_gym.linear.context_parallel`` unchanged.
+the fused summary kernels broadcast its scalar decay across key channels on chip.
+``kernel_options={"backend": "warpdrive"}`` runs the local pass and the summaries with warpdrive's
+GDN kernels instead. The handles follow the same protocol as the KDA stages and plug into
+``attn_gym.linear.context_parallel`` unchanged.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from attn_gym._backends.cute import normalize_compact_tensor, normalize_tma_tens
 from attn_gym.linear._delta_rule.chunk_ops import _plain_gate_scan_op
 from attn_gym.linear._delta_rule.chunk_schedule import RaggedChunkMetadata
 from attn_gym.linear._delta_rule.span import (
+    dense_cu_seqlens,
     normalize_backward_span,
     normalize_span,
     prepare_span,
@@ -36,10 +37,7 @@ from attn_gym.linear._delta_rule.validation import (
     resolve_chunk_backend,
     resolve_chunk_kernel_options,
 )
-from attn_gym.linear.gdn.bwd.triton.chunk_gdn_bwd_recompute import (
-    chunk_gdn_recompute_aqk_dense,
-    chunk_gdn_recompute_aqk_packed,
-)
+from attn_gym.linear.gdn.bwd.triton.chunk_gdn_bwd_recompute import chunk_gdn_recompute_aqk
 from attn_gym.linear.gdn.impl.chunk import (
     ChunkGDNBwdPrepared,
     ChunkGDNFactors,
@@ -47,14 +45,11 @@ from attn_gym.linear.gdn.impl.chunk import (
     _finish_chunk_gdn_fwd,
     _prepare_chunk_gdn_bwd,
     _prepare_chunk_gdn_fwd,
-    reject_int64_offsets,
     resolve_backward_metadata,
 )
 from attn_gym.linear.gdn.impl.warpdrive import packed_backward, validate_warpdrive_constraints
 from attn_gym.linear.gdn.impl.warpdrive_ops import (
     chunk_gdn_warpdrive_packed_fwd_op,
-    chunk_gdn_warpdrive_packed_fwd_with_initial_state_op,
-    chunk_gdn_warpdrive_packed_fwd_with_state_op,
     validate_warpdrive_available,
 )
 from attn_gym.linear.gdn.ops import _validate_fused_chunk_qkv
@@ -68,15 +63,6 @@ if TYPE_CHECKING:
     )
 
 
-def _vector_gate(cumulative_gate: torch.Tensor, key_dim: int) -> torch.Tensor:
-    """Broadcast the per-head scalar gate to the per-channel layout the summary kernels read.
-
-    Perf: this materializes an FP32 ``[1, T, H, K]`` temporary per summary call (512 MiB at 32k
-    tokens and 32 heads). A scalar-gate specialization of the summary kernels would remove it.
-    """
-    return cumulative_gate.unsqueeze(-1).expand(*cumulative_gate.shape, key_dim).contiguous()
-
-
 class ChunkGDNSaved(NamedTuple):
     """Forward tensors an autograd function stores for ``chunk_gdn_prepare_backward``."""
 
@@ -88,6 +74,15 @@ class ChunkGDNSaved(NamedTuple):
     inverse: torch.Tensor
     cu_seqlens: torch.Tensor | None
     chunk_offsets: torch.Tensor | None
+
+    batch_invariant = False
+
+
+class ChunkGDNInvariantSaved(ChunkGDNSaved):
+    """Keep the uncut summary plan when autograd rebuilds the tape from its tensors."""
+
+    __slots__ = ()
+    batch_invariant = True
 
 
 class ChunkGDNWarpdriveSaved(NamedTuple):
@@ -142,13 +137,13 @@ class ChunkGDNPrepared:
 
         See ``attn_gym.linear.kda.stages.ChunkKDAPrepared.state_summaries`` for the contract.
         """
-        saved = self.saved
         return build_state_summaries(
             self.factors.kg,
             self.factors.w,
             self.factors.u,
-            _vector_gate(saved.cumulative_gate, saved.q.shape[-1]),
+            self.saved.cumulative_gate,
             bounds,
+            batch_invariant=self.saved.batch_invariant,
         )
 
     def run(
@@ -160,10 +155,9 @@ class ChunkGDNPrepared:
         """Finish the local forward from one FP32 ``[N, HV, V, K]`` entry state per sequence."""
         saved = self.saved
         if initial_state is None:
-            initial_state = zero_state(saved.q, saved.v, self.metadata)
+            initial_state = zero_state(saved.q, saved.v, saved.cu_seqlens)
         else:
             initial_state = normalize_compact_tensor(initial_state.float())
-            reject_int64_offsets(initial_state)
         output, final_state = _finish_chunk_gdn_fwd(
             saved.q,
             saved.k,
@@ -233,8 +227,8 @@ class ChunkGDNWarpdrivePrepared:
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Finish the local forward from one FP32 ``[N, HV, V, K]`` entry state per sequence.
 
-        Dispatches as the public warpdrive ``chunk_gdn`` does, so the bits match it, unless the
-        summaries split.
+        Dispatches as the public warpdrive ``chunk_gdn`` does without autograd, so the bits match
+        that call, unless the summaries split.
         """
         saved = self.saved
         inputs = (saved.q, saved.k, saved.v, saved.gate, saved.beta)
@@ -242,7 +236,7 @@ class ChunkGDNWarpdrivePrepared:
             from attn_gym.linear._delta_rule.warpdrive.drivers import staged
 
             output, final_state = staged.gdn_forward_from_pieces(
-                *(t[0] for t in inputs),
+                *(t.select(0, 0) for t in inputs),
                 saved.cu_seqlens,
                 self.pieces,
                 scale=self.scale,
@@ -250,15 +244,17 @@ class ChunkGDNWarpdrivePrepared:
                 output_final_state=output_final_state,
             )
             return output.unsqueeze(0), final_state
-        if initial_state is None and not output_final_state:
-            return chunk_gdn_warpdrive_packed_fwd_op(
-                *inputs, saved.cu_seqlens, False, self.scale, self.batch_invariant
-            ), None
-        state = _normalize_warpdrive_state(initial_state)
-        args = (*inputs, state, saved.cu_seqlens, self.scale, self.batch_invariant)
-        if output_final_state:
-            return chunk_gdn_warpdrive_packed_fwd_with_state_op(*args)
-        return chunk_gdn_warpdrive_packed_fwd_with_initial_state_op(*args), None
+        output, final_state, _ = chunk_gdn_warpdrive_packed_fwd_op(
+            *inputs,
+            _normalize_warpdrive_state(initial_state),
+            saved.cu_seqlens,
+            self.scale,
+            False,
+            self.batch_invariant,
+            output_final_state,
+            0,
+        )
+        return output, final_state if output_final_state else None
 
 
 def chunk_gdn_prepare(
@@ -276,14 +272,11 @@ def chunk_gdn_prepare(
 
     Arguments follow ``chunk_gdn`` with the batch dimension fixed to one so token offsets index
     one packed stream. The local pass and summaries use the backend and autotuning policy of
-    ``chunk_gdn``. The staged API does not accept split schedules. With an explicit warpdrive
-    backend, ``batch_invariant``
+    ``chunk_gdn``. The staged API does not accept split schedules. ``batch_invariant``
     keeps each sequence's summary and ``run`` bits independent of the rest of the stream
     (:class:`attn_gym.linear.types.SplitOptions`).
     """
-    options = resolve_chunk_kernel_options(
-        kernel_options, SPLIT_OPTION_SPEC, op_name="chunk_gdn_prepare"
-    )
+    options = resolve_chunk_kernel_options(kernel_options, SPLIT_OPTION_SPEC, op_name="chunk_gdn_prepare")
     if options["split_backward"] or options["split_forward"]:
         raise ValueError("split schedules are not supported by chunk_gdn_prepare")
     validate_gdn_inputs(q, k, v, gate, beta, None, cu_seqlens)
@@ -295,8 +288,7 @@ def chunk_gdn_prepare(
     if warpdrive:
         validate_warpdrive_available(q)
         if cu_seqlens is None:
-            # warpdrive's stateful kernels are packed-only; arange keeps the launch capture-safe.
-            cu_seqlens = torch.arange(2, dtype=torch.int32, device=q.device) * q.shape[1]
+            cu_seqlens = dense_cu_seqlens(1, q.shape[1], q.device)
         # warpdrive plans its own pieces: no fused chunk schedule (an allocation and a launch).
         q, k, v, beta, scale = normalize_span(q, k, v, beta, scale=scale)
         gate = normalize_compact_tensor(gate.float())
@@ -304,28 +296,24 @@ def chunk_gdn_prepare(
         from attn_gym.linear._delta_rule.warpdrive.drivers import staged
 
         invariant = options["batch_invariant"]
-        launch = None if invariant else staged.plan(staged.GDN, v[0], cu_seqlens)
+        v_rows = v.select(0, 0)
+        launch = None if invariant else staged.plan(staged.GDN, v_rows, cu_seqlens)
         tape = ChunkGDNWarpdriveInvariantSaved if invariant else ChunkGDNWarpdriveSaved
         saved = tape(q, k, v, gate, beta, cu_seqlens, *staged.plan_tables(launch))
         pieces = staged.gdn_forward_pieces(
-            *(t[0] for t in (q, k, v, gate, beta)), cu_seqlens, launch
-        )
+            q.select(0, 0), k.select(0, 0), v_rows, gate.select(0, 0), beta.select(0, 0),
+            cu_seqlens, launch,
+        )  # fmt: skip
         return ChunkGDNWarpdrivePrepared(saved, scale, pieces)
     q, k, v, beta, metadata, cu_seqlens, chunk_offsets, scale = prepare_span(
-        q, k, v, beta, cu_seqlens=cu_seqlens, scale=scale
+        q, k, v, beta, cu_seqlens=cu_seqlens, scale=scale, batch_invariant=options["batch_invariant"]
     )
     cumulative_gate = normalize_compact_tensor(
-        _plain_gate_scan_op(gate.float().unsqueeze(-1), cu_seqlens, chunk_offsets, False).squeeze(
-            -1
-        )
+        _plain_gate_scan_op(gate.float().unsqueeze(-1), cu_seqlens, chunk_offsets, False).squeeze(-1)
     )
-    reject_int64_offsets(q, k, v, cumulative_gate, beta)
-    factors = _prepare_chunk_gdn_fwd(
-        k, v, cumulative_gate, beta, metadata, autotune=should_autotune(autotune)
-    )
-    saved = ChunkGDNSaved(
-        q, k, v, cumulative_gate, beta, factors.inverse, cu_seqlens, chunk_offsets
-    )
+    factors = _prepare_chunk_gdn_fwd(k, v, cumulative_gate, beta, metadata, autotune=should_autotune(autotune))
+    tape = ChunkGDNInvariantSaved if options["batch_invariant"] else ChunkGDNSaved
+    saved = tape(q, k, v, cumulative_gate, beta, factors.inverse, cu_seqlens, chunk_offsets)
     return ChunkGDNPrepared(saved, factors, metadata, scale, autotune)
 
 
@@ -346,13 +334,7 @@ class ChunkGDNBackward:
         """Intra-chunk Q/K factor for the reverse summary; the scalar backward does not otherwise
         materialize it, so it is computed once on first use."""
         saved = self.saved
-        if self.metadata is None:
-            return chunk_gdn_recompute_aqk_dense(
-                saved.q, saved.k, saved.cumulative_gate, self.scale
-            )
-        return chunk_gdn_recompute_aqk_packed(
-            saved.q, saved.k, saved.cumulative_gate, self.scale, self.metadata
-        )
+        return chunk_gdn_recompute_aqk(saved.q, saved.k, saved.cumulative_gate, self.scale, self.metadata)
 
     def state_grad_summaries(self, bounds: torch.Tensor) -> torch.Tensor:
         """Return one FP32 ``[HV, V + K, K]`` reverse map per row of ``bounds`` in one launch.
@@ -360,15 +342,17 @@ class ChunkGDNBackward:
         See ``attn_gym.linear.kda.stages.ChunkKDABackward.state_grad_summaries``.
         """
         saved = self.saved
+        assert self.prepared.qg is not None
         return build_state_grad_summaries(
             self.prepared.qg,
             self.prepared.kg,
             self.prepared.w,
             self.d_output,
             self.aqk,
-            _vector_gate(saved.cumulative_gate, saved.q.shape[-1]),
+            saved.cumulative_gate,
             self.scale,
             bounds,
+            batch_invariant=self.saved.batch_invariant,
         )
 
     def run(
@@ -388,7 +372,6 @@ class ChunkGDNBackward:
         """
         if d_final_state is not None:
             d_final_state = normalize_compact_tensor(d_final_state.float())
-            reject_int64_offsets(d_final_state)
         saved = self.saved
         return _finish_chunk_gdn_bwd(
             saved.q,
@@ -404,6 +387,7 @@ class ChunkGDNBackward:
             self.prepared,
             self.scale,
             autotune=should_autotune(self.autotune),
+            batch_invariant=saved.batch_invariant,
         )
 
 
@@ -484,7 +468,7 @@ class ChunkGDNWarpdriveBackward:
             from attn_gym.linear._delta_rule.warpdrive.drivers import staged
 
             *grads, d_initial_state = staged.gdn_backward_from_pieces(
-                *(t[0] for t in operands),
+                *(t.select(0, 0) for t in operands),
                 saved.cu_seqlens,
                 self.pieces,
                 scale=self.scale,
@@ -525,7 +509,7 @@ def chunk_gdn_prepare_backward(
         kernel_options,
         SPLIT_OPTION_SPEC,
         op_name="chunk_gdn_prepare_backward",
-        tape_backend="warpdrive" if warpdrive else "fused",
+        tape=("warpdrive" if warpdrive else "fused", saved.batch_invariant),
     )
     if options["split_backward"] or options["split_forward"]:
         raise ValueError("split schedules are not supported by chunk_gdn_prepare_backward")
@@ -534,10 +518,10 @@ def chunk_gdn_prepare_backward(
     if warpdrive:
         from attn_gym.linear._delta_rule.warpdrive.drivers import staged
 
-        launch = staged.restore_plan(saved, batch_invariant=options["batch_invariant"])
+        launch = staged.restore_plan(saved)
         initial_state = _normalize_warpdrive_state(initial_state)
         pieces = staged.gdn_backward_pieces(
-            *(t[0] for t in (saved.q, saved.k, saved.v, saved.gate, saved.beta, d_output)),
+            *(t.select(0, 0) for t in (saved.q, saved.k, saved.v, saved.gate, saved.beta, d_output)),
             saved.cu_seqlens,
             launch,
             scale=scale,
@@ -547,7 +531,6 @@ def chunk_gdn_prepare_backward(
     metadata = resolve_backward_metadata(saved.q, saved.cu_seqlens, saved.chunk_offsets)
     if initial_state is not None:
         initial_state = normalize_compact_tensor(initial_state.float())
-    reject_int64_offsets(d_output, initial_state)
     prepared = _prepare_chunk_gdn_bwd(
         saved.q,
         saved.k,
@@ -557,6 +540,7 @@ def chunk_gdn_prepare_backward(
         saved.inverse,
         initial_state,
         metadata,
+        store_qg=True,
         autotune=should_autotune(autotune),
     )
     return ChunkGDNBackward(saved, d_output, initial_state, metadata, prepared, scale, autotune)
@@ -564,6 +548,7 @@ def chunk_gdn_prepare_backward(
 
 __all__ = [
     "ChunkGDNBackward",
+    "ChunkGDNInvariantSaved",
     "ChunkGDNPrepared",
     "ChunkGDNSaved",
     "ChunkGDNWarpdriveBackward",

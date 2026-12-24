@@ -32,6 +32,7 @@ from attn_gym.warpdrive import (
     Ring,
     Sharing,
     Slots,
+    SmemPlan,
     Threads,
     Tma,
     Turn,
@@ -45,9 +46,9 @@ from attn_gym.warpdrive.examples import (
     gemm,
     grouped_gemm,
     persistent_gemm,
-    qwen_megakernel,
     raw_interop,
 )
+from attn_gym.warpdrive.examples.qwen_megakernel.core import QwenDecodeMegakernel
 
 # Node: `  id<open>"line<br>line"<close>`; edge: `  src <link>|"label"| dst`.
 NODE = re.compile(r'^  (\w+)(?:\[\[|\[\(|\(\[|\{\{|\[|\()"(.*)"(?:\]\]|\)\]|\]\)|\}\}|\]|\))$')
@@ -242,13 +243,11 @@ def test_broadcast_stream_reaches_roles_over_its_ring():
 def test_parallel_channels_share_an_edge_only_when_alike():
     """FA4's backward: k, kt, v and do differ only in their buffers, so they share one edge
     from load to mma, listing each buffer; q and qt carry fewer bytes and share another."""
-    g = Mermaid(
-        optional_example("fa4_bwd", "FlashAttentionBackward2Cta").describe(format="mermaid")
-    )
+    g = Mermaid(optional_example("fa4_bwd", "FlashAttentionBackward2Cta").describe(format="mermaid"))
     labels = [lab for _, lab in g.links(g.node("load"), g.node("mma"))]
     assert [lab[0] for lab in labels] == ["k, kt, v, do · Ring(1) each", "q, qt · Ring(1) each"]
     assert labels[0][-1] == "k: buffer K · kt: buffer Kt · v: buffer V · do: buffer dO, dOt"
-    ds = g.node("ds · Ring(1)")  # the dS exchange: compute and relay both join it
+    ds = g.node("ds · Ring(1)")  # compute holds the stage; only the relays signal ds
     assert {g.nodes[s][0] for s, _, _, d in g.edges if d == ds} == {"compute", "relay"}
     assert "smem dKepi overlaps K (k)" in g.nodes[g.node("storage aliases")]
 
@@ -303,17 +302,10 @@ class Page(HTMLParser):
             self.external.append(tag)
         classes = a.get("class", "").split()
         if tag == "g" and "node" in classes:
-            x, y = map(
-                float, re.match(r"translate\(([-\d.]+),([-\d.]+)\)", a["transform"]).groups()
-            )
+            x, y = map(float, re.match(r"translate\(([-\d.]+),([-\d.]+)\)", a["transform"]).groups())
             self._node = a["id"]
             self.nodes[a["id"]] = [classes[1].removeprefix("kind-"), x, y, None, None]
-        elif (
-            tag == "rect"
-            and self._node
-            and self.nodes[self._node][3] is None
-            and "back" not in classes
-        ):
+        elif tag == "rect" and self._node and self.nodes[self._node][3] is None and "back" not in classes:
             self.nodes[self._node][3:] = float(a["width"]), float(a["height"])
         elif tag == "g" and "data-ends" in a:  # a drawn wire (not the legend's samples)
             self.wires.append((set(classes), a["data-ends"].split()))
@@ -385,7 +377,9 @@ class SharedEnds(WarpSpecialized):
         self.sums = Ring(2, Threads, Threads, sync="named", producer_sharing=Sharing.ROUND_ROBIN)
         self.raw = Ring(2, override={"empty_counts": 1})
         self.per = Slots(2, Threads, Threads)
-        self.both = Ring(2, Threads, {"mma": Umma, "cuda": Warps}, payload=(cutlass.Int32, (32,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.both = Ring(2, Threads, {"mma": Umma, "cuda": Warps}, buffer=words_buf)
         self.turn = Ring(2, producer_sharing=Sharing.ROUND_ROBIN)
 
     @role(warps=0)
@@ -413,9 +407,7 @@ class SharedEnds(WarpSpecialized):
 
 def handoff(g: Page, role: str, channel: str, verb: str) -> dict:
     (row,) = (
-        r
-        for r in g.details[g.by_title(role)]["handoffs"]
-        if r["chip"] == g.by_title(channel) and r["verb"] == verb
+        r for r in g.details[g.by_title(role)]["handoffs"] if r["chip"] == g.by_title(channel) and r["verb"] == verb
     )
     return row
 
@@ -456,10 +448,7 @@ def test_html_inspector_follows_sharing_named_barriers_and_per_role_mechanisms()
     assert "reading threads have all arrived" in meet["guide"]["FULL when"]
     sums = g.details[g.by_title("sums")]
     assert sums["handshake"]["full"]["by"] == "both sides arrive"
-    assert (
-        "the owning instance's writing threads and the reading threads"
-        in (sums["guide"]["FULL when"])
-    )
+    assert "the owning instance's writing threads and the reading threads" in (sums["guide"]["FULL when"])
     raw = g.details[g.by_title("raw")]
     assert raw["handshake"]["empty"]["by"] == "author-set count"
     assert "author-set arrival count" in raw["guide"]["EMPTY when"]
@@ -492,14 +481,10 @@ def test_html_scheduler_fills_and_frees_its_own_internal_channels():
     not described as a TMA copy."""
     op = persistent_gemm.PersistentGemm(schedule=ClusterLaunchControl(), cluster=CtaPair())
     g = Page(op.describe(format="html"))
-    internal = [
-        n for n, ch in op._ws_chans.items() if ch.internal and isinstance(ch.producer, Tma)
-    ]
+    internal = [n for n, ch in op._ws_chans.items() if ch.internal and isinstance(ch.producer, Tma)]
     assert internal
     for name in internal:
-        chip = next(
-            d for d in g.details.values() if name in d["title"].split(", ") and "guide" in d
-        )
+        chip = next(d for d in g.details.values() if name in d["title"].split(", ") and "guide" in d)
         assert chip["handshake"]["full"]["by"] == "the scheduler, no TMA copy"
         assert chip["guide"]["FULL when"].startswith("the layer's scheduler completes")
     two_ended = [
@@ -567,14 +552,13 @@ def test_html_routes_feedback_handoffs_around_the_boxes():
         for (x0, y0), (x1, y1) in itertools.pairwise(pts):
             for nid, (_, x, y, w, h) in g.nodes.items():
                 clear = (
-                    max(x0, x1) <= x + 1
-                    or min(x0, x1) >= x + w - 1
-                    or max(y0, y1) <= y + 1
-                    or min(y0, y1) >= y + h - 1
+                    max(x0, x1) <= x + 1 or min(x0, x1) >= x + w - 1 or max(y0, y1) <= y + 1 or min(y0, y1) >= y + h - 1
                 )
                 assert clear, f"feedback into {ends[1]} crosses {g.details[nid]['title']}"
     assert min(lanes) > floor and len(set(lanes)) == len(lanes)
-    op = persistent_gemm.PersistentGemm(schedule=ClusterLaunchControl(), cluster=CtaPair())
+    # Single-CTA: a paired CLC kernel routes work.scheduler -> work_cluster -> work.relay ->
+    # work_ring -> work.scheduler across columns as a feedback edge under the boxes.
+    op = persistent_gemm.PersistentGemm(schedule=ClusterLaunchControl())
     page = Page(op.describe(format="html"))
     assert not any("feedback" in classes for classes, _ in page.wires), "short loops stay put"
 
@@ -591,7 +575,7 @@ EXAMPLES = {
     "fa4_bwd_2cta": lambda: optional_example("fa4_bwd", "FlashAttentionBackward2Cta"),
     "decode": lambda: optional_example("fa4_decode_swapab", "SwapABDecode", 32),
     "decode_shared_kv": lambda: optional_example("fa4_decode_swapab", "SharedKVDecode", 8),
-    "qwen_megakernel": qwen_megakernel.QwenDecodeMegakernel,
+    "qwen_megakernel": QwenDecodeMegakernel,
     "raw_interop": raw_interop.RawInterop,
 }
 
@@ -610,18 +594,10 @@ def test_every_example_draws_well_formed_graphs(make):
         assert twin.describe(format=fmt) == op.describe(format=fmt)
     text = op.describe(format="mermaid")
     g = Mermaid(text)
-    body = [
-        line
-        for line in text.splitlines()[3:]
-        if not line.lstrip().startswith(("class", "linkStyle"))
-    ]
+    body = [line for line in text.splitlines()[3:] if not line.lstrip().startswith(("class", "linkStyle"))]
     assert len(body) == len(g.nodes) + len(g.edges), "a line is neither a node nor an edge"
     assert all(s in g.nodes and d in g.nodes for s, _, _, d in g.edges)
-    styled = [
-        int(i)
-        for i in re.findall(r"^  linkStyle ([\d,]+) ", text, re.MULTILINE)
-        for i in i.split(",")
-    ]
+    styled = [int(i) for i in re.findall(r"^  linkStyle ([\d,]+) ", text, re.MULTILINE) for i in i.split(",")]
     assert sorted(styled) == list(range(len(g.edges))), "each link styled once (or Mermaid fails)"
     assert {r.name for r in op._ws_roles} <= {lines[0] for lines in g.nodes.values()}
     heads = [lab[0] for lab in [*g.nodes.values(), *(e[2] for e in g.edges)] if lab]
@@ -661,3 +637,7 @@ def test_every_example_draws_well_formed_graphs(make):
     for i, (x0, y0, w0, h0) in enumerate(boxes):
         for x1, y1, w1, h1 in boxes[i + 1 :]:
             assert x0 + w0 <= x1 or x1 + w1 <= x0 or y0 + h0 <= y1 or y1 + h1 <= y0
+    if "work.relay" in {r.name for r in op._ws_roles}:
+        relay_detail = next(d for d in g.details.values() if d["title"] == "work.relay")
+        assert relay_detail["placement"] != "runs on cluster rank 0 only"
+        assert "peer" in relay_detail["placement"]

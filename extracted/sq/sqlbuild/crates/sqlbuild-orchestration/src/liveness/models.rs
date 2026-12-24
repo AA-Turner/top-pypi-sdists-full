@@ -4,16 +4,16 @@ use crate::runs::main::execution::refresh_claim::refresh_claim;
 
 use dagnet_server::health::models::ServerHealth;
 
-use crate::lost_runs::models::StaleClaimTimeout;
-use crate::worker::models::HeartbeatResponse;
+use crate::run_core::lost_runs::models::StaleClaimTimeout;
+use crate::run_core::runs::models::HeartbeatResponse;
 use dagnet_store::store::errors::ControlError;
 use dagnet_store::store::models::ControlStore;
 use uuid::Uuid;
 
 #[derive(Clone, Debug)]
 pub struct Liveness {
-    store: ControlStore,
-    reads: ControlStore,
+    pub(in crate::liveness) store: ControlStore,
+    pub(in crate::liveness) reads: ControlStore,
 }
 
 impl From<&ControlStore> for Liveness {
@@ -32,13 +32,6 @@ impl From<ControlStore> for Liveness {
 }
 
 impl Liveness {
-    pub(crate) fn server(store: &ControlStore) -> Self {
-        Self {
-            store: store.clone(),
-            reads: crate::liveness::main::_probe::reserved_reads(store),
-        }
-    }
-
     /// Follow the server's current login options when reconnecting after a URL rotation.
     fn reads(&self) -> &ControlStore {
         if let (ControlStore::Postgres(pool), ControlStore::Postgres(reads)) =

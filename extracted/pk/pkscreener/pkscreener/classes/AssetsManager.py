@@ -23,9 +23,11 @@
     SOFTWARE.
 
 """
+from pkscreener.classes.PhaseTimer import phase_timer
 import glob
 import os
 import pickle
+import re
 import shutil
 import sys
 import tempfile
@@ -108,6 +110,7 @@ class PKAssetsManager:
     """
     
     # Add cache at class level
+    _freshCacheVerdicts = set()  # see loadStockData: skips re-unpickling just to check freshness
     _stock_code_cache = {}
     _stock_code_cache_time = {}
     
@@ -1583,6 +1586,8 @@ class PKAssetsManager:
                 + PKDateUtilities.currentDateTime().strftime("%d-%m-%y_%H.%M.%S")
                 + ".xlsx"
             )
+            # Excel forbids []:*?/\\ in sheet names (e.g. raw options like "c:12:9:_IA").
+            excelSheetName = re.sub(r"[\[\]:*?/\\]", "_", str(sheetName))
             desktop = os.path.expanduser("~/Desktop")
             # # the above is valid on Windows (after 7) but if you want it in os normalized form:
             desktop = os.path.normpath(os.path.expanduser("~/Desktop"))
@@ -1592,7 +1597,7 @@ class PKAssetsManager:
                 # Create a Pandas Excel writer using XlsxWriter as the engine.
                 writer = pd.ExcelWriter(filePath, engine='xlsxwriter') # openpyxl throws an error exporting % sign.
                 # Convert the dataframe to an XlsxWriter Excel object.
-                df.to_excel(writer, sheet_name=sheetName[-31:]) # sheetname cannot be beyond 31 character
+                df.to_excel(writer, sheet_name=excelSheetName[-31:]) # sheetname cannot be beyond 31 character
                 # Close the Pandas Excel writer and output the Excel file.
                 writer.close()
                 if "RUNNER" not in os.environ.keys():
@@ -1615,7 +1620,7 @@ class PKAssetsManager:
                     # Create a Pandas Excel writer using XlsxWriter as the engine.
                     writer = pd.ExcelWriter(filePath, engine='xlsxwriter') # openpyxl throws an error exporting % sign.
                     # Convert the dataframe to an XlsxWriter Excel object.
-                    df.to_excel(writer, sheet_name=sheetName)
+                    df.to_excel(writer, sheet_name=excelSheetName[-31:])
                     # Close the Pandas Excel writer and output the Excel file.
                     writer.close()
                     isSaved = True
@@ -1708,6 +1713,9 @@ class PKAssetsManager:
                 except: # pragma: no cover
                     pass
             configManager.deleteFileWithPattern(rootDir=outputFolder)
+        if downloadOnly and not use_intraday:
+            # The Nifty AI prediction (X:N:) reads the index from this pickle.
+            PKAssetsManager.ensureNiftyIndexInStockDict(stockDict)
         cache_file = os.path.join(outputFolder, fileName)
         if not os.path.exists(cache_file) or forceSave or (loadCount >= 0 and len(stockDict) > (loadCount + 1)):
             try:
@@ -1754,6 +1762,50 @@ class PKAssetsManager:
             OutputControls().printOutput(colorText.GREEN + f"[+] All files saved in directories:\n[+] {dirs_str}" + colorText.END)
             sys.exit(0) # Exit after download if cache already exists
         return cache_file
+
+    NIFTY_INDEX_KEY = "NIFTY 50"
+
+    @staticmethod
+    def niftyIndexToStockDictEntry(df):
+        """
+        Convert an OHLCV DataFrame of the Nifty 50 index into the
+        ``DataFrame.to_dict("split")`` shape used for every entry of the stock pickle.
+
+        Returns None when df is unusable (None, empty or no Close column).
+        """
+        if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+            return None
+        df = df.copy()
+        df.columns = [str(c).capitalize() for c in df.columns]
+        if "Close" not in df.columns:
+            return None
+        df = df[~df.index.duplicated(keep="last")].sort_index()
+        return df.to_dict("split")
+
+    @staticmethod
+    def ensureNiftyIndexInStockDict(stockDict, fetcher=None):
+        """
+        Make sure stockDict carries the "NIFTY 50" index entry that the Nifty AI
+        prediction (X:N:) reads from the stock pickle.
+
+        No-op if the entry is already present with at least 2 rows. Never raises;
+        returns True when the entry is present afterwards.
+        """
+        try:
+            key = PKAssetsManager.NIFTY_INDEX_KEY
+            existing = stockDict.get(key)
+            if isinstance(existing, dict) and len(existing.get("data", [])) >= 2:
+                return True
+            fetcher = fetcher if fetcher is not None else PKAssetsManager.fetcher
+            entry = PKAssetsManager.niftyIndexToStockDictEntry(fetcher.fetchNiftyIndexData())
+            if entry is None or len(entry.get("data", [])) < 2:
+                default_logger().warning("Could not add NIFTY 50 index data to the stock data")
+                return False
+            stockDict[key] = entry
+            return True
+        except Exception as e:  # pragma: no cover - never break a data download
+            default_logger().debug(f"ensureNiftyIndexInStockDict failed: {e}", exc_info=True)
+            return False
 
     @staticmethod
     def had_rate_limit_errors():
@@ -1978,9 +2030,22 @@ class PKAssetsManager:
             is_local_stale = False
             has_insufficient_data = False
             MIN_ROWS_REQUIRED = 20  # Minimum rows needed for technical indicators (SMA20)
+            # Unpickling the whole multi-hundred-MB cache just to inspect one sample
+            # stock costs seconds on every scan of a multi-scan run. A positive verdict
+            # is remembered per (file signature, trading state, day, sample stock).
+            verdict_key = None
+            try:
+                file_stat = os.stat(srcFilePath)
+                verdict_key = (
+                    srcFilePath, file_stat.st_mtime_ns, file_stat.st_size, bool(isTrading),
+                    stockCodes[0] if stockCodes and len(stockCodes) > 0 else None,
+                    str(PKDateUtilities.currentDateTime().date()),
+                )
+            except OSError:
+                pass
             try:
                 with open(srcFilePath, "rb") as f:
-                    sample_data = pickle.load(f)
+                    sample_data = None if (verdict_key is not None and verdict_key in PKAssetsManager._freshCacheVerdicts) else pickle.load(f)
                     if sample_data and len(sample_data) > 0:
                         # Check freshness of first available stock
                         # If filtering by stockCodes, prioritize checking requested stocks
@@ -2028,6 +2093,9 @@ class PKAssetsManager:
                                 + f"  [!] Local cache has insufficient data ({row_count} rows), downloading fresh data..."
                                 + colorText.END
                             )
+                    if (sample_data is not None and verdict_key is not None
+                            and not is_local_stale and not has_insufficient_data):
+                        PKAssetsManager._freshCacheVerdicts.add(verdict_key)
             except Exception as e:
                 default_logger().debug(f"Error checking local cache freshness: {e}")
                 # If we can't check, assume it's OK and try loading
@@ -2168,8 +2236,9 @@ class PKAssetsManager:
         srcFilePath = os.path.join(Archiver.get_user_data_dir(), cache_file)
 
         try:
-            with open(srcFilePath, "rb") as f:
-                stockData = pickle.load(f)
+            with phase_timer("pickleLoad"):
+                with open(srcFilePath, "rb") as f:
+                    stockData = pickle.load(f)
             if not stockData or len(stockData) == 0:
                 return stockDict, stockDataLoaded
             if not downloadOnly:
@@ -2197,6 +2266,8 @@ class PKAssetsManager:
             #     listStockCodes = listStockCodes_v3
             #     default_logger().debug(f"Filtered local pickle to {len(listStockCodes)} requested stocks")
             
+            _mergeTimer = phase_timer("mergeLocalPickle")
+            _mergeTimer.__enter__()
             for stock in listStockCodes:
                 df_or_dict = stockData.get(stock)
                 # Handle DataFrame with duplicate lowercase/uppercase columns
@@ -2233,6 +2304,7 @@ class PKAssetsManager:
                         stockDict[stock] = {**existingPreLoadedData, **df_or_dict}
                 else: #if not isTrading:
                     stockDict[stock] = df_or_dict
+            _mergeTimer.__exit__(None, None, None)
             stockDataLoaded = len(stockDict) > 0
             
             # Always try to apply fresh real-time data or update timestamps

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import hashlib
 import logging
+import select
 import selectors
 import socket
 import tempfile
@@ -23,6 +24,44 @@ CHANNEL_REQUEST_TIMEOUT = 30.0
 
 class ChannelSessionBusyError(ConnectionError):
     pass
+
+
+def _channel_client_closed(client: socket.socket) -> bool:
+    """建连期间可能已有未转发的请求。MSG_PEEK 只能看到数据，看不到其后的 EOF。"""
+    if client.fileno() < 0:
+        return True
+    try:
+        if hasattr(select, "POLLRDHUP"):
+            events = select.poll()
+            events.register(client, select.POLLRDHUP)
+            # poll 同时返回 HUP、ERR 和 NVAL，普通待发数据不会触发。
+            return bool(events.poll(0))
+        if hasattr(select, "kqueue"):
+            queue = select.kqueue()
+            try:
+                watch = select.kevent(
+                    client, filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD,
+                )
+                return any(
+                    event.flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR)
+                    for event in queue.control([watch], 1, 0)
+                )
+            finally:
+                queue.close()
+        return connection_closed(client)
+    except (OSError, ValueError):
+        return True
+
+
+def _channel_peer_pid(client: socket.socket) -> int | None:
+    if client.family == getattr(socket, "AF_UNIX", None) and hasattr(socket, "SO_PEERCRED"):
+        try:
+            import struct
+            creds = client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            return struct.unpack("3i", creds)[0]
+        except OSError:
+            pass
+    return None
 
 
 def _is_unix_socket_available() -> bool:
@@ -134,7 +173,7 @@ def relay_sockets(left: socket.socket, right: socket.socket) -> None:
 class UnixChannelProxy:
     def __init__(
         self, path: Path, channel: str, registry, stop_event,
-        connector=None, disconnect=None,
+        connector=None, disconnect=None, *, resumable=True,
     ):
         self.path = str(path)
         self.channel = channel
@@ -142,6 +181,7 @@ class UnixChannelProxy:
         self.stop_event = stop_event
         self.connector = connector
         self.disconnect = disconnect
+        self.resumable = resumable
         self._unix = _is_unix_socket_available()
         self.server = socket.socket(
             socket.AF_UNIX if self._unix else socket.AF_INET,
@@ -180,18 +220,29 @@ class UnixChannelProxy:
 
     def _connect(self, client: socket.socket) -> None:
         remote = None
-        session_id = uuid.uuid4().hex
+        # 普通长连接跟随本地客户端的生命周期。只有支持恢复的协议
+        # 才要求末端在 TCP 断开后保留后端 socket。
+        session_id = uuid.uuid4().hex if self.resumable else None
         reconnect = False
+        disconnect = None
         try:
             with self._connections_lock:
                 if self._closed:
                     client.close()
                     return
                 self._connections.add(client)
+            logging.info(
+                "[通道] 本地接入: channel=%s session_id=%s proxy_pid=%s client_pid=%s",
+                self.channel, session_id, os.getpid(), _channel_peer_pid(client),
+            )
             while not self.stop_event.is_set():
+                if self._closed or _channel_client_closed(client):
+                    return
                 try:
                     if self.connector is not None:
-                        remote = self.connector(session_id, reconnect)
+                        remote = self.connector(session_id, reconnect, client)
+                        if session_id is not None:
+                            disconnect = self.disconnect
                     else:
                         peer_id = self.registry.find_channel(self.channel)
                         if peer_id is None:
@@ -206,12 +257,15 @@ class UnixChannelProxy:
                                 "channel_session_id": session_id,
                             },
                         )
+                    if _channel_client_closed(client):
+                        return
                     with self._connections_lock:
                         if self._closed:
                             return
                         self._connections.add(remote)
                     disconnected = _relay_until_disconnect(client, remote)
-                    if disconnected == "left":
+                    if (session_id is None or disconnected != "right"
+                            or _channel_client_closed(client)):
                         return
                     logging.warning(
                         "[通道] %s 中间链路断开，正在重新建立会话 %s",
@@ -221,16 +275,21 @@ class UnixChannelProxy:
                     reconnect = True
                 except Exception as error:
                     if CHANNEL_SESSION_ENDED in str(error):
+                        disconnect = None
                         logging.info(
                             "[通道] %s 末端已结束，停止重连会话 %s",
                             self.channel, session_id,
                         )
                         return
-                    reconnect = True
+                    # 首次拨号已在路由层刷新重试过。没有已建立的会话可恢复，
+                    # 让客户端决定下一次需求，避免每个失败请求都留下重连线程。
+                    if not reconnect:
+                        logging.debug("[通道] %s 首次连接结束: %s", self.channel, error)
+                        return
                     logging.debug(
                         "[通道] %s 重连失败", self.channel, exc_info=True
                     )
-                    if connection_closed(client):
+                    if _channel_client_closed(client):
                         return
                 finally:
                     if remote is not None:
@@ -243,18 +302,16 @@ class UnixChannelProxy:
         except Exception:
             logging.debug("[通道] %s 连接结束", self.channel, exc_info=True)
         finally:
-            if self.disconnect is not None:
+            client.close()
+            with self._connections_lock:
+                self._connections.discard(client)
+            if disconnect is not None:
                 try:
-                    self.disconnect(session_id)
+                    disconnect(session_id)
                 except Exception:
                     logging.debug(
                         "[通道] %s 会话清理失败", self.channel, exc_info=True
                     )
-            for connection in (client, remote):
-                if connection is not None:
-                    connection.close()
-                    with self._connections_lock:
-                        self._connections.discard(connection)
 
     def close(self) -> None:
         with self._connections_lock:
@@ -365,6 +422,7 @@ class ChannelManager:
                         name,
                         self.registry,
                         self.stop_event,
+                        resumable=config.get("resumable", True),
                     )
                     proxy.start()
                     self._proxies[name] = proxy
@@ -435,8 +493,8 @@ class ChannelManager:
         if not isinstance(name, str) or not isinstance(config, dict):
             raise ValueError(f"节点 {identifier} 的通道配置无效")
         route_state = {"route": route, "lock": threading.Lock()}
-        connector = lambda session_id, reconnect: self._open_resilient_channel(
-            identifier, name, route_state, session_id, reconnect
+        connector = lambda session_id, reconnect, client: self._open_resilient_channel(
+            identifier, name, route_state, session_id, reconnect, client
         )
         disconnect = lambda session_id: self._close_channel_session(
             identifier, name, route_state, session_id
@@ -451,6 +509,7 @@ class ChannelManager:
                     self.stop_event,
                     connector,
                     disconnect,
+                    resumable=config.get("resumable", True),
                 )
                 proxy.start()
                 self._proxies[name] = proxy
@@ -459,6 +518,7 @@ class ChannelManager:
             else:
                 proxy.connector = connector
                 proxy.disconnect = disconnect
+                proxy.resumable = config.get("resumable", True)
                 self._providers[name] = identifier
                 self._provider_channels[identifier] = name
             socket_env = config.get("socket_env")
@@ -539,16 +599,23 @@ class ChannelManager:
         identifier: str,
         name: str,
         route_state: dict,
-        session_id: str,
+        session_id: str | None,
         reconnect: bool,
+        client: socket.socket,
     ):
+        def ensure_active():
+            if self.stop_event.is_set() or _channel_client_closed(client):
+                raise ConnectionAbortedError("本地通道已关闭")
+
         with route_state["lock"]:
+            ensure_active()
             route = (
                 self._channel_route(identifier, force_probe=True)
                 if reconnect
                 else route_state["route"]
             )
             route_state["route"] = route
+            ensure_active()
             try:
                 return self._open_routed_channel_session(
                     name, route, session_id
@@ -562,8 +629,10 @@ class ChannelManager:
             ) as error:
                 if CHANNEL_SESSION_ENDED in str(error):
                     raise
+                ensure_active()
                 route = self._channel_route(identifier, force_probe=True)
                 route_state["route"] = route
+                ensure_active()
                 return self._open_routed_channel_session(
                     name, route, session_id
                 )
@@ -682,6 +751,7 @@ def open_tcp_channel(
     port: int,
 ) -> None:
     session_id = message.get("channel_session_id")
+    channel_started = time.monotonic()
     if session_id is not None:
         if not isinstance(session_id, str) or not session_id:
             raise ValueError("channel_session_id 必须是非空字符串")
@@ -697,12 +767,25 @@ def open_tcp_channel(
                 }),
             )
         except ChannelSessionBusyError:
+            logging.warning(
+                "[通道] 末端拒绝重复连接: session_id=%s port=%s reason=already_attached",
+                session_id,
+                port,
+            )
             raise
         except BaseException:
             _discard_endpoint_channel_session(session_id, session, "relay_error")
             raise
         if disconnected != "left":
             _discard_endpoint_channel_session(session_id, session, disconnected)
+        else:
+            logging.info(
+                "[通道] 末端连接断开: session_id=%s port=%s side=client "
+                "elapsed=%.3fs",
+                session_id,
+                port,
+                time.monotonic() - channel_started,
+            )
         return
     upstream = socket.create_connection(("127.0.0.1", port), timeout=5)
     try:
@@ -715,6 +798,12 @@ def open_tcp_channel(
         relay_sockets(connection, upstream)
     finally:
         upstream.close()
+        logging.info(
+            "[通道] 普通末端连接关闭: channel=%s port=%s elapsed=%.3fs",
+            message.get("channel"),
+            port,
+            time.monotonic() - channel_started,
+        )
 
 
 def request_channel(
@@ -723,6 +812,7 @@ def request_channel(
     channel: str,
     route: list[str] | None = None,
     session_id: str | None = None,
+    request_id: str | None = None,
 ) -> None:
     request = {
         "type": "channel",
@@ -733,6 +823,8 @@ def request_channel(
         request["route"] = route
     if session_id is not None:
         request["channel_session_id"] = session_id
+    if request_id is not None:
+        request["request_id"] = request_id
     send_json(connection, request)
     response = read_json_response_line(connection)
     if response.get("type") != "channel_ack" or response.get("status") != "ok":
@@ -755,6 +847,7 @@ class _EndpointChannelSession:
         self.attached = False
         self.last_detached = time.monotonic()
         self.closed = False
+        self.created_at = time.monotonic()
 
     def attach(self, connection: socket.socket, acknowledge=None) -> str:
         if not self.relay_lock.acquire(blocking=False):
@@ -767,7 +860,21 @@ class _EndpointChannelSession:
             try:
                 if acknowledge is not None:
                     acknowledge()
-                return _relay_until_disconnect(connection, self.upstream)
+                logging.info(
+                    "[通道] 末端会话已连接: session_id=%s port=%s",
+                    self.session_id,
+                    self.port,
+                )
+                disconnected = _relay_until_disconnect(connection, self.upstream)
+                logging.info(
+                    "[通道] 末端会话已分离: session_id=%s port=%s side=%s "
+                    "session_age=%.3fs",
+                    self.session_id,
+                    self.port,
+                    disconnected,
+                    time.monotonic() - self.created_at,
+                )
+                return disconnected
             finally:
                 with self.lock:
                     self.attached = False
@@ -816,6 +923,11 @@ def _reap_endpoint_channel_sessions() -> None:
         total = len(_endpoint_channel_sessions)
     for session in expired:
         session.close()
+        logging.info(
+            "[通道] 回收末端会话: session_id=%s port=%s reason=detached_expired",
+            session.session_id,
+            session.port,
+        )
     if expired:
         logging.info(
             "[通道] 回收断线会话: closed=%s retained=%s active=%s",
@@ -883,8 +995,17 @@ def close_endpoint_channel_session(session_id: str) -> bool:
         _ended_channel_sessions[session_id] = time.monotonic()
         session = _endpoint_channel_sessions.pop(session_id, None)
     if session is None:
+        logging.info(
+            "[通道] 末端会话关闭请求: session_id=%s found=false",
+            session_id,
+        )
         return False
     session.close()
+    logging.info(
+        "[通道] 末端会话关闭请求: session_id=%s found=true port=%s",
+        session_id,
+        session.port,
+    )
     return True
 
 

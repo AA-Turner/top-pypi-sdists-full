@@ -1,17 +1,18 @@
 Metadata-Version: 2.4
 Name: text2spoken
-Version: 0.0.2a338
+Version: 0.0.2a342
 Summary: Rewrite written forms into the words a speaker says: numbers, dates, times, money, units and more, one file per language
 Author-email: JarbasAI <jarbasai@mailfence.com>
-License: Apache-2.0
+License-Expression: Apache-2.0 AND CC-BY-SA-4.0 AND Unicode-3.0
 Project-URL: Homepage, https://github.com/TigreGotico/text2spoken
 Classifier: Programming Language :: Python :: 3
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: OS Independent
 Classifier: Topic :: Text Processing :: Linguistic
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
+License-File: text2spoken/data/wiktionary/LICENSE
+License-File: text2spoken/data/cldr/LICENSE
 Requires-Dist: linguatag[langcodes]>=0.6.0a1
 Requires-Dist: numtag>=4.31.0a1
 Requires-Dist: unicode-rbnf>=2.4.1
@@ -29,6 +30,7 @@ Provides-Extra: ru
 Provides-Extra: test
 Requires-Dist: pytest; extra == "test"
 Requires-Dist: packaging; extra == "test"
+Requires-Dist: setuptools>=77; extra == "test"
 Requires-Dist: ovos-color-parser>=0.12.4a1; extra == "test"
 Requires-Dist: tugalex>=3.0.0a4; extra == "test"
 Provides-Extra: pt
@@ -90,4 +92,4 @@ The [docs index](docs/index.md) lists every page in reading order. A contributor
 
 ## Licence
 
-Apache-2.0, in [LICENSE](LICENSE). The CLDR data in `text2spoken/data/cldr/` ships under the [Unicode License v3](text2spoken/data/cldr/LICENSE).
+The code is Apache-2.0, in [LICENSE](LICENSE). The CLDR data in `text2spoken/data/cldr/` ships under the [Unicode License v3](text2spoken/data/cldr/LICENSE). The Wiktionary tables in `text2spoken/data/wiktionary/` ship under CC BY-SA 4.0; [their LICENSE file](text2spoken/data/wiktionary/LICENSE) gives the source and the attribution of each table. The package licence is `Apache-2.0 AND CC-BY-SA-4.0 AND Unicode-3.0`, and `tests/test_wheel_licences.py` checks that it lists the licence that each LICENSE file under `text2spoken/data/` names.

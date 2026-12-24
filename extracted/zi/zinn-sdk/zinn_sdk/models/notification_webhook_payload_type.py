@@ -84,6 +84,8 @@ class NotificationWebhookPayloadType(StrEnum):
     COMPUTE_CONTAINER_SECURITY_FINDINGS = "compute.container_security_findings"
     COMPUTE_CONTAINER_USAGE_WARNING = "compute.container_usage_warning"
     COMPUTE_LSWS_TRIAL_ENDED = "compute.lsws_trial_ended"
+    COMPUTE_PANEL_SERVER_MOVE_FINISHED = "compute.panel_server_move_finished"
+    COMPUTE_PANEL_SERVER_MOVE_NEEDS_YOU = "compute.panel_server_move_needs_you"
     COMPUTE_SERVER_READY = "compute.server_ready"
     COMPUTE_SERVER_UNREACHABLE = "compute.server_unreachable"
     COMPUTE_TRAFFIC_CAP_STOPPED = "compute.traffic_cap_stopped"

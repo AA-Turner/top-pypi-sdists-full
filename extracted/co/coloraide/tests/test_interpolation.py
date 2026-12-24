@@ -1714,6 +1714,72 @@ class TestInterpolation(util.ColorAsserts, unittest.TestCase):
         self.assertColorEqual(i(87), Color('red'))
         self.assertColorEqual(i(100), Color('red'))
 
+    def test_discrete_spectral_space(self):
+        """Test that methods that force their own interpolation space only use the specified space for output."""
+
+        colors = ['#002185', 'rgb(252 210 0 / 0.5)', 'white']
+        for method in ('spectral', 'spectral-continuous'):
+            for space in (None, 'srgb', 'oklab', 'oklch'):
+                for premultiplied in (True, False):
+                    args = {'space': space, 'method': method, 'steps': 4, 'premultiplied': premultiplied}
+                    i = Color.discrete(colors, **args)
+                    for n, expected in enumerate(Color.steps(colors, **args)):
+                        actual = i((n + 0.5) / 4)
+                        self.assertEqual(actual.space(), expected.space())
+                        self.assertColorEqual(actual, expected)
+
+    def test_discretize_out_space(self):
+        """Test that an interpolation with a different output space can be discretized."""
+
+        colors = ['oklch(0.7 0.1 350)', 'oklch(none 0.2 20 / 0.5)', 'oklch(0.4 none 120)']
+        for hue in ('shorter', 'longer'):
+            for premultiplied in (True, False):
+                args = {'space': 'oklch', 'out_space': 'srgb', 'hue': hue, 'premultiplied': premultiplied}
+                i = Color.interpolate(colors, **args)
+                d = i.discretize(5)
+
+                # The original should be left as it was
+                self.assertEqual(i(0.5).space(), 'srgb')
+
+                for n, expected in enumerate(Color.steps(colors, steps=5, **args)):
+                    actual = d((n + 0.5) / 5)
+                    self.assertEqual(actual.space(), 'srgb')
+                    self.assertColorEqual(actual, expected)
+
+                # Output can still be changed afterwards.
+                # Hue fix-ups can give steps a hue beyond 360, but discrete colors have their hues wrapped.
+                d.out_space('oklch')
+                args['out_space'] = 'oklch'
+                for n, expected in enumerate(Color.steps(colors, steps=5, **args)):
+                    expected['hue'] %= 360
+                    self.assertColorEqual(d((n + 0.5) / 5), expected)
+
+    def test_discrete_extrapolate(self):
+        """Test that the first and last discrete steps are constant when extrapolating."""
+
+        colors = ['red', 'orange', 'yellow', 'green', 'blue']
+        for padding in (None, 0.25, [-0.25, 0], [1, 1]):
+            args = {'space': 'srgb', 'steps': 5, 'padding': padding, 'extrapolate': True}
+            i = Color.discrete(colors, **args)
+            steps = Color.steps(colors, **args)
+            for n, expected in enumerate(steps):
+                for offset in (0.1, 0.5, 0.9):
+                    self.assertColorEqual(i((n + offset) / 5), expected)
+
+            # There is no change to continue past the ends
+            for point, expected in ((-1, steps[0]), (0, steps[0]), (1, steps[-1]), (2, steps[-1])):
+                self.assertColorEqual(i(point), expected)
+
+    def test_discretize_extrapolate_padding(self):
+        """Test that extrapolation still controls whether padding clamps after discretizing."""
+
+        colors = ['red', 'orange', 'yellow', 'green', 'blue']
+        for extrapolate, first, last in ((False, 'orange', 'green'), (True, 'red', 'blue')):
+            i = Color.discrete(colors, space='srgb', extrapolate=extrapolate)
+            i.padding(0.3)
+            self.assertColorEqual(i(-1), Color(first))
+            self.assertColorEqual(i(2), Color(last))
+
     def test_discrete_easing_not_counted(self):
         """Easing functions between colors are not colors and should not create additional steps."""
 

@@ -365,8 +365,8 @@ class Client:
             credential: Deprecated name of ``provider``. It still works and warns.
             kernel_line: The DSPy line the new version runs on, from
                 ``get_kernel_line(dspy=MINOR)``, as ``cmpnd deploy --dspy`` names it.
-                Without one the platform keeps the program's current line, else
-                uses the line matching your installed DSPy, else its default.
+                Omit it to use the platform default, regardless of your local DSPy
+                version or the program's default tag.
             lm_overrides: The LM settings the deployment runs with over the program's
                 own, such as ``cmpnd.LMOverrides(reasoning_effort="high")``, as
                 ``cmpnd deploy --lm-override`` names them. Each one set wins over the

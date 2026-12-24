@@ -1,8 +1,6 @@
 use std::{fmt::Debug, hash::Hash, sync::LazyLock};
 
-use enumset::{EnumSet, EnumSetType, enum_set};
-use memchr::{memchr, memmem::find};
-use variant_struct::VariantStruct;
+use enumset::{EnumSet, EnumSetType, enum_set, enum_set_difference};
 
 #[cfg(doc)]
 use super::{
@@ -12,8 +10,11 @@ use super::{
 
 use super::{
 	Input,
-	node::inline::{code, code_block, emoji, link, mention, timestamp},
-	util::ByteSet,
+	bytes::ByteSet,
+	node::{
+		block::{heading, list, quote, subtext},
+		inline::{code, code_block, emoji, link, mention, timestamp},
+	},
 };
 
 /// One way of writing markup, which a caller can enable or disable on its own.
@@ -31,7 +32,7 @@ use super::{
 /// new one the next free bit, whatever its place in the parse order. Bit 30 is
 /// [`crate::Options::DEV_LINKS`], and a syntax numbered into it fails to compile, so today there is
 /// no free bit: a new syntax needs wider flags.
-#[derive(EnumSetType, Debug, PartialOrd, Ord, Hash, VariantStruct)]
+#[derive(EnumSetType, Debug, PartialOrd, Ord, Hash)]
 #[cfg_attr(
 	feature = "serde",
 	derive(serde::Serialize, serde::Deserialize),
@@ -104,6 +105,46 @@ pub enum Syntax {
 	Subtext = 29,
 }
 
+/// What its first byte says of the syntax an input could begin with.
+#[derive(Clone, Copy)]
+struct FirstByte {
+	/// See [`Syntax::starting_with`].
+	starts: SyntaxSet,
+	/// See [`Syntax::may_parse_at`].
+	parses: SyntaxSet,
+}
+
+static FIRST_BYTES: LazyLock<[FirstByte; 256]> = LazyLock::new(|| {
+	let mut table = [FirstByte {
+		starts: SyntaxSet::empty(),
+		// a syntax with no parser of its own is not turned away by any byte
+		parses: Syntax::MODIFIERS,
+	}; 256];
+	// what `Syntax::starts_at` gates parses where it starts
+	for syntax in Syntax::INLINE {
+		let mut bytes = ByteSet::default();
+		syntax.insert_first_bytes(&mut bytes);
+		for byte in bytes.iter() {
+			let first = &mut table[usize::from(byte)];
+			first.starts |= syntax;
+			first.parses |= syntax;
+		}
+	}
+	for syntax in Syntax::BLOCK {
+		let mut bytes = ByteSet::default();
+		syntax.insert_line_first_bytes(&mut bytes);
+		for byte in bytes.iter() {
+			table[usize::from(byte)].parses |= syntax;
+		}
+	}
+	for (byte, first) in (0..=u8::MAX).zip(&mut table) {
+		if emoji::unicode::may_start_with(byte) {
+			first.parses |= Syntax::UnicodeEmoji;
+		}
+	}
+	table
+});
+
 /// A collection of [`Syntax`]es.
 ///
 /// A strict definition of inline/block syntax might preclude block elements (like the heading) from
@@ -147,6 +188,14 @@ impl Syntax {
 			| Self::DoubleCode
 	);
 
+	/// The syntaxes that [`Self::starts_at`] can accept: those with an opener, which is every
+	/// inline syntax but a unicode emoji. None of them parses where it does not start.
+	pub const OPENED: SyntaxSet = {
+		let inline = Self::INLINE;
+		let unopened = enum_set!(Self::UnicodeEmoji);
+		enum_set_difference!(inline, unopened)
+	};
+
 	/// Syntaxes that wrap inline content, recorded as delimiters and resolved after the parse.
 	///
 	/// A modifier wraps only inline content. Covering several blocks, it splits into a fragment
@@ -182,6 +231,20 @@ impl Syntax {
 			| Self::EveryoneMention
 			| Self::HereMention
 			| Self::StaticMention
+	);
+
+	/// Every syntax written between `<` and `>`, which cannot match where no `>` follows.
+	pub const ANGLE_BRACKETED: SyntaxSet = enum_set!(
+		Self::CustomEmoji
+			| Self::AutoLink
+			| Self::ContactLink
+			| Self::UserMention
+			| Self::ChannelMention
+			| Self::RoleMention
+			| Self::GameMention
+			| Self::CommandMention
+			| Self::StaticMention
+			| Self::Timestamp
 	);
 
 	/// Both ways of writing inline code.
@@ -269,29 +332,34 @@ impl Syntax {
 	/// The syntaxes whose parser can match at an input beginning with `byte`.
 	///
 	/// Every parser of a syntax that [`Self::starts_at`] gates begins by consuming what it checks,
-	/// so the others cannot match here. Unicode emoji and block syntax have no such gate, so they
-	/// are always included.
+	/// so the others cannot match here. Unicode emoji and block syntax have no such gate, but
+	/// each begins with one of a few bytes.
 	#[must_use]
 	pub fn may_parse_at(byte: u8) -> SyntaxSet {
-		Self::starting_with(byte) | Self::INLINE.complement() | Self::UnicodeEmoji
+		FIRST_BYTES[usize::from(byte)].parses
+	}
+
+	/// Add every byte that a line of this block syntax can begin with to `bytes`.
+	fn insert_line_first_bytes(self, bytes: &mut ByteSet) {
+		match self {
+			Self::Heading => bytes.extend(heading::MARKER.bytes().next()),
+			// its indentation, then its bullet or its number
+			Self::List => {
+				bytes.extend(u8::try_from(list::INDENT_CHAR));
+				bytes.extend(list::UNORDERED_CONTROL_CHARS.bytes());
+				bytes.extend(b'0'..=b'9');
+			}
+			Self::Quote => bytes.extend(u8::try_from(quote::LINE_PREFIX)),
+			Self::MultilineQuote => bytes.extend(quote::REST_PREFIX.bytes().next()),
+			Self::Subtext => bytes.extend(subtext::PREFIX.bytes().next()),
+			_ => {}
+		}
 	}
 
 	/// The syntaxes that [`Self::starts_at`] can accept at an input beginning with `byte`.
 	#[must_use]
 	pub fn starting_with(byte: u8) -> SyntaxSet {
-		static STARTING_WITH: LazyLock<[SyntaxSet; 256]> = LazyLock::new(|| {
-			let mut table = [SyntaxSet::empty(); 256];
-			for syntax in SyntaxSet::all() {
-				let mut bytes = ByteSet::default();
-				syntax.insert_first_bytes(&mut bytes);
-				for byte in bytes.iter() {
-					table[usize::from(byte)] |= syntax;
-				}
-			}
-			table
-		});
-
-		STARTING_WITH[usize::from(byte)]
+		FIRST_BYTES[usize::from(byte)].starts
 	}
 
 	/// Add every byte that can begin this syntax, by [`Self::starts_at`], to `bytes`.
@@ -336,113 +404,6 @@ impl Syntax {
 			| Self::MultilineQuote
 			| Self::Subtext => return None,
 		})
-	}
-
-	/// Compute a precheck hint for this syntax given the remaining input.
-	///
-	/// Returns [`ByteHint::NotApplicable`] for syntax that already fails in O(1) and needs no
-	/// precheck. Returns [`ByteHint::Absent`] or [`ByteHint::Present`] for syntax whose parser
-	/// would do O(N) work before failing on adversarial input.
-	///
-	/// Every syntax returns a non-[`ByteHint::Unknown`] value so that [`SyntaxHints`] can detect
-	/// when all hints are populated and short-circuit future calls.
-	#[must_use]
-	pub fn precheck_hint(self, input: &Input) -> ByteHint {
-		let bytes = input.as_bytes();
-
-		match self {
-			Self::MaskedLink => match find(bytes, link::masked::TEXT_LINK_DIVIDER) {
-				None => ByteHint::Absent,
-				Some(pos) => {
-					if memchr(
-						link::masked::LINK_TERMINAL,
-						&bytes[pos + link::masked::TEXT_LINK_DIVIDER.len()..],
-					)
-					.is_some()
-					{
-						ByteHint::Present(input.start + pos)
-					} else {
-						ByteHint::Absent
-					}
-				}
-			},
-			Self::AutoLink
-			| Self::ContactLink
-			| Self::UserMention
-			| Self::ChannelMention
-			| Self::RoleMention
-			| Self::GameMention
-			| Self::CommandMention
-			| Self::StaticMention
-			| Self::Timestamp
-			| Self::CustomEmoji => match memchr(b'>', bytes) {
-				None => ByteHint::Absent,
-				Some(pos) => ByteHint::Present(input.start + pos),
-			},
-			_ => ByteHint::NotApplicable,
-		}
-	}
-}
-
-/// A precomputed hint about whether a syntax's necessary bytes are present in the remaining
-/// input. Used to skip O(N) inner-parse work when the syntax cannot possibly match.
-///
-/// Set once per top-level [`crate::node::inline::inline`] call via [`Syntax::precheck_hint`] and
-/// propagated to child contexts so the scan is amortized.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ByteHint {
-	/// Not yet computed — the hint must be derived before use.
-	#[default]
-	Unknown,
-	/// This syntax requires no precheck; always attempt it normally.
-	NotApplicable,
-	/// The necessary bytes are absent; the syntax cannot match at any position.
-	Absent,
-	/// The necessary bytes are present; the first occurrence is at this absolute byte offset.
-	Present(usize),
-}
-
-/// Per-syntax precheck hints stored in [`crate::context::Context`].
-///
-/// Hints are computed once per top-level [`crate::node::inline::inline`] call and propagated to
-/// all child contexts.
-///
-/// NOTE: as this struct has a field for each syntax, it is very large.
-// TODO: we can probably optimize the size of this struct by only building it for syntax that needs
-// byte hints.
-pub type SyntaxHints = SyntaxStruct<ByteHint>;
-
-impl SyntaxHints {
-	/// Returns `true` if any tracked hint is still `Unknown` and needs to be computed.
-	#[must_use]
-	pub fn any_unknown(&self) -> bool {
-		self.iter().any(|hint| *hint == ByteHint::Unknown)
-	}
-
-	/// Clone self with hints derived for the given `syntaxes`.
-	///
-	/// Calculated by running `input` through [`Syntax::precheck_hint`] for each syntax in the set.
-	#[must_use]
-	pub fn for_syntaxes(&self, syntaxes: SyntaxSet, input: &Input) -> Self {
-		let mut new = self.clone();
-
-		for (syntax, hint) in new.iter_variants_mut() {
-			if *hint == ByteHint::Unknown {
-				*hint = if syntaxes.contains(syntax) {
-					syntax.precheck_hint(input)
-				} else {
-					ByteHint::NotApplicable
-				};
-			}
-		}
-
-		new
-	}
-
-	/// Whether `syntax` is known not to match anywhere in the rest of the input.
-	#[must_use]
-	pub fn rules_out(&self, syntax: Syntax) -> bool {
-		*self.get(&syntax) == ByteHint::Absent
 	}
 }
 

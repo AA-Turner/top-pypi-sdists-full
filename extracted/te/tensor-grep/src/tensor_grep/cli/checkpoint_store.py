@@ -42,6 +42,7 @@ from tensor_grep.cli.checkpoint_scope import (
     resolved_rel_within,  # noqa: F401 -- used by checkpoint_create through this facade
     scope_violation,
     undo_prune_candidates,
+    validate_scoped_paths,
 )
 from tensor_grep.cli.checkpoint_undo_io import (
     PriorContent,
@@ -664,6 +665,8 @@ def _load_index(root: Path) -> list[CheckpointRecord]:
     if not index_path.exists():
         return []
     payload = json.loads(index_path.read_text(encoding="utf-8"))
+    if not isinstance(payload, list) or not all(isinstance(entry, dict) for entry in payload):
+        raise ValueError(f"Checkpoint index has invalid entry shape: {index_path}")
     return checkpoint_labels.records_from_entries_with_labels(CheckpointRecord, payload)
 
 
@@ -688,9 +691,17 @@ def _rebuild_index_from_checkpoint_metadata(root: Path) -> Path | None:
             continue
         try:
             payload = json.loads(metadata_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-            continue
-        if not isinstance(payload, dict) or payload.get("active", True) is False:
+            if not isinstance(payload, dict) or payload.get("active", True) is False:
+                continue
+            raw_version = payload.get("version")
+            raw_file_count = payload.get("file_count")
+            if isinstance(raw_version, bool) or isinstance(raw_file_count, bool):
+                continue
+            version = _CHECKPOINT_VERSION if raw_version is None else int(raw_version)
+            file_count = 0 if raw_file_count is None else int(raw_file_count)
+            if version < 1 or file_count < 0:
+                continue
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError, TypeError):
             continue
         checkpoint_id = str(payload.get("checkpoint_id") or metadata_path.parent.name)
         created_at = str(payload.get("created_at") or "")
@@ -698,16 +709,18 @@ def _rebuild_index_from_checkpoint_metadata(root: Path) -> Path | None:
             continue
         records.append(
             CheckpointRecord(
-                version=int(payload.get("version") or _CHECKPOINT_VERSION),
+                version=version,
                 checkpoint_id=checkpoint_id,
                 mode=str(payload.get("mode") or "filesystem-snapshot"),
                 root=str(Path(str(payload.get("root") or root)).expanduser().resolve()),
                 created_at=created_at,
-                file_count=int(payload.get("file_count") or 0),
+                file_count=file_count,
                 label=checkpoint_labels.stored_checkpoint_label(payload.get("label")),
             )
         )
-    records.sort(key=lambda record: record.created_at, reverse=True)
+    from tensor_grep.cli.checkpoint_retention import _created_at_sort_key
+
+    records.sort(key=lambda record: _created_at_sort_key(record.created_at), reverse=True)
     if not records:
         return None
     return commit_rebuilt_index(root, records)
@@ -1019,7 +1032,10 @@ def _scopes_from_index_paths(index_paths: set[Path]) -> list[CheckpointScopeResu
         if root in seen_roots:
             continue
         seen_roots.add(root)
-        records = _load_index(root)
+        try:
+            records = _load_index(root)
+        except (OSError, json.JSONDecodeError, ValueError, TypeError, AttributeError):
+            continue
         if not records:
             continue
         mode = records[0].mode if records else "filesystem-snapshot"
@@ -1155,12 +1171,7 @@ def _paths_modified_since_checkpoint(
             if target.is_file() and target.stat().st_mtime > threshold:
                 diverged.append(rel_path)
         except OSError:
-            # RECORDED, not skipped. The first cut of this used a bare `continue`, and the
-            # silent-loss census ratchet caught it (checkpoint_store.py 6 -> 7): a file whose
-            # mtime could not be read is a file this function CANNOT say anything about, and
-            # dropping it produces the same output as "checked it, it was fine". That is the
-            # exact confusion #292 exists to remove, so the unreadable ones are carried out
-            # separately and disclosed rather than folded into silence.
+            # Record unreadable files so missing mtime evidence is disclosed instead of dropped.
             unchecked.append(rel_path)
     return sorted(diverged), sorted(unchecked)
 
@@ -1177,30 +1188,27 @@ def undo_checkpoint(
     metadata_path = _existing_metadata_path(root, checkpoint_id)
 
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    raw_entries = metadata.get("entries") if isinstance(metadata, dict) else None
+    if not isinstance(raw_entries, dict) or not all(
+        isinstance(k, str) and isinstance(v, bool) for k, v in raw_entries.items()
+    ):
+        raise CheckpointCorruptError(f"checkpoint metadata is malformed: {metadata_path}")
     recorded_mode = metadata.get("mode")
     if recorded_mode is not None and recorded_mode != mode:
         raise CheckpointCorruptError(
             f"checkpoint was created in {recorded_mode!r} mode but this tree detects "
             f"{mode!r}; no files were modified"
         )
-    entries: dict[str, bool] = metadata["entries"]
-    scoped_paths: list[str] | None = metadata.get("scoped_paths")
+    entries: dict[str, bool] = raw_entries
+    scoped_paths = validate_scoped_paths(metadata, metadata_path, CheckpointCorruptError)
     snapshot_dir = _snapshot_path(root, checkpoint_id)
     root_resolved = root.resolve()
     snapshot_dir_resolved = snapshot_dir.resolve()
 
     # --- PRE-FLIGHT PHASE (read-only; abort before touching any working-tree file) ---
 
-    # 1. Validate every metadata entry stays inside the checkpoint root (S1) AND that its
-    #    snapshot SOURCE stays inside the snapshot dir (audit H3). Target containment alone
-    #    left the source composition (`snapshot_dir / rel_path`) unguarded: shutil.copy2(...,
-    #    follow_symlinks=False) only refuses a symlink at the FINAL path component, so a
-    #    snapshot tree with a symlinked (or, on Windows, junctioned) ANCESTOR directory --
-    #    e.g. `snapshot/subdir` pointing outside the snapshot -- is transparently traversed by
-    #    the OS, reading host-file content through the link and copying it into a confined
-    #    working-tree target (arbitrary-file-read-into-working-tree). Reuse the same
-    #    containment helper used for targets, scoped to snapshot_dir, so any entry whose
-    #    resolved source escapes the snapshot is refused before any file is touched.
+    # 1. Pre-flight target and snapshot source containment (including symlinked/junctioned
+    #    ancestors, audit H3) before touching any working-tree file.
     resolved_targets = {
         rel_path: _resolve_leaf_under_confined_parent(root, root_resolved, rel_path)
         for rel_path in entries
@@ -1404,18 +1412,28 @@ def undo_checkpoint(
             rollback_interruptions: list[BaseException] = []
             phase_interruption: BaseException | None = None
             while True:
+                rollback_failures: list[Path] = []
+                overwrite_error: BaseException | None = None
                 try:
-                    rollback_failures = rollback_overwrites(
-                        root, committed_overwrites, interruptions=rollback_interruptions
-                    )
-                    rollback_failures.extend(
-                        rollback_removes(
-                            root,
-                            committed_removes,
-                            restored_removes,
-                            interruptions=rollback_interruptions,
+                    try:
+                        rollback_failures.extend(
+                            rollback_overwrites(
+                                root, committed_overwrites, interruptions=rollback_interruptions
+                            )
                         )
-                    )
+                    except (KeyboardInterrupt, SystemExit):
+                        raise
+                    except BaseException as exc:
+                        overwrite_error = exc
+                    finally:
+                        rollback_failures.extend(
+                            rollback_removes(
+                                root,
+                                committed_removes,
+                                restored_removes,
+                                interruptions=rollback_interruptions,
+                            )
+                        )
                     break
                 except (KeyboardInterrupt, SystemExit) as interruption:
                     if phase_interruption is None:
@@ -1427,11 +1445,14 @@ def undo_checkpoint(
                     continue
             if rollback_failures:
                 failed_path = rollback_failures[0]
+                cause = overwrite_error if overwrite_error is not None else original_error
                 raise CheckpointUndoUnsafeError(
                     "Checkpoint undo rollback is incomplete. Original files could not all be "
                     f"restored safely; check {failed_path} before retrying.",
                     path=str(failed_path),
-                ) from original_error
+                ) from cause
+            if overwrite_error is not None:
+                raise overwrite_error from original_error
             if rollback_interruptions:
                 raise rollback_interruptions[0] from original_error
             raise
@@ -1446,16 +1467,10 @@ def undo_checkpoint(
         staging_dir_obj.cleanup()
 
     if scope_kind != "file" and mode != "git-worktree-snapshot":
+        storage_parent = _checkpoint_storage_dir(root).parent
         for directory in undo_prune_candidates(root, [entry[0] for entry in committed_removes]):
-            # Never follow or remove a symlink during the empty-dir cleanup sweep: is_dir() follows
-            # the link (True for a symlink -> dir), so an rmdir here could delete a user-placed
-            # directory symlink (or, on some platforms, act through it) -- the symlink-follow
-            # deletion class from the AGENTS.md hardening lens. Only real dirs we created are pruned.
-            if directory.is_symlink():
-                continue
-            if not directory.is_dir():
-                continue
-            if directory == _checkpoint_storage_dir(root).parent:
+            # Never follow/remove symlinks: is_dir() follows links to dirs.
+            if directory.is_symlink() or not directory.is_dir() or directory == storage_parent:
                 continue
             try:
                 relative = directory.relative_to(root)
@@ -1463,12 +1478,14 @@ def undo_checkpoint(
                 continue
             if any(part in {".git", _CHECKPOINT_DIRNAME} for part in relative.parts):
                 continue
-            if scoped_paths is not None and not matches_scoped_paths(
-                relative.as_posix(), scoped_paths
-            ):
+            rel = relative.as_posix()
+            if scoped_paths is not None and not matches_scoped_paths(rel, scoped_paths):
                 continue
-            if not any(directory.iterdir()):
-                directory.rmdir()
+            try:
+                if not any(directory.iterdir()):
+                    directory.rmdir()
+            except OSError:
+                pass
 
     _refresh_bounded_discovery_caches_for_root(root)
 

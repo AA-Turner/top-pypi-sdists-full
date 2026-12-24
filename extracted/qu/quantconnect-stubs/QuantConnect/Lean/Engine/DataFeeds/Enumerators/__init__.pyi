@@ -196,7 +196,7 @@ class FastForwardEnumerator(System.Object, System.Collections.Generic.IEnumerato
 
 
 class FilterEnumerator(typing.Generic[QuantConnect_Lean_Engine_DataFeeds_Enumerators_FilterEnumerator_T], System.Object, System.Collections.Generic.IEnumerator[QuantConnect_Lean_Engine_DataFeeds_Enumerators_FilterEnumerator_T]):
-    """Enumerator that allow applying a filtering function"""
+    """Enumerator that allows applying a filtering function"""
 
     @property
     def current(self) -> QuantConnect_Lean_Engine_DataFeeds_Enumerators_FilterEnumerator_T:
@@ -507,7 +507,7 @@ class ITradableDateEventProvider(metaclass=abc.ABCMeta):
 
 
 class SplitEventProvider(System.Object, QuantConnect.Lean.Engine.DataFeeds.Enumerators.ITradableDateEventProvider):
-    """Event provider who will emit Split events"""
+    """Event provider that will emit Split events"""
 
     @property
     def factor_file(self) -> QuantConnect.Data.Auxiliary.CorporateFactorProvider:
@@ -560,11 +560,11 @@ class SplitEventProvider(System.Object, QuantConnect.Lean.Engine.DataFeeds.Enume
 
 
 class LiveSplitEventProvider(QuantConnect.Lean.Engine.DataFeeds.Enumerators.SplitEventProvider):
-    """Event provider who will emit SymbolChangedEvent events"""
+    """Event provider that will emit SymbolChangedEvent events"""
 
     def get_events(self, event_args: QuantConnect.NewTradableDateEventArgs) -> typing.Sequence[QuantConnect.Data.BaseData]:
         """
-        Check for dividends and returns them
+        Checks for dividends and returns them
         
         :param event_args: The new tradable day event arguments
         :returns: New Dividend event if any.
@@ -634,7 +634,7 @@ class SynchronizingBaseDataEnumerator(QuantConnect.Lean.Engine.DataFeeds.Enumera
 class ITradableDatesNotifier(metaclass=abc.ABCMeta):
     """
     Interface which will provide an event handler
-    who will be fired with each new tradable day
+    which will be fired with each new tradable day
     """
 
     @property
@@ -721,7 +721,7 @@ class AuxiliaryDataEnumerator(System.Object, System.Collections.Generic.IEnumera
 
     def initialize(self) -> None:
         """
-        Initializes the underlying tradable data event providers
+        Initializes the underlying tradable date event providers
         
         
         This Class is protected.
@@ -781,7 +781,7 @@ class LiveAuxiliaryDataEnumerator(QuantConnect.Lean.Engine.DataFeeds.Enumerators
 
 
 class DividendEventProvider(System.Object, QuantConnect.Lean.Engine.DataFeeds.Enumerators.ITradableDateEventProvider):
-    """Event provider who will emit Dividend events"""
+    """Event provider that will emit Dividend events"""
 
     @property
     def factor_file(self) -> QuantConnect.Data.Auxiliary.CorporateFactorProvider:
@@ -805,7 +805,7 @@ class DividendEventProvider(System.Object, QuantConnect.Lean.Engine.DataFeeds.En
 
     def get_events(self, event_args: QuantConnect.NewTradableDateEventArgs) -> typing.Sequence[QuantConnect.Data.BaseData]:
         """
-        Check for dividends and returns them
+        Checks for dividends and returns them
         
         :param event_args: The new tradable day event arguments
         :returns: New Dividend event if any.
@@ -834,11 +834,11 @@ class DividendEventProvider(System.Object, QuantConnect.Lean.Engine.DataFeeds.En
 
 
 class LiveDividendEventProvider(QuantConnect.Lean.Engine.DataFeeds.Enumerators.DividendEventProvider):
-    """Event provider who will emit SymbolChangedEvent events"""
+    """Event provider that will emit SymbolChangedEvent events"""
 
     def get_events(self, event_args: QuantConnect.NewTradableDateEventArgs) -> typing.Sequence[QuantConnect.Data.BaseData]:
         """
-        Check for dividends and returns them
+        Checks for dividends and returns them
         
         :param event_args: The new tradable day event arguments
         :returns: New Dividend event if any.
@@ -847,7 +847,7 @@ class LiveDividendEventProvider(QuantConnect.Lean.Engine.DataFeeds.Enumerators.D
 
 
 class MappingEventProvider(System.Object, QuantConnect.Lean.Engine.DataFeeds.Enumerators.ITradableDateEventProvider):
-    """Event provider who will emit SymbolChangedEvent events"""
+    """Event provider that will emit SymbolChangedEvent events"""
 
     @property
     def config(self) -> QuantConnect.Data.SubscriptionDataConfig:
@@ -1106,7 +1106,7 @@ class SynchronizingSliceEnumerator(QuantConnect.Lean.Engine.DataFeeds.Enumerator
 
 
 class LiveMappingEventProvider(QuantConnect.Lean.Engine.DataFeeds.Enumerators.MappingEventProvider):
-    """Event provider who will emit SymbolChangedEvent events"""
+    """Event provider that will emit SymbolChangedEvent events"""
 
     def get_events(self, event_args: QuantConnect.NewTradableDateEventArgs) -> typing.Sequence[QuantConnect.Data.BaseData]:
         """Check for new mappings"""
@@ -1174,7 +1174,7 @@ class PriceScaleFactorEnumerator(System.Object, System.Collections.Generic.IEnum
         :param config: The SubscriptionDataConfig to enumerate for.
         Will determine the DataNormalizationMode to use.
         :param factor_file_provider: The IFactorFileProvider instance to use
-        :param live_mode: True, is this is a live mode data stream
+        :param live_mode: True, if this is a live mode data stream
         :param end_date: The enumerator end date
         """
         ...
@@ -1246,23 +1246,23 @@ class SubscriptionFilterEnumerator(System.Object, System.Collections.Generic.IEn
     @staticmethod
     def wrap_for_data_feed(result_handler: QuantConnect.Lean.Engine.Results.IResultHandler, enumerator: System.Collections.Generic.IEnumerator[QuantConnect.Data.BaseData], security: QuantConnect.Securities.Security, end_time: typing.Union[datetime.datetime, datetime.date], extended_market_hours: bool, live_mode: bool, security_exchange_hours: QuantConnect.Securities.SecurityExchangeHours) -> QuantConnect.Lean.Engine.DataFeeds.Enumerators.SubscriptionFilterEnumerator:
         """
-        Convenience method to wrap the enumerator and attach the data filter event to log and alery users of errors
+        Convenience method to wrap the enumerator and attach the data filter event to log and alert users of errors
         
         :param result_handler: Result handler reference used to send errors
         :param enumerator: The source enumerator to be wrapped
-        :param security: The security who's data is being enumerated
+        :param security: The security whose data is being enumerated
         :param end_time: The end time of the subscription
         :param extended_market_hours: True if extended market hours are enabled
         :param live_mode: True if live mode
         :param security_exchange_hours: The security exchange hours instance to use
-        :returns: A new instance of the SubscriptionFilterEnumerator class that has had it's data_filter_error
-        event subscribed to to send errors to the result handler.
+        :returns: A new instance of the SubscriptionFilterEnumerator class that has had its data_filter_error
+        event subscribed to send errors to the result handler.
         """
         ...
 
 
 class DelistingEventProvider(System.Object, QuantConnect.Lean.Engine.DataFeeds.Enumerators.ITradableDateEventProvider):
-    """Event provider who will emit Delisting events"""
+    """Event provider that will emit Delisting events"""
 
     @property
     def delisting_date(self) -> QuantConnect.Util.ReferenceWrapper[datetime.datetime]:

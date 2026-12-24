@@ -62,7 +62,8 @@ class BaseResponse(metaclass=abc.ABCMeta):
             logger.exception(msg, *args)
         else:
             logger.error(msg, *args)
-        self.errors += [(msg % args)]
+        # Like logging, leave a preformatted message alone in case it contains a '%'
+        self.errors += [(msg % args) if args else msg]
 
     @abc.abstractmethod
     def verify(self, response) -> Mapping:
@@ -119,12 +120,12 @@ class BaseResponse(metaclass=abc.ABCMeta):
             return
 
         if isinstance(block, Mapping):
-            block = dict(block)  # type:ignore[assignment]
+            block = dict(block)  # ty: ignore[invalid-assignment]
 
         logger.debug("expected = %s, actual = %s", expected_block, block)
 
         try:
-            check_keys_match_recursive(expected_block, block, [], strict)
+            check_keys_match_recursive(expected_block, block, [], strict)  # ty: ignore[invalid-argument-type]
         except exceptions.KeyMismatchError as e:
             self._adderr(e.args[0], e=e)
 
@@ -226,7 +227,7 @@ class BaseResponse(metaclass=abc.ABCMeta):
         except Exception as e:
             self._adderr(
                 "Error calling save function '%s':\n%s",
-                wrapped.func,  # type:ignore
+                wrapped.func,  # ty: ignore[missing-attribute]
                 indent_err_text(traceback.format_exc()),
                 e=e,
             )

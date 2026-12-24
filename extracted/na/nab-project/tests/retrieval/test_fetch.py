@@ -43,6 +43,7 @@ from nab_project.fetch.coordinator import (
     _WARM_SYNC_MIN_BLOB_BYTES,
     FetchCoordinator,
     WarmSyncStats,
+    _FetchSlots,
 )
 from nab_project.inputs import ResolveInputs
 from nab_project.resolve import resolve_for_targets
@@ -72,6 +73,62 @@ from nab_provider.targets.tags import PlatformSpec
 from nab_provider.testing import make_metadata, make_wheel, pkg_override
 from nab_provider.yanked.files import mark_yanked
 from nab_test_support.http import FixtureResponse
+
+
+async def _take_slot(
+    slots: _FetchSlots, request: fetch_requests.FetchRequest, order: list[str]
+) -> None:
+    async with slots.slot(request):
+        order.append(request.package)
+        await asyncio.sleep(0)
+
+
+def test_required_archives_pass_waiting_listings_in_submission_order() -> None:
+    async def run() -> list[str]:
+        slots = _FetchSlots(1)
+        order: list[str] = []
+        requests = [
+            fetch_requests.Listing("one"),
+            fetch_requests.SdistMetadata("source", "1", "https://example.org/s"),
+            fetch_requests.Listing("two"),
+            fetch_requests.DirectArchive("archive", "1", "https://example.org/a"),
+        ]
+        async with slots.slot(fetch_requests.Listing("active")):
+            tasks = [asyncio.create_task(_take_slot(slots, r, order)) for r in requests]
+            await asyncio.sleep(0)
+            assert not order
+
+        await asyncio.gather(*tasks)
+        return order
+
+    assert asyncio.run(run()) == ["source", "archive", "one", "two"]
+
+
+@pytest.mark.parametrize("before_release", [True, False])
+def test_cancelled_archive_does_not_lose_a_fetch_slot(*, before_release: bool) -> None:
+    async def run() -> None:
+        slots = _FetchSlots(1)
+        order: list[str] = []
+        archive = fetch_requests.SdistArchive("source", "1", "https://example.org/s")
+
+        async with slots.slot(fetch_requests.Listing("active")):
+            pending = asyncio.create_task(_take_slot(slots, archive, order))
+            next_read = asyncio.create_task(
+                _take_slot(slots, fetch_requests.Listing("next"), order)
+            )
+            await asyncio.sleep(0)
+            if before_release:
+                pending.cancel()
+
+        # No task has resumed yet, even if the slot has changed hands.
+        if not before_release:
+            pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        await asyncio.wait_for(next_read, timeout=5)
+        assert order == ["next"]
+
+    asyncio.run(run())
 
 
 def _coord(**kwargs: object) -> FetchCoordinator:
@@ -1045,7 +1102,7 @@ class TestFetchCoordinator:
                 self,
                 item: fetch_requests.FetchRequest | list[fetch_requests.FetchRequest],
                 client: object,
-                sem: asyncio.Semaphore,
+                slots: _FetchSlots,
                 tasks: set[asyncio.Task],
             ) -> NoReturn:
                 msg = "dispatch failed"
@@ -2430,6 +2487,23 @@ class TestMultiIndexCoordinator:
             assert [f.filename for f in listing] == ["foo-1.0-py3-none-any.whl"]
             assert coord.index.get_listing_error("foo") is None
             assert coord.index.get_listing_index("foo") == "local"
+
+    def test_local_listing_stores_metadata_for_the_only_wheel(
+        self, tmp_path: Path
+    ) -> None:
+        wheel = tmp_path / "widget-1.0-py3-none-any.whl"
+        wheel.write_bytes(_build_range_wheel())
+        indexes = [IndexConfig("local", tmp_path.as_uri())]
+
+        with _coord(indexes=indexes) as coord:
+            assert coord.request_listing("widget").wait(timeout=5)
+
+            index = coord.index
+            assert (
+                index.get_metadata("widget", "1.0", wheel.as_uri())
+                == _RANGE_META_HEADERS
+            )
+            assert index.get_metadata("widget", "1.0") is None
 
     def test_local_zip_sdist_reaches_the_store(self, tmp_path: Path) -> None:
         """A ZIP sdist reaches the policy layer alongside the wheel."""
@@ -4631,6 +4705,53 @@ def fetcher_starts(monkeypatch: pytest.MonkeyPatch) -> list[threading.Thread]:
 
 
 class TestCacheFirst:
+    @pytest.mark.parametrize(("fresh", "offline"), [(True, False), (False, True)])
+    def test_cached_404_needs_no_worker(
+        self,
+        tmp_path: Path,
+        cache_first_network: list[str],
+        fetcher_starts: list[threading.Thread],
+        *,
+        fresh: bool,
+        offline: bool,
+    ) -> None:
+        cache = OnDiskCache(tmp_path, _PYPI)
+        cache.put_negative(
+            "gone", CachePolicy(int(time.time()), 600 if fresh else 0, None)
+        )
+
+        with FetchCoordinator(
+            Httpx2AsyncTransport(),
+            cache_dir=tmp_path,
+            cache_file_filters=True,
+            offline=offline,
+            start_on_demand=True,
+        ) as coord:
+            assert coord.request_listing("gone").wait(5)
+            assert coord.index.get_listing("gone") == []
+            assert not coord.index.is_offline_listing_miss("gone")
+            assert coord.index.get_listing_index("gone") == "pypi"
+
+        assert not fetcher_starts
+        assert not cache_first_network
+
+    def test_explicit_backend_404_cannot_hide_the_worker_listing(
+        self, tmp_path: Path, cache_first_network: list[str]
+    ) -> None:
+        backend = OnDiskCache(tmp_path / "explicit", _PYPI)
+        backend.put_negative("pkg", CachePolicy(int(time.time()), 600, None))
+        directory = tmp_path / "worker"
+        files = [_sync_sdist()]
+        _warm_parsed(OnDiskCache(directory, _PYPI), "pkg", files)
+
+        with FetchCoordinator(
+            Httpx2AsyncTransport(), cache_dir=directory, cache_backend=backend
+        ) as coord:
+            assert coord.request_listing("pkg").wait(5)
+            assert coord.index.get_listing("pkg") == files
+
+        assert not cache_first_network
+
     def test_cached_sdist_pair_needs_no_worker(
         self,
         tmp_path: Path,

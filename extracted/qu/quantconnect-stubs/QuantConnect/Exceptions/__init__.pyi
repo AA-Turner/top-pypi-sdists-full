@@ -49,7 +49,7 @@ class PythonExceptionInterpreter(System.Object, QuantConnect.Exceptions.IExcepti
 
     def can_interpret(self, exception: System.Exception) -> bool:
         """
-        Determines if this interpreter should be applied to the specified exception. f
+        Determines if this interpreter should be applied to the specified exception.
         
         :param exception: The exception to check
         :returns: True if the exception can be interpreted, false otherwise.
@@ -114,7 +114,7 @@ class StackExceptionInterpreter(System.Object, QuantConnect.Exceptions.IExceptio
         Combines the exception messages from this exception and all inner exceptions.
         
         :param exception: The exception to create a collated message from
-        :returns: The collate exception message.
+        :returns: The collated exception message.
         """
         ...
 
@@ -340,7 +340,7 @@ class ModuleNotFoundPythonExceptionInterpreter(QuantConnect.Exceptions.PythonExc
 
 
 class SystemExceptionInterpreter(System.Object, QuantConnect.Exceptions.IExceptionInterpreter):
-    """Base handler that will try get an exception file and line"""
+    """Base handler that will try to get an exception file and line"""
 
     @property
     def order(self) -> int:
@@ -349,7 +349,7 @@ class SystemExceptionInterpreter(System.Object, QuantConnect.Exceptions.IExcepti
 
     def can_interpret(self, exception: System.Exception) -> bool:
         """
-        Determines if this interpreter should be applied to the specified exception. f
+        Determines if this interpreter should be applied to the specified exception.
         
         :param exception: The exception to check
         :returns: True if the exception can be interpreted, false otherwise.
@@ -466,7 +466,7 @@ class ClrBubbledExceptionInterpreter(QuantConnect.Exceptions.SystemExceptionInte
 
     def can_interpret(self, exception: System.Exception) -> bool:
         """
-        Determines if this interpreter should be applied to the specified exception. f
+        Determines if this interpreter should be applied to the specified exception.
         
         :param exception: The exception to check
         :returns: True if the exception can be interpreted, false otherwise.

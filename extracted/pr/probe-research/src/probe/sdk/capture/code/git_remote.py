@@ -5,17 +5,12 @@ import os
 import re
 import subprocess
 import tempfile
-import threading
 from collections.abc import Callable
 from functools import lru_cache
 
+from ....generated.code_state import HELPER_PREFIX, has_misplaced_login
 
-# `ls-remote` is the only git call here that touches the network. Left unbounded
-# it can block the start of a training run indefinitely -- on an unreachable host,
-# or worse, waiting forever on a credential prompt nobody is there to answer.
-_LS_REMOTE_TIMEOUT = 10.0
-#: The cap at run open, where `ls-remote` runs on its own thread (`start_pushed_base`).
-LS_REMOTE_OPEN_CAP = 2.0
+
 # A verify fetch pulls one commit at depth 1. Bounded for the same reason as
 # ls-remote: an audit must not wedge on one unreachable remote.
 _VERIFY_TIMEOUT = 20.0
@@ -24,28 +19,123 @@ _VERIFY_TIMEOUT = 20.0
 _SHA_RE = re.compile(r"[0-9a-f]{40,64}")
 #: A commit `commit_on_remote` may ask a remote for: a full or abbreviated SHA.
 _COMMIT_RE = re.compile(r"[0-9a-fA-F]{7,64}")
-_CREDENTIAL_URI = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@")
-# ssh scp-syntax: user@host:path -- strip the userinfo, keep host:path.
-_SCP_USERINFO = re.compile(r"^[^/@\s]+@(?=[^/\s]+:)")
+_URI = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?:(?P<login>[^/\s]*)@)?(?P<rest>.*)", re.S)
+#: What an older client wrote in a login's place: no git command can reach the remote through it.
+_REDACTED = "<redacted>"
+#: ssh scp-syntax written by an older client: `<redacted>@host:path`.
+_REDACTED_SCP = re.compile(r"<redacted>@(?=[^/\s]+:)")
 
 
-def _scrub_remote(url: str | None) -> str | None:
-    """Drop credentials from a remote URL before it is recorded anywhere.
+def clean_remote(url: str | None) -> str | None:
+    """A remote's URL as a run may record it: still fetchable, and with no login (agent feedback D80).
 
-    Git remotes routinely carry tokens: GitHub Actions' ``persist-credentials``
-    writes ``https://x-access-token:<TOKEN>@github.com/...`` and CI clones use
-    ``https://oauth2:$TOKEN@...``. This value lands in run metadata and artifact
-    meta, which are readable by anyone with access to the run, so an unscrubbed
-    URL copies a live credential into durable storage.
-    """
-    if not url:
+    Git remotes routinely carry tokens (GitHub Actions' ``https://x-access-token:<TOKEN>@github.com/...``), and a run's
+    metadata is readable by the whole team. So an http(s) login goes whole, with any query (``persistent-https``,
+    ``git+https`` too); elsewhere the user
+    (``git@``, a helper's profile) is part of the address, never a secret, and stays, without a password. None when a
+    password stands where git reads none: nobody can say which part is which."""
+    if not url or has_misplaced_login(url):
         return None
-    scrubbed = _CREDENTIAL_URI.sub(r"\g<scheme><redacted>@", url)
-    return _SCP_USERINFO.sub("<redacted>@", scrubbed)
+    helper = HELPER_PREFIX.match(url)
+    if helper is not None:  # `gcrypt::https://user:token@host/repo`
+        inner = clean_remote(url[helper.end() :])
+        return f"{helper.group()}{inner}" if inner else url
+    match = _URI.fullmatch(url)
+    if match is None:  # `git@host:path`, or a folder
+        return url
+    scheme, login, rest = match.group("scheme", "login", "rest")
+    if scheme.lower().endswith(("http", "https")):
+        return f"{scheme}://{rest.partition('?')[0]}"
+    user = (login or "").partition(":")[0]
+    return f"{scheme}://{user}@{rest}" if user else f"{scheme}://{rest}"
+
+
+def resolve_remote(url: str | None, root: str, load_parent: Callable[[], str | None] = lambda: None) -> str | None:
+    """`clean_remote`, and a remote written as a relative path (`../shared.git`) made one that means the same anywhere:
+    the folder it names from ``root``, else, as git resolves a submodule's, against its parent repository's remote."""
+    is_dotted = url is not None and url.startswith(("./", "../"))
+    if not url or not (is_dotted or _is_folder_name(url)):
+        return clean_remote(url)
+    folder = os.path.normpath(os.path.join(root, url))
+    if os.path.isdir(folder) or not is_dotted:
+        return folder if os.path.isdir(folder) else url
+    base = (load_parent() or "").rstrip("/")
+    if not base or base.startswith(("./", "../")):
+        return folder
+    joint = "/"
+    for part in url.rstrip("/").split("/"):
+        if part == "..":
+            cut = max(base.rfind("/"), base.rfind(":"))
+            if cut <= 0 or base[:cut].endswith((":/", ":")):
+                return folder  # more steps up than the parent's address has
+            joint, base = ("/" if base[cut] == "/" else ":"), base[:cut]
+        elif part != ".":
+            base, joint = f"{base}{joint}{part}", "/"
+    return base
+
+
+def _is_folder_name(url: str) -> bool:
+    """`shared.git`: no scheme, no `host:`, no leading `/`."""
+    return _URI.fullmatch(url) is None and not url.startswith("/") and ":" not in url
+
+
+def repair_remote(url: str | None) -> str | None:
+    """A recorded remote as git can reach it: an older client's `<redacted>@` was an ssh user or an https login."""
+    if not isinstance(url, str):
+        return None
+    if _REDACTED not in url:
+        return clean_remote(url)
+    if _URI.fullmatch(url) is None:
+        return _REDACTED_SCP.sub("git@", url)
+    is_ssh = url.lower().startswith(("ssh://", "git+ssh://", "ssh+git://"))
+    return clean_remote(url.replace(f"{_REDACTED}@", "git@" if is_ssh else "", 1))
+
+
+#: What a recorded remote may be before git fetches it: anybody who can write a run can set one, and git runs a program
+#: for some addresses (`ext::`, `--upload-pack=`). https, ssh, and ssh's short form; no part starts with `-`, none has a
+#: control character. A path is otherwise the host's business: git quotes it for ssh.
+_HOST = r"(?:[A-Za-z0-9_][A-Za-z0-9._-]*|\[[0-9A-Fa-f:]+\])"
+_USER = r"[A-Za-z0-9_][A-Za-z0-9._+~%-]*"
+_PATH = r"[^\x00-\x1f\x7f-\x9f\u2028\u2029]+"
+_WINDOWS_FOLDER = re.compile(r"[A-Za-z]:[\\/]")
+_FETCHABLE = (
+    re.compile(rf"(?:https://|ssh://(?:{_USER}@)?){_HOST}(?::[0-9]+)?/(?!-){_PATH}", re.I),
+    re.compile(rf"(?!{_WINDOWS_FOLDER.pattern})(?:{_USER}@)?{_HOST}:(?![:-]|//){_PATH}"),
+)
+_FETCH_PROTOCOLS = "https:ssh"
+
+
+def get_fetchable_remote(recorded: str | None) -> str | None:
+    """The one check between a run's record and `git fetch`: the address as git may be given it (after `--`, with
+    `build_fetch_env`), or None."""
+    remote = repair_remote(recorded)
+    if remote is None or has_misplaced_login(remote):
+        return None
+    return remote if any(pattern.fullmatch(remote) for pattern in _FETCHABLE) else None
+
+
+def is_folder_address(remote: str) -> bool:
+    """Whether git would read this address as a folder of its own machine: a path, `file://`, or no `host:` in front."""
+    if remote.lower().startswith("file://") or _WINDOWS_FOLDER.match(remote):
+        return True
+    return _URI.fullmatch(remote) is None and ":" not in remote.partition("/")[0]
+
+
+def is_commit_id(commit: object) -> bool:
+    return isinstance(commit, str) and _COMMIT_RE.fullmatch(commit) is not None
+
+
+def build_fetch_env(*, should_accept_new_host: bool = False) -> dict[str, str]:
+    """git's environment for a recorded remote: a redirect or an `insteadOf` may not lead anywhere else either.
+    ``should_accept_new_host``: a restore somebody asked for, on a machine that never spoke to the host."""
+    env = {**_ls_remote_env(), "GIT_ALLOW_PROTOCOL": _FETCH_PROTOCOLS}
+    if should_accept_new_host and "GIT_SSH_COMMAND" not in os.environ:
+        env["GIT_SSH_COMMAND"] = f"{_SSH} -o StrictHostKeyChecking=accept-new"
+    return env
 
 
 def _remote_url(cwd: str, remote: str) -> str | None:
-    return _scrub_remote(_git(cwd, "remote", "get-url", remote, check=False) or None)
+    return clean_remote(_git(cwd, "remote", "get-url", remote, check=False) or None)
 
 
 def load_origin_url(cwd: str) -> str | None:
@@ -60,118 +150,24 @@ def load_origin_url(cwd: str) -> str | None:
         return None
 
 
+#: Gives up by itself on a host that does not answer, so it never outlives the run by more than that.
+_SSH = "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5"
+
+
 def _ls_remote_env() -> dict:
     """Fail fast and write nothing: BatchMode refuses an unknown host key instead of
     `accept-new` adding it to known_hosts on a training box. A caller's own
-    `GIT_SSH_COMMAND` still wins."""
+    `GIT_SSH_COMMAND` still wins. Nobody is there to answer a prompt, so no program may open one: an empty
+    `GIT_ASKPASS` beats the configured one."""
     return {
-        **os.environ,
+        # Nor does a program git starts (ssh, a login helper) get Probe's own keys.
+        **{key: value for key, value in os.environ.items() if key != "SSH_ASKPASS" and not key.startswith("PROBE_")},
         "GIT_TERMINAL_PROMPT": "0",
-        "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"),
+        "GIT_ASKPASS": "",
+        "SSH_ASKPASS_REQUIRE": "never",
+        "GCM_INTERACTIVE": "never",
+        "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND", _SSH),
     }
-
-
-def start_pushed_base(
-    cwd: str,
-    on_answer: Callable[[str | None, str | None], None],
-    *,
-    cap: float = LS_REMOTE_OPEN_CAP,
-) -> threading.Thread:
-    """Run :func:`pushed_base` on a daemon thread, `ls-remote` capped at ``cap`` seconds,
-    then call ``on_answer(commit, remote)`` on that thread; ``(None, None)`` on any failure."""
-
-    def probe() -> None:
-        try:
-            base, remote = pushed_base(cwd, timeout=cap)
-        except Exception:  # noqa: BLE001 -- provenance never fails a run
-            base, remote = None, None
-        on_answer(base, remote)
-
-    thread = threading.Thread(target=probe, name="probe-pushed-base", daemon=True)
-    thread.start()
-    return thread
-
-
-def pushed_base(cwd: str, *, timeout: float = _LS_REMOTE_TIMEOUT) -> tuple[str | None, str | None]:
-    """A commit that is an ancestor of HEAD *and* present on a remote.
-
-    Returns ``(commit, scrubbed_remote_url)``, or ``(None, None)`` when nothing
-    about the local history can be proven to exist anywhere else. HEAD itself is
-    preferred; otherwise the NEWEST merge-base across all remote heads is used,
-    so an unrelated stale branch cannot drag the base backwards.
-
-    This is the check whose absence made every prior snapshot a dangling
-    pointer. ``git remote -v`` printing a URL proves nothing -- commits can be
-    local-only forever. Remote refs are read with ``ls-remote`` (authoritative,
-    unlike a possibly-stale remote-tracking ref), and a remote head we do not
-    have locally is treated as NOT pushed, so the failure mode is "upload the
-    bytes", never "assume they are retrievable".
-
-    The network call is bounded and non-interactive: an unreachable or
-    credential-prompting remote must not hang the start of a training run.
-    """
-    remotes = [r for r in _git(cwd, "remote", check=False).splitlines() if r.strip()]
-    if not remotes:
-        return None, None
-    remote = "origin" if "origin" in remotes else remotes[0]
-
-    head = _git(cwd, "rev-parse", "HEAD", check=False)
-    if not head:
-        return None, None
-
-    listing = _git(
-        cwd, "ls-remote", "--heads", remote,
-        check=False, timeout=timeout, env=_ls_remote_env(),
-    )
-    if not listing:
-        return None, None
-
-    shas = []
-    for line in listing.splitlines():
-        sha = line.split("\t", 1)[0].strip()
-        # Advertised object ids are hex; anything else (notably a leading '-')
-        # would be parsed as a git option rather than a rev.
-        if sha and _SHA_RE.fullmatch(sha):
-            shas.append(sha)
-
-    if not shas:
-        return None, None
-
-    # One `cat-file --batch-check` for every advertised SHA instead of one
-    # `cat-file -e` process per branch. A remote head we do not have locally is
-    # treated as NOT pushed, same rule as before. (~6000 branches would hit
-    # ARG_MAX on the rev-list below; switch to `rev-list --stdin` if that
-    # ever becomes real.)
-    probe = subprocess.run(
-        ["git", "cat-file", "--batch-check"],
-        cwd=cwd, input="\n".join(shas) + "\n", env=_read_only(),
-        capture_output=True, text=True,
-    )
-    present = []
-    for line in probe.stdout.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[1] == "commit":
-            present.append(parts[0])
-    if not present:
-        return None, None
-
-    # `--boundary` computes the pushed frontier directly, which is merge-safe;
-    # the old max-over-pairwise-merge-bases only approximated it. Boundary
-    # lines are emitted newest-first, so the first is the newest pushed
-    # ancestor. Empty output means HEAD is reachable from an advertised head.
-    out = subprocess.run(
-        ["git", "rev-list", "--boundary", "HEAD", "--not", *present],
-        cwd=cwd, env=_read_only(), capture_output=True, text=True,
-    )
-    if out.returncode != 0:
-        return None, None
-    lines = [ln.strip() for ln in out.stdout.splitlines() if ln.strip()]
-    if not lines:
-        return head, _remote_url(cwd, remote)
-    boundary = [ln[1:] for ln in lines if ln.startswith("-")]
-    if not boundary:
-        return None, None
-    return boundary[0], _remote_url(cwd, remote)
 
 
 @lru_cache(maxsize=256)
@@ -194,21 +190,21 @@ def commit_on_remote(remote: str, commit: str, timeout: float = _VERIFY_TIMEOUT)
     `check(verify=True)` -- so it cannot slow training or artifact upload.
 
     Both come from a run's recorded metadata, which any writer in the team can
-    set: a remote that reads as an option (a leading '-') or a commit that is not
-    hex is never asked about, and `--` ends git's options before them.
+    set: only an address `get_fetchable_remote` passes is asked about.
     """
-    if not remote or not commit or remote.startswith("-") or not _COMMIT_RE.fullmatch(commit):
+    fetchable = get_fetchable_remote(remote)
+    if fetchable is None or not is_commit_id(commit):
         return False
     with tempfile.TemporaryDirectory(prefix="probe-verify-") as tmp:
         _git(tmp, "init", "-q", ".", check=False, timeout=timeout)
         try:
             proc = subprocess.run(
-                ["git", "fetch", "--depth", "1", "--quiet", "--", remote, commit],
+                ["git", "fetch", "--depth", "1", "--quiet", "--", fetchable, commit],
                 cwd=tmp, capture_output=True, text=True,
                 # BatchMode, like `ls-remote`: an audit never adds a host key to known_hosts.
-                env=_ls_remote_env(), timeout=timeout,
+                env=build_fetch_env(), timeout=timeout,
             )
         except subprocess.TimeoutExpired:
             return False
         return proc.returncode == 0
-from probe.sdk.capture.code.git import _git, _read_only  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.code.git import _git  # noqa: E402 -- pieces need each other; the front door loads this one first

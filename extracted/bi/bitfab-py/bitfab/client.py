@@ -74,7 +74,12 @@ from bitfab.integration_fixture import (
     create_integration_fixture_context,
     has_integration_fixture,
 )
-from bitfab.mock_matching import MATCHER, VariantChain, extend_variant_chain
+from bitfab.mock_matching import (
+    MATCHER,
+    VariantChain,
+    counter_key,
+    extend_variant_chain,
+)
 from bitfab.mock_override import (
     NO_MOCK_OVERRIDE,
     MockOverride,
@@ -118,6 +123,7 @@ from bitfab.replay import (  # noqa: F401 - re-export
 )
 from bitfab.replay import replay as _run_replay
 from bitfab.replay_branch import DbBranchOptions, ReplayBranch
+from bitfab.replay_failures import MissingRecordingError
 from bitfab.replay_interrupt import ReplayInterrupt
 from bitfab.sandbox import (
     POSTGRES_SANDBOX_NAME,
@@ -182,6 +188,7 @@ from bitfab.unrecorded_tools import (
     PLACEHOLDER_SPAN_KEY,
     MockToolsOnReplay,
     record_unrecorded_tool,
+    recorded_calls_description,
     shown_arguments,
 )
 from bitfab.verdicts import VerdictsClient
@@ -851,12 +858,17 @@ def _missing_recording_error(
     call_index: int,
     variant_chain: VariantChain,
     called_with: str = "",
-) -> RuntimeError:
+    recorded_arguments: list[str] | None = None,
+) -> MissingRecordingError:
+    reason = (
+        "no recorded call had the same arguments"
+        if recorded_arguments
+        else f"recorded occurrence {call_index + 1} is unavailable"
+    )
     message = (
         "Replay selected span "
-        f"'{trace_function_key}:{span_name}' for mocking, but recorded occurrence "
-        f"{call_index + 1} is unavailable. The real span was not executed."
-        f"{called_with}"
+        f"'{trace_function_key}:{span_name}' for mocking, but {reason}. "
+        f"The real span was not executed.{called_with}"
     )
     if variant_chain:
         variants = ", ".join(
@@ -874,7 +886,7 @@ def _missing_recording_error(
             "one, no longer matches its recording. Compute each variant from "
             "the call's arguments."
         )
-    return RuntimeError(message)
+    return MissingRecordingError(message)
 
 
 def _root_trace_function_key_of(payload: dict[str, Any]) -> str | None:
@@ -4315,19 +4327,29 @@ class Bitfab:
                 if not mock_entry and placeholder_when_unrecorded is not None:
                     return ("placeholder",)
                 if not mock_entry:
-                    raise _missing_recording_error(
-                        trace_function_key,
-                        span_name,
-                        call_index,
-                        matched_chain,
-                        called_with(args),
-                    )
+                    raise missing_recording(call_index, matched_chain, args)
                 return ("base", mock_entry, fetch_span_output)
 
-            def called_with(args: tuple[Any, ...]) -> str:
+            def missing_recording(
+                call_index: int, matched_chain: VariantChain, args: tuple[Any, ...]
+            ) -> MissingRecordingError:
                 if not match_arguments or not args:
-                    return ""
-                return f" The call's arguments were {shown_arguments(args[0])}."
+                    return _missing_recording_error(
+                        trace_function_key, span_name, call_index, matched_chain
+                    )
+                recorded = MATCHER.recorded_arguments(
+                    _replay_context.get() or {},
+                    counter_key(trace_function_key, span_name, matched_chain),
+                )
+                return _missing_recording_error(
+                    trace_function_key,
+                    span_name,
+                    call_index,
+                    matched_chain,
+                    f" The call's arguments were {shown_arguments(args[0])}. "
+                    f"{recorded_calls_description(recorded)}",
+                    recorded,
+                )
 
             def _placeholder_output(span_context: SpanContext) -> Any:
                 record_unrecorded_tool(span_context["traceId"], span_name)
@@ -4468,13 +4490,7 @@ class Bitfab:
                         if not mock_entry and placeholder_when_unrecorded is not None:
                             return _send_placeholder(new_stack, base_params)
                         if not mock_entry:
-                            raise _missing_recording_error(
-                                trace_function_key,
-                                span_name,
-                                call_index,
-                                matched_chain,
-                                called_with(args),
-                            )
+                            raise missing_recording(call_index, matched_chain, args)
                         injected = _resolve_recorded_output(
                             mock_entry, fetch_span_output
                         )

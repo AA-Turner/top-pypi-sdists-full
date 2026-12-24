@@ -26,6 +26,8 @@ class EmailMarketingColdOverview:
         cap_ceiling (int): The highest daily cap a mailbox may be set to.
         mailboxes (int): How many mailboxes the organisation has connected.
         leads (int): How many leads the organisation holds (the KPI header and set-up checklist).
+        pool_attestation (str | Unset): CB-D3: the statement an import confirms (`pool_basis_attested`) when it shares
+            its business contacts with the shared lead pool (`share_to_pool`).
         oauth_modes (list[EmailMarketingColdOverviewOauthModesItem] | Unset): The sign-in modes offered now ("Sign in
             with Google / Microsoft"): switched on and with the provider's app in place. Empty means connect with an app
             password only.
@@ -40,6 +42,7 @@ class EmailMarketingColdOverview:
     cap_ceiling: int
     mailboxes: int
     leads: int
+    pool_attestation: str | Unset = UNSET
     oauth_modes: list[EmailMarketingColdOverviewOauthModesItem] | Unset = UNSET
     trial: EmailMarketingColdOverviewTrialType0 | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -58,6 +61,8 @@ class EmailMarketingColdOverview:
         mailboxes = self.mailboxes
 
         leads = self.leads
+
+        pool_attestation = self.pool_attestation
 
         oauth_modes: list[str] | Unset = UNSET
         if not isinstance(self.oauth_modes, Unset):
@@ -86,6 +91,8 @@ class EmailMarketingColdOverview:
                 "leads": leads,
             }
         )
+        if pool_attestation is not UNSET:
+            field_dict["pool_attestation"] = pool_attestation
         if oauth_modes is not UNSET:
             field_dict["oauth_modes"] = oauth_modes
         if trial is not UNSET:
@@ -109,6 +116,8 @@ class EmailMarketingColdOverview:
         mailboxes = d.pop("mailboxes")
 
         leads = d.pop("leads")
+
+        pool_attestation = d.pop("pool_attestation", UNSET)
 
         _oauth_modes = d.pop("oauth_modes", UNSET)
         oauth_modes: list[EmailMarketingColdOverviewOauthModesItem] | Unset = UNSET
@@ -143,6 +152,7 @@ class EmailMarketingColdOverview:
             cap_ceiling=cap_ceiling,
             mailboxes=mailboxes,
             leads=leads,
+            pool_attestation=pool_attestation,
             oauth_modes=oauth_modes,
             trial=trial,
         )

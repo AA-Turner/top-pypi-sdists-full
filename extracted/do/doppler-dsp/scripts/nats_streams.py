@@ -25,10 +25,31 @@ fault -- `dp__nats_recv_signal` rejects the frame and Terms it, exactly as
 designed -- but one recv per run against a 174k backlog never gets to a
 good frame.
 
-Two modes, one home for the logic:
+Three modes, one home for the logic:
 
     nats_streams.py --check [--max N]   count them; fail above N
     nats_streams.py --delete            delete every DP_WORK_* stream
+    nats_streams.py --around -- CMD...  run CMD; fail if it left any
+
+`--around` is the gate (#3908). `make test`, `test-fast`, `test-python`,
+`test-stubs` and the three sanitizer suites run under it; the examples
+(#3931) and `make coverage` do not yet. A PASSING run that leaves a
+`DP_WORK_*` stream it did not find fails, naming each one. It compares
+names, not counts, so a queue that was already there is not this run's.
+
+- **Nothing to compare** -- no broker answered before the run, or none after
+  it (a broker that dies, or one that accepts and never replies, waited on
+  for a few seconds at most) -- is said, and is a pass unless
+  `NATS_STREAMS_REQUIRE=1`: CI sets that on the steps that started a
+  broker, where "not checked" means the gate did nothing.
+- **A failed run** returns its own exit code, its leftovers listed but not
+  judged, as `check_test_leaks.py` does for files. The gate's own trouble
+  never replaces the command's result. A command killed by a signal reads
+  as a shell reports it, 128 + the signal.
+- **Two runs on one broker** cannot be told apart. Before failing, the gate
+  reads the names again for a few seconds, so a neighbor's queue that its
+  own finalizer deletes meanwhile is not counted; one the neighbor keeps
+  longer is, and the failure says that another run can be the cause.
 
 `--delete` is prefix-guarded: anything not named `DP_WORK_*` is reported
 and left alone, so a stream belonging to something else on a shared
@@ -54,6 +75,7 @@ import contextlib
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 
@@ -64,13 +86,13 @@ PORT = 4222
 #: prefix (`nats_ensure_stream` in native/src/stream/stream_nats.c).
 PREFIX = "DP_WORK_"
 
-#: What `--check` tolerates by default, derived from a measurement rather
-#: than picked: one full `make test-python` leaves **20** streams behind
-#: (counted 2026-08-30, immediately after a 3,298-test run). So 500 is
-#: about 25 suite runs without a `make nats-down` in between -- loose
-#: enough that ordinary work never trips it, tight enough that it fires
-#: an order of magnitude before the 5,236 streams / 40.8 GiB that this
-#: exists to prevent.
+#: What `--check` tolerates by default. It was derived when one full
+#: `make test-python` left **20** streams behind (counted 2026-08-30); since
+#: #3908 a passing suite leaves none, and `--around` fails one that does. The
+#: limit now stands for what that gate cannot see -- runs that were killed,
+#: the examples (#3931), anything else on the broker -- and still fires an
+#: order of magnitude before the 5,236 streams / 40.8 GiB that this exists
+#: to prevent.
 #:
 #: Not zero, and not 64: a threshold that fires every third suite run is
 #: read as a false alarm and then ignored, which is worse than no gate.
@@ -87,7 +109,11 @@ class Nats:
     """A minimal NATS request/reply client, enough for the JetStream API."""
 
     def __init__(
-        self, host: str = HOST, port: int = PORT, timeout: float = 10.0
+        self,
+        host: str = HOST,
+        port: int = PORT,
+        timeout: float = 10.0,
+        io_timeout: float = 30.0,
     ):
         try:
             self._sock = socket.create_connection(
@@ -95,7 +121,8 @@ class Nats:
             )
         except OSError as e:
             raise NatsError(f"no broker on {host}:{port}: {e}") from e
-        self._sock.settimeout(30.0)
+        self._io_timeout = io_timeout
+        self._sock.settimeout(io_timeout)
         self._buf = b""
         self._readline()  # the server's INFO greeting
         self._sock.sendall(b'CONNECT {"verbose":false,"pedantic":false}\r\n')
@@ -137,7 +164,7 @@ class Nats:
             + body
             + b"\r\n"
         )
-        deadline = time.monotonic() + 30.0
+        deadline = time.monotonic() + self._io_timeout
         while time.monotonic() < deadline:
             line = self._readline()
             if line.startswith(b"PING"):
@@ -205,6 +232,103 @@ def narrowed(prefix: str) -> str:
     return prefix
 
 
+#: Set to 1 where a broker is expected (CI's steps after `make nats-up`):
+#: then a run whose queues could not be checked fails instead of passing.
+REQUIRE_ENV = "NATS_STREAMS_REQUIRE"
+
+#: How long the gate gives a neighbor's finalizer before it counts a queue
+#: that is still there, and how long it waits on a broker that does not
+#: answer. Seconds; both bound a FAILURE, neither is paid on a clean run.
+SETTLE_S = 5.0
+ASK_S = 3.0
+
+
+def _ours_now(port: int, prefix: str) -> tuple[set[str] | None, str]:
+    """The ``prefix`` streams on the broker, or None and why not.
+
+    Bounded: a broker that accepts and never answers (JetStream off, or a
+    port held by something else) is given ``ASK_S`` and then reported, not
+    waited on for the client's default 30 s.
+    """
+    try:
+        with Nats(port=port, timeout=ASK_S, io_timeout=ASK_S) as nc:
+            return set(partition(nc.stream_names(), prefix)[0]), ""
+    except (NatsError, OSError, ValueError) as e:
+        return None, str(e) or type(e).__name__
+
+
+def around(
+    cmd: list[str], port: int, prefix: str = PREFIX, settle: float = SETTLE_S
+) -> int:
+    """Run ``cmd``, then fail if it left a ``prefix`` stream on the broker.
+
+    Returns ``cmd``'s own exit code when it failed (a signal death as
+    128 + the signal), and when the queues could not be checked -- unless
+    ``NATS_STREAMS_REQUIRE=1``, which turns that into 1. Else 1 if a stream
+    appeared and stayed, else 0.
+    """
+    required = os.environ.get(REQUIRE_ENV) == "1"
+    before, why = _ours_now(port, prefix)
+    try:
+        rc = subprocess.run(cmd).returncode
+    except OSError as e:
+        print(f"nats-streams: cannot run {cmd[0]!r}: {e}", file=sys.stderr)
+        return 127
+    if rc < 0:
+        rc = 128 - rc  # killed by a signal: what a shell would report
+
+    def unchecked(what: str) -> int:
+        print(
+            f"nats-streams: {what} ({why}) -- its work queues were not checked"
+        )
+        if required and rc == 0:
+            print(
+                f"nats-streams: FAIL -- {REQUIRE_ENV}=1: this step started a "
+                "broker, so a run it could not check is not a pass"
+            )
+            return 1
+        return rc
+
+    if before is None:
+        return unchecked(
+            f"no answer from a broker on {HOST}:{port} before the run"
+        )
+    after, why = _ours_now(port, prefix)
+    if after is None:
+        return unchecked(
+            f"no answer from the broker on {HOST}:{port} after the run"
+        )
+    left = sorted(after - before)
+    if rc != 0:
+        if left:
+            print(f"nats-streams: the failed run left {len(left)}: {left}")
+        return rc
+    deadline = time.monotonic() + settle
+    while left and time.monotonic() < deadline:
+        time.sleep(0.5)
+        again, _ = _ours_now(port, prefix)
+        if again is None:
+            break
+        left = [n for n in left if n in again]
+    if left:
+        print(
+            f"nats-streams: FAIL -- the run left {len(left)} {prefix}* "
+            "stream(s) on the broker. A test that makes a work queue "
+            "deletes it on every exit path (owns_work_queue() in "
+            "src/doppler/tests/_nats.py; dp_ctx_delete_stream() in C). "
+            "Another run against this broker at the same time can be the "
+            "cause instead: its queues are counted as this run's."
+        )
+        for name in left:
+            print(f"  {name}")
+        return 1
+    print(
+        f"nats-streams: OK -- the run left no {prefix}* stream "
+        f"({len(before)} there before it, {len(after)} after)"
+    )
+    return 0
+
+
 def _report(nc: Nats) -> tuple[int, float]:
     info = nc.account()
     gib = (info.get("storage") or 0) / (1024**3)
@@ -221,6 +345,11 @@ def main() -> int:
     )
     mode.add_argument(
         "--delete", action="store_true", help=f"delete every {PREFIX}* stream"
+    )
+    mode.add_argument(
+        "--around",
+        action="store_true",
+        help="run the command after `--`; fail if it left a stream",
     )
     ap.add_argument("--max", type=int, default=DEFAULT_MAX)
     ap.add_argument(
@@ -245,13 +374,21 @@ def main() -> int:
         help="exit 0 when no broker is listening (teardown after a run that "
         "never started one)",
     )
-    args = ap.parse_args()
+    argv = sys.argv[1:]
+    cmd = argv[argv.index("--") + 1 :] if "--" in argv else []
+    args = ap.parse_args(argv[: len(argv) - len(cmd) - (1 if cmd else 0)])
 
     try:
         prefix = narrowed(args.prefix)
     except ValueError as e:
         print(f"nats-streams: {e}", file=sys.stderr)
         return 2
+
+    if args.around:
+        if not cmd:
+            print("nats-streams: --around needs `-- CMD...`", file=sys.stderr)
+            return 2
+        return around(cmd, args.port, prefix)
 
     try:
         nc = Nats(port=args.port)

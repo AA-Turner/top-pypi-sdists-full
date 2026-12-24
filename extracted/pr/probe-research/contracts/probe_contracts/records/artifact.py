@@ -82,3 +82,5 @@ class Artifact(Record):
     created_at: datetime
     # Which anchor level a row came from; set only by the run inheritance listing.
     source_level: str | None = None
+    #: Who sent a file a secret check had held (`meta.kept` says why); only a run's file list names them.
+    kept_by: str | None = None

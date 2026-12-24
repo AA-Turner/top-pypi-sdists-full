@@ -1,11 +1,11 @@
-// AUTO GENERATED ON 2026-11-18 AT 19:13:59
+// AUTO GENERATED ON 2026-12-23 AT 23:00:27
 // DO NOT EDIT BY HAND!
 //
 // To regenerate file, run
 //
 //     python dev/generate-kernel-signatures.py
 //
-// (It is usually run as part of pip install . or localbuild.py.)
+// (Building awkward-cpp from the repository runs it automatically.)
 
 #ifndef AWKWARD_KERNELS_H_
 #define AWKWARD_KERNELS_H_
@@ -1100,25 +1100,6 @@ extern "C" {
     int64_t length);
 
   EXPORT_SYMBOL ERROR
-  awkward_ListOffsetArray32_reduce_local_nextparents_64(
-    int32_t* nextparents,
-    const int32_t* offsets,
-    int64_t length,
-    int64_t nextparents_length);
-  EXPORT_SYMBOL ERROR
-  awkward_ListOffsetArray64_reduce_local_nextparents_64(
-    int64_t* nextparents,
-    const int64_t* offsets,
-    int64_t length,
-    int64_t nextparents_length);
-  EXPORT_SYMBOL ERROR
-  awkward_ListOffsetArrayU32_reduce_local_nextparents_64(
-    uint32_t* nextparents,
-    const uint32_t* offsets,
-    int64_t length,
-    int64_t nextparents_length);
-
-  EXPORT_SYMBOL ERROR
   awkward_ListOffsetArray_reduce_nonlocal_maxcount_offsetscopy_64(
     int64_t* maxcount,
     int64_t* offsetscopy,
@@ -1297,8 +1278,8 @@ extern "C" {
   EXPORT_SYMBOL ERROR
   awkward_ListOffsetArray_argsort_strings(
     int64_t* tocarry,
-    const int64_t* fromparents,
-    int64_t length,
+    const int64_t* offsets,
+    int64_t outlength,
     const uint8_t* stringdata,
     const int64_t* stringstarts,
     const int64_t* stringstops,

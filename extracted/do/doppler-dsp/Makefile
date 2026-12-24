@@ -108,11 +108,30 @@ endif
 # for msvc-env-check, because not every goal needs a compiler.
 #
 # MSVC_ARCH is vcvarsall's argument, and the one knob for the architecture:
-# the Python the extensions are built for and loaded by follows it. x64
-# everywhere, Windows on Arm included, where it runs emulated: x64 is what the
-# Windows jobs build, test and publish. A native arm64 build is untested, and
-# uv.lock has no arm64 Windows wheel for clang-tidy.
-MSVC_ARCH   ?= x64
+# the Python the extensions are built for and loaded by follows it. It is the
+# machine's own: arm64 on Windows on Arm, x64 everywhere else. x64 can be
+# asked for there, and runs emulated. arm64 needs the ARM64 libraries of
+# bootstrap.toml's [dev-arm64.winget], ci.yml's build-and-test-windows-arm64
+# runs it by default, and lint-clang-tidy is not available under it (#3820).
+#
+# The machine's, from the environment, so asking costs no process. winget's
+# make is a 32-bit program and Git's sh an x64 one, both emulated on Arm, so
+# `uname -m` says x86_64 there and PROCESSOR_ARCHITECTURE is the asking
+# program's. A 32-bit one has the machine in PROCESSOR_ARCHITEW6432; an x64
+# one has it only in the processor's own name, "ARMv8 (64-bit) Family 8 ...".
+_MSVC_HOST := $(if $(or $(filter ARM64,$(PROCESSOR_ARCHITEW6432) \
+    $(PROCESSOR_ARCHITECTURE)),$(filter ARMv%,$(firstword \
+    $(PROCESSOR_IDENTIFIER)))),arm64,x64)
+# Who chose what is built, for the messages. Read before the environment is
+# loaded, which sets VSCMD_ARG_TGT_ARCH whoever chose. A nested make finds it
+# loaded, by the make above it, which says who chose in DOPPLER_MSVC_FROM.
+_MSVC_FROM := $(if $(VSCMD_ARG_TGT_ARCH),$(or $(DOPPLER_MSVC_FROM),the \
+    developer environment already loaded),$(if $(strip \
+    $(MSVC_ARCH)),MSVC_ARCH,this machine))
+# Set but empty is unset, on the command line too.
+ifeq ($(strip $(MSVC_ARCH)),)
+override MSVC_ARCH := $(_MSVC_HOST)
+endif
 MSVC_ENV_SH ?= scripts/msvc-env.sh
 _MSVC_ERROR :=
 ifeq ($(OS),Windows_NT)
@@ -125,10 +144,13 @@ export CC
 # A native ARM64 uv prefers an ARM64 Python (since 0.13.0), which cannot load
 # an x64 extension, so uv is told. An environment already loaded decides what
 # the compiler builds, so it decides this too.
-_MSVC_TGT := $(lastword $(subst _, ,$(or $(VSCMD_ARG_TGT_ARCH),$(MSVC_ARCH))))
+# In lower case, as msvc-env.sh reads it: ARM64 loads the arm64 environment.
+_MSVC_TGT := $(subst A,a,$(subst R,r,$(subst M,m,$(subst D,d,$(subst X,x,\
+    $(lastword $(subst _, ,$(or $(VSCMD_ARG_TGT_ARCH),$(MSVC_ARCH)))))))))
 UV_PYTHON_ARCH ?= $(or $(if $(filter arm64,$(_MSVC_TGT)),aarch64),\
     $(filter x86,$(_MSVC_TGT)),x86_64)
 export UV_PYTHON_ARCH
+export DOPPLER_MSVC_FROM := $(_MSVC_FROM)
 _MSVC_FREE_GOALS := help clean format lint lint-% print-%
 ifeq ($(VSCMD_ARG_TGT_ARCH),)
 ifneq ($(or $(filter-out $(_MSVC_FREE_GOALS),$(MAKECMDGOALS)),\
@@ -406,6 +428,23 @@ _ONLY_NO_PY := $(and $(MAKECMDGOALS),\
 # export PATH to them.
 _ANY_UV_GOALS := $(_NO_PY_GOALS) help clean install-deps install-uv-pin \
     print-uv-version
+# An ARM64 Windows Python older than the first NumPy publishes a wheel for
+# would have uv build NumPy from source, below, where the probe's `uv run`
+# syncs, and fail a long way from the reason. An x64 .venv on 3.9 or 3.10
+# gets here by itself, because --dev keeps a supported venv's version. The
+# script itself must not be asked for on that Python: uv may have none.
+ifeq ($(OS)_$(UV_PYTHON_ARCH),Windows_NT_aarch64)
+ifneq ($(or $(filter-out $(_ANY_UV_GOALS),$(MAKECMDGOALS)),\
+    $(if $(MAKECMDGOALS),,all)),)
+_ARM_PY_FIRST := $(shell env -u UV_PYTHON $(_PY_BOOT) scripts/python_versions.py \
+    --first-on win_arm64 --python "$(UV_PYTHON)")
+ifneq ($(_ARM_PY_FIRST),)
+$(error Python $(UV_PYTHON) cannot be used for an ARM64 Windows build: NumPy \
+    publishes no ARM64 wheel for it. Set UV_PYTHON to $(_ARM_PY_FIRST) or \
+    later, or pass MSVC_ARCH=x64 to build for x64)
+endif
+endif
+endif
 ifeq ($(filter command override,$(firstword $(origin UV))),)
 ifneq ($(or $(filter-out $(_ANY_UV_GOALS),$(MAKECMDGOALS)),\
     $(if $(MAKECMDGOALS),,all)),)
@@ -414,7 +453,16 @@ ifneq ($(or $(filter-out $(_ANY_UV_GOALS),$(MAKECMDGOALS)),\
 # Cygwin's, which also see OS=Windows_NT, and everywhere else.
 _PATH_SEP := $(if $(and $(filter Windows_NT,$(OS)),\
     $(filter-out %-msys %-cygwin,$(MAKE_HOST))),;,:)
-_UV_PIN_DIR := $(shell sh scripts/uv-at-pin.sh '$(_PY_BOOT)' '$(_PATH_SEP)')
+# A failed fetch is remembered for the rest of this make: exported, so a
+# nested make skips it instead of waiting out uv again (#3824). By the
+# script's exit code, read through `||` because make 3.81 (macOS) has no
+# .SHELLSTATUS; the marker can be no directory, as no path starts `?`.
+_UV_PIN_DIR := $(shell sh scripts/uv-at-pin.sh '$(_PY_BOOT)' '$(_PATH_SEP)' \
+    || echo '?failed')
+ifeq ($(_UV_PIN_DIR),?failed)
+_UV_PIN_DIR :=
+export DP_UV_PIN_FAILED := 1
+endif
 ifneq ($(_UV_PIN_DIR),)
 export PATH := $(_UV_PIN_DIR)$(_PATH_SEP)$(PATH)
 _PY_UV := "$(_UV_PIN_DIR)/uv"
@@ -428,7 +476,17 @@ ifeq ($(_ONLY_NO_PY),1)
 PYTHON_EXECUTABLE :=
 else
 ifeq ($(shell command -v $(_PY_UV) 2>/dev/null),)
+ifeq ($(OS),Windows_NT)
+# Git's sh names python3 as /c/.../python3, a path native CMake cannot run,
+# so a Windows job with no uv yet configured without wfmgen_flag_matrix and
+# passed (205 tests, the matrix not among them: #3821). The interpreter's
+# own name for itself is the C:\...\python.exe every tool runs; python3
+# runs here, or the Store-stub check above has already stopped.
+PYTHON_EXECUTABLE := $(shell python3 -c "import sys; print(sys.executable)" \
+    2>/dev/null)
+else
 PYTHON_EXECUTABLE := $(shell command -v python3 2>/dev/null)
+endif
 else
 # printf, because some sh's echo reads the \a in D:\a\python.exe as a bell.
 _PY_PROBE := $(shell out=$$($(_PY_UV_ENV)$(_PY_UV) run python -c \
@@ -468,8 +526,12 @@ endif
 # nothing, which is why these calls are not `$(UV) run python`.
 #
 # Quoted only when it holds a space, so it can sit inside a quoted command
-# elsewhere.
-_PY_EXE_Q := $(if $(word 2,$(PYTHON_EXECUTABLE)),"$(PYTHON_EXECUTABLE)",$\
+# elsewhere. The `$\` ending the first line is not a typo: make turns the
+# backslash-newline into one space, which leaves `$ `, a reference to the
+# empty variable named ` `, so the unquoted value gains no leading space. A
+# plain `\` would put one there. The macOS job, on make 3.81, is the only
+# check of this line (#3824).
+_PY_EXE_Q :=$(if $(word 2,$(PYTHON_EXECUTABLE)),"$(PYTHON_EXECUTABLE)",$\
     $(PYTHON_EXECUTABLE))
 PY3 := $(or $(_PY_EXE_Q),$(_PY_BOOT))
 # The vendored scripts run on it too (standard.mk).
@@ -549,6 +611,12 @@ UV         = uv
 # `nats-down` runs `if: always()`, after a job that may have failed for any
 # reason at all, including a broken environment.
 NATS_STREAMS = $(PY3) scripts/nats_streams.py
+# The test suites run under this (test, test-fast, test-python, test-stubs and
+# the three sanitizer suites; not yet the examples, #3931, or coverage): a
+# PASSING run that leaves a DP_WORK_* work queue it did not find fails,
+# naming it (#3908). With no broker it says the queues were not checked,
+# which fails too where NATS_STREAMS_REQUIRE=1 (CI's steps with a broker).
+NATS_LEAK    = $(NATS_STREAMS) --around --
 DEV_RUN    = $(UV) run --group dev
 RUFF       = $(DEV_RUN) ruff
 # Routed through the dev group, not PATH: uv.lock is the one pin, shared by
@@ -584,6 +652,8 @@ LINT_TOOLS   = conflict ruff ruff-format mdformat clang-format \
                wfm-enum-tables fmod-fold lgamma-reentrant full-scale \
                bench-timer bare-libm gnu-flags workflow-tag-triggers \
                version-literals text-encoding cmake-script-policy \
+               test-registration \
+               complex-include \
                why-param header-file-blocks doc-claims public-symbols \
                curl-fail apt-stall \
                warnings-exempt stock-images uv-pin uv-lock tlm-name-join \
@@ -591,7 +661,7 @@ LINT_TOOLS   = conflict ruff ruff-format mdformat clang-format \
                budget-windows \
                finding-citations test-all-ci changelog-fragments dup-include \
                windows-macro-names source-fields fixed-tmp-paths \
-               bench-threads
+               bench-threads one-body repo-root
 FORMAT_TOOLS = ruff-format ruff mdformat named-args clang-format
 
 # ruff reads its own excludes from pyproject's [tool.ruff] extend-exclude
@@ -710,6 +780,17 @@ LINT_clang-format = @hand=$$($(HAND_EXT_C)) || exit $$?; \
 TIDY_FILES = git ls-files 'native/src/*.c' | grep -Ev '_ext(_[A-Za-z0-9_]+)?\.c$$'
 
 LINT_clang-tidy   = @$(TIDY_FILES) | xargs -r $(CLANG_TIDY) -p $(BUILD_DIR) --quiet
+# clang-tidy has no Windows ARM64 wheel in any release, so pyproject.toml's
+# dev group leaves it out there (#3820) and this lint is unavailable on a
+# native arm64 Windows build. It says so and fails, rather than reporting no
+# findings from a tool that never ran; MSVC_ARCH=x64 runs it emulated.
+# The backslash keeps make from reading the rest of the line as a comment
+# (test_lint_clang_tidy_arm64.py).
+ifeq ($(OS)_$(UV_PYTHON_ARCH),Windows_NT_aarch64)
+LINT_clang-tidy   = @echo "lint-clang-tidy: not available on Windows ARM64:" \
+    "clang-tidy publishes no win_arm64 wheel (\#3820). Run it with" \
+    "MSVC_ARCH=x64, or on another platform."; exit 1
+endif
 
 # FIRST in LINT_TOOLS, and that ordering is the point rather than a
 # preference: mdformat NORMALISES a conflict marker instead of refusing it, so
@@ -869,6 +950,14 @@ LINT_finding-citations = $(PY3) scripts/check_finding_citations.py
 # code included (doppler#1457). Every one was made explicit; no allowlist.
 LINT_text-encoding = $(UV) run python scripts/check_text_encoding.py
 
+# A correlator function that a byte-equality test relies on is one compiled
+# body (CORR2D_ONE_BODY): an inlined copy per caller was vectorized
+# differently by GCC 16 at -march=native with AVX-512, and the 1-D and 2-D
+# twins differed in the last bits (#3782); GCC 13 on AArch64 did the same
+# by fusing (#2831). The list is ONE_BODY in the script, its one home.
+# PY3: stdlib only.
+LINT_one-body = $(PY3) scripts/check_one_body.py
+
 # A trusted internal allocation goes through clib_common.h's abort-on-OOM
 # helpers, because the alternative is an unwind path no test can reach --
 # uncoverable by construction, against a patch-coverage gate every changed C
@@ -927,6 +1016,24 @@ LINT_clone-notes = $(UV) run python scripts/check_clone_notes.py
 # CI runs does not (#1578: IN_LIST failed every Linux build). PY3:
 # the script imports nothing outside the standard library.
 LINT_cmake-script-policy = $(PY3) scripts/check_cmake_script_policy.py
+
+# Code in the package finds the repo root with repo_root(), never by counting
+# directories up from __file__: the coverage job runs a copy two levels deeper,
+# where the count ends inside build-cov/ (#2711). No allowlist. PY3: the script
+# imports nothing outside the standard library.
+LINT_repo-root = $(PY3) scripts/check_repo_root.py
+
+# A test registered under an if() is registered in every branch, as a
+# reported skip, dp_test_not_here(), where it cannot run: a configuration
+# that drops one without a word passes without it (#3821, #3816). PY3: the
+# script imports nothing outside the standard library.
+LINT_test-registration = $(PY3) scripts/check_test_registration.py
+
+# native/ C includes doppler/dp_complex.h, never <complex.h>: MSVC's has no
+# crealf/cimagf/cabsf for _Complex float, so a direct include compiles on
+# every platform but Windows (#3803). So do the consumer programs meant to
+# build there (#3874). No allowlist. PY3: stdlib only.
+LINT_complex-include = $(PY3) scripts/check_complex_include.py
 
 # A header's example block is compiled by NOTHING. `docs/**` fences are built
 # -Werror against libdoppler.a; a header's is rendered by doxygen, published
@@ -1175,12 +1282,29 @@ MEM_GUARD_CMD = scripts/mem-guard.sh
 # under LEAK_CHECK; `make test-asan` takes it too. Empty by default, so the
 # full suite is unchanged.
 CTEST_SELECT  ?=
-TEST_CMD      = $(LEAK_CHECK) --ctest -- \
+# ctest's closing "100% tests passed, 0 tests failed out of N" counts a
+# skipped test in the 100%. A test registered as a skip on this configuration
+# (dp_test_not_here, label `not_here`, #3821) prints ***Skipped and is listed
+# under "The following tests did not run"; this line says so once more, after
+# the percentage, with the count, so the run never closes on the percentage
+# alone. It reports, whatever the suite's exit code, and changes none.
+NOT_HERE_NOTE = n=$$($(CTEST) --test-dir $(BUILD_DIR) -N -L not_here \
+                    $(TEST_EXCLUDE_SWEEP) $(CTEST_SELECT) \
+                    | sed -n 's/^Total Tests: //p'); \
+                if [ -n "$$n" ] && [ "$$n" != 0 ]; then \
+                    echo "make test: $$n of these tests are registered as"; \
+                    echo "  SKIPPED on this configuration and did not run,"; \
+                    echo "  though the percentage above counts them; each"; \
+                    echo "  prints why (ctest -L not_here -V)."; \
+                fi
+TEST_CMD      = $(NATS_LEAK) $(LEAK_CHECK) --ctest -- \
                     $(CTEST) --test-dir $(BUILD_DIR) --output-on-failure \
-                    $(TEST_EXCLUDE_SWEEP) $(CTEST_SELECT)
-TEST_FAST_CMD = $(LEAK_CHECK) --ctest -- \
+                    $(TEST_EXCLUDE_SWEEP) $(CTEST_SELECT); \
+                rc=$$?; $(NOT_HERE_NOTE); exit $$rc
+TEST_FAST_CMD = $(NATS_LEAK) $(LEAK_CHECK) --ctest -- \
                     $(CTEST) --test-dir $(BUILD_DIR) --output-on-failure \
-                    --stop-on-failure $(TEST_EXCLUDE_SWEEP) $(CTEST_SELECT)
+                    --stop-on-failure $(TEST_EXCLUDE_SWEEP) $(CTEST_SELECT); \
+                rc=$$?; $(NOT_HERE_NOTE); exit $$rc
 # The SELECTION must match CI's exactly, or `make test-python` means one thing
 # locally and another in CI — which it did: local ran everything under src/,
 # CI excluded the `docs_snippets` and `examples` markers. Those two markers have
@@ -1250,7 +1374,7 @@ PYTEST_BENCH_DIRS = $(wildcard src/doppler/*/benchmarks)
 # whole-tree number the coverage gates compare, which a narrowed run would
 # quietly redefine.
 TEST_PATHS      = src/
-TEST_PYTHON_CMD = $(MEM_GUARD_CMD) $(LEAK_CHECK) -- $(UV) run pytest $(TEST_PATHS) -v \
+TEST_PYTHON_CMD = $(MEM_GUARD_CMD) $(NATS_LEAK) $(LEAK_CHECK) -- $(UV) run pytest $(TEST_PATHS) -v \
                       $(PYTEST_SELECT) --benchmark-disable -n auto $(PYTEST_ARGS) \
                       $(if $(BENCH_ROWS),--bench-rows=$(BENCH_ROWS_PY))
 # The standard target's own description is generic; this line wins in
@@ -1430,10 +1554,11 @@ GATES_DEPS    = lint lint-dft-isolation changelog-check release-notes-size-check
                 consumer-faces-check burst-pipeline-check rpm-consumer-check \
                 uno-q-check uno-q-nats-check glibc-gate \
                 check-isotime-parity nats-vendor-fresh-check \
+                nats-vendor-flags-check \
                 vendor-notices-check \
                 coverage coverage-gate \
                 docker-examples ci-run-check package-linux-smoke \
-                issues-check check-artifact-licenses
+                issues-check check-artifact-licenses check-wheel-tags
 
 # Gates whose execution home is a workflow other than ci.yml, which is all
 # gates-home-check scans. `issues-check` is the live tier-map reconcile; it
@@ -1466,6 +1591,23 @@ nats-vendor-fresh-check: ## Prove the vendored nats.c keeps its options after a 
 	    --build-dir $(NATS_FRESH_DIR) --protect $(BUILD_DIR) --cmake "$(CMAKE)" \
 	    $(if $(NATS_REQUIRE_PREMISE),--require-premise)
 
+# The vendored nats.c adds /W4 on Windows and never turns -Wunused-function
+# off there, so under clang-cl src/mem.h's unused NATS_FREE_STRINGS warned
+# 78 times a build (#3906). cmake/nats-vendor-quiet.cmake appends the flag
+# to nats_static, AFTER /W4; this reads the compile commands and requires
+# that order for every nats.c source. Bare, it configures nats.c alone as a
+# Windows target under clang's cl driver (configure only, so no Windows SDK),
+# which takes nats.c's real WIN32 branch on Linux. NATS_FLAGS_DB=<file>
+# checks a compile database a real build wrote instead: the clang-cl CI job
+# passes its own, and warnings-check passes each of its two.
+# Plain `=` for the dir, as for NATS_FRESH_DIR: the script deletes it.
+NATS_FLAGS_DIR = build-nats-flags
+nats-vendor-flags-check: ## Prove the vendored nats.c gets -Wno-unused-function after its /W4
+	@$(PY3) scripts/check_nats_vendor_flags.py \
+	    $(if $(NATS_FLAGS_DB),--db $(NATS_FLAGS_DB),\
+	    --cross-windows $(NATS_FLAGS_DIR) --protect $(BUILD_DIR) \
+	    --cmake "$(CMAKE)")
+
 # Compile through ccache when it is installed, and silently not when it is
 # not: bootstrap.toml lists it, but a checkout predating that, or a box
 # provisioned another way, must still build. DERIVED rather than declared for
@@ -1492,8 +1634,19 @@ CCACHE_FLAGS := $(if $(CCACHE_BIN),-DCMAKE_C_COMPILER_LAUNCHER=ccache,)
 PY_CMAKE_FLAG = $(if $(PYTHON_EXECUTABLE),\
                     -DPython3_EXECUTABLE=$(_PY_EXE_Q) \
                     -U '_Python3_*')
+# Every configure that feeds a suite requires the tools its tests need, so a
+# test is never dropped for want of one (#3821, cmake/dp_test_skip.cmake):
+# here for build, pyext and warnings-check, and named in the coverage and
+# sanitizer configures. The packaging and consumer builds leave it out.
+DP_TEST_TOOLS_FLAG = -DDP_REQUIRE_TEST_TOOLS=ON
+# The other answer, for a configure into a tree NO suite reads: glibc-gate's
+# floor build (no Python in that image at all) and warnings-check's compiler
+# trees. Explicit OFF rather than an empty flag, because an earlier ON stays
+# in the tree's CMakeCache.txt. test_test_tools_flag.py holds that every such
+# configure says one or the other.
+DP_TEST_TOOLS_OFF  = -DDP_REQUIRE_TEST_TOOLS=OFF
 CMAKE_FLAGS = -DCMAKE_EXPORT_COMPILE_COMMANDS=ON $(PY_CMAKE_FLAG) \
-              $(CCACHE_FLAGS) $(CMAKE_ARGS)
+              $(DP_TEST_TOOLS_FLAG) $(CCACHE_FLAGS) $(CMAKE_ARGS)
 
 # `CMAKE_FLAGS` reaches the CONFIGURE step only, and the standard's `build`
 # ends with a bare `cmake --build $(BUILD_DIR)` — so there is no flag surface
@@ -1576,14 +1729,30 @@ pyext coverage warnings-check test-example-downstream-python: \
 # The targets that compile stop here when the Windows block at the top could
 # not load the MSVC environment, instead of at CMake's "no CMAKE_C_COMPILER".
 _MSVC_ERROR_Q = '$(subst ','\'',$(_MSVC_ERROR))'
-msvc-env-check: ## (Windows) Fail when the MSVC environment could not be loaded
+# The ARM64 libraries are a group of their own, and x64 is a way on.
+define _MSVC_ADVICE_ANY
+echo "  Install the C++ build tools and clang-cl (bootstrap.toml"; \
+echo "  [dev.winget]), or run make from a Developer PowerShell."
+endef
+define _MSVC_ADVICE_ARM64
+echo "  This build is for ARM64 (from $(_MSVC_FROM)), and the ARM64 build"; \
+echo "  tools are not installed: after the dev group, run"; \
+echo "  'jrx install-deps -Group dev-arm64', or pass MSVC_ARCH=x64 to"; \
+echo "  build for x64 instead."
+endef
+_MSVC_ADVICE = $(if $(findstring VC.Tools.ARM64,$(_MSVC_ERROR)),$(_MSVC_ADVICE_ARM64),$(_MSVC_ADVICE_ANY))
+# Nor on a tree configured for the other architecture (#3857).
+msvc-env-check: ## (Windows) Fail when there is no MSVC environment, or build/ is another machine's
 	@if [ -n $(_MSVC_ERROR_Q) ]; then \
 	  echo "msvc-env-check: no MSVC developer environment:"; \
 	  printf '    %s\n' $(_MSVC_ERROR_Q); \
-	  echo "  Install the C++ build tools and clang-cl (bootstrap.toml"; \
-	  echo "  [dev.winget]), or run make from a Developer PowerShell."; \
+	  $(_MSVC_ADVICE); \
 	  exit 1; \
 	fi
+ifeq ($(OS),Windows_NT)
+	@sh scripts/build-tree-arch.sh "$(strip $(_MSVC_TGT))" "$(_MSVC_FROM)" \
+	    "$(BUILD_DIR)" "$(PY_BUILD_DIR)"
+endif
 # compile_commands.json is in the list too, because it is build's first
 # prerequisite where there is one: it would otherwise be pointed at a tree
 # that is then never configured.
@@ -1595,6 +1764,9 @@ build pyext package-c compile_commands.json: msvc-env-check
 # Windows build.
 toolchain-versions: msvc-env-check ## Print the make, compiler, CMake and Ninja a build uses
 	@echo "make $(MAKE_VERSION), built for $(MAKE_HOST)"
+ifeq ($(OS),Windows_NT)
+	@echo "building for $(strip $(_MSVC_TGT)), from $(_MSVC_FROM)"
+endif
 	@for t in $(CC) $(CMAKE) $(if $(filter Ninja%,$(CMAKE_GENERATOR)),ninja); do \
 	  command -v $$t && $$t --version | sed -n 1p || \
 	    { echo "toolchain-versions: no $$t on PATH"; exit 1; }; \
@@ -1603,6 +1775,31 @@ toolchain-versions: msvc-env-check ## Print the make, compiler, CMake and Ninja 
 # `wheel` used to be a .PHONY with no rule: advertised in help, exiting 0 with
 # no wheel produced. This is what it should always have been.
 WHEEL_CMD = $(UV) build --wheel
+# On a glibc newer than every manylinux tag auditwheel knows, the repair fails
+# and leaves the wheel tagged plain linux. That is no wheel to give to others,
+# so `make wheel` fails too, and says where one comes from. Scoped to this
+# target: the recipe is standard.mk's.
+wheel: WHEEL_CMD = @$(UV) build --wheel || { rc=$$?; \
+	    if ls $(DIST_DIR)/*-linux_*.whl >/dev/null 2>&1; then \
+	        echo "make wheel: the wheel in $(DIST_DIR)/ is unrepaired, for this" \
+	             "machine only. If its symbols are too new for a manylinux" \
+	             "tag, build it in the container:" \
+	             "docs/dev/build-internals.md, 'Replicating the wheel build" \
+	             "locally'."; \
+	    fi; exit $$rc; }
+
+# What a gate runs to get a wheel to judge: one just built, in a new directory
+# $$out under build/, so nothing an earlier build left is judged. A repair that
+# fails after the wheel is written leaves the wheel to judge, and is said; a
+# build that leaves none is red.
+JUDGE_DIR = build
+JUDGE_WHEEL = mkdir -p $(JUDGE_DIR); \
+	out=$$(mktemp -d $(JUDGE_DIR)/judge.XXXXXX) || exit 1; \
+	$(WHEEL_CMD) --out-dir $$out || { \
+	    ls $$out/*.whl >/dev/null 2>&1 || { \
+	        echo "$@: the build left no wheel"; exit 1; }; \
+	    echo "$@: the repair failed after the wheel was written (see the" \
+	         "error above); judging it unrepaired"; }
 
 # ── Docs ─────────────────────────────────────────────────────────────────────
 # zensical reads mkdocs.yml natively. The docs toolchain lives in the `docs`
@@ -1661,6 +1858,7 @@ $(UV) run python scripts/check_init_param_optionality.py
 $(UV) run python scripts/check_out_param_guard.py
 $(UV) run python scripts/check_c_api_link_refs.py
 $(UV) run python scripts/check_retired_words.py
+$(UV) run python scripts/check_doc_sections.py
 $(UV) run python docs/design/spectrogram-measurements/u1u4.py --check
 $(UV) run python docs/design/spectrogram-measurements/b2094.py --check
 $(UV) run python docs/design/async-dsss-receiver-measurements/record.py --check
@@ -1674,11 +1872,12 @@ endef
 
 # docs-check's invariants WITHOUT the site build, so pre-commit can run them.
 #
-# The whole gate is ~11 s and most of that is zensical building the site; the
-# 13 checks above are 1.6 s together. That is cheap enough to run on every
-# commit, which matters because one of them -- check_docstring_coverage
-# --check -- is what caught a new class arriving undocumented in
-# doppler#858, after a local run came back clean.
+# Most of docs-check is zensical building the site. The checks above were 13
+# and 1.6 s together when this target was added; on 2026-12-21 they were 33
+# and 25 s on 18 cores (`time make -s docs-invariants`), check_doc_sections
+# 1.7 s of it. Still run on every commit, which matters because one of them
+# -- check_docstring_coverage --check -- is what caught a new class arriving
+# undocumented in doppler#858, after a local run came back clean.
 #
 # Iterates DOCS_CHECK_PRE_CMDS itself rather than restating any of it, so this
 # target and docs-check cannot disagree about what an invariant is: adding a
@@ -1987,7 +2186,7 @@ define COVERAGE_CMD
        rm -f $(COV_DIR)-probe.c $(COV_DIR)-probe; exit 1; }
 @rm -f $(COV_DIR)-probe.c $(COV_DIR)-probe
 $(CMAKE) -B $(COV_DIR) -S . \
-    -DCMAKE_BUILD_TYPE=Debug \
+    -DCMAKE_BUILD_TYPE=Debug $(DP_TEST_TOOLS_FLAG) \
     -DCMAKE_C_COMPILER=clang \
     $(CCACHE_FLAGS) \
     -DDOPPLER_COVERAGE=ON -DBUILD_PYTHON=ON \
@@ -2326,9 +2525,9 @@ endef
 # target, different capabilities.
 #
 # RW_MIN_ASSETS is the real count, not a floor well under it: the C archive
-# per platform (linux x86_64/aarch64, macOS arm64 .tar.gz, Windows .zip), a
-# starter per non-Windows platform, and the sdist -- 8. At 3 it could not
-# notice a whole platform missing from a release.
+# per platform (linux x86_64/aarch64 and macOS arm64 .tar.gz, Windows
+# x86_64/arm64 .zip), a starter per non-Windows platform, and the sdist -- 9.
+# At 3 it could not notice a whole platform missing from a release.
 #
 # RW_PUBLISH_JOB must stay precise: a matcher that also caught
 # "Publish container images" would read PyPI as live before it is, and one that
@@ -2342,7 +2541,7 @@ endef
 define RELEASE_WATCH_CMD
 @REPO=doppler-dsp/doppler RW_PKG=doppler-dsp \
     RW_PUBLISH_JOB="publish to pypi" \
-    HANG_MIN=30 RW_MIN_ASSETS=8 \
+    HANG_MIN=30 RW_MIN_ASSETS=9 \
     RW_ASSET_PATTERN='\.(tar\.gz|zip)$$' \
     scripts/release-watch.sh "$(VERSION)"
 @$(MAKE) -s release-wheel-tags VERSION=$(VERSION)
@@ -2369,7 +2568,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 lint-tracked-hostnames \
                 corr2d-hypotheses-record \
                 symsync-record \
-                threads-record \
+                threads-record threads-example-record \
                 gallery blazing \
                 gen-c-api just-build docs-invariants \
                 jm-apply jm-apply-downstream jm-adopt jm-adopt-downstream jm-revendor \
@@ -2394,12 +2593,14 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 docs-relink docs-drift-check drift-check changelog-check \
                 release-notes-size-check workflow-syntax-check \
                 release-runners-check \
+                bootstrap-tools-check \
                 ci-aggregator-check python-versions-check \
                 jm-pin \
                 issue-link-check bootstrap-cmd-check \
                 validate validate-py validate-c validate-check \
                 validate-async-receiver-sweep validate-async-pool-sweep validate-mpsk-receiver-pullin \
                 validate-spellings-check \
+                limits-tests-check \
                 test-sweep validation-time-baseline \
                 characterize characterization-check \
                 doxygen-warn-gate \
@@ -2420,7 +2621,7 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 install-docs-deps install-deps-ci install-docs-deps-ci \
                 apt-stall-config deps-budget-check cargo-floor-check \
                 bench-coverage-check bench-run-check bench-labels-pr-check \
-                bench-groups bench-groups-assign \
+                bench-groups bench-groups-assign bench-groups-rows \
                 kwarg-parity-check \
                 issues issues-check \
                 gates-extra-home-check \
@@ -2437,14 +2638,15 @@ LOCAL_TARGETS = specan record-demo pool-record-write acq-surface-record \
                 gallery-scripts-check user-docs-check surface-check bench-commits-check \
                 bench-assemble \
                 spine-check \
-                nats-vendor-fresh-check \
+                nats-vendor-fresh-check nats-vendor-flags-check \
                 ci-run ci-gates ci-run-check ci-run-uv-probe ccache-stats \
                 print-apt-opts \
                 wheel-check wheel-smoke release-smoke release-smoke-pypi \
                 check-wheel-tags release-wheel-tags \
                 vendor-notices-check vendor-notices-write check-artifact-licenses \
                 release-smoke-packages consumer-walk docs-walk docs-walk-docker \
-                bench-python bench-rx bench-fft-split-sweep \
+                bench-python bench-rx bench-fft-split-sweep bench-fft-alone-sweep \
+                bench-fft-gather64-sweep \
                 bench-preflight bench-interleaved bench-interpreter bench-levels bench-levels-table bench-ab bench-publish \
                 bench-docs \
                 bench-labels-fix \
@@ -2495,6 +2697,15 @@ CI_INERT_RE = ^(CHANGELOG\.md|changelog\.d/.+|docs/assets/[^/]+\.png|benchmarks/
 CI_DOCS_RE = ^(docs/|benchmarks/published/|benchmarks/[^/]*\.toml$$|benchmarks/\.labels-exempt$$|mkdocs[^/]*\.yml$$|CHANGELOG\.md$$|changelog\.d/|README\.md$$|CONTRIBUTING\.md$$)
 
 include standard.mk
+
+# standard.mk exports DOCS_CHECK_PRE_CMDS to every recipe, and the list is
+# 1.8 KB: on the Windows leg everything make exports comes out of the
+# argument space xargs needs (test_make_env_budget.py). Only two recipes
+# read it from their environment, docs-check (standard.mk) and
+# docs-invariants (above), so it is exported to those two and kept out of
+# every other (#3276: the list's one added line tipped the budget).
+unexport DOCS_CHECK_PRE_CMDS
+docs-check docs-invariants: export DOCS_CHECK_PRE_CMDS := $(DOCS_CHECK_PRE_CMDS)
 
 # ── Everything below is genuinely doppler's own ──────────────────────────────
 
@@ -2547,7 +2758,8 @@ lint: tests-ssot characterization-check validation-report-check changelog-check 
       python-versions-check \
       gates-extra-home-check \
       release-notes-size-check \
-      issue-link-check bootstrap-cmd-check deps-budget-check \
+      issue-link-check bootstrap-cmd-check bootstrap-tools-check \
+      deps-budget-check \
       ci-image-refs-check cargo-floor-check \
       bench-coverage-check kwarg-parity-check doc-sections-check \
       doc-symbols-check retired-words-check state-versions-check \
@@ -2557,6 +2769,7 @@ lint: tests-ssot characterization-check validation-report-check changelog-check 
       design-pages-check gallery-scripts-check user-docs-check \
       spine-check \
       surface-check bench-commits-check validate-spellings-check \
+      limits-tests-check \
       drift-check doxygen-check \
       vendor-notices-check
 
@@ -2613,9 +2826,12 @@ bench-run-check: ## Run every built C benchmark; fail on any nonzero exit
 # the two steps that already run every benchmark untimed: bench-run-check
 # (C, with each row's recorded unit) and `make test-python BENCH_ROWS=1`
 # (Python; the scripts/pytest_bench_rows.py plugin, opt-in so a plain run
-# writes nothing). A Python row's unit is known only to a timed run, so only
-# its label is checked here. PY3, not uv: the C leg's container has no
-# uv. A Python with no TOML parser fails, naming it, never skips.
+# writes nothing). A Python row records its unit only in a timed run, so
+# its unit is read from its source (bench_report.py_source_unit, #3807).
+# Each leg also refuses a label for a row its suite no longer emits, and
+# holds each group's count of its suite's rows to benchmarks/groups.toml
+# (#3766). PY3, not uv: the C leg's container has no uv. A Python with no
+# TOML parser fails, naming it, never skips.
 BENCH_ROWS_C  = $(BUILD_DIR)/bench-rows-c.json
 BENCH_ROWS_PY = $(BUILD_DIR)/bench-rows-py.json
 # BENCH_LABELS_SUITE picks which rows file(s): a CI job checks the suite it
@@ -2665,19 +2881,25 @@ workflow-syntax-check: ## Verify every workflow `run:` block is valid shell
 
 # release.yml pins every runner image. v0.84.0's x86_64 py3.9 PyPI smoke ran
 # on `ubuntu-latest`, which had rolled to 26.04, and setup-python has no 3.9
-# there (#3188). ci.yml stays on -latest on purpose, as the early warning.
-release-runners-check: ## Verify release.yml names no floating (-latest) runner
+# there (#3188). ci.yml's Windows builds and tests stay on -latest on purpose,
+# as the early warning; its wheel-smoke-windows runs on the release's labels, so
+# a pull request tries those first, and this holds the two together.
+release-runners-check: ## Verify release.yml pins its runners, and CI's wheel smoke is on its Windows labels
 	@$(UV) run python scripts/check_release_runners.py
 
 # protect-main requires ONE status check, `CI passed`, so ci.yml's `ci-passed`
 # `needs` list is the whole merge gate: a job left out of it can fail on every
 # PR and block nothing. Relaxing the ruleset from four named checks to that one
 # aggregator (2026-09-14) moved the gate into a hand-kept YAML list; this reads it.
-ci-aggregator-check: ## Verify every ci.yml job feeds the required `CI passed` check
+# release.yml's collecting jobs are the same shape: one that downloads artifacts
+# by pattern must need every job that uploads a match, and the PyPI upload,
+# which cannot be taken back, must need what the GitHub Release collects.
+ci-aggregator-check: ## Verify every ci.yml job feeds `CI passed`, and release.yml publishes nothing before all is built
 	@$(UV) run python scripts/check_ci_aggregator.py
 
-python-versions-check: ## Verify the Python classifiers match requires-python and release.yml's build lists
+python-versions-check: ## Verify the Python classifiers match requires-python, and release.yml builds the whole wheel set
 	@$(UV) run python scripts/python_versions.py
+	@$(UV) run python scripts/check_wheel_tags.py --builds
 
 kwarg-parity-check: ## Verify each binding accepts the keywords its stub publishes
 	@$(UV) run python scripts/check_kwarg_parity.py
@@ -2687,7 +2909,9 @@ kwarg-parity-check: ## Verify each binding accepts the keywords its stub publish
 # the built site and cannot see `docs/design/mpsk.md` §3.2 written as prose
 # inside a C comment. Both halves matter for the same reason: a citation
 # reads as authority, so one pointing at the wrong argument is worse than
-# none -- the reader concludes the claim is unsupported (#795).
+# none -- the reader concludes the claim is unsupported (#795). In the
+# commit hook's docs-invariants list too (#3276: a commit that passed the
+# hook failed it in `make lint` and reached a push).
 doc-sections-check: ## Verify every `docs/x.md` section citation resolves
 	@$(UV) run python scripts/check_doc_sections.py
 
@@ -2817,12 +3041,14 @@ validation-report-check: ## Verify every generated validation report is structur
 # `docs` group, not from here. standard.mk's `install-deps` installs only the default groups
 # (runtime, dev) and is vendored, so it cannot take a group; this local target
 # is the one place CI's doxygen job and the Pages docs workflow both reach for
-# the docs group, keeping bootstrap.toml the single dependency list. Bootstraps jbx
-# the same way standard.mk's install-deps does.
+# the docs group, keeping bootstrap.toml the single dependency list. Bootstraps
+# jrx when neither it nor jbx, its deprecated name on an older box, is there.
 install-docs-deps: ## Install the docs system deps (bootstrap.toml `docs` group)
-	@command -v jbx >/dev/null 2>&1 \
+	@command -v jrx >/dev/null 2>&1 || command -v jbx >/dev/null 2>&1 \
 	    || curl -sSL https://just-buildit.github.io/get-jb.sh | bash
-	PATH="$$HOME/.local/bin:$$PATH" jbx install-deps -g docs
+	PATH="$$HOME/.local/bin:$$PATH"; export PATH; \
+	if command -v jrx >/dev/null 2>&1; then jrx install-deps -g docs; \
+	else jbx install-deps -g docs; fi
 	@rc=0; for t in doxygen dot; do \
 	    command -v $$t >/dev/null 2>&1 \
 	        || { echo "install-docs-deps: '$$t' is not on PATH after install-deps"; rc=1; }; \
@@ -2831,8 +3057,8 @@ install-docs-deps: ## Install the docs system deps (bootstrap.toml `docs` group)
 	    || { echo "install-docs-deps: the docs group did not provide every tool"; exit 1; }
 
 # ── Provisioning with a deadline (doppler#879) ───────────────────────────────
-# Both targets above reach the network three times — the jbx bootstrap curl,
-# then jbx's own apt/brew — and none of those calls carries a timeout. So a
+# Both targets above reach the network three times — the jrx bootstrap curl,
+# then jrx's own apt/brew — and none of those calls carries a timeout. So a
 # stalled mirror does not fail provisioning, it HANGS it, until GitHub's
 # 360-minute job limit, reporting `pending` the whole way where a reader
 # cannot tell it from slow CI. Measured 2026-08-19: one commit hung 3h45m and
@@ -2901,7 +3127,7 @@ DEPS_TRIES    ?= 3
 # own retry RESUMES rather than restarting, with no dpkg lock left behind,
 # which is exactly what the outer retry cannot do (see with-deadline.sh).
 #
-# Written as a config drop-in because `jbx install-deps` invokes apt-get
+# Written as a config drop-in because `jrx install-deps` invokes apt-get
 # itself and takes no pass-through options. Linux only: `sudo`/apt may not
 # exist (macOS runners use brew), so the whole thing is best-effort and never
 # fails provisioning by itself.
@@ -2939,7 +3165,7 @@ DEPS_TRIES    ?= 3
 #
 # APT::Update::Error-Mode=any is `apt-get update --error-on=any` as a config
 # key (apt 2.8.3 apt-private/private-cmndline.cc:213), so one declaration
-# reaches every update, including the ones `jbx install-deps` runs from the
+# reaches every update, including the ones `jrx install-deps` runs from the
 # host drop-in: a failed index fetch fails the update, not the install after.
 #
 # buster (Dockerfile.glibc228) runs apt 1.8, which predates all of this:
@@ -3108,6 +3334,12 @@ threads-record: ## MACHINE=native-x86 — re-measure the threads guide's tables 
 	$(MAKE) build BUILD_TARGET=validate_dp_parallel_rod
 	$(UV) run python docs/guide/threads-measurements/record.py measure $(MACHINE)
 	$(UV) run python docs/guide/threads-measurements/record.py --write
+
+# The guide's two-pass example, on each of the machines it names. About a
+# minute on an idle box; it renders nothing, since --write needs all of them.
+threads-example-record: ## MACHINE=a — record the threads guide's two-pass example here
+	$(MAKE) build BUILD_TARGET=validate_threads_two_pass
+	$(UV) run python docs/guide/threads-measurements/record.py example $(MACHINE)
 
 # docs/design/symsync.md §11 is one run of validate_timing_loop_noise
 # --trace. The run is stamped with the commit it was taken at and refused
@@ -3379,7 +3611,7 @@ UBSAN_OPTS    = halt_on_error=1:print_stacktrace=1:abort_on_error=1
 
 test-ubsan: ## Run the C suite under UBSan; any undefined behaviour fails
 	$(CMAKE) -B $(UBSAN_DIR) -S . \
-		-DCMAKE_BUILD_TYPE=Debug \
+		-DCMAKE_BUILD_TYPE=Debug $(DP_TEST_TOOLS_FLAG) \
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
 		"-DCMAKE_C_FLAGS=$(UBSAN_FLAGS)" \
 		"-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined" \
@@ -3394,7 +3626,7 @@ test-ubsan: ## Run the C suite under UBSan; any undefined behaviour fails
 	 fi; \
 	 echo "test-ubsan: $$n test(s) under UndefinedBehaviorSanitizer"
 	UBSAN_OPTIONS=$(UBSAN_OPTS) \
-		$(CTEST) --test-dir $(UBSAN_DIR) $(SAN_EXCLUDE_SWEEP) --output-on-failure
+		$(NATS_LEAK) $(CTEST) --test-dir $(UBSAN_DIR) $(SAN_EXCLUDE_SWEEP) --output-on-failure
 
 # ── AddressSanitizer ─────────────────────────────────────────────────────────
 # The C suite rebuilt under ASan, with LeakSanitizer left ON.
@@ -3451,7 +3683,7 @@ test-asan: ## Run the C suite under ASan+LSan; any bad access or leak fails
 # compiler check fails first, with a message about the compiler and not
 # about the missing package.
 	@mkdir -p $(ASAN_DIR); \
-	 $(ASAN_CC) $(ASAN_FLAGS) native/tests/asan_canary.c \
+	 $(ASAN_CC) $(ASAN_FLAGS) -Inative/inc native/tests/asan_canary.c \
 	   -o $(ASAN_DIR)/asan_probe > $(ASAN_DIR)/asan_probe.log 2>&1 \
 	 || { echo "test-asan: $(ASAN_CC) cannot link -fsanitize=address:"; \
 	      sed 's/^/    /' $(ASAN_DIR)/asan_probe.log; \
@@ -3461,7 +3693,7 @@ test-asan: ## Run the C suite under ASan+LSan; any bad access or leak fails
 	      echo "  make install-deps installs it (bootstrap.toml's clang-rt group)."; \
 	      exit 1; }
 	$(CMAKE) -B $(ASAN_DIR) -S . \
-		-DCMAKE_BUILD_TYPE=Debug \
+		-DCMAKE_BUILD_TYPE=Debug $(DP_TEST_TOOLS_FLAG) \
 		-DCMAKE_C_COMPILER=$(ASAN_CC) \
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
 		"-DCMAKE_C_FLAGS=$(ASAN_FLAGS)" \
@@ -3486,7 +3718,7 @@ test-asan: ## Run the C suite under ASan+LSan; any bad access or leak fails
 	   echo "test-asan: no CMAKE_C_COMPILER in $$cache,"; \
 	   echo "  so the canary cannot be built by the suite's compiler."; exit 1; \
 	 fi; \
-	 $$cc $$cflags native/tests/asan_canary.c -o $(ASAN_DIR)/asan_canary \
+	 $$cc $$cflags -Inative/inc native/tests/asan_canary.c -o $(ASAN_DIR)/asan_canary \
 	   || exit 1; \
 	 if ASAN_OPTIONS=$(ASAN_OPTS) $(ASAN_DIR)/asan_canary \
 	      > $(ASAN_DIR)/asan_canary.log 2>&1 \
@@ -3542,7 +3774,7 @@ test-asan: ## Run the C suite under ASan+LSan; any bad access or leak fails
 	 fi; \
 	 echo "test-asan: $$n test(s) under AddressSanitizer + LeakSanitizer"
 	ASAN_OPTIONS=$(ASAN_OPTS) \
-		$(CTEST) --test-dir $(ASAN_DIR) $(SAN_EXCLUDE_SWEEP) $(CTEST_SELECT) \
+		$(NATS_LEAK) $(CTEST) --test-dir $(ASAN_DIR) $(SAN_EXCLUDE_SWEEP) $(CTEST_SELECT) \
 		--output-on-failure
 
 # ── ThreadSanitizer ──────────────────────────────────────────────────────────
@@ -3598,7 +3830,7 @@ TSAN_OPTS     = halt_on_error=1:second_deadlock_stack=1
 
 test-tsan: ## Run the C suite under TSan; any data race fails
 	$(CMAKE) -B $(TSAN_DIR) -S . \
-		-DCMAKE_BUILD_TYPE=Debug \
+		-DCMAKE_BUILD_TYPE=Debug $(DP_TEST_TOOLS_FLAG) \
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
 		"-DCMAKE_C_FLAGS=$(TSAN_FLAGS)" \
 		"-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread" \
@@ -3617,7 +3849,7 @@ test-tsan: ## Run the C suite under TSan; any data race fails
 	 fi; \
 	 echo "test-tsan: $$n test(s) under ThreadSanitizer"
 	TSAN_OPTIONS=$(TSAN_OPTS) \
-		$(CTEST) --test-dir $(TSAN_DIR) $(TSAN_EXCLUDE_ARG) $(SAN_EXCLUDE_SWEEP) \
+		$(NATS_LEAK) $(CTEST) --test-dir $(TSAN_DIR) $(TSAN_EXCLUDE_ARG) $(SAN_EXCLUDE_SWEEP) \
 		--output-on-failure
 
 # ── -Wall -Wextra (#1658) ────────────────────────────────────────────────────
@@ -3671,7 +3903,7 @@ warnings-check: ## Build under -Wall -Wextra with gcc AND clang; a warning off t
 	 for cc in $(WARN_CCS); do \
 	   d=$(WARN_DIR)-$$cc; rm -rf $$d; \
 	   $(CMAKE) -B $$d -S . -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
-	       $(CMAKE_FLAGS) -DBUILD_PYTHON=ON \
+	       $(CMAKE_FLAGS) $(DP_TEST_TOOLS_OFF) -DBUILD_PYTHON=ON \
 	       -DPYTHON_PACKAGE_DIR=$(CURDIR)/$$d/pkg/doppler \
 	       -DCMAKE_C_COMPILER=$$cc "-DCMAKE_C_FLAGS=$(WARN_FLAGS)" \
 	       > $$d.configure.log 2>&1 || { cat $$d.configure.log; exit 1; }; \
@@ -3685,6 +3917,11 @@ warnings-check: ## Build under -Wall -Wextra with gcc AND clang; a warning off t
 	 done; \
 	 rc=0; \
 	 $(UV) run python scripts/check_warnings.py $$args || rc=1; \
+	 for cc in $(WARN_CCS); do \
+	   $(UV) run python scripts/check_nats_vendor_flags.py \
+	       --db $(WARN_DIR)-$$cc/libnats-vendor/compile_commands.json \
+	       || rc=1; \
+	 done; \
 	 $(UV) run python scripts/check_src_untouched.py compare $$snap || rc=1; \
 	 exit $$rc
 
@@ -3797,10 +4034,27 @@ gen-c-api-check: ## Fail if the committed docs/c-api is stale against the header
 # JUST_BUILDIT_PYTHON before calling this target; the package tree is copied
 # there to be packaged. The docs group is excluded so a docs-dep network blip
 # cannot fail a wheel build.
+#
+# src/doppler keeps every Python's extension modules, one build after another,
+# and only JUST_BUILDIT_EXT_SUFFIX names the ones this wheel is for (#3922).
+# The others leave the copy, not src/, whose tree a developer still imports.
+# A library that is no Python's module (abi3, untagged, a bundled .so) stops
+# the build: whether the wheel needs it is not this recipe's to guess.
 just-build: UV_SYNC_FLAGS = --no-group docs
 just-build: pyext ## PEP 517 build hook for just-buildit
 	mkdir -p $(JUST_BUILDIT_OUTPUT_DIR)
+	@test -n '$(JUST_BUILDIT_EXT_SUFFIX)' || { \
+	    echo "just-build: JUST_BUILDIT_EXT_SUFFIX is not set"; exit 1; }
 	cp -r $(PYEXT_DIR) $(JUST_BUILDIT_OUTPUT_DIR)/doppler
+	@odd=$$(find $(JUST_BUILDIT_OUTPUT_DIR)/doppler \
+	    \( -name '*.so' -o -name '*.pyd' \) \
+	    ! -name '*$(JUST_BUILDIT_EXT_SUFFIX)' \
+	    ! -name '*.cpython-[0-9]*-*.so' ! -name '*.cp[0-9]*-*.pyd'); \
+	test -z "$$odd" || { \
+	    echo "just-build: not an extension module of any one Python:"; \
+	    echo "$$odd"; exit 1; }
+	find $(JUST_BUILDIT_OUTPUT_DIR)/doppler \( -name '*.so' -o -name '*.pyd' \) \
+	    ! -name '*$(JUST_BUILDIT_EXT_SUFFIX)' -exec rm -f {} +
 
 # The relocatable C-library package: Release, no Python extension, headers +
 # static/shared libs + the cmake/pkg-config config, installed to PREFIX. This is
@@ -3836,9 +4090,13 @@ endif
 #
 # The platform string is DERIVED here rather than passed in. Each CI copy
 # hard-coded its own, which is precisely how one could disagree with the runner
-# it ran on; uname cannot. Two renames: `darwin` is spelled `macos` in the
-# published names, and Git Bash's `MINGW64_NT-10.0-26100` (MSYS/Cygwin alike)
-# is `windows`. `sed -E` because macOS's BSD sed has no `\|` in a basic regex.
+# it ran on; uname cannot. One rename: `darwin` is spelled `macos` in the
+# published names.
+#
+# Not on Windows: there uname names the shell's own architecture, and one
+# machine builds for either. The name follows the compiler's target, as the
+# Python does (_MSVC_TGT), and check_pe_machine.py holds the binaries to it.
+# release-smoke.sh is handed this value rather than deriving one (#3820).
 #
 # Windows ships a .zip -- what a Windows user expects to open -- and every
 # other platform a .tar.gz. The zip is written by `cmake -E tar`: Git Bash's
@@ -3847,9 +4105,12 @@ endif
 # to ./install and got away with it on a throwaway runner; on a dev box that is
 # an untracked directory in the tree (`install/` is not even gitignored) and
 # scattered cmake output, which this repo's layout rule exists to prevent.
+ifeq ($(OS),Windows_NT)
+C_PLATFORM ?= windows-$(or $(filter arm64 x86,$(_MSVC_TGT)),x86_64)
+else
 C_PLATFORM ?= $(shell uname -s | tr '[:upper:]' '[:lower:]' \
-                  | sed -E -e 's/^darwin$$/macos/' \
-                        -e 's/^(mingw|msys|cygwin).*/windows/')-$(shell uname -m)
+                  | sed -e 's/^darwin$$/macos/')-$(shell uname -m)
+endif
 C_ARCHIVE_EXT ?= $(if $(filter windows-%,$(C_PLATFORM)),zip,tar.gz)
 C_INSTALL_DIR ?= $(BUILD_DIR)/package-c-prefix
 DIST_DIR      ?= dist
@@ -3866,6 +4127,8 @@ endif
 	@rm -rf $(C_INSTALL_DIR)
 	@$(MAKE) --no-print-directory package-c PREFIX=$(abspath $(C_INSTALL_DIR))
 	@$(PY3) scripts/check_exported_link_paths.py $(C_INSTALL_DIR)
+	$(if $(filter windows-%,$(C_PLATFORM)),@$(PY3) \
+	    scripts/check_pe_machine.py $(C_INSTALL_DIR) $(C_PLATFORM))
 	@mkdir -p $(DIST_DIR)
 	@tb="$(abspath $(DIST_DIR))/doppler-$(VERSION)-$(C_PLATFORM).$(C_ARCHIVE_EXT)"; \
 	 rm -f "$$tb"; \
@@ -4121,7 +4384,8 @@ endif
 	@rm -rf $(C_SMOKE_PREFIX) && mkdir -p $(C_SMOKE_PREFIX)
 	@cd $(C_SMOKE_PREFIX) && $(CMAKE) -E tar xf \
 	    "$(abspath $(DIST_DIR))/doppler-$(VERSION)-$(C_PLATFORM).$(C_ARCHIVE_EXT)"
-	bash tests/install/release-smoke.sh "$(VERSION)" "$(C_SMOKE_PREFIX)"
+	C_PLATFORM=$(C_PLATFORM) \
+	    bash tests/install/release-smoke.sh "$(VERSION)" "$(C_SMOKE_PREFIX)"
 
 # The vcpkg face: install doppler through the in-repo overlay port
 # (packaging/vcpkg/) and build the same consumer through vcpkg's toolchain
@@ -4133,7 +4397,8 @@ VCPKG_SMOKE_DIR ?= $(BUILD_DIR)/vcpkg-smoke
 
 vcpkg-smoke: ## [TRIPLET=...] install the vcpkg overlay port and consume it (needs VCPKG_ROOT)
 	@rm -rf $(VCPKG_SMOKE_DIR)
-	bash tests/install/vcpkg-smoke.sh "$(TRIPLET)" "$(VCPKG_SMOKE_DIR)"
+	C_PLATFORM=$(C_PLATFORM) \
+	    bash tests/install/vcpkg-smoke.sh "$(TRIPLET)" "$(VCPKG_SMOKE_DIR)"
 
 # clang-cl links against the MSVC runtime, which defines none of compiler-rt's
 # complex helpers (__mulsc3 and friends) and no _Fcomplex arithmetic. A build
@@ -4270,8 +4535,9 @@ test-starter-tarball: ## Extract the starter tarball and build it with no flags
 # Source distribution, sibling of standard.mk's `wheel` (= uv build --wheel).
 # release.yml's build-sdist job calls this instead of hand-rolling a
 # uv-venv/pip/`python -m build --sdist` bootstrap.
+SDIST_CMD = $(UV) build --sdist
 sdist: ## Build a source distribution into dist/
-	$(UV) build --sdist
+	$(SDIST_CMD)
 	@echo ""
 	@ls -lh dist/*.tar.gz
 
@@ -4640,6 +4906,12 @@ validate-mpsk-receiver-pullin: ## Re-run the MpskReceiver pull-in sweep into its
 validate-spellings-check: ## Verify validate-py and validate exit 0 and refuse exactly when they should
 	@$(PY3) scripts/check_validate_spellings.py
 
+# The script holds every validation report to a test that asserts its limits:
+# validate-check passes a report nobody asserts (#3798). Source only, so it
+# needs no build.
+limits-tests-check: ## Verify every validation report's limits are asserted by a test
+	@$(PY3) scripts/check_limits_tests.py
+
 # The C half of "refresh the validation". ctest runs each of these with
 # `--check`, which is the REGRESSION SUBSET -- the downselect that would catch
 # a real defect returning. Run with NO arguments they perform the full sweep:
@@ -4972,15 +5244,23 @@ CHANGELOG_BASE ?= origin/main
 # Logic in the script rather than inline so the gate's own test can drive it
 # over seeded messages instead of fabricating a scratch repository.
 # bootstrap.toml's `cmd` sections are run verbatim by install-deps, so two
-# failures go unseen elsewhere: just-bashit's TOML reader cutting a string at
+# failures go unseen elsewhere: just-runit's TOML reader cutting a string at
 # its first `]`, and [clang-rt.apt] reporting a real failure (no network, no
 # sudo, no clang) as a bundled runtime. The script refuses both, running that
 # command against stubbed apt for every case it must tell apart.
 bootstrap-cmd-check: ## bootstrap.toml cmds are reader-safe; clang-rt.apt, nats and bench.apt run against stubs
 	@$(UV) run python scripts/check_bootstrap_cmd.py
 
+# Every [tools.*] source just-runit's `install` fetches must exist (#3869):
+# the root gives one only to install-deps (jm comes from the dev group), and
+# the downstream-jm example's are the pinned jm template's, or named in the
+# script's shrink-only ALLOWED table with their upstream issue.
+bootstrap-tools-check: ## bootstrap.toml [tools.*] sources: root install-deps only, example as the pinned jm writes
+	@$(UV) run python scripts/check_bootstrap_tools.py
+
 issue-link-check: ## A branch changing code must declare Closes #N or No-issue:
-	@ISSUE_BASE=$(CHANGELOG_BASE) ISSUE_CODE_PATHS="$(CHANGELOG_CODE_PATHS)" \
+	@PY3="$(PY3)" ISSUE_BASE=$(CHANGELOG_BASE) ISSUE_BASE_NAME=CHANGELOG_BASE \
+	    ISSUE_CODE_PATHS="$(CHANGELOG_CODE_PATHS)" \
 	    ./scripts/issue-link-check.sh
 
 # `changelog-check` asks TWO questions, folded into one target rather than
@@ -5103,7 +5383,10 @@ tag-release: release-freshness-check
 # which it can still be acted on -- so a merged, green release commit goes
 # through `make ship` without a surprise at the one irreversible step:
 #
-# - freshness FIRST, before a branch exists (it refused v0.51.1 at the tag);
+# - freshness FIRST, before a branch exists (it refused v0.51.1 at the tag),
+#   and AGAIN on the release commit, before the push: the check reads
+#   HEAD, and only the commit carries the bump, so the first answer is about
+#   main and the second is the one `make ship` will get (#3813);
 # - the projected size and entry-length check BEFORE assembly: it reads
 #   [Unreleased] and the fragments, which assembly empties -- run after it,
 #   as it used to be, it measured nothing ("0 entries" for v0.52.0, #1400);
@@ -5122,6 +5405,7 @@ endif
 	@$(MAKE) changelog-assembled-check
 	@$(MAKE) release-notes-body-check VERSION=$(VERSION)
 	git commit -a -m "chore: release v$(VERSION)" -m "No-issue:"
+	@$(MAKE) release-freshness-check VERSION=$(VERSION)
 	git push -u origin HEAD
 	gh pr create --fill
 	@echo ""
@@ -5143,11 +5427,8 @@ endif
 	 && $(UV) run python scripts/check_release_notes_size.py --body-file "$$t"
 
 changelog-check: ## A branch changing code must add a changelog entry
-	@base=$$(git merge-base HEAD $(CHANGELOG_BASE) 2>/dev/null) || { \
-	  echo "changelog-check: no merge base with $(CHANGELOG_BASE) —"; \
-	  echo "  fetch it (CI needs fetch-depth: 0) or set CHANGELOG_BASE."; \
-	  exit 1; \
-	}; \
+	@base=$$($(PY3) scripts/_gitbase.py branch-base --gate changelog-check \
+	    --var CHANGELOG_BASE $(CHANGELOG_BASE)) || exit 1; \
 	files=$$(git diff --name-only "$$base"..HEAD); \
 	if [ -z "$$files" ]; then \
 	  ./scripts/uncommitted-code-guard.sh --inert changelog-check $(CHANGELOG_CODE_PATHS) \
@@ -5390,7 +5671,7 @@ release-smoke: ## Smoke-test a PUBLISHED C tarball (VERSION=x.y.z)
 ifndef VERSION
 	@echo "usage: make release-smoke VERSION=<x.y.z>"; exit 1
 endif
-	bash tests/install/release-smoke.sh "$(VERSION)"
+	C_PLATFORM=$(C_PLATFORM) bash tests/install/release-smoke.sh "$(VERSION)"
 
 # The published WHEEL, installed from PyPI the way a user gets it — the
 # post-publish twin of `release-smoke` above, and the one thing `wheel-smoke`
@@ -5418,19 +5699,33 @@ endif
 # `cp313-cpwin_amd64-win_amd64`, which pip skips for the sdist. Two faces, one
 # script: WHEELS= is the built dist/ that release.yml checks before
 # publish-python, VERSION= is what PyPI and the GitHub Release now serve.
-# --no-install-project: a name check has no reason to build the extension.
+# A wheel given as a file is opened too: every extension module in it must be
+# for the wheel's own Python and platform (#3922).
+# --no-install-project: neither check has a reason to build the extension.
 WHEEL_TAGS = $(UV) sync -q --group dev --no-install-project && \
              $(UV) run --no-sync python scripts/check_wheel_tags.py
 
-check-wheel-tags: ## WHEELS="dist/*.whl" — refuse a wheel pip would never install
-	@test -n '$(WHEELS)' || { echo "usage: make check-wheel-tags WHEELS=<wheels>"; exit 2; }
-	@$(WHEEL_TAGS) $(WHEELS)
+#
+# With VERSION= the wheels must also be the WHOLE set, by name: every Python
+# and platform of scripts/python_versions.py's wheel_set, and nothing else.
+#
+# Without WHEELS= it judges one it builds (JUDGE_WHEEL). WHEELS= given empty is
+# red: a glob that found nothing.
+check-wheel-tags: ## WHEELS="dist/*.whl" [VERSION=x.y.z] — refuse a wheel pip would never install or with another Python's modules in it, or a set with one missing (default: build one and check it)
+ifeq ($(origin WHEELS),undefined)
+	@test -z '$(VERSION)' || { \
+	    echo "check-wheel-tags: VERSION= needs the whole set in WHEELS="; exit 2; }
+	@$(JUDGE_WHEEL); \
+	$(WHEEL_TAGS) $$out/*.whl
+else
+	@$(WHEEL_TAGS) $(if $(VERSION),--expect "$(VERSION)") $(WHEELS)
+endif
 
-release-wheel-tags: ## VERSION=x.y.z — the same check on the PUBLISHED wheels
+release-wheel-tags: ## VERSION=x.y.z — the same check, whole set included, on the PUBLISHED wheels
 ifndef VERSION
 	@echo "usage: make release-wheel-tags VERSION=<x.y.z>"; exit 1
 endif
-	@$(WHEEL_TAGS) --pypi doppler-dsp $(VERSION) \
+	@$(WHEEL_TAGS) --expect $(VERSION) --pypi doppler-dsp $(VERSION) \
 	    --release doppler-dsp/doppler v$(VERSION)
 
 # The vendor gate. vendor/components.toml is the one declaration of every
@@ -5448,18 +5743,24 @@ vendor-notices-write: ## Regenerate THIRD_PARTY_NOTICES from vendor/components.t
 # The built-artifact license check: the License-Expression, the License-File
 # names and the files they name, read from what the build produced. A wheel
 # and an sdist are checked alike.
-check-artifact-licenses: $(if $(or $(WHEELS),$(SDIST)),,wheel sdist) ## WHEELS="dist/*.whl" SDIST="dist/*.tar.gz" — license metadata of built artifacts (default: build and check dist/)
-	@test -n '$(WHEELS_IN)$(SDIST_IN)' || { echo "check-artifact-licenses: no artifacts in dist/"; exit 1; }
-	@$(UV) sync -q --group dev --no-install-project && \
-	 $(UV) run --no-sync python scripts/check_artifact_licenses.py --notices THIRD_PARTY_NOTICES $(WHEELS_IN) $(SDIST_IN)
-
-# Recursive on purpose: the wildcard is read when the recipe runs, after the
-# prerequisites above have built dist/, so the default check sees its own build.
-# It checks EVERY artifact in dist/, including ones an earlier build left
-# there: dist/ is what a release uploads, so a stale wheel is checked too, and
-# that is deliberate. To check only this build, empty dist/ first.
-WHEELS_IN = $(or $(WHEELS),$(wildcard dist/*.whl))
-SDIST_IN  = $(or $(SDIST),$(wildcard dist/*.tar.gz))
+#
+# Without WHEELS= and SDIST= it judges one of each that it builds, and not
+# dist/: a wheel an earlier build left there is not what this tree makes. The
+# release and CI name their artifacts. Either one given empty is red.
+ARTIFACT_LICENSES = $(UV) sync -q --group dev --no-install-project && \
+                    $(UV) run --no-sync python scripts/check_artifact_licenses.py \
+                    --notices THIRD_PARTY_NOTICES
+check-artifact-licenses: ## WHEELS="dist/*.whl" SDIST="dist/*.tar.gz" — license metadata of built artifacts (default: build one of each and check them)
+ifeq ($(origin WHEELS) $(origin SDIST),undefined undefined)
+	@$(JUDGE_WHEEL); \
+	$(SDIST_CMD) --out-dir $$out || { \
+	    echo "$@: the sdist build failed"; exit 1; }; \
+	$(ARTIFACT_LICENSES) $$out/*.whl $$out/*.tar.gz
+else
+	@$(foreach v,WHEELS SDIST,$(if $(filter undefined,$(origin $v)),,\
+	    test -n '$(strip $($v))' || { echo "$@: $v= names no file"; exit 1; };)) \
+	$(ARTIFACT_LICENSES) $(WHEELS) $(SDIST)
+endif
 
 # ── The binary-hygiene gates ─────────────────────────────────────────────────
 # These inspect what the build actually produced, and each one exists because
@@ -5784,10 +6085,15 @@ glibc-gate: glibc-image ## Build in a glibc $(GLIBC_MAX) container, then run gli
 # checkout, and a root-owned build-glibc228/ is one `make clean` away from
 # needing sudo. One `make` invocation, three goals — command-line overrides
 # propagate to the sub-makes `test-examples` spawns.
+#
+# This build runs no ctest (the examples and the symbol check), and the floor
+# image has no python3, so it requires no test tools: DP_TEST_TOOLS_OFF. With
+# the default it stopped at configure on wfmgen_flag_matrix's Python (#3821).
 	docker run --rm $(call CONTAINER_CHECKOUT,$(GLIBC_BUILD_DIR)) \
 	    $(GLIBC_IMAGE) \
 	    make build test-examples glibc-check \
 	        BUILD_DIR=$(GLIBC_BUILD_DIR) \
+	        DP_TEST_TOOLS_FLAG=$(DP_TEST_TOOLS_OFF) \
 	        STANDALONE_BUILD_DIR=$(GLIBC_BUILD_DIR)/standalone
 # Repoint the compilation database at the normal build tree. The isolation
 # above is about the CMake cache; this is the OTHER thing a BUILD_DIR override
@@ -6114,19 +6420,19 @@ design-pages-check: ## Fail when a design page narrates its own construction
 # old gate got wrong once already -- it watched only the Python while the
 # 1601-vs-801 bin drift arrived through the C side.
 
-# dp_isotime.h follows just-bashit's `iso-8601-basic`; it does not define it.
+# dp_isotime.h follows just-runit's `iso-8601-basic`; it does not define it.
 # test_dp_isotime.c pins a snapshot of that helper's output, and a snapshot
 # goes stale silently — the committed vectors keep passing while the helper
 # moves on, and doppler keeps emitting a spelling the comment above them
 # says matches. This runs the real helper against the real C, so the
 # agreement is checked rather than claimed.
 #
-# ISOTIME_REQUIRE=1 makes a missing just-bashit an error instead of a skip.
-# CI sets it, because CI clones the reference and an absent one there means
+# ISOTIME_REQUIRE=1 makes a missing just-runit an error instead of a skip.
+# CI sets it, because CI checks out the reference and an absent one there means
 # the gate silently stopped gating; a developer without the checkout gets the
 # skip and still has the golden vectors.
 ISOTIME_REQUIRE ?= 0
-check-isotime-parity: build ## Check dp_isotime.h against just-bashit
+check-isotime-parity: build ## Check dp_isotime.h against just-runit
 	@BUILD_DIR=$(BUILD_DIR) bash scripts/check_isotime_parity.sh \
 	    $(if $(filter 1,$(ISOTIME_REQUIRE)),--require,)
 
@@ -6141,7 +6447,7 @@ check-isotime-parity: build ## Check dp_isotime.h against just-bashit
 # itself says is wrong. An example that warns ON PURPOSE catches the warning
 # in the example, where the reader can see it.
 test-stubs: ## Doctest every generated .pyi stub
-	$(UV) run python -m pytest --doctest-glob='*.pyi' -q -W error::UserWarning \
+	$(NATS_LEAK) $(UV) run python -m pytest --doctest-glob='*.pyi' -q -W error::UserWarning \
 	    $$(find $(PYEXT_DIR) -name '*.pyi')
 
 # 79-col gate for the generated .pyi stubs. They are jm-owned and excluded from
@@ -6359,6 +6665,14 @@ bench-fft-split-sweep: ## Print how much work a share needs before FFT nthreads 
 	@$(MAKE) --no-print-directory build BUILD_TARGET=bench_fft_core
 	DP_FFT_SPLIT_SWEEP=1 $(BUILD_DIR)/native/src/fft/bench_fft_core
 
+bench-fft-alone-sweep: ## Print where FFT execute_many's few adjacent CF32 columns run faster one at a time (DP_FFT_MANY_ALONE)
+	@$(MAKE) --no-print-directory build BUILD_TARGET=bench_fft_core
+	DP_FFT_ALONE_SWEEP=1 $(BUILD_DIR)/native/src/fft/bench_fft_core
+
+bench-fft-gather64-sweep: ## Print how FFT2D CF64 time depends on the columns gathered side by side (DP_FFT_MANY_GATHER64_BYTES)
+	@$(MAKE) --no-print-directory build BUILD_TARGET=bench_fft2d_core
+	DP_FFT_GATHER64_SWEEP=1 $(BUILD_DIR)/native/src/fft2d/bench_fft2d_core
+
 bench-rx: ## Time the AsyncDsssReceiver alone: tracking and searching at 415.1-B-1
 	@$(MAKE) -s bench BENCH_ARGS="--c-only async_dsss_receiver"
 
@@ -6434,6 +6748,14 @@ endif
 	$(UV) run python scripts/balance_bench_groups.py --record $(RECORD) \
 	    --snapshots $(or $(SNAPSHOTS),benchmarks/published/$(patsubst %-timing.json,%,$(notdir $(RECORD)))) \
 	    $(if $(MACHINES),--machines $(MACHINES),) $(if $(KEEP),--keep,)
+
+# The counts without a timing record (#3766): a pull request that adds rows
+# lists both suites untimed, as its CI does, and rewrites `rows`/`rows_c`
+# from that listing. wall_s waits for the next full-pass record. A listing
+# that names no row for some grouped unit (a TEST_PATHS= run) is refused.
+bench-groups-rows: ## Rewrite groups.toml's row counts from this tree's untimed rows files
+	$(UV) run python scripts/balance_bench_groups.py \
+	    --rows-from $(BENCH_ROWS_C) $(BENCH_ROWS_PY)
 
 bench-groups-assign: ## Move one bench into a group (UNIT= GROUP=); the gate's fix
 ifndef UNIT

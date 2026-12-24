@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fasttransform
-Version: 0.0.7
+Version: 0.0.8
 Summary: Transform is the main building block of data pipelines in fastai. And elsewhere if you want.
 Author-email: Jeremy Howard and Rens Dimmendaal and Alexis Gallagher <info@fast.ai>
 License-Expression: Apache-2.0

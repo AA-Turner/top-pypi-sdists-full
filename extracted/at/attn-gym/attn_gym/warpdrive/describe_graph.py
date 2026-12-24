@@ -28,6 +28,7 @@ from attn_gym.warpdrive.describe import (
     raw_barrier_details,
 )
 from attn_gym.warpdrive.scheduling import scheduler_role
+from attn_gym.warpdrive.tma import TmaReport
 
 FORMATS = ("mermaid", "dot")
 
@@ -91,9 +92,7 @@ def describe_graph(kernel, fmt: str) -> str:
 
         return describe_html(kernel)
     if fmt not in FORMATS:
-        raise ValueError(
-            f"describe format must be 'text', 'html' or one of {FORMATS}, got {fmt!r}"
-        )
+        raise ValueError(f"describe format must be 'text', 'html' or one of {FORMATS}, got {fmt!r}")
     graph = build_graph(kernel)
     return to_mermaid(graph, kernel._ws_chans) if fmt == "mermaid" else to_dot(graph)
 
@@ -138,10 +137,7 @@ def build_graph(kernel) -> Graph:
     graph = Graph(
         f"{type(kernel).__name__}: {kernel.num_warps} warps, {cluster.describe()}",
     )
-    roles = {
-        r.name: graph.add("role", r.name, _role_lines(r, cluster), r.name)
-        for r in kernel._ws_roles
-    }
+    roles = {r.name: graph.add("role", r.name, _role_lines(r, cluster), r.name) for r in kernel._ws_roles}
     _streams(kernel, graph, roles)
     _channels(kernel, graph, roles)
     _hubs(kernel, graph, roles)
@@ -169,19 +165,18 @@ def _role_lines(r, cluster) -> list[str]:
 def _streams(kernel, graph: Graph, roles: dict) -> None:
     for name, st in kernel._ws_streams.items():
         sched = next(
-            (
-                r.name
-                for r in kernel._ws_roles
-                if r.fn is scheduler_role and r.role == f"{name}.scheduler"
-            ),
+            (r.name for r in kernel._ws_roles if r.fn is scheduler_role and r.role == f"{name}.scheduler"),
             None,
         )
-        users = [r for r in st.roles if r != sched]
+        relay = next((r.name for r in kernel._ws_roles if r.role == f"{name}.relay"), None)
+        internal = {r for r in (sched, relay) if r is not None}
+        users = [r for r in st.roles if r not in internal]
         # The work ring already connects broadcast users. Local decoding by every role
         # needs no separate stream edges.
         if sched is not None:
+            extra = f" (peer relay via {st._channel_name(name, 'cluster')})" if relay is not None else ""
             how, targets = (
-                f"claimed by {sched}, broadcast over {st._channel_name(name, 'ring')}",
+                f"claimed by {sched}, broadcast over {st._channel_name(name, 'ring')}{extra}",
                 [sched],
             )
         elif set(users) == set(roles):
@@ -249,23 +244,22 @@ def _channel_facts(kernel, name: str, ch) -> tuple[str, ...]:
     scope = channel_scope(ch, cluster)
     if scope:
         lines.append(", ".join(scope))
-    lines += [f"override {o}" for o in _overrides(ch, cluster)]
-    report = kernel._ws_tma.get(name)
+    lines += [f"override {row}" for row in _overrides(ch, cluster)]
+    report = kernel._ws_results.tma.get(name)
     if report is not None:
         lines.append(f"tma {_tma_verdict(report)}")
-    verdict = kernel._ws_ownership.get(name)
-    if verdict is not None:
-        lines.append(f"epochs {verdict}")
+    report = kernel._ws_results.ownership.get(name)
+    if report is not None:
+        lines.append(f"epochs {report.detail}")
     return tuple(lines)
 
 
-def _tma_verdict(report) -> str:
+def _tma_verdict(report: TmaReport) -> str:
     """Summarize TMA status; full ``describe()`` retains copy sites and reasons."""
-    if report.unverified:
-        return "unverified"
-    if report.copies:
-        return "verified" + ("; some barriers opted out" if report.opted_out else "")
-    return report.status()
+    verdict = report.verdict
+    if verdict == "verified" and report.opted_out:
+        return "verified; some barriers opted out"
+    return verdict if verdict in ("verified", "unverified") else report.status()
 
 
 def _slot(slot: int | None) -> tuple[str, ...]:
@@ -273,20 +267,16 @@ def _slot(slot: int | None) -> tuple[str, ...]:
 
 
 def _hubs(kernel, graph: Graph, roles: dict) -> None:
-    traced = kernel._ws_traced
+    results = kernel._ws_results
     outside = None  # the "kernel code" node, added for the first native caller outside roles
     named = kernel._ws_named_bars
-    if named and not traced:  # no users to join yet: list them in one node
-        lines = [
-            f"{name} id {nb._allocated_id()} · {nb.threads} threads" for name, nb in named.items()
-        ]
-        graph.add(
-            "named_list", "barriers", ["named barriers", *lines, "users known after a compile"]
-        )
+    if named and not results.ready:  # no users to join yet: list them in one node
+        lines = [f"{name} id {nb._allocated_id()} · {nb.threads} threads" for name, nb in named.items()]
+        graph.add("named_list", "barriers", ["named barriers", *lines, "users known after a compile"])
         named = {}
     for name, nb in named.items():
         lines = [name, f"named barrier id {nb._allocated_id()} · {nb.threads} threads"]
-        users = kernel._ws_named_users.get(name, {})
+        users = results.named_users.get(name, {})
         if not any(users.get(op) for op in ("arrive", "sync", "native")):
             lines.append("unused")
         if users.get("unverified"):
@@ -299,13 +289,8 @@ def _hubs(kernel, graph: Graph, roles: dict) -> None:
                 end = roles.get(user, outside)
                 graph.edges.append(Edge(end, hub, (label,), kind="spoke"))
     for name, ts in kernel._ws_turns.items():
-        hub = graph.add(
-            "turnstile", name, [name, "turnstile" + ("" if ts.enabled else " (disabled)")], name
-        )
-        graph.edges += [
-            Edge(roles[r.name], hub, (f"turn {i}",), kind="spoke")
-            for i, r in enumerate(ts.parties)
-        ]
+        hub = graph.add("turnstile", name, [name, "turnstile" + ("" if ts.enabled else " (disabled)")], name)
+        graph.edges += [Edge(roles[r.name], hub, (f"turn {i}",), kind="spoke") for i, r in enumerate(ts.parties)]
     for name, b in kernel._ws_raw_bars.items():
         init, slots = raw_barrier_details(b)
         users = [r.name for r in kernel._ws_roles if (name, Barriers) in r.params]
@@ -319,21 +304,17 @@ def _hubs(kernel, graph: Graph, roles: dict) -> None:
 def _aliases(kernel) -> list[str]:
     """List shared/overlapping SMEM buffers with their channels, and aliased TMEM regions."""
     lines = []
-    plan = kernel.smem_plan
-    if plan is not None:
+    buffers = kernel._ws_smem_buffers
+    if buffers:
         chans = {
-            name: [
-                n
-                for n, ch in kernel._ws_chans.items()
-                if any(b is buf for b in ch.buffers.values())
-            ]
-            for name, buf in plan.buffers.items()
+            name: [n for n, ch in kernel._ws_chans.items() if any(b is buf for b in ch.buffers.values())]
+            for name, buf in buffers.items()
         }
 
         def bound(name: str) -> str:
             return f" ({', '.join(chans[name])})" if chans[name] else ""
 
-        for name, buf in plan.buffers.items():
+        for name, buf in buffers.items():
             if buf.overlaps is not None:
                 root = buf.overlaps.name
                 lines.append(f"smem {name}{bound(name)} overlaps {root}{bound(root)}")
@@ -341,9 +322,7 @@ def _aliases(kernel) -> list[str]:
                 lines.append(f"smem {name} shared by {', '.join(chans[name])}")
     if kernel.tmem_plan is not None:
         lines += [
-            f"tmem {r.name} inside {r.alias_of}"
-            for r in kernel.tmem_plan.regions.values()
-            if r.alias_of is not None
+            f"tmem {r.name} inside {r.alias_of}" for r in kernel.tmem_plan.regions.values() if r.alias_of is not None
         ]
     return lines
 
@@ -398,8 +377,7 @@ _SYNC_KINDS = ("named", "turnstile", "named_list", "barriers")
 
 def _mermaid_text(lines) -> str:
     escaped = (
-        line.replace("#", "#35;").replace('"', "#quot;").replace("<", "#lt;").replace(">", "#gt;")
-        for line in lines
+        line.replace("#", "#35;").replace('"', "#quot;").replace("<", "#lt;").replace(">", "#gt;") for line in lines
     )
     return "<br>".join(escaped)
 
@@ -428,9 +406,7 @@ def to_mermaid(graph: Graph, chans: dict) -> str:
         by_wire.setdefault((wire_mechanism(graph, e, chans), e.cross_cta), []).append(str(i))
     for (mech, thick), ids in by_wire.items():
         width = "3.5px" if thick else "1.6px"
-        out.append(
-            f"  linkStyle {','.join(ids)} stroke:{_MERMAID_WIRES[mech]},stroke-width:{width}"
-        )
+        out.append(f"  linkStyle {','.join(ids)} stroke:{_MERMAID_WIRES[mech]},stroke-width:{width}")
     return "\n".join(out)
 
 

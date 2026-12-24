@@ -13,8 +13,10 @@ pytest.importorskip("cutlass.cute")
 
 import cutlass
 from cutlass import cute
+from protocol_probe import compile_probe, compile_quietly
+from test_warpdrive_thread_sync import _ld, _st
 
-from attn_gym.testing.warpdrive import alias_section, status
+from attn_gym.testing.warpdrive import alias_section, raises_protocol, status
 from attn_gym.warpdrive import (
     Consumer,
     Producer,
@@ -34,24 +36,10 @@ from attn_gym.warpdrive import (
     fence_async_shared,
     named_barrier,
     role,
+    unchecked,
 )
 from attn_gym.warpdrive.alias import RoleEvents, completion
-from attn_gym.warpdrive.cache import compile_tvm_ffi, jit_cache, make_fake_compact_tensor
 from attn_gym.warpdrive.protocol import Event
-
-
-@jit_cache
-def compile_toy(op, name: str):
-    unused = make_fake_compact_tensor(cutlass.Int32, (1,), assumed_align=4)
-    return compile_tvm_ffi(op, unused, cutlass.Int32(1), name=name)
-
-
-def compile_quietly(op, name: str):
-    """Compile ``op`` (entry point ``(unused, n)``), returning the alias warnings."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        fn = compile_toy(op, name)
-    return fn, [str(w.message) for w in caught if "alias diagnostic" in str(w.message)]
 
 
 def record_arch_calls(monkeypatch, labels: dict[str, str]) -> list[str]:
@@ -146,7 +134,7 @@ class CrossWarpPOverS(Model):
 
 def test_cross_warp_p_over_s_needs_a_barrier():
     op = CrossWarpPOverS(barrier="none")
-    _, alias = compile_quietly(op, "cross_warp_0")
+    _, alias = compile_quietly(op)
     assert len(alias) == 1 and "P~S" in alias[0]
     text = alias_section(op)
     assert status(op, "P ~ S") == "unverified"
@@ -159,7 +147,7 @@ def test_cross_warp_p_over_s_needs_a_barrier():
     assert found and abs(int(found[1]) - int(found[2])) == 4, text  # same lanes, other group
 
     fixed = CrossWarpPOverS(barrier="always")
-    _, alias = compile_quietly(fixed, "cross_warp_1")
+    _, alias = compile_quietly(fixed)
     assert alias == []
     assert status(fixed, "P ~ S") == "no hazard found"
 
@@ -170,7 +158,7 @@ def test_cross_warp_p_over_s_needs_a_barrier():
 )
 def test_cross_warp_barrier_must_run_when_the_accesses_do(barrier, expected):
     op = CrossWarpPOverS(barrier=barrier)
-    _, alias = compile_quietly(op, f"cross_warp_{barrier}")
+    _, alias = compile_quietly(op)
     assert status(op, "P ~ S") == expected
     if expected == "unverified":
         assert len(alias) == 1 and "P~S" in alias[0], alias
@@ -183,7 +171,7 @@ def test_diagnostic_emits_no_device_code():
     ir = []
     for mode in ("warn", "off"):
         op = CrossWarpPOverS(barrier="always", alias_check=mode)
-        fn = compile_toy.__wrapped__(op, "cross_warp_1")  # the compiled IR, not a cached artifact
+        fn = compile_probe.__wrapped__(op)  # the compiled IR, not a cached artifact
         ir.append(str(fn.ir_module))
     assert ir[0] == ir[1]
 
@@ -341,7 +329,7 @@ class PeeledRoundTrip(Model):
 )
 def test_unknown_epoch_correspondence_is_unverified_not_a_hazard(peel, swap, expected):
     op = PeeledRoundTrip(peel, swap)
-    _, alias = compile_quietly(op, f"peeled_{int(peel)}{int(swap)}")
+    _, alias = compile_quietly(op)
     text = alias_section(op)
     assert status(op, "P ~ S") == expected, text
     if expected == "unverified":
@@ -502,10 +490,9 @@ def test_commit_fence_tuple_covers_both_stores(monkeypatch, fences, tmem_ok, sme
         declared = ("smem_async",)
     else:
         declared = (fences,) if isinstance(fences, str) else fences
-    tag = "derived" if fences is None else "_".join(declared) or "none"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        compile_toy.__wrapped__(op, f"fence_tuple_{tag}")  # traced, not cached
+        compile_probe.__wrapped__(op)  # traced, not cached
     assert emitted == list(declared)
     text = alias_section(op)
     assert status(op, "dS ~ dP") == ("no hazard found" if tmem_ok else "unverified"), text
@@ -530,7 +517,7 @@ def test_raw_commit_emits_no_commit_fences(monkeypatch):
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # the raw variant is unverified
-        compile_toy.__wrapped__(Op(("tmem_store", "smem_async")), "fence_order_raw")
+        compile_probe.__wrapped__(Op(("tmem_store", "smem_async")))
     assert emitted == []
 
 
@@ -539,7 +526,12 @@ class ReadsTmaFilledStage(Model):
     without a proxy fence a TMA refill may land in a stage still being read."""
 
     def __init__(self, producer, consumer, **fence):
-        self.ring = Ring(2, producer, consumer, payload=(cutlass.Int32, (32,)), **fence)
+        self.smem_plan = SmemPlan()
+        x = self.smem_plan.buffer("X", cutlass.Int32)
+        self.ring = Ring(2, producer, consumer, buffer=x, **fence)
+
+    def layouts(self):
+        return {"X": cute.make_layout((32, 2))}
 
     @role(warps=0)
     @cute.jit
@@ -569,9 +561,7 @@ class ReadsTmaFilledStage(Model):
     ],
     ids=["tma_threads", "tma_warps", "tma_warps_opt_out", "tma_umma", "threads_threads"],
 )
-def test_tma_refilled_stage_is_proxy_fenced_before_release(
-    monkeypatch, producer, consumer, fence, fenced
-):
+def test_tma_refilled_stage_is_proxy_fenced_before_release(monkeypatch, producer, consumer, fence, fenced):
     """A generic stage read needs fence.proxy.async before release to order the next TMA fill.
 
     Every reading thread must fence. Tma-ring consumers emit it unless the channel declares
@@ -580,10 +570,7 @@ def test_tma_refilled_stage_is_proxy_fenced_before_release(
     names = ("fence_view_async_shared", "mbarrier_arrive")
     emitted = record_arch_calls(monkeypatch, {name: name for name in names})
     op = ReadsTmaFilledStage(producer, consumer, **fence)
-    tag = f"{getattr(producer, '__name__', 'tma')}_{consumer.__name__}_{len(fence)}".lower()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # the Tma producer issues no copies
-        compile_toy.__wrapped__(op, f"tma_refill_fence_{tag}")  # traced, not cached
+    compile_probe.__wrapped__(op)  # traced, not cached
     assert emitted.count("fence_view_async_shared") == fenced
     if fenced:  # the fence precedes the consumer's arrival on the empty barrier
         assert emitted[emitted.index("fence_view_async_shared") + 1] == "mbarrier_arrive"
@@ -607,6 +594,7 @@ def test_describe_shows_a_replaced_release_fence(fence, shown):
     assert ("release_fence smem_async ->" in text) == (shown is not None), text
     if shown is not None:
         assert shown in text, text
+    assert ("Review the override" in op.describe(format="html")) == (fence not in (None, "smem_async"))
 
 
 def test_external_consumer_of_a_tma_ring_derives_no_release_fence():
@@ -619,28 +607,25 @@ class WritesStageForUmma(Model):
     """Generic-store producer with configurable consumer and storage.
 
     MMA reads through the async proxy; each writer needs a proxy fence to avoid stale reads.
-    ``storage`` is ``"payload"``, ``"buffer"``, or None for a TMEM handoff.
+    Use no SMEM buffer for a TMEM handoff.
     """
 
-    def __init__(self, producer, consumer, storage, **fence):
-        self.storage = storage
-        place = {}
-        if storage == "payload":
-            place = {"payload": (cutlass.Int32, (32,))}
-        elif storage == "buffer":
+    def __init__(self, producer, consumer, smem: bool, **fence):
+        x = None
+        if smem:
             self.smem_plan = SmemPlan()
-            place = {"buffer": self.smem_plan.buffer("X", cutlass.Int32, align=128)}
-        self.ring = Ring(2, producer, consumer, **place, **fence)
+            x = self.smem_plan.buffer("X", cutlass.Int32, align=128)
+        self.ring = Ring(2, producer, consumer, buffer=x, **fence)
 
     def layouts(self):
-        return {"X": cute.make_layout((32, 2))} if self.storage == "buffer" else {}
+        return {"X": cute.make_layout((32, 2))} if self.smem_plan is not None else {}
 
     @role(warps=0)
     @cute.jit
     def prod(self, ctx, *, ring: Producer):
         for _ in cutlass.range(ctx.n, unroll=1):
             with ring.produce() as h:
-                if cutlass.const_expr(self.storage is not None):
+                if cutlass.const_expr(self.smem_plan is not None):
                     h.data[cute.arch.lane_idx()] = 1
         return ring
 
@@ -654,18 +639,18 @@ class WritesStageForUmma(Model):
 
 
 @pytest.mark.parametrize(
-    "producer, consumer, storage, fence, fenced",
+    "producer, consumer, smem, fence, fenced",
     [
-        (Threads, Umma, "buffer", {}, True),
-        (Warps, Umma, "payload", {}, True),
-        (Threads, Umma, "buffer", {"commit_fence": ()}, False),
-        (Threads, Umma, None, {}, False),
-        (Threads, Threads, "buffer", {}, False),
+        (Threads, Umma, True, {}, True),
+        (Warps, Umma, True, {}, True),
+        (Threads, Umma, True, {"commit_fence": ()}, False),
+        (Threads, Umma, False, {}, False),
+        (Threads, Threads, True, {}, False),
     ],
-    ids=["threads_buffer", "warps_payload", "opt_out", "tmem_handoff", "threads_consumer"],
+    ids=["threads_buffer", "warps_buffer", "opt_out", "tmem_handoff", "threads_consumer"],
 )
 def test_thread_written_smem_for_umma_is_proxy_fenced_before_commit(
-    monkeypatch, producer, consumer, storage, fence, fenced
+    monkeypatch, producer, consumer, smem, fence, fenced
 ):
     """Every SMEM writer fences before committing to an MMA consumer.
 
@@ -674,9 +659,8 @@ def test_thread_written_smem_for_umma_is_proxy_fenced_before_commit(
     """
     names = ("fence_view_async_shared", "mbarrier_arrive")
     emitted = record_arch_calls(monkeypatch, {name: name for name in names})
-    op = WritesStageForUmma(producer, consumer, storage, **fence)
-    tag = f"{producer.__name__}_{consumer.__name__}_{storage}_{len(fence)}".lower()
-    compile_toy.__wrapped__(op, f"umma_commit_fence_{tag}")  # traced, not cached
+    op = WritesStageForUmma(producer, consumer, smem, **fence)
+    compile_probe.__wrapped__(op)  # traced, not cached
     assert emitted.count("fence_view_async_shared") == fenced
     if fenced:  # the full-barrier arrival must follow the fence
         assert emitted[emitted.index("fence_view_async_shared") + 1] == "mbarrier_arrive"
@@ -696,7 +680,7 @@ def test_thread_written_smem_for_umma_is_proxy_fenced_before_commit(
     ids=["derived", "explicit_default", "opt_out", "replaced"],
 )
 def test_describe_shows_a_replaced_commit_fence(fence, shown):
-    op = WritesStageForUmma(Threads, Umma, "buffer", commit_fence=fence)
+    op = WritesStageForUmma(Threads, Umma, True, commit_fence=fence)
     text = op.describe()
     assert ("commit_fence smem_async ->" in text) == (shown is not None), text
     if shown is not None:
@@ -705,11 +689,12 @@ def test_describe_shows_a_replaced_commit_fence(fence, shown):
 
 def test_external_producer_of_an_umma_channel_derives_no_commit_fence():
     """External producers supply their own fences."""
+    x = SmemPlan().buffer("X", cutlass.Int32)
     ring = Ring(
         2,
         Threads,
         Umma,
-        payload=(cutlass.Int32, (32,)),
+        buffer=x,
         external="producer",
         override={"full_counts": 1},
     )
@@ -753,8 +738,7 @@ def test_tmem_load_release_fence_waits_for_loads_before_the_release(monkeypatch,
     emitted = record_arch_calls(monkeypatch, {**FENCE_CALLS, "mbarrier_arrive": "arrive"})
     op = LoadsUmmaStage(consumer, release_fence=fence)
     kinds = (fence,) if isinstance(fence, str) else fence or ()
-    tag = "_".join(kinds) or "none"
-    compile_toy.__wrapped__(op, f"tmem_load_fence_{consumer.__name__.lower()}_{tag}")
+    compile_probe.__wrapped__(op)
     assert emitted == [*kinds, "arrive"]
 
 
@@ -1070,7 +1054,7 @@ class JoinedRawEpoch(Model):
 @pytest.mark.parametrize("raw", ["prod", "tap", "odd", "other"])
 def test_joined_handoffs_require_known_channel_epochs(raw):
     op = JoinedRawEpoch(raw)
-    compile_quietly(op, f"joined_raw_{raw}")
+    compile_quietly(op)
     expected = "no hazard found" if raw == "other" else "unverified"
     assert op.checks().aliases == {
         ("received", "sent"): expected,
@@ -1125,13 +1109,214 @@ class InitialCredit(Model):
 @pytest.mark.parametrize("guarded", [False, True])
 def test_initial_empty_stage_does_not_order_two_readers(guarded):
     op = InitialCredit(guarded)
-    compile_quietly(op, "initial_credit")
+    compile_quietly(op)
     assert op.checks().aliases[("P", "S")] == "potential hazard", alias_section(op)
+
+
+# Two channels binding one buffer overlap themselves (X ~ X).
+
+ACROSS_CHANNELS = r"no channel path orders them; ordering outside channel paths"
+SHIFTED = r"a\[0\]: an earlier branch or unmatched loop may change which epoch"
+
+
+class PitchedSlots(Model):
+    """Y[1] aliases the second half of X[0]. Publishing slot 1 first leaves them unordered."""
+
+    def __init__(self, read_slot: int, *, annotate: bool = True):
+        self.read_slot = read_slot
+        self.annotate = annotate
+        self.smem_plan = SmemPlan()
+        x = self.smem_plan.buffer("X", cutlass.Int32)
+        y = self.smem_plan.buffer("Y", cutlass.Int32, overlaps=x)
+        self.ch = Slots(2, Threads, Threads, buffer={"X": x, "Y": y})
+
+    def layouts(self):
+        return {"X": cute.make_layout((64, 2)), "Y": cute.make_layout((32, 2))}
+
+    @role(warps=0)
+    @cute.jit
+    def prod(self, ctx, *, ch: Producer):
+        with ch.produce(1):
+            pass
+        with ch.produce(0) as h:
+            h.access("X", write=True)
+        return ch
+
+    @role(warps=1)
+    @cute.jit
+    def cons(self, ctx, *, ch: Consumer):
+        with ch.consume(self.read_slot) as h:
+            if cutlass.const_expr(self.annotate):
+                h.access("Y", read=True)
+            else:
+                h.data["Y"][cute.arch.lane_idx()]
+        with ch.consume(1 - self.read_slot):
+            pass
+        return ch
+
+
+class SlotsSharingOneBuffer(Model):
+    """Two Slots channels bind X: ``prod`` writes slot 0 through ``a`` then ``b``. With ``overlap``, ``a`` also
+    binds Y over X, and ``cons`` reads Y through ``a``."""
+
+    # - unordered: base path; no channel path orders b's write after cons's read of a.
+    # - ordered: second a.produce(0) waits for cons to release the first exchange before b writes.
+    # - raw_later: ordered, but cons reads slot 0 through the second a exchange's unannotated h.data.
+    # - raw_other_slot: cons annotates slot 1 of a, then reads slot 0 via unannotated h.data.
+    # - shifted_if: conditional extra a exchange before the main one may shift which epoch pairs.
+    # - unequal_pub: 2 commits (last conditional) vs 3 consumes (2 conditional) leaves last commit unlinked.
+
+    def __init__(self, mode: str, slots: int = 2, overlap: bool = False):
+        self.mode, self.slots = mode, slots
+        self.read = "Y" if overlap else "X"
+        self.smem_plan = SmemPlan()
+        x = self.smem_plan.buffer("X", cutlass.Int32, align=128)
+        buffers = {"X": x, "Y": self.smem_plan.buffer("Y", cutlass.Int32, overlaps=x)} if overlap else x
+        self.a = Slots(slots, Threads, Threads, buffer=buffers)
+        self.b = Slots(slots, Threads, Threads, buffer=x)
+
+    def layouts(self):
+        return dict.fromkeys(self.smem_plan.buffers, cute.make_layout((64, self.slots)))
+
+    @role(warps=0)
+    @cute.jit
+    def prod(self, ctx, *, a: Producer, b: Producer):
+        lane = cute.arch.lane_idx()
+        m = self.mode
+        if cutlass.const_expr(m == "raw_other_slot"):
+            with a.produce(1) as h:
+                h.view(write=True)[lane] = ctx.n
+        if cutlass.const_expr(m == "shifted_if"):
+            if ctx.n > 0:
+                with a.produce(0) as h0:
+                    h0.view(write=True)[lane] = ctx.n
+        with a.produce(0) as h:
+            h.view("X", write=True)[lane] = ctx.n
+        if cutlass.const_expr(m in ("ordered", "raw_later")):
+            with a.produce(0):  # waits for cons to release the first exchange
+                pass
+        with b.produce(0) as h:
+            h.view(write=True)[lane] = ctx.n + 1
+        if cutlass.const_expr(m == "unequal_pub"):
+            if ctx.n > 0:
+                with a.produce(0):
+                    pass
+        return a, b
+
+    @role(warps=1)
+    @cute.jit
+    def cons(self, ctx, *, a: Consumer, b: Consumer):
+        lane = cute.arch.lane_idx()
+        m = self.mode
+        if cutlass.const_expr(m == "raw_other_slot"):
+            with a.consume(1) as h:
+                h.view(read=True)[lane]
+        if cutlass.const_expr(m == "unequal_pub"):
+            if ctx.n == 1:
+                with a.consume(0):
+                    pass
+            if ctx.n > 1:
+                with a.consume(0):
+                    pass
+        with a.consume(0) as h:
+            if cutlass.const_expr(m == "raw_other_slot"):
+                h.data[lane]
+            else:
+                h.view(self.read, read=True)[lane]
+        if cutlass.const_expr(m == "ordered"):
+            with a.consume(0):
+                pass
+        elif cutlass.const_expr(m == "raw_later"):
+            with a.consume(0) as h:
+                h.data[lane]
+        elif cutlass.const_expr(m == "shifted_if"):
+            if ctx.n > 0:
+                with a.consume(0):
+                    pass
+        with b.consume(0) as h:
+            h.view(read=True)[lane]
+        return a, b
+
+
+class ConditionalRelay(Model):
+    """X's slot 0 goes from writer through a to relay, then through b to reader; relay's exchange
+    with writer and its first b commit sit in a branch, or with ``loop`` in a loop of ``n`` trips.
+    Skipping it (``n == 0``), relay's unconditional b commit takes reader's first epoch without
+    waiting on a, so reader's read races writer's write. With ``unequal``, reader's later,
+    optional b waits are gone."""
+
+    def __init__(self, loop: bool = False, unequal: bool = False):
+        self.loop, self.unequal = loop, unequal
+        self.smem_plan = SmemPlan()
+        x = self.smem_plan.buffer("X", cutlass.Int32, align=128)
+        self.a = Slots(2, Threads, Threads, buffer=x)
+        self.b = Slots(2, Threads, Threads, buffer=x)
+
+    def layouts(self):
+        return {"X": cute.make_layout((64, 2))}
+
+    @role(warps=0)
+    @cute.jit
+    def writer(self, ctx, *, a: Producer):
+        with a.produce(0) as h:
+            h.view(write=True)[cute.arch.lane_idx()] = ctx.n
+        if cutlass.const_expr(self.loop):
+            for _ in cutlass.range(ctx.n, unroll=1):
+                with a.produce(0):
+                    pass
+        elif ctx.n > 0:
+            with a.produce(0):
+                pass
+        return a
+
+    @role(warps=1)
+    @cute.jit
+    def relay(self, ctx, *, a: Consumer, b: Producer):
+        if cutlass.const_expr(self.loop):
+            for _ in cutlass.range(ctx.n, unroll=1):
+                with a.consume(0):
+                    pass
+                with b.produce(0):
+                    pass
+        elif ctx.n > 0:
+            with a.consume(0):
+                pass
+            with b.produce(0):
+                pass
+        with b.produce(0):
+            pass
+        with a.consume(0):
+            pass
+        return a, b
+
+    @role(warps=2)
+    @cute.jit
+    def reader(self, ctx, *, b: Consumer):
+        with b.consume(0) as h:
+            h.view(read=True)[cute.arch.lane_idx()]
+        if cutlass.const_expr(self.unequal):
+            pass
+        elif cutlass.const_expr(self.loop):
+            for _ in cutlass.range(ctx.n, unroll=1):
+                with b.consume(0):
+                    pass
+        elif ctx.n > 0:
+            with b.consume(0):
+                pass
+        return b
 
 
 HAZARD, UNVERIFIED, SAFE = "potential hazard", "unverified", "no hazard found"
 CHANNEL = r"no channel path orders them \[channel\]"
 VERDICTS = {  # id: (model, pair, status, evidence regex in the alias section)
+    "pitched_slots_ordered": (lambda: PitchedSlots(0), "Y ~ X", SAFE, ""),
+    "pitched_slots_race": (lambda: PitchedSlots(1), "Y ~ X", HAZARD, CHANNEL),
+    "pitched_slots_unannotated": (
+        lambda: PitchedSlots(1, annotate=False),
+        "Y ~ X",
+        UNVERIFIED,
+        r"cons acquires Y .*without annotating its accesses",
+    ),
     "ring1": (lambda: RingTmemHandoff(1), "P ~ S", SAFE, ""),
     # tcgen05.ld completes only at tcgen05.wait::ld: a release without it may let the next MMA
     # overwrite columns a load still reads.
@@ -1192,6 +1377,61 @@ VERDICTS = {  # id: (model, pair, status, evidence regex in the alias section)
         "s: round-robin ring, epochs alternate between instances",
     ),
     "round_robin_early_read": (lambda: RoundRobinRoundTrip(early=True), "P ~ S", HAZARD, CHANNEL),
+    # One buffer bound by two channels (X ~ X): channel-ordered is safe; unordered,
+    # raw-on-other-slot, shifted-epoch, and conditional-last-commit cases are unverified.
+    "buffer_across_slots_ordered": (lambda: SlotsSharingOneBuffer("ordered"), "X ~ X", SAFE, ""),
+    "buffer_across_slots_unordered": (lambda: SlotsSharingOneBuffer("unordered"), "X ~ X", UNVERIFIED, ACROSS_CHANNELS),
+    "buffer_raw_annotated_on_another_slot": (
+        lambda: SlotsSharingOneBuffer("raw_other_slot"),
+        "X ~ X",
+        UNVERIFIED,
+        r"cons acquires X through a without annotating its accesses",
+    ),
+    "buffer_shifted_if_before_reuse": (lambda: SlotsSharingOneBuffer("shifted_if"), "X ~ X", UNVERIFIED, SHIFTED),
+    "buffer_unequal_count_publication": (
+        lambda: SlotsSharingOneBuffer("unequal_pub"),
+        "X ~ X",
+        UNVERIFIED,
+        r"a\[0\]: \w+ \w+ [23] vs \w+ \w+ [23] per traced work item",
+    ),
+    # A commit in a branch or loop that a later unconditional one may replace orders no wait.
+    "buffer_conditional_relay": (ConditionalRelay, "X ~ X", UNVERIFIED, r"b\[0\]: an earlier branch"),
+    "buffer_conditional_relay_unequal": (
+        lambda: ConditionalRelay(unequal=True),
+        "X ~ X",
+        UNVERIFIED,
+        r"b\[0\]: \w+ \w+ 2 vs \w+ \w+ 1 per traced work item",
+    ),
+    "buffer_loop_relay": (lambda: ConditionalRelay(loop=True), "X ~ X", UNVERIFIED, r"b\[0\]: an earlier branch"),
+    "buffer_loop_relay_unequal": (
+        lambda: ConditionalRelay(loop=True, unequal=True),
+        "X ~ X",
+        UNVERIFIED,
+        r"b\[0\]: \w+ \w+ 3 vs \w+ \w+ 1 per traced work item",
+    ),
+    # Raw h.data is covered only by an annotation through its own handle, not the slot's earlier one.
+    "buffer_raw_through_later_handle": (
+        lambda: SlotsSharingOneBuffer("raw_later"),
+        "X ~ X",
+        UNVERIFIED,
+        r"cons acquires X through a without annotating its accesses",
+    ),
+    # One-stage channels have no distinct stages to overlap; ordering still decides.
+    "buffer_one_slot_ordered": (lambda: SlotsSharingOneBuffer("ordered", slots=1), "X ~ X", SAFE, ""),
+    "buffer_one_slot_unordered": (
+        lambda: SlotsSharingOneBuffer("unordered", slots=1),
+        "X ~ X",
+        UNVERIFIED,
+        ACROSS_CHANNELS,
+    ),
+    # Y over X, both bound to one-stage a: ordering decides, as for one buffer.
+    "overlap_one_slot_ordered": (lambda: SlotsSharingOneBuffer("ordered", 1, overlap=True), "Y ~ X", SAFE, ""),
+    "overlap_one_slot_unordered": (
+        lambda: SlotsSharingOneBuffer("unordered", 1, overlap=True),
+        "Y ~ X",
+        HAZARD,
+        CHANNEL,
+    ),
 }
 
 
@@ -1203,7 +1443,7 @@ def test_alias_verdicts(case):
     # no_proxy_fence also has a missing fence, which raises in strict mode.
     if expected != HAZARD and case != "no_proxy_fence":
         op = op.with_settings(alias_check="strict")
-    compile_quietly(op, case)
+    compile_quietly(op)
     text = alias_section(op)
     assert status(op, pair) == expected, text
     assert re.search(evidence, text), text
@@ -1241,15 +1481,11 @@ def test_load_completes_only_through_a_store_on_every_path(load, store, wait, si
     """A tcgen05.ld handed to a later writer completes through a later tcgen05.st of the same
     warp and its wait::st only if both run whenever the load and the signal do. The wait::st is
     another channel's fenced release, as managed signals record it: on the close event."""
-    loaded = SimpleNamespace(
-        agent="threads", read=True, write=False, storage=("tmem", "x"), parts=None
-    )
+    loaded = SimpleNamespace(agent="threads", read=True, write=False, storage=("tmem", "x"), parts=None)
     writer = SimpleNamespace(agent="umma", read=False, write=True)
     events = [_event("access", load)]
     if store is not None:
-        events.append(
-            _event("access", store, write=True, agent="threads", storage=("tmem", "y"), warps=None)
-        )
+        events.append(_event("access", store, write=True, agent="threads", storage=("tmem", "y"), warps=None))
     other = Slots(1, Umma, Threads, release_fence="tmem_store")
     release = SimpleNamespace(chan=other, producer=False, role="r")
     events += [
@@ -1258,9 +1494,269 @@ def test_load_completes_only_through_a_store_on_every_path(load, store, wait, si
     ]
     role = RoleEvents("r", (0,), False, events, None)
     seq = list(range(len(events)))
-    found = completion(
-        loaded, writer, role, seq, 0, len(events) - 1, mech="Threads", fence=(), own=False
-    )
+    found = completion(loaded, writer, role, seq, 0, len(events) - 1, mech="Threads", fence=(), own=False)
     assert (found is None) == completed, found
     if not completed:
         assert (found.severity, found.rule) == (UNVERIFIED, "tmem_load")
+
+
+class Handoff(Model):
+    """Warps 0 and 4 share TMEM lanes. Only a handoff between the store and load can order them."""
+
+    def __init__(self, handoff: str, columns: range = range(32)):
+        self.handoff = handoff
+        self.columns = columns
+        self.ch = Ring(1, commit_fence="tmem_store")
+        self.tmem_plan = TmemPlan().region("X", 32).alias("Y", of="X", offset=0, cols=1)
+
+    @cute.jit
+    def store(self, tmem):
+        ptr = tmem.view("X", write=True, cols=self.columns)
+        if cutlass.const_expr(bool(self.columns)):
+            _st(ptr.toint(), cute.arch.lane_idx())
+
+    @role(warps=0)
+    @cute.jit
+    def sender(self, ctx, *, ch: Producer, tmem: Tmem):
+        if cutlass.const_expr(self.handoff != "same_branch"):
+            self.store(tmem)
+        if cutlass.const_expr(self.handoff == "always"):
+            ch.acquire().commit()
+        elif cutlass.const_expr(self.handoff == "loop"):
+            for _ in cutlass.range(ctx.n):
+                ch.acquire().commit()
+        elif cutlass.const_expr(self.handoff != "none"):
+            if ctx.n > 0:
+                if cutlass.const_expr(self.handoff == "same_branch"):
+                    self.store(tmem)
+                ch.acquire().commit()
+        return ch
+
+    @role(warps=4)
+    @cute.jit
+    def receiver(self, ctx, *, ch: Consumer, tmem: Tmem):
+        if cutlass.const_expr(self.handoff == "always"):
+            ch.wait().release()
+        elif cutlass.const_expr(self.handoff == "loop"):
+            for _ in cutlass.range(ctx.n):
+                ch.wait().release()
+        elif cutlass.const_expr(self.handoff != "none"):
+            if ctx.n > 0:
+                ch.wait().release()
+                if cutlass.const_expr(self.handoff == "same_branch"):
+                    _ld(tmem.view("Y", read=True).toint())
+        if cutlass.const_expr(self.handoff != "same_branch"):
+            _ld(tmem.view("Y", read=True).toint())
+        return ch
+
+
+@pytest.mark.parametrize("handoff", ["branch", "loop"])
+def test_skippable_handoff_does_not_order_unconditional_tmem(handoff):
+    raises_protocol("no channel path orders them", lambda: compile_probe(Handoff(handoff, alias_check="strict")))
+
+
+@pytest.mark.parametrize("handoff", ["always", "same_branch"])
+def test_handoff_on_the_access_path_orders_tmem(handoff):
+    op = Handoff(handoff, alias_check="strict")
+    compile_probe(op)
+    assert op.checks().aliases == {("Y", "X"): "no hazard found"}
+
+
+class RelayedHandoff(Handoff):
+    """The final wait is unconditional, but the relay can send without waiting for the writer."""
+
+    def __init__(self):
+        super().__init__("always")
+        self.done = Ring(1)
+
+    @role(warps=2)
+    @cute.jit
+    def relay(self, ctx, *, ch: Consumer, done: Producer):
+        if ctx.n > 0:
+            ch.wait().release()
+        done.acquire().commit()
+        return ch, done
+
+    @role(warps=4)
+    @cute.jit
+    def receiver(self, ctx, *, done: Consumer, tmem: Tmem):
+        done.wait().release()
+        _ld(tmem.view("Y", read=True).toint())
+        return done
+
+
+def test_skippable_wait_does_not_publish_an_access_through_a_relay():
+    raises_protocol("no channel path orders them", lambda: compile_probe(RelayedHandoff(alias_check="strict")))
+
+
+def test_descending_columns_conflict_at_column_zero():
+    op = Handoff("none", range(31, -1, -1), alias_check="strict")
+    raises_protocol("no channel path orders them", lambda: compile_probe(op))
+
+
+def test_empty_footprint_does_not_conflict():
+    op = Handoff("none", range(0, 8, -1), alias_check="strict")
+    compile_probe(op)
+    assert op.checks().aliases == {("Y", "X"): "no hazard found"}
+
+
+def test_non_range_footprint_callback_raises():
+    op = Handoff("none", {4: range(32)}.get, alias_check="strict")
+    with pytest.raises(TypeError, match="TMEM lanes/cols footprint must be a range"):
+        compile_probe(op)
+
+
+class HoistedStore(Handoff):
+    """Unconditional store ordered by a conditional publish whose matching wait encloses the load."""
+
+    def __init__(self):
+        super().__init__("same_branch")
+
+    @role(warps=0)
+    @cute.jit
+    def sender(self, ctx, *, ch: Producer, tmem: Tmem):
+        self.store(tmem)
+        if ctx.n > 0:
+            ch.acquire().commit()
+        return ch
+
+
+def test_write_before_conditional_publish_orders_guarded_read():
+    op = HoistedStore(alias_check="strict")
+    compile_probe(op)
+    assert op.checks().aliases == {("Y", "X"): "no hazard found"}
+
+
+class SpanReadAfterLoop(Handoff):
+    """A span's counted loop (n >= 1) runs begin(0) before post-loop reads inside the span."""
+
+    def __init__(self, guarded: bool = False):
+        super().__init__("always")
+        self.guarded = guarded
+
+    @role(warps=4)
+    @cute.jit
+    def receiver(self, ctx, *, ch: Consumer, tmem: Tmem):
+        if cutlass.const_expr(self.guarded):
+            if ctx.n > 0:
+                s = ch.span()
+                for v in cutlass.range(2):
+                    s.begin(v)
+                s.release()
+            _ld(tmem.view("Y", read=True).toint())
+        else:
+            s = ch.span()
+            for v in cutlass.range(2):
+                s.begin(v)
+            _ld(tmem.view("Y", read=True).toint())
+            s.release()
+        return ch
+
+
+def test_span_read_after_counted_loop_is_ordered():
+    op = SpanReadAfterLoop(alias_check="strict")
+    compile_probe(op)
+    assert op.checks().aliases == {("Y", "X"): "no hazard found"}
+    raises_protocol("no channel path orders them", lambda: compile_probe(SpanReadAfterLoop(True, alias_check="strict")))
+
+
+# Role-body self.buffer() calls outside a buffer's binding channels are listed as inspection findings.
+
+RAW_BUFFER_REASON = "test: a raw barrier orders this read"
+
+
+class UnboundBufferReader(Model):
+    """``prep`` publishes X to ``softmax`` through ``meta``; ``mode`` controls whether the unbound
+    ``mma`` role or the bound ``softmax`` role calls ``self.buffer()``. In ``partial`` mode ``side``
+    (prep -> mma) binds X too, so ``softmax`` binds only one of its owners."""
+
+    def __init__(self, mode: str, alias_check: str = "strict"):
+        self.mode = mode
+        self.alias_check = alias_check
+        self.smem_plan = SmemPlan()
+        x = self.smem_plan.buffer("X", cutlass.Int32, align=128)
+        if mode == "overlap":
+            self.smem_plan.buffer("Y", cutlass.Int32, align=128, overlaps=x)
+        self.meta = Ring(2, Threads, Threads, buffer=x)
+        self.side = Ring(2, Threads, Threads, buffer=x if mode == "partial" else None)
+
+    def layouts(self):
+        layout = cute.make_layout((32, 2))
+        return {"X": layout, "Y": layout} if self.mode == "overlap" else {"X": layout}
+
+    @role(warps=0)
+    @cute.jit
+    def prep(self, ctx, *, meta: Producer, side: Producer):
+        for _ in cutlass.range(ctx.n, unroll=1):
+            with meta.produce() as h:
+                h.access(write=True)
+            with side.produce():
+                pass
+        return meta, side
+
+    @role(warps=1)
+    @cute.jit
+    def softmax(self, ctx, *, meta: Consumer):
+        for _ in cutlass.range(ctx.n, unroll=1):
+            with meta.consume() as h:
+                h.access(read=True)
+        if cutlass.const_expr(self.mode in ("bound", "partial")):
+            self.buffer("X")[1, 1] = cutlass.Int32(0)
+        elif cutlass.const_expr(self.mode in ("opted_out_shared", "opted_out_bound")):
+            self.read_raw()
+        return meta
+
+    @role(warps=2)
+    @cute.jit
+    def mma(self, ctx, *, side: Consumer):
+        for _ in cutlass.range(ctx.n, unroll=1):
+            with side.consume():
+                pass
+        if cutlass.const_expr(self.mode in ("opted_out", "opted_out_shared")):
+            self.read_raw()
+        elif cutlass.const_expr(self.mode in ("unbound", "overlap")):
+            x = self.buffer("Y" if self.mode == "overlap" else "X")
+            x[0, 1] = x[0, 0]
+        return side
+
+    def read_raw(self):
+        """One opt-out site, traced by every role that calls it."""
+        with unchecked("raw-buffer", reason=RAW_BUFFER_REASON):
+            x = self.buffer("X")
+        x[0, 1] = x[0, 0]
+
+
+WAIVED = rf"mma: '{RAW_BUFFER_REASON}' -> self\.buffer\('X'\) at "
+STALE = rf"'{RAW_BUFFER_REASON}' -> nothing \(stale opt-out\?\)"
+
+
+@pytest.mark.parametrize(
+    "mode, alias_check, expected, opt_out",
+    [
+        pytest.param("unbound", "strict", ("X", "mma", "meta"), None, id="unbound"),
+        pytest.param("unbound", "off", (), None, id="unbound_off"),
+        pytest.param("overlap", "strict", ("Y", "mma", "meta"), None, id="overlap"),
+        pytest.param("partial", "strict", ("X", "softmax", "side"), None, id="partial"),
+        pytest.param("bound", "strict", (), None, id="bound"),
+        pytest.param("opted_out", "strict", (), WAIVED, id="opted_out"),
+        # A site traced by a role it waives for and one it does not is one line, not stale.
+        pytest.param("opted_out_shared", "strict", (), WAIVED, id="opted_out_shared"),
+        pytest.param("opted_out_bound", "strict", (), STALE, id="opted_out_bound"),
+    ],
+)
+def test_unbound_buffer_listing(mode, alias_check, expected, opt_out):
+    op = UnboundBufferReader(mode, alias_check)
+    _, warned = compile_quietly(op, compile_probe.__wrapped__)
+    assert warned == [], warned
+    assert op.checks().unbound_buffers == expected[:1], op.describe()
+    text = op.describe()
+    if expected:
+        name, role_name, channel = expected
+        assert re.search(
+            rf"unbound buffer: self\.buffer\('{name}'\).* by {role_name}, not bound to {channel}:", text
+        ), text
+    else:
+        assert "unbound buffer" not in text, text
+    assert len(re.findall("unchecked raw-buffer @", text)) == int(opt_out is not None), text
+    if opt_out is not None:
+        assert re.search(rf"unchecked raw-buffer @ [^\n]*: {opt_out}", text), text

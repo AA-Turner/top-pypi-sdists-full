@@ -8,9 +8,14 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from ..constants import FIXED_DELTA_SECONDS, tick_multiple
 from .convert import LOG_SUFFIX, checked_rear_axle_offset, write_t4_scene
-from .grid import checked_max_distance, stem_collision, trajectory_logs
+from .grid import (
+    checked_max_distance,
+    checked_step,
+    sensor_rows,
+    stem_collision,
+    trajectory_logs,
+)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -40,7 +45,7 @@ def _main(argv: Optional[list[str]]) -> int:
         "--step",
         type=float,
         default=0.1,
-        help=f"the scene's time step in seconds, a multiple of the {FIXED_DELTA_SECONDS} s tick "
+        help="the scene's time step in seconds, a multiple of each log's physics tick "
         "(default 0.1)",
     )
     parser.add_argument(
@@ -88,6 +93,27 @@ def _main(argv: Optional[list[str]]) -> int:
     parser.add_argument(
         "--xodr", type=Path, help="the OpenDRIVE file, when it has moved since the run"
     )
+    parser.add_argument(
+        "--lidar",
+        action="store_true",
+        help="write the LiDAR sweeps, from the run's T4 dataset beside the log",
+    )
+    parser.add_argument(
+        "--cameras",
+        action="store_true",
+        help=(
+            "write the camera images, uncompressed, from the run's T4 dataset "
+            "beside the log"
+        ),
+    )
+    parser.add_argument(
+        "--sensor-step",
+        type=float,
+        help=(
+            "the time between two rows with sensor data in seconds, a multiple "
+            "of --step (default: every row)"
+        ),
+    )
     args = parser.parse_args(argv)
     # Bash leaves ~ in --flag=~/x as it is (#3553).
     args.paths = [path.expanduser() for path in args.paths]
@@ -97,7 +123,8 @@ def _main(argv: Optional[list[str]]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     try:
-        tick_multiple(args.step, "--step")
+        checked_step(args.step, "--step", tick_s=None)
+        sensor_rows(args.sensor_step, args.step, "--sensor-step")
         if not args.all_objects:
             # --all-objects takes every road user, so --max-distance is unread
             # and not checked (#2165).
@@ -138,6 +165,9 @@ def _main(argv: Optional[list[str]]) -> int:
                 lanelet2_path=args.lanelet2,
                 xodr_path=args.xodr,
                 with_route=not args.no_route,
+                lidar=args.lidar,
+                cameras=args.cameras,
+                sensor_step_s=args.sensor_step,
             )
         except Exception as error:  # noqa: BLE001 - one bad log does not stop the rest
             print(f"{log}: {error}", file=sys.stderr)  # noqa: T201

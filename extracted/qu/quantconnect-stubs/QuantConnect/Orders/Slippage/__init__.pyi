@@ -30,7 +30,7 @@ class AlphaStreamsSlippageModel(System.Object, QuantConnect.Orders.Slippage.ISli
 
 
 class NullSlippageModel(System.Object, QuantConnect.Orders.Slippage.ISlippageModel):
-    """Null slippage model, which provider no slippage"""
+    """Null slippage model, which provides no slippage"""
 
     INSTANCE: QuantConnect.Orders.Slippage.NullSlippageModel
     """The null slippage model instance"""
@@ -42,7 +42,7 @@ class NullSlippageModel(System.Object, QuantConnect.Orders.Slippage.ISlippageMod
 
 class MarketImpactSlippageModel(System.Object, QuantConnect.Orders.Slippage.ISlippageModel):
     """
-    Slippage model that mimic the effect brought by market impact,
+    Slippage model that mimics the effect brought by market impact,
     i.e. consume the volume listed in the order book
     """
 
@@ -52,7 +52,7 @@ class MarketImpactSlippageModel(System.Object, QuantConnect.Orders.Slippage.ISli
         
         :param algorithm: IAlgorithm instance
         :param non_negative: Indicator whether only non-negative slippage allowed
-        :param latency: Time between order submitted and filled, in seconds(s)
+        :param latency: Time between order submitted and filled, in second(s)
         :param impact_time: Time between order filled and new equilibrium established, in second(s)
         :param alpha: Exponent of the permanent impact function
         :param beta: Exponent of the temporary impact function

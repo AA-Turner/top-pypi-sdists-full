@@ -1,6 +1,6 @@
 [project]
 name = "garminconnect"
-version = "0.3.22"
+version = "0.3.23"
 description = "Python 3 API wrapper for Garmin Connect"
 authors = [
     { name = "cyberjunky", email = "ron@cyberjunky.nl" },
@@ -108,6 +108,7 @@ module = [
     "test_activity_details",
     "test_demo_security",
     "test_nutrition",
+    "test_personal_records",
     "conftest",
 ]
 disallow_untyped_defs = false

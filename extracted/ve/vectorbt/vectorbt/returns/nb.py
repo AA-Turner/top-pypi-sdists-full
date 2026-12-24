@@ -39,6 +39,9 @@ def get_return_nb(input_value: float, output_value: float) -> float:
         if output_value == 0:
             return 0.0
         return np.inf * np.sign(output_value)
+    if isinstance(input_value, (np.uint8, np.uint16, np.uint32, np.uint64)) and output_value < input_value:
+        # Take the unsigned difference first to avoid wraparound without losing single ticks.
+        return -float(input_value - output_value) / input_value
     return_value = (output_value - input_value) / input_value
     if input_value < 0:
         return_value *= -1
@@ -447,6 +450,8 @@ def omega_ratio_1d_nb(
     numer = np.sum(returns_less_thresh[returns_less_thresh > 0.0])
     denom = -1.0 * np.sum(returns_less_thresh[returns_less_thresh < 0.0])
     if denom == 0.0:
+        if numer == 0.0:
+            return np.nan
         return np.inf
     return numer / denom
 
@@ -618,7 +623,10 @@ def rolling_sortino_ratio_nb(
 
 @njit(cache=True)
 def information_ratio_1d_nb(returns: tp.Array1d, benchmark_rets: tp.Array1d, ddof: int = 1) -> float:
-    """Information ratio of a strategy."""
+    """Information ratio of a strategy.
+
+    Returns NaN if the mean and the standard deviation of the active return are both zero,
+    and signed infinity if only the standard deviation is zero."""
     if returns.shape[0] < 2:
         return np.nan
 
@@ -626,7 +634,9 @@ def information_ratio_1d_nb(returns: tp.Array1d, benchmark_rets: tp.Array1d, ddo
     mean = np.nanmean(active_return)
     std = generic_nb.nanstd_1d_nb(active_return, ddof)
     if std == 0.0:
-        return np.inf
+        if mean == 0.0:
+            return np.nan
+        return np.inf * np.sign(mean)
     return mean / std
 
 

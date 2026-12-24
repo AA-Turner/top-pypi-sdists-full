@@ -109,7 +109,7 @@ class OrderRequestProcessingPool(System.Object, System.IDisposable):
 class ITransactionHandler(QuantConnect.Securities.IOrderProcessor, QuantConnect.Securities.IOrderEventProvider, metaclass=abc.ABCMeta):
     """
     Transaction handlers define how the transactions are processed and set the order fill information.
-    The pass this information back to the algorithm portfolio and ensure the cash and portfolio are synchronized.
+    They pass this information back to the algorithm portfolio and ensure the cash and portfolio are synchronized.
     """
 
     @property
@@ -144,7 +144,7 @@ class ITransactionHandler(QuantConnect.Securities.IOrderProcessor, QuantConnect.
         ...
 
     def exit(self) -> None:
-        """Signal a end of thread request to stop monitoring the transactions."""
+        """Signal an end of thread request to stop monitoring the transactions."""
         ...
 
     def initialize(self, algorithm: QuantConnect.Interfaces.IAlgorithm, brokerage: QuantConnect.Interfaces.IBrokerage, result_handler: QuantConnect.Lean.Engine.Results.IResultHandler) -> None:
@@ -174,7 +174,7 @@ class CancelPendingOrders(System.Object):
 
     def set(self, order_id: int, status: QuantConnect.Orders.OrderStatus) -> None:
         """
-        Adds an order which will be canceled and we want to keep track of it Status in case of fallback
+        Adds an order which will be canceled and we want to keep track of its Status in case of fallback
         
         :param order_id: The order id
         :param status: The order Status, before the cancel request
@@ -185,7 +185,7 @@ class CancelPendingOrders(System.Object):
         """
         Updates an order that is pending to be canceled.
         
-        :param new_status: The new status of the order. If its OrderStatus.Canceled or OrderStatus.Filled it will be removed
+        :param new_status: The new status of the order. If it's OrderStatus.Canceled or OrderStatus.Filled it will be removed
         :param order_id: The id of the order
         """
         ...
@@ -196,6 +196,9 @@ class BrokerageTransactionHandler(System.Object, QuantConnect.Lean.Engine.Transa
 
     LIQUIDATE_FROM_DELISTING_TAG: str = "Liquidate from delisting"
     """The tag used for order events of liquidations triggered by a delisting"""
+
+    MAX_ORDER_EVENT_MESSAGE_LENGTH: int = 1000
+    """Maximum length of an order event message, longer ones are truncated"""
 
     @property
     def _cancel_pending_orders(self) -> QuantConnect.Lean.Engine.TransactionHandlers.CancelPendingOrders:
@@ -338,7 +341,7 @@ class BrokerageTransactionHandler(System.Object, QuantConnect.Lean.Engine.Transa
         ...
 
     def exit(self) -> None:
-        """Signal a end of thread request to stop monitoring the transactions."""
+        """Signal an end of thread request to stop monitoring the transactions."""
         ...
 
     def get_open_orders(self, filter: typing.Callable[[QuantConnect.Orders.Order], bool] = None) -> typing.List[QuantConnect.Orders.Order]:
@@ -352,7 +355,7 @@ class BrokerageTransactionHandler(System.Object, QuantConnect.Lean.Engine.Transa
 
     def get_open_order_tickets(self, filter: typing.Callable[[QuantConnect.Orders.OrderTicket], bool] = None) -> typing.Sequence[QuantConnect.Orders.OrderTicket]:
         """
-        Gets and enumerable of opened OrderTicket matching the specified filter
+        Gets an enumerable of opened OrderTicket matching the specified filter
         
         :param filter: The filter predicate used to find the required order tickets
         :returns: An enumerable of opened OrderTicket matching the specified filter.
@@ -398,7 +401,7 @@ class BrokerageTransactionHandler(System.Object, QuantConnect.Lean.Engine.Transa
 
     def get_order_tickets(self, filter: typing.Callable[[QuantConnect.Orders.OrderTicket], bool] = None) -> typing.Sequence[QuantConnect.Orders.OrderTicket]:
         """
-        Gets and enumerable of OrderTicket matching the specified filter
+        Gets an enumerable of OrderTicket matching the specified filter
         
         :param filter: The filter predicate used to find the required order tickets
         :returns: An enumerable of OrderTicket matching the specified filter.
@@ -411,7 +414,7 @@ class BrokerageTransactionHandler(System.Object, QuantConnect.Lean.Engine.Transa
         
         :param security: The security
         :returns: The projected holdings for the specified security, which is the sum of the current holdings
-        plus the sum of the open orders quantity.
+        plus the sum of the open orders' quantity.
         """
         ...
 
@@ -436,7 +439,7 @@ class BrokerageTransactionHandler(System.Object, QuantConnect.Lean.Engine.Transa
 
     def initialize_transaction_thread(self) -> None:
         """
-        Create and start the transaction thread, who will be in charge of processing
+        Create and start the transaction thread, which will be in charge of processing
         the order requests
         
         
@@ -477,7 +480,7 @@ class BrokerageTransactionHandler(System.Object, QuantConnect.Lean.Engine.Transa
     @overload
     def round_order_prices(self, order: QuantConnect.Orders.Order, security: QuantConnect.Securities.Security) -> None:
         """
-        Rounds the order prices to its security minimum price variation.
+        Rounds the order prices to its security's minimum price variation.
         
         This procedure is needed to meet brokerage precision requirements.
         
@@ -489,7 +492,7 @@ class BrokerageTransactionHandler(System.Object, QuantConnect.Lean.Engine.Transa
     @overload
     def round_order_prices(self, order: QuantConnect.Orders.Order, security: QuantConnect.Securities.Security, combo_is_ready: bool, orders: System.Collections.Generic.Dictionary[QuantConnect.Orders.Order, QuantConnect.Securities.Security]) -> None:
         """
-        Rounds the order prices to its security minimum price variation.
+        Rounds the order prices to its security's minimum price variation.
         
         This procedure is needed to meet brokerage precision requirements.
         

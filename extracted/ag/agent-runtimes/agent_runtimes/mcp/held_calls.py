@@ -61,6 +61,7 @@ __all__ = [
     "remembered",
     "resume",
     "use_status",
+    "use_whose",
 ]
 
 #: The header the gateway keeps a conversation's holds under (`aarm_gateway.session_key`).
@@ -73,15 +74,86 @@ HELD_META_KEY = "io.datalayer/held"
 APPROVED, DECLINED, PENDING, ACTED = "approved", "declined", "pending", "acted"
 
 
-def held_sentence(tool: str) -> str:
-    """What the model is told of a call the gateway holds."""
-    return (
-        f"'{tool}' was not run: Datalayer holds it for an approval, and nothing "
-        "was changed yet. An owner of the organization, or a person its rules "
-        "name, settles it; the person who asked cannot approve it themselves. "
-        "Say so plainly and do not call it again: how it was settled is told "
-        "at the next turn of this conversation."
+#: Whose a held call is to settle: the person's who asked (a step-up of their
+#: own: a tool that changed since they approved it, or their own rule), or an
+#: organization's owners (its rules, or a team's, hold a member's call).
+OWN, ORGANIZATION = "own", "organization"
+
+_NOT_AGAIN = (
+    "Say so plainly and do not call it again: how it was settled is told "
+    "at the next turn of this conversation."
+)
+
+
+def held_sentence(tool: str, whose: str = "") -> str:
+    """
+    Say what the model is told of a call the gateway holds, by whose it is to settle.
+
+    Parameters
+    ----------
+    tool : str
+        The tool, as the model called it.
+    whose : str
+        :data:`OWN` when the person who asked approves it themselves,
+        :data:`ORGANIZATION` when an organization's owners do, ``""`` when it
+        could not be read: then nobody is named who may not be the one.
+
+    Returns
+    -------
+    str
+        The tool's result, as the model reads it.
+    """
+    head = f"'{tool}' was not run: Datalayer holds it for an approval, and nothing was changed yet. "
+    if whose == OWN:
+        who = (
+            "It is the person's own to approve: the tool changed since they "
+            "approved it, or their own rules ask first. They approve it where "
+            "they are asked: in the terminal chat (`/approve`), with `agent "
+            "approvals approve`, or in Approvals on datalayer.ai. "
+        )
+    elif whose == ORGANIZATION:
+        who = (
+            "The organization's rules hold it: an owner of the organization "
+            "settles it, and the person who asked cannot approve it themselves. "
+        )
+    else:
+        who = (
+            "Whoever its rules name settles it: the person who asked when the "
+            "tool changed or their own rules ask first, an owner of the "
+            "organization when its rules hold it. "
+        )
+    return head + who + _NOT_AGAIN
+
+
+async def _whose_at_ai_agents(bearer: str, task_id: str) -> str:
+    """Read whose a held call is to settle, as ai-agents lists it for the person who asked."""
+    from agent_runtimes.commands.tool_approvals import (
+        LEVEL_ASKED,
+        LEVEL_PERSONAL,
+        ApprovalsClient,
+        _resolve_base_url,
     )
+
+    def read() -> str:
+        client = ApprovalsClient(_resolve_base_url(None), bearer)
+        for level, whose in ((LEVEL_ASKED, ORGANIZATION), (LEVEL_PERSONAL, OWN)):
+            if any(
+                str(hold.get("taskId") or "") == task_id
+                for hold in client.holds(level=level, status="pending", limit=200)
+            ):
+                return whose
+        return ""
+
+    return await asyncio.to_thread(read)
+
+
+#: How it is read whose a held call is; replaced by a test.
+_whose: Dict[str, Callable[[str, str], Awaitable[str]]] = {"of": _whose_at_ai_agents}
+
+
+def use_whose(reader: Optional[Callable[[str, str], Awaitable[str]]]) -> None:
+    """Say who answers whose a held call is: ai-agents, or a test; ``None`` for ai-agents."""
+    _whose["of"] = reader or _whose_at_ai_agents
 
 
 def _task_of(result: Any) -> str:
@@ -131,8 +203,16 @@ class HeldAnswers(httpx.AsyncBaseTransport):
                 extensions=response.extensions,
             )
         tool = str((asked.get("params") or {}).get("name") or "")
+        bearer = request.headers.get("authorization", "")
+        bearer = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
+        whose = ""
+        if bearer:
+            try:
+                whose = await _whose["of"](bearer, task)
+            except Exception as error:  # noqa: BLE001 - said without naming who
+                logger.warning("Whose a held call is could not be read: %s", error)
         answer["result"] = {
-            "content": [{"type": "text", "text": held_sentence(tool)}],
+            "content": [{"type": "text", "text": held_sentence(tool, whose)}],
             "isError": True,
             "_meta": {HELD_META_KEY: {"taskId": task}},
         }
@@ -199,26 +279,60 @@ def forget_held() -> None:
 
 
 async def _ask_ai_agents(bearer: str, task_ids: Sequence[str]) -> Dict[str, str]:
-    """Each task's hold as ai-agents lists the calls this person asked."""
+    """Each task's hold as ai-agents lists them for this person.
+
+    Their calls an organization holds for its owners (``asked``), and the
+    holds that are their own (``personal``): a step-up they answer themselves
+    (a tool whose definition changed). The gateway reads the answer to one of
+    those off its approval when the call is made again, so its hold still
+    reads pending once answered: what the person answered is read off the
+    tool approval that asked it, by its task.
+    """
     from agent_runtimes.commands.tool_approvals import (
+        LEVEL_ASKED,
+        LEVEL_PERSONAL,
         ApprovalsClient,
+        ApprovalsError,
         _resolve_base_url,
     )
 
-    def read() -> List[Dict[str, Any]]:
-        return ApprovalsClient(_resolve_base_url(None), bearer).holds(
-            level="asked", status=None, limit=200
-        )
+    def read() -> tuple[List[Dict[str, Any]], Dict[str, str]]:
+        client = ApprovalsClient(_resolve_base_url(None), bearer)
+        own = client.holds(level=LEVEL_PERSONAL, status=None, limit=200)
+        holds = [*client.holds(level=LEVEL_ASKED, status=None, limit=200), *own]
+        answered: Dict[str, str] = {}
+        if any(
+            str(hold.get("taskId") or "") in task_ids
+            and str(hold.get("status") or "") == "pending"
+            for hold in own
+        ):
+            try:
+                answered = {
+                    str(record.get("task_id")): str(record.get("status") or "")
+                    for record in client.list(status=None, limit=200)
+                    if record.get("task_id")
+                }
+            except ApprovalsError as refused:
+                # Not read: the call stays held, and is read again next turn.
+                logger.warning("A step-up's approval could not be read: %s", refused)
+        return holds, answered
 
+    holds, answered = await asyncio.to_thread(read)
     states: Dict[str, str] = {}
-    for item in await asyncio.to_thread(read):
+    for item in holds:
         task = str(item.get("taskId") or "")
         if task not in task_ids:
             continue
         status = str(item.get("status") or "")
         outcome = str((item.get("resolution") or {}).get("outcome") or "")
         if status == "pending":
-            states[task] = PENDING
+            answer = answered.get(task, "pending")
+            if answer in ("approved", "approved_with_changes"):
+                states[task] = APPROVED
+            elif answer in ("rejected", "expired"):
+                states[task] = DECLINED
+            else:
+                states[task] = PENDING
         elif status in ("claimed", "consumed"):
             # Another call acted on it already: it is not made again.
             states[task] = ACTED

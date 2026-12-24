@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import pytest
 import torch
+from gdn_kernel_inputs import chunk_inverses
 
 from attn_gym._backends.arch import cuda_runs_sm100_kernels
+from attn_gym.testing import cumulative_sequence_offsets
 
 pytestmark = pytest.mark.skipif(
     not cuda_runs_sm100_kernels(),
@@ -28,12 +30,11 @@ def _inputs(lens, heads, key_heads, d_k, d_v, dtype, state_dtype, seed=0):
     v = torch.randn(tokens, heads, d_v, device="cuda", generator=gen).to(dtype)
     gate = -0.3 * torch.rand(tokens, heads, device="cuda", generator=gen)
     beta = torch.rand(tokens, heads, device="cuda", generator=gen)
-    cu = torch.tensor([0, *torch.tensor(lens).cumsum(0).tolist()], dtype=torch.int32).cuda()
     state = None
     if state_dtype is not None:
         state = 0.1 * torch.randn(len(lens), heads, d_v, d_k, device="cuda", generator=gen)
         state = state.to(state_dtype)
-    return k, v, gate, beta, cu, state
+    return k, v, gate, beta, cumulative_sequence_offsets(lens), state
 
 
 def _chunks(length):
@@ -58,21 +59,16 @@ def _table(lens, heads, cu, warmup=None):
 
 
 def _run(k, v, gate, beta, cu, lens, state, items, max_ctas=None, op=None):
-    from attn_gym.linear._delta_rule.warpdrive import gdn_recompute, gdn_tinv
+    from attn_gym.linear._delta_rule.warpdrive import gdn_recompute
+    from attn_gym.linear._delta_rule.warpdrive.common import chunk_series_rows
 
     heads, d_k, d_v = gate.shape[1], k.shape[2], v.shape[2]
-    rows = gdn_tinv.tinv_rows(sum(lens), len(lens))
-    tinv = torch.empty(rows, heads, B_T, B_T, dtype=k.dtype, device="cuda")
-    table = torch.empty(rows, 4, dtype=torch.int32, device="cuda")
-    count = torch.empty(1, dtype=torch.int32, device="cuda")
-    gdn_tinv.gdn_tinv(k, gate, beta, cu, tinv, table, count)
-    ckpt_rows = gdn_recompute.checkpoint_rows(sum(lens), len(lens)) + 1  # + a row past the series
+    tinv, _, _ = chunk_inverses(k, gate, beta, cu)
+    ckpt_rows = chunk_series_rows(sum(lens), len(lens), B_T) + 1  # + a row past the series
     ckpt = torch.empty(ckpt_rows, heads, d_v, d_k, dtype=k.dtype, device="cuda")
     ckpt.view(torch.int16).fill_(POISON)
     n_items = torch.tensor([items.shape[0]], dtype=torch.int32, device="cuda")
-    gdn_recompute.gdn_recompute(
-        k, v, gate, tinv, items, n_items, ckpt, state_in=state, max_ctas=max_ctas, op=op
-    )
+    gdn_recompute.gdn_recompute(k, v, gate, tinv, items, n_items, ckpt, state_in=state, max_ctas=max_ctas, op=op)
     return ckpt
 
 
@@ -117,9 +113,7 @@ def _check(ckpt, ref, lens, dtype, skip_before=None):
                 expected = ref[b, c]
                 got = ckpt[row].double()
                 scale = max(expected.abs().max().item(), 1.0)
-                torch.testing.assert_close(
-                    got, expected, atol=atol * scale, rtol=0, msg=f"seq {b} chunk {c}"
-                )
+                torch.testing.assert_close(got, expected, atol=atol * scale, rtol=0, msg=f"seq {b} chunk {c}")
 
 
 @pytest.mark.parametrize(
@@ -230,9 +224,7 @@ def test_gdn_recompute_reuses_one_compile_across_runtime_shapes():
     shapes = [((100,), 2, 1), ((64, 64, 1), 6, 3), ((5000, 1, 17), 16, 16), ((65,) * 33, 3, 1)]
     gdn_recompute.compile_gdn_recompute.cache_clear()
     for lens, heads, key_heads in shapes:
-        k, v, gate, beta, cu, state = _inputs(
-            lens, heads, key_heads, 128, 128, torch.bfloat16, None
-        )
+        k, v, gate, beta, cu, state = _inputs(lens, heads, key_heads, 128, 128, torch.bfloat16, None)
         _run(k, v, gate, beta, cu, lens, state, _table(lens, heads, cu))
     info = gdn_recompute.compile_gdn_recompute.cache_info()
     assert info.currsize == 1, info

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["flit_core >=3.12,<4"]
+requires = ["flit_core >=3.2,<4"]
 build-backend = "flit_core.buildapi"
 
 [project]
@@ -8,10 +8,15 @@ authors = [
     {name = "Fu Hanxi", email = "fuhanxi@espressif.com"}
 ]
 readme = "README.md"
-license = "Apache-2.0 AND MIT"
+license = {file = "LICENSE"}
 classifiers = [
     "Development Status :: 5 - Production/Stable",
-    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 dynamic = ["version", "description"]
 requires-python = ">=3.10"
@@ -57,7 +62,7 @@ idf-build-apps = "idf_build_apps:main.main"
 
 [tool.commitizen]
 name = "czespressif"
-version = "3.1.3"
+version = "3.1.2"
 
 tag_format = "v$version"
 version_scheme = "pep440"
@@ -70,9 +75,6 @@ types_in_changelog = ["BREAKING CHANGE", "feat", "fix", "refactor", "change", "p
 version_files = [
     "idf_build_apps/__init__.py",
 ]
-
-[tool.coverage.paths]
-idf_build_apps = ["idf_build_apps/", "**/idf_build_apps/"]
 
 [tool.pytest.ini_options]
 testpaths = [

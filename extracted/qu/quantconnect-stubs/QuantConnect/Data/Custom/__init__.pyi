@@ -31,7 +31,7 @@ class Quandl(QuantConnect.DataSource.NasdaqDataLink):
 
 class FxcmVolume(QuantConnect.Data.BaseData):
     """
-    FXCM Real FOREX Volume and Transaction data from its clients base, available for the following pairs:
+    FXCM Real FOREX Volume and Transaction data from its client base, available for the following pairs:
         - EURUSD, USDJPY, GBPUSD, USDCHF, EURCHF, AUDUSD, USDCAD,
           NZDUSD, EURGBP, EURJPY, GBPJPY, EURAUD, EURCAD, AUDJPY
         FXCM only provides support for FX symbols which produced over 110 million average daily volume (ADV) during 2013.
@@ -52,7 +52,7 @@ class FxcmVolume(QuantConnect.Data.BaseData):
     def volume(self) -> int:
         """
         Sum of opening and closing Volume for the entire time interval.
-            The volume measured in the QUOTE CURRENCY.
+            The volume is measured in the QUOTE CURRENCY.
         """
         ...
 

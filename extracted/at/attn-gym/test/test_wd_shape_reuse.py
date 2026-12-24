@@ -1,6 +1,6 @@
 """warpdrive GDN/KDA specialization: changing sizes must not recompile.
 
-AGENTS.md (Kernel Specialization for Dynamic Shapes) keeps token, sequence, and head counts out of
+docs/developers/kernel-specialization.md keeps token, sequence, and head counts out of
 compile keys. With the plan pinned, one compiled host per direction must serve every shape class
 (one token, multiples of the 16- and 64-token chunks, other values, chunk edges, empty
 sequences), and a dynamic ``torch.compile`` graph must serve changing sizes without recompiling.
@@ -77,44 +77,31 @@ def test_one_compile_per_direction_serves_every_shape_class(monkeypatch, family:
     # Pin the uncut plan: plans legitimately bucket by shape and select different hosts.
     driver = gdn if family == "gdn" else kda
     num_sm = torch.cuda.get_device_properties().multi_processor_count
-    monkeypatch.setattr(driver.ForwardPlan, "build", lambda *_: driver.ForwardPlan(0, 1, num_sm))
-    monkeypatch.setattr(driver.BackwardPlan, "build", lambda *_: driver.BackwardPlan(0, num_sm))
+    monkeypatch.setattr(driver.ForwardPlan, "build", lambda *_, **__: driver.ForwardPlan(None, 1, num_sm))
+    monkeypatch.setattr(driver.BackwardPlan, "build", lambda *_, **__: driver.BackwardPlan(None, num_sm))
     if family == "kda":
         monkeypatch.setattr(driver, "PREP_TILE_FRACTION", 0.0)
     forward, backward = (
-        (gdn_warmup_forward, gdn_warmup_backward)
-        if family == "gdn"
-        else (kda_warmup_forward, kda_warmup_backward)
+        (gdn_warmup_forward, gdn_warmup_backward) if family == "gdn" else (kda_warmup_forward, kda_warmup_backward)
     )
     compile_fns = (forward._compile_warmup_forward, backward._compile_warmup_backward)
-    if family == "gdn":
-        # GDN launches its gradient kernel outside the warmup bundle.
-        from attn_gym.linear._delta_rule.warpdrive import gdn_bprop
-
-        compile_fns += (gdn_bprop.compile_gdn_bprop,)
     for compile_fn in compile_fns:
         compile_fn.cache_clear()  # count keys from zero; entries reload from disk
 
     chunk = chunk_gdn if family == "gdn" else chunk_kda
     for index, (lengths, heads) in enumerate(SHAPE_CLASSES):
-        inputs = tuple(
-            t.requires_grad_() for t in _inputs(family, sum(lengths), heads, seed=100 + index)
-        )
+        inputs = tuple(t.requires_grad_() for t in _inputs(family, sum(lengths), heads, seed=100 + index))
         offsets = cumulative_sequence_offsets(lengths)
         output, _ = chunk(*inputs, cu_seqlens=offsets, kernel_options=WARPDRIVE)
-        expected, _ = chunk(
-            *(t.detach().float() for t in inputs), cu_seqlens=offsets, impl="reference"
-        )
+        expected, _ = chunk(*(t.detach().float() for t in inputs), cu_seqlens=offsets, impl="reference")
         name = f"{family} output {lengths=} {heads=}"
         assert_matches_low_precision_reference(output, expected, expected, name)
-        assert_relative_rms_within(
-            output, expected, name, max_eps=1e-2 / torch.finfo(torch.bfloat16).eps
-        )
+        assert_relative_rms_within(output, expected, name, max_eps=1e-2 / torch.finfo(torch.bfloat16).eps)
         grads = torch.autograd.grad(output, inputs, torch.ones_like(output))
         assert all(torch.isfinite(grad).all() for grad in grads), (lengths, heads)
 
     infos = [compile_fn.cache_info() for compile_fn in compile_fns]
-    assert [info.hits + info.misses for info in infos[:2]] == [len(SHAPE_CLASSES)] * 2
+    assert [info.hits + info.misses for info in infos] == [len(SHAPE_CLASSES)] * 2
     assert [info.currsize for info in infos] == [1] * len(compile_fns)
 
 
@@ -142,12 +129,8 @@ def test_kda_dynamic_packed_tokens_and_sequence_count_compile_once(fresh_compile
     compiled = torch.compile(_kda_step, backend=counter, fullgraph=True, dynamic=True)
     frames = []
     for index, lengths in enumerate(((64, 32), (15, 0, 81), (100, 37, 1, 64, 30))):
-        inputs = make_kda_test_inputs(
-            sum(lengths), heads=DYNAMIC_HEADS, seed=200 + index, gate_scale=0.69
-        )
-        _assert_compiled_matches_eager(
-            compiled, inputs, cu_seqlens=cumulative_sequence_offsets(lengths)
-        )
+        inputs = make_kda_test_inputs(sum(lengths), heads=DYNAMIC_HEADS, seed=200 + index, gate_scale=0.69)
+        _assert_compiled_matches_eager(compiled, inputs, cu_seqlens=cumulative_sequence_offsets(lengths))
         frames.append(counter.frame_count)
     assert frames == frames[:1] * len(frames), frames
 
@@ -157,9 +140,7 @@ def test_kda_dynamic_dense_batch_and_tokens_compile_once(fresh_compile_cache) ->
     compiled = torch.compile(_kda_step, backend=counter, fullgraph=True, dynamic=True)
     frames = []
     for index, (batch, tokens) in enumerate(((2, 64), (3, 17), (2, 100))):
-        inputs = make_kda_test_inputs(
-            tokens, batch=batch, heads=DYNAMIC_HEADS, seed=300 + index, gate_scale=0.69
-        )
+        inputs = make_kda_test_inputs(tokens, batch=batch, heads=DYNAMIC_HEADS, seed=300 + index, gate_scale=0.69)
         _assert_compiled_matches_eager(compiled, inputs)
         frames.append(counter.frame_count)
     assert frames == frames[:1] * len(frames), frames

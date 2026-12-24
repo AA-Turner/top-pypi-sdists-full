@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "datetime",
+    "logging",
+    "singer_sdk.helpers",
+    "singer_sdk.helpers._state",
+    "singer_sdk.singerlib.catalog",
+}
+
 import logging
 import typing as t
 
@@ -18,7 +26,7 @@ from singer_sdk.helpers._state import (
 from singer_sdk.singerlib.catalog import REPLICATION_FULL_TABLE
 
 if t.TYPE_CHECKING:
-    import datetime
+    import datetime as dt
 
     from singer_sdk.helpers import types
 
@@ -66,12 +74,9 @@ class StreamStateManager:
 
     @property
     def stream_state(self) -> dict:
-        """Get writable state dict for this stream.
+        """Writable state dict for this stream.
 
         A blank state entry will be created if one doesn't already exist.
-
-        Returns:
-            A writable state dict for this stream.
         """
         return get_writeable_state_dict(self.tap_state, self.stream_name)
 
@@ -176,7 +181,7 @@ class StreamStateManager:
 
     def write_replication_key_signpost(
         self,
-        value: datetime.datetime | str | float | None,
+        value: dt.datetime | str | float | None,
         *,
         context: types.Context | None = None,
     ) -> None:
@@ -278,13 +283,11 @@ class StreamStateManager:
         Returns:
             Starting replication value.
         """
-        state = self.get_context_state(context)
+        if replication_method == REPLICATION_FULL_TABLE:
+            return None
 
-        return (
-            get_starting_replication_value(state)
-            if replication_method != REPLICATION_FULL_TABLE
-            else None
-        )
+        state = self.get_context_state(context)
+        return get_starting_replication_value(state)
 
     def is_state_non_resumable(self, context: types.Context | None = None) -> bool:
         """Check if state is non-resumable.

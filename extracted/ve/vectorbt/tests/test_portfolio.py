@@ -1,3 +1,4 @@
+import warnings
 from copy import deepcopy
 from datetime import datetime, timedelta
 
@@ -448,6 +449,22 @@ def test_execute_order_nb():
     assert exec_state == ExecuteOrderState(cash=100.0, position=100.0, debt=0.0, free_cash=100.0)
     assert_same_tuple(
         order_result, OrderResult(size=np.nan, price=np.nan, fees=np.nan, side=-1, status=2, status_info=11)
+    )
+    # Cash doesn't cover a single unit of size_granularity: no zero-size fill (min_size defaults to 0)
+    exec_state, order_result = nb.execute_order_nb(
+        ProcessOrderState(9.0, 0.0, 0.0, 9.0, 30.0, 9.0, 0, 0),
+        nb.order_nb(np.inf, 30, fixed_fees=1, size_granularity=1),
+    )
+    assert exec_state == ExecuteOrderState(cash=9.0, position=0.0, debt=0.0, free_cash=9.0)
+    assert_same_tuple(
+        order_result, OrderResult(size=np.nan, price=np.nan, fees=np.nan, side=-1, status=2, status_info=7)
+    )
+    exec_state, order_result = nb.execute_order_nb(
+        ProcessOrderState(40.0, -1.0, 30.0, -20.0, 50.0, -10.0, 0, 0), nb.order_nb(1, 50, size_granularity=1)
+    )
+    assert exec_state == ExecuteOrderState(cash=40.0, position=-1.0, debt=30.0, free_cash=-20.0)
+    assert_same_tuple(
+        order_result, OrderResult(size=np.nan, price=np.nan, fees=np.nan, side=-1, status=2, status_info=7)
     )
 
     # Calculations
@@ -975,6 +992,20 @@ class TestFromOrders:
             engine=test_engine,
         )
         assert pf.assets().iloc[-1] == 0
+
+    def test_size_granularity_insufficient_cash(self, test_engine):
+        # 3 shares for 91 leave 9 cash, which buys no whole share: no zero-size orders, no fixed fees
+        pf = vbt.Portfolio.from_orders(
+            pd.Series([30.0, 30.0, 30.0]),
+            np.inf,
+            init_cash=100.0,
+            fixed_fees=1.0,
+            size_granularity=1.0,
+            min_size=0.0,
+            engine=test_engine,
+        )
+        record_arrays_close(pf.order_records, np.array([(0, 0, 0, 3.0, 30.0, 1.0, 0)], dtype=order_dt))
+        np.testing.assert_array_equal(pf.cash().values, np.array([9.0, 9.0, 9.0]))
 
     def test_price(self):
         record_arrays_close(
@@ -5065,7 +5096,22 @@ def log_flex_order_func_nb(c, size):
     return -1, nb.order_nothing_nb()
 
 
+@njit
+def lot_order_func_nb(c):
+    return nb.order_nb(np.inf, fixed_fees=1.0, size_granularity=1.0)
+
+
 class TestFromOrderFunc:
+    @pytest.mark.parametrize("test_row_wise", [False, True])
+    def test_size_granularity_insufficient_cash(self, test_row_wise):
+        # order_nb defaults to min_size=0: cash below one lot must not produce zero-size orders or fees
+        pf = vbt.Portfolio.from_order_func(
+            pd.Series([30.0, 30.0, 30.0]), lot_order_func_nb, init_cash=100.0, row_wise=test_row_wise
+        )
+        record_arrays_close(pf.order_records, np.array([(0, 0, 0, 3.0, 30.0, 1.0, 0)], dtype=order_dt))
+        np.testing.assert_array_equal(pf.cash().values, np.array([9.0, 9.0, 9.0]))
+        assert pf.trades.count() == 1
+
     @pytest.mark.parametrize("test_row_wise", [False, True])
     @pytest.mark.parametrize("test_flexible", [False, True])
     def test_one_column(self, test_row_wise, test_flexible):
@@ -10277,6 +10323,81 @@ class TestPortfolio:
         pd.testing.assert_series_equal(pf_grouped.total_profit(), result)
         pd.testing.assert_series_equal(pf_shared.total_profit(), result)
 
+    @pytest.mark.parametrize(
+        "size,price,fees,expected_pnl,expected_factor",
+        [
+            ([1, -1], [9, 11], [0, 0], [1, 1], np.inf),
+            ([1, -1], [10, 10], [0.25, 0.5], [-0.25, -0.5], 0.0),
+            ([-1, 1], [12, 11], [0.5, 0.25], [1.5, -1.25], 1.2),
+            ([1, 0], [9, 10], [0.5, 0], [0.5, 0], np.inf),
+        ],
+    )
+    def test_barwise_execution(self, size, price, fees, expected_pnl, expected_factor):
+        close = pd.Series([10.0, 10.0])
+        pf = vbt.Portfolio.from_orders(close, size=size, price=price, fixed_fees=fees)
+        pnl = nb.barwise_trade_pnl_nb(pf.trades.values, close.to_numpy()[:, None])
+        np.testing.assert_allclose(pnl[:, 0], expected_pnl)
+        np.testing.assert_allclose(pnl.sum(), pf.trades.values["pnl"].sum())
+        np.testing.assert_allclose(pf.trades.barwise_profit_factor(), expected_factor)
+
+    @pytest.mark.parametrize(
+        "close,expected_pnl",
+        [
+            ([10.0, np.nan, 12.0, 11.0], [0.0, 0.0, 2.0, -1.0]),
+            ([10.0, 12.0, np.nan, 11.0], [0.0, 2.0, 0.0, -1.0]),
+        ],
+    )
+    def test_barwise_missing_close(self, close, expected_pnl):
+        close = pd.Series(close)
+        pf = vbt.Portfolio.from_orders(close, size=[1, 0, 0, -1])
+        pnl = nb.barwise_trade_pnl_nb(pf.trades.values, close.to_numpy()[:, None])
+        np.testing.assert_allclose(pnl[:, 0], expected_pnl)
+        np.testing.assert_allclose(pnl.sum(), pf.trades.values["pnl"].sum())
+        np.testing.assert_allclose(pf.trades.barwise_profit_factor(), 2.0)
+
+    def test_barwise_profit_factor(self):
+        # Long 10 units entered at bar 0 and exited at bar 3: bar-wise PnL
+        # is [20, -10, 20], so gross profit is 40 and gross loss is 10,
+        # while the discrete trade itself only wins
+        close = pd.Series([10.0, 12.0, 11.0, 13.0])
+        pf = vbt.Portfolio.from_signals(
+            close,
+            pd.Series([True, False, False, False]),
+            pd.Series([False, False, False, True]),
+            init_cash=100,
+            freq="1D",
+        )
+        np.testing.assert_allclose(pf.trades.barwise_profit_factor(), 4.0)
+        np.testing.assert_allclose(pf.trades.profit_factor(), np.inf)
+
+        # Open trade accrues until the last bar
+        pf = vbt.Portfolio.from_signals(
+            close,
+            pd.Series([True, False, False, False]),
+            init_cash=100,
+            freq="1D",
+        )
+        np.testing.assert_allclose(pf.trades.barwise_profit_factor(), 4.0)
+
+        # Short 10 units: bar-wise PnL is [-20, 10, -20]
+        pf = vbt.Portfolio.from_signals(
+            close,
+            short_entries=pd.Series([True, False, False, False]),
+            short_exits=pd.Series([False, False, False, True]),
+            init_cash=100,
+            freq="1D",
+        )
+        np.testing.assert_allclose(pf.trades.barwise_profit_factor(), 0.25)
+
+        # Grouping offsets column-level PnL within a bar before splitting
+        # into gains and losses, unlike per-column aggregation
+        close2 = pd.DataFrame({"a": [10.0, 12.0, 11.0, 13.0], "b": [10.0, 9.0, 10.5, 9.0]})
+        entries2 = pd.DataFrame(True, index=close2.index, columns=close2.columns)
+        pf2 = vbt.Portfolio.from_signals(close2, entries2, init_cash=100, freq="1D")
+        result = pd.Series(np.array([4.0, 0.6]), index=close2.columns).rename("barwise_profit_factor")
+        pd.testing.assert_series_equal(pf2.trades.barwise_profit_factor(), result)
+        np.testing.assert_allclose(pf2.trades.barwise_profit_factor(group_by=np.array(["g", "g"])), np.inf)
+
     def test_final_value(self):
         result = pd.Series(np.array([99.68951, 95.26858, 101.70822]), index=price_na.columns).rename("final_value")
         pd.testing.assert_series_equal(pf.final_value(), result)
@@ -10405,6 +10526,66 @@ class TestPortfolio:
         pd.testing.assert_frame_equal(pf.asset_returns(group_by=group_by), result)
         pd.testing.assert_frame_equal(pf_grouped.asset_returns(), result)
         pd.testing.assert_frame_equal(pf_shared.asset_returns(), result)
+
+    def test_daily_and_annual_returns_non_uniform_and_bday(self, test_engine):
+        idx_dst = pd.DatetimeIndex(
+            [
+                "2020-02-24 05:00:00+00:00",
+                "2020-02-25 05:00:00+00:00",
+                "2020-02-26 05:00:00+00:00",
+                "2020-03-02 05:00:00+00:00",
+                "2020-03-09 04:00:00+00:00",
+            ]
+        )
+        close = pd.DataFrame(
+            {"GS": [100.0, 101.0, 99.0, 102.0, 103.0], "MSFT": [200.0, 204.0, 202.0, 204.0, 203.0]},
+            index=idx_dst,
+        )
+        entries = pd.DataFrame(
+            {"GS": [True, False, False, False, False], "MSFT": [True, False, False, False, False]},
+            index=idx_dst,
+        )
+        exits = pd.DataFrame({"GS": [False] * 5, "MSFT": [False] * 5}, index=idx_dst)
+        pf_dst = vbt.Portfolio.from_signals(close, entries, exits)
+        pd.testing.assert_frame_equal(
+            pf_dst.daily_returns(engine=test_engine),
+            pf_dst.returns().vbt.resample_apply("1D", vbt.returns.nb.total_return_apply_nb),
+        )
+        pd.testing.assert_frame_equal(
+            pf_dst.annual_returns(engine=test_engine),
+            pf_dst.returns().vbt.resample_apply("365D", vbt.returns.nb.total_return_apply_nb),
+        )
+
+        idx_bday = pd.bdate_range("2020-01-01", periods=10, freq="B")
+        close_bday = pd.DataFrame(
+            {"A": np.linspace(100.0, 109.0, 10), "B": np.linspace(200.0, 191.0, 10)},
+            index=idx_bday,
+        )
+        entries_bday = pd.DataFrame(
+            {"A": [True] + [False] * 9, "B": [True] + [False] * 9},
+            index=idx_bday,
+        )
+        exits_bday = pd.DataFrame({"A": [False] * 10, "B": [False] * 10}, index=idx_bday)
+        pf_bday = vbt.Portfolio.from_signals(close_bday, entries_bday, exits_bday)
+        assert pf_bday.wrapper.freq is None
+        pd.testing.assert_frame_equal(
+            pf_bday.daily_returns(engine=test_engine),
+            pf_bday.returns().vbt.resample_apply("1D", vbt.returns.nb.total_return_apply_nb),
+        )
+        pd.testing.assert_frame_equal(
+            pf_bday.annual_returns(engine=test_engine),
+            pf_bday.returns().vbt.resample_apply("365D", vbt.returns.nb.total_return_apply_nb),
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            stats = pf_bday.stats()
+        messages = [str(w.message) for w in caught]
+        for metric_name in ("sharpe_ratio", "calmar_ratio", "omega_ratio", "sortino_ratio"):
+            assert any(f"Metric '{metric_name}' requires frequency to be set" in msg for msg in messages)
+        assert stats["Period"] == 10
+        assert isinstance(stats["Period"], (int, np.integer))
+        for title in ("Sharpe Ratio", "Calmar Ratio", "Omega Ratio", "Sortino Ratio"):
+            assert title not in stats.index
 
     def test_benchmark_value(self):
         result = pd.DataFrame(
@@ -11014,7 +11195,7 @@ class TestPortfolio:
         )
         pd.testing.assert_frame_equal(
             pf.stats(metrics="total_trades", agg_func=None, settings=dict(trades_type="entry_trades")),
-            pd.DataFrame([2, 2, 2], index=price_na.columns, columns=["Total Trades"]),
+            pd.DataFrame([2, 3, 2], index=price_na.columns, columns=["Total Trades"]),
         )
         pd.testing.assert_frame_equal(
             pf.stats(metrics="total_trades", agg_func=None, settings=dict(trades_type="exit_trades")),
@@ -11022,7 +11203,7 @@ class TestPortfolio:
         )
         pd.testing.assert_frame_equal(
             pf.stats(metrics="total_trades", agg_func=None, settings=dict(trades_type="positions")),
-            pd.DataFrame([2, 2, 2], index=price_na.columns, columns=["Total Trades"]),
+            pd.DataFrame([2, 1, 1], index=price_na.columns, columns=["Total Trades"]),
         )
         pd.testing.assert_series_equal(pf["c"].stats(), pf.stats(column="c"))
         pd.testing.assert_series_equal(pf["c"].stats(), pf_grouped.stats(column="c", group_by=False))
@@ -11035,6 +11216,34 @@ class TestPortfolio:
         assert stats_df.shape == (3, 28)
         pd.testing.assert_index_equal(stats_df.index, pf.wrapper.columns)
         pd.testing.assert_index_equal(stats_df.columns, stats_index)
+
+    def test_stats_trades_type(self):
+        pf = vbt.Portfolio.from_orders(
+            pd.Series([10, 12, 14, 11, 13, 15]), size=[1, 1, -1, -1, 1, np.nan], init_cash=100, freq="1D"
+        )
+        # The two closed exits (PnL 3 and 0) belong to one winning position. The final buy is still open.
+        stats = pf.stats(
+            metrics=["total_trades", "win_rate", "total_trades", "win_rate"],
+            metric_settings=dict(
+                total_trades_1=dict(trades_type="positions", title="Positions"),
+                win_rate_1=dict(trades_type="positions", title="Position Win Rate"),
+            ),
+        )
+        assert stats.to_dict() == {"Total Trades": 3, "Win Rate [%]": 50, "Positions": 2, "Position Win Rate": 100}
+
+    @pytest.mark.parametrize("positional", [False, True])
+    def test_stats_explicit_group_by(self, positional):
+        pf = vbt.Portfolio.from_orders(
+            pd.DataFrame({"A": [10, 12], "B": [10, 8]}), size=[[1, 1], [0, 0]], init_cash=[100, 200], freq="1D"
+        )
+        # Equal and opposite profits cancel when pooled. Their returns on different initial cash balances do not.
+        metrics = [("Default", dict(title="Default", calc_func=["total_return", "mean"]))]
+        for title, group_by in [("Separate", False), ("Pooled", True)]:
+            call = ("total_return", (group_by,)) if positional else ("total_return", (), dict(group_by=group_by))
+            metrics.append((title, dict(title=title, calc_func=[call, "mean"])))
+        expected = {"Default": 0.005, "Separate": 0.005, "Pooled": 0}
+        for order in [metrics, metrics[::-1]]:
+            assert pf.stats(metrics=order).to_dict() == pytest.approx(expected)
 
     def test_returns_stats(self):
         pd.testing.assert_series_equal(
@@ -11188,3 +11397,121 @@ def test_best_worst_trade_pct_incl_open(incl_open):
         np.testing.assert_allclose(actual, expected)
         if incl_open:
             assert not np.isclose(actual, getattr(trades.closed.returns, reducer)() * 100)
+
+
+def test_get_positions_unsorted_columns():
+    """get_positions_nb must aggregate via col_map indices rather than raw array slices."""
+    close = pd.DataFrame(
+        {
+            "a": [10.0, 11.0, 12.0, 10.0, 15.0],
+            "b": [100.0, 90.0, 80.0, 70.0, 60.0],
+            "empty": [1.0, 1.0, 1.0, 1.0, 1.0],
+            "c": [50.0, 45.0, 40.0, 35.0, 30.0],
+        },
+        index=pd.date_range("2020-01-01", periods=5, freq="D"),
+    )
+    # Column "a": one 2-trade long position (bars 0..2), then one 1-trade long position (bars 3..4).
+    # Column "b": one 1-trade short position (bars 0..1), then one 2-trade long position (bars 2..4).
+    # Column "empty": no trades.
+    # Column "c": two 1-trade short positions (bars 0..1, bars 2..4).
+    size = pd.DataFrame(
+        {
+            "a": [1.0, 1.0, -2.0, 1.0, -1.0],
+            "b": [-2.0, 2.0, 1.0, 1.0, -2.0],
+            "empty": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "c": [-1.0, 1.0, -3.0, 0.0, 3.0],
+        },
+        index=close.index,
+    )
+    pf = vbt.Portfolio.from_orders(close, size, fees=0.001, fixed_fees=0.5, init_cash=1000.0)
+    entry_trades = pf.entry_trades
+    expected_positions = vbt.Positions.from_trades(entry_trades)
+
+    # Interleave trades chronologically by entry_idx so trades of the same column and
+    # same position are separated by records from other columns.
+    order = np.argsort(entry_trades.records_arr["entry_idx"], kind="stable")
+    interleaved_records = entry_trades.records_arr[order].copy()
+    assert not vbt.records.nb.is_col_sorted_nb(interleaved_records["col"])
+    before = interleaved_records.copy()
+
+    col_map = vbt.records.nb.col_map_nb(interleaved_records["col"], close.shape[1])
+    actual_nb = nb.get_positions_nb(interleaved_records, col_map)
+    record_arrays_close(actual_nb, expected_positions.records_arr)
+
+    actual_dispatch = dispatch.get_positions(interleaved_records, col_map, engine="auto")
+    record_arrays_close(actual_dispatch, expected_positions.records_arr)
+
+    interleaved_trades = vbt.EntryTrades(entry_trades.wrapper, interleaved_records, close=close)
+    actual_positions = vbt.Positions.from_trades(interleaved_trades)
+    record_arrays_close(actual_positions.records_arr, expected_positions.records_arr)
+    pd.testing.assert_frame_equal(actual_positions.records_readable, expected_positions.records_readable)
+    np.testing.assert_array_equal(interleaved_records, before)
+
+
+def test_get_positions_single_trade_interleaved():
+    """Single-trade positions separated by another column must not absorb foreign trades."""
+    close = pd.DataFrame(
+        {"a": [10.0, 12.0, 10.0, 15.0], "b": [100.0, 50.0, 50.0, 50.0]},
+        index=pd.date_range("2020-01-01", periods=4, freq="D"),
+    )
+    size = pd.DataFrame(
+        {"a": [1.0, -1.0, 1.0, -1.0], "b": [-2.0, 2.0, 0.0, 0.0]},
+        index=close.index,
+    )
+    pf = vbt.Portfolio.from_orders(close, size, init_cash=1000.0)
+    exit_trades = pf.exit_trades
+    expected_positions = vbt.Positions.from_trades(exit_trades)
+
+    # Put column "b"'s short trade strictly between column "a"'s two single-trade long positions.
+    interleaved_records = exit_trades.records_arr[[0, 2, 1]].copy()
+    interleaved_trades = vbt.ExitTrades(exit_trades.wrapper, interleaved_records, close=close)
+    actual_positions = vbt.Positions.from_trades(interleaved_trades)
+    record_arrays_close(actual_positions.records_arr, expected_positions.records_arr)
+
+
+def test_get_positions_non_monotonic_col_idxs():
+    """get_positions_nb must follow col_map order even when raw indices are non-monotonic."""
+    close = pd.DataFrame(
+        {"a": [10.0, 11.0, 12.0], "b": [20.0, 18.0, 16.0]},
+        index=pd.date_range("2020-01-01", periods=3, freq="D"),
+    )
+    size = pd.DataFrame(
+        {"a": [1.0, 2.0, -3.0], "b": [-1.0, -2.0, 3.0]},
+        index=close.index,
+    )
+    pf = vbt.Portfolio.from_orders(close, size, fees=0.002, init_cash=1000.0)
+    entry_trades = pf.entry_trades
+    expected = vbt.Positions.from_trades(entry_trades).records_arr
+
+    # Reverse the trade order inside each column in the raw array, while col_map points
+    # to them in ascending-id order (non-monotonic raw indices: [1, 0] and [3, 2]).
+    reordered = entry_trades.records_arr[[1, 0, 3, 2]].copy()
+    col_map = (np.array([1, 0, 3, 2], dtype=np.int64), np.array([2, 2], dtype=np.int64))
+    actual = nb.get_positions_nb(reordered, col_map)
+    record_arrays_close(actual, expected)
+
+
+def test_fill_position_record_from_idxs_matches_fill_position_record():
+    """fill_position_record_from_idxs_nb must match fill_position_record_nb across all fields."""
+    close = pd.DataFrame(
+        {"a": [10.0, 11.0, 12.0, 15.0], "b": [50.0, 45.0, 40.0, 35.0]},
+        index=pd.date_range("2020-01-01", periods=4, freq="D"),
+    )
+    size = pd.DataFrame(
+        {"a": [1.0, 2.0, 1.5, -4.5], "b": [-1.0, -2.0, 3.0, 0.0]},
+        index=close.index,
+    )
+    pf = vbt.Portfolio.from_orders(close, size, fees=0.002, fixed_fees=0.5, init_cash=1000.0)
+    trades = pf.entry_trades.records_arr
+
+    # Interleave so column "a"'s 3 trades sit at non-contiguous indices.
+    order = np.argsort(trades["entry_idx"], kind="stable")
+    interleaved = trades[order].copy()
+    tidxs_a = np.flatnonzero(interleaved["col"] == 0).astype(np.int64)
+    assert len(tidxs_a) == 3
+
+    expected = np.empty(1, dtype=vbt.portfolio.enums.trade_dt)
+    actual = np.empty(1, dtype=vbt.portfolio.enums.trade_dt)
+    nb.fill_position_record_nb(expected[0], 7, interleaved[tidxs_a])
+    nb.fill_position_record_from_idxs_nb(actual[0], 7, interleaved, tidxs_a)
+    record_arrays_close(actual, expected)

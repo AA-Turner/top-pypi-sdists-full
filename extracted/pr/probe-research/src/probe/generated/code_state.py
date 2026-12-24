@@ -15,14 +15,24 @@ this (an older one replaces the whole record and files a diff as `other`). Then,
    themselves. The answer holds the sections sent and the `content_hash` of the merged record, never another writer's
    sections. The keys of `code`:
    - `snapshot_id`: a new id for each snapshot; the diffs and the row below carry the same one.
+   - `folder_id`: a short hash that tells the launch folder from every other (`sdk/capture/code/diff/DESIGN.md`), with
+     git or without. Absent from an older client.
    - `vcs` (`git`; left out when the folder is not in git), `remote` (fetchable, no login in it), `base_commit` (what
      the diff applies to; left out when there is none), `head`, `branch`, `folder` (where in the repository the run
      started), `tree_id`.
    - `diff_sha256`: the sha256 of the stored file (the gzip, not the text); left out when nothing changed or the diff
      is not sent.
    - `changed_files`: `[{path, status, old_path, size_bytes, not_saved}]`. `status` is `added`, `modified`, `deleted`
-     or `renamed`; `old_path` only on a rename; `not_saved` says why the diff does not hold the file (`over 1 MB`).
+     or `renamed`; `old_path` only on a rename; `not_saved` says why the diff does not hold the file (`over 1 MB`;
+     `not compared with the commit`: of the same size, so it may be unchanged, and too large to read in time), and
+     then the state is `changes_not_saved`, unless the entry has `is_optional`: a new key file, code a tool generated, or
+     what is new outside the launch folder and is no code (a config or a notebook there warns when the command names it).
+     An entry whose `path` is `.`, or a submodule's own `path`, speaks for that whole repository (`62 MB, over 50 MB`;
+     `reading the changes took over 10 s`: its commit is here, what differed from it is not known, `CHANGES_NOT_READ`).
+     `is_repository`: nothing of the repository at `path` was saved, its commit included (`timeout`); a restore says so.
    - `submodules`: `[{path, remote, base_commit, head, diff_sha256}]`, each a commit and a diff of its own (D69).
+   - `is_unanswered`: true, with no `base_commit`, when a job could not ask Probe what code its run has. Any other code
+     of the run wins over it, whichever lands first.
 2. The diffs the record names, each a normal upload: `POST /v1/runs/{run}/artifacts/uploads`, the PUT, then
    `/v1/artifacts/{id}/confirm` (or their `many` forms). Registering one by `uri` is refused. `kind` is
    `code_diff`, `name` is `build_code_diff_name`, the body is a gzipped `git diff --binary` with mtime 0 (so a retry has
@@ -32,11 +42,27 @@ this (an older one replaces the whole record and files a diff as `other`). Then,
    way, with `meta.path` and no `submodule_path`. The record does not name it.
 4. The snapshot row: `POST /v1/runs/{run}/artifacts`, `kind` `code_snapshot`, `name` `code-snapshot`, `is_reference`
    true, `uri` `probe-snapshot:<snapshot_id>` (the same uri again updates the row in place), and `meta` with
-   `snapshot_id`, `folder` (alerts are batched by it), the commit keys above and
-   `code_state: {state, reason, checked}`. The server warns when it lands, so open every upload before it: a named diff
-   with no open upload reads as not saved. Until it lands the state is read off the record: `tracked` (not checked with
-   the remote) with a `base_commit`, else `git_unreadable` with a `vcs`, else `not_tracked`; and a named diff that is
-   not there reads as on its way until the run has ended.
+   `snapshot_id`, `folder_id` and `folder` (alerts are batched by both), the commit keys above and
+   `code_state: {state, reason, checked}`, with `set_by_hand` true when a person or an agent named the git details. The
+   server warns when it lands, so open every upload before it: a named diff with no open upload reads as not saved.
+   Until it lands the state is read off the record, and never as `tracked`: with a `base_commit`, `changes_uploading`
+   until the run has ended and then `not_checked`; else `git_unreadable` with a `vcs`, else `not_tracked`.
+
+Git details set by hand (D66, D67: `probe snapshot RUN --repo URL --commit SHA`, `--git FOLDER`, `PROBE_GIT_*`) are the
+same record and row under a new `snapshot_id`, with `set_by_hand` true in the state. The client compares the files with
+the commit first; the server never contacts a remote a client names. All the same: `tracked`. Some differ: `differs`, the
+count and names as the reason, each also in `changed_files` with a `not_saved`. Not possible to compare: `not_checked`,
+a warning, the reason why (`CHECK_PENDING` while the client is still asking: told only if the run ends like that); or
+`set_by_hand`, no warning, when somebody named the commit for this very run and its repository cannot be read from
+there. The record keeps `files` (names, sizes, git hashes), so a later command can compare again. The server writes
+`set_by` into the state of a row it stores: whoever sent it last, never what a client says. A `remote` that holds a
+password where git reads none (`has_misplaced_login`) is dropped, by both.
+
+   `not_tracked` with a reason can still name a commit: most of the folder's code (ten files or more, and more than git
+   and its submodules track there) was never added to git, so the commit and the edits of tracked files are recorded and
+   its new files are only named. `tracked` can carry a reason too (a remote Probe does not fetch from, `http://`: a
+   restore needs a clone by hand; a clone nobody added, whose remote is never asked). A remote that is a folder is
+   `not_pushed`: nobody else has it.
 
 A path (`submodules[].path`, `meta.submodule_path`, `meta.path`) starts at the repository's root; send it through
 `clean_repo_path`. The server does the same (a leading `./` and a trailing `/` go), and what is still not inside the
@@ -44,7 +70,7 @@ repository depends on where it is. In a record, never refused for it: that submo
 `dropped_path`), the rest of the record is stored, and the run warns `changes_not_saved` with the path in the reason. On
 a diff: that one upload is refused (422). Whoever restores checks `is_safe_repo_path` again before writing anything.
 
-A diff over `MAX_CODE_DIFF_BYTES` is refused (413), so do not send it: leave its `diff_sha256` out, of `code` or of that
+The diffs of one run stay under `MAX_CODE_DIFF_BYTES` together. One over it is refused (413), so do not send it: leave its `diff_sha256` out, of `code` or of that
 one submodule, send the others, and record the state `changes_not_saved` with the size as the reason (`62 MB, over 50 MB`;
 `libs/layers: 62 MB, over 50 MB`). A state that already warns (`not_pushed`) stays, with that text added to its reason.
 
@@ -52,29 +78,50 @@ A diff rebuilt against another base (D81) goes the same way under the same name:
 `base_commit` and `diff_sha256`. Readers use only a diff whose hash the record names, so the old one is never applied
 to the new commit.
 
-What a client reads: `code_state` on the run (`{state, reason, checked, is_warning, text, fix}`), never the row's own
-`meta`: only the server knows whether the diffs arrived. `probe run check` must read it: a warning
-means git cannot rebuild the code (say its `text` and `fix`), `changes_uploading` that it is not known yet. `GET /v1/runs/{run}/reproduce` lists the diffs in the order to apply, each with the
-folder to apply it in (`apply_in`)."""
+What a client reads: `code_state` on the run (`{state, reason, checked, set_by_hand, set_by, is_warning, text, fix}`),
+never the row's own `meta`: only the server knows whether the diffs arrived. `probe run check` must read it: a warning
+means git cannot rebuild the code (say its `text` and `fix`), `changes_uploading` that it is not known yet.
+`GET /v1/runs/{run}/reproduce` lists the diffs in the order to apply, each with the folder to apply it in
+(`apply_in`)."""
 
 from __future__ import annotations
 
 import re
+import shlex
+from collections.abc import Mapping
 from typing import Any
 
 #: The keys of the snapshot row's `meta`; `SNAPSHOT_ID_KEY` is also in the record's `code` section and on each
 #: `code_diff` row, so the three always describe one snapshot (D79).
 CODE_STATE_KEY = "code_state"
 SNAPSHOT_ID_KEY = "snapshot_id"
+#: Which folder the run started in (`folder` is only its place in the repository): the runs one alert speaks for share it.
+FOLDER_ID_KEY = "folder_id"
+#: In the state, true when a person or an agent named the git details; absent otherwise.
+SET_BY_HAND_KEY = "set_by_hand"
+#: In the stored state, who sent those details: the server writes it.
+SET_BY_KEY = "set_by"
 #: The sha256 of the stored diff file, on the snapshot row and in the record's `code`; None when nothing changed.
 DIFF_SHA256_KEY = "diff_sha256"
 #: On a `code_diff` row that is one held-back file's own patch (`probe run allow-file`): that file's path.
 DIFF_PATH_KEY = "path"
+#: Beside it when that path itself held a key: the path the run lists the file under, the key in it hidden.
+LISTED_AS_KEY = "listed_as"
 #: In the record's `code`: the submodules. On a `code_diff` row that is one submodule's diff: that submodule's path.
 SUBMODULES_KEY = "submodules"
 SUBMODULE_PATH_KEY = "submodule_path"
 #: On a submodule in a stored record: the path the server dropped, as it leaves the repository.
 DROPPED_PATH_KEY = "dropped_path"
+
+#: In place of a stored `remote` that held a password, in the record's `code`, one of its submodules, or the row's meta.
+DROPPED_REMOTE_KEY = "dropped_remote"
+#: Why such a run warns: nothing says any more where its commit is.
+REMOTE_NOT_SAVED = "its remote's address may hold a password, so it was not saved: take it out, or write it as ssh://"
+
+#: In the `code` of a job Probe did not answer when it asked what code the run has: any other code of the run wins over it.
+UNANSWERED_KEY = "is_unanswered"
+#: On a `code_snapshot` row whose changes git had no time for at the start, once a second read found out what it could.
+READ_AGAIN_KEY = "is_read_again"
 
 #: The artifact kind of a stored diff: a gzipped `git diff --binary` against the snapshot's base commit.
 CODE_DIFF_KIND = "code_diff"
@@ -86,10 +133,16 @@ NOT_TRACKED = "not_tracked"
 NOT_PUSHED = "not_pushed"
 GIT_UNREADABLE = "git_unreadable"
 DIFFERS = "differs"
+#: Somebody named the commit for this very run, and the machine asked could not read its repository (D67).
 SET_BY_HAND = "set_by_hand"
+#: A commit nobody compared with what ran: the answer is still to come, or what stopped the comparison can be fixed.
+NOT_CHECKED = "not_checked"
 #: The commit is there and what was changed on top of it is not: a diff over the cap (the client says so, with the
 #: size as the reason), or one the record names and nobody stored (the server says so).
 CHANGES_NOT_SAVED = "changes_not_saved"
+#: Only the server says it, of a run whose Probe is from before commit + diff snapshots: it sent copies of the code
+#: files, which are no longer stored (`app/files/artifacts/capture/old_copies`).
+OLD_CLIENT = "old_client"
 #: Only the server says it, while a diff's upload is open; a client never stores it.
 CHANGES_UPLOADING = "changes_uploading"
 
@@ -104,27 +157,105 @@ STATE_WORDS = {
     GIT_UNREADABLE: "code not tracked: git could not be read",
     DIFFERS: "code differs from its commit",
     SET_BY_HAND: "commit set by hand, not checked",
+    NOT_CHECKED: "code not tracked: its commit is not checked",
     CHANGES_NOT_SAVED: "code not tracked: its changes were not saved",
+    OLD_CLIENT: "code not tracked: update Probe",
     CHANGES_UPLOADING: "changes still uploading",
 }
 
-#: The states that warn until fixed, each with what fixes it before `probe snapshot RUN` records the code again.
-_FIXES = {
-    NOT_TRACKED: "put the code in git, commit and push it",
-    NOT_PUSHED: "push the commit",
-    GIT_UNREADABLE: "make git work there and push the commit",
-    DIFFERS: "commit and push the code that ran",
-    CHANGES_NOT_SAVED: "commit and push the changes",
-}
-WARNING_STATES = frozenset(_FIXES)
+#: A client's `NOT_CHECKED` reason while its own question to the repository is still open.
+CHECK_PENDING = "not checked yet"
 
+#: The states that warn until fixed, each with what fixes it. `{here}` records the code again from its folder, `{named}`
+#: names a commit that is somewhere else.
+_FIXES = {
+    NOT_TRACKED: "commit and push the code, then run {here} in its folder. If git has it elsewhere, run {named}",
+    NOT_PUSHED: "push the commit, then run {here} in that folder",
+    GIT_UNREADABLE: "make git work there, then run {here} in that folder. If git has the code elsewhere, run {named}",
+    DIFFERS: "commit and push the code that ran, then run {named} with that commit",
+    NOT_CHECKED: "run {here} in its folder",
+    CHANGES_NOT_SAVED: "commit and push the changes, then run {here} in that folder",
+    OLD_CLIENT: "run `probe update`, then run {here} in its folder",
+}
+#: Why a file was held back, as a changed file's `not_saved`: a possible key, or one nobody could rule out.
+POSSIBLE_KEY = "possible key"
+NOT_CHECKABLE = "could not be checked for keys"
+NOT_CHECKED_IN_TIME = "not checked for keys in time"
+_HELD_WORDS = frozenset({POSSIBLE_KEY, NOT_CHECKABLE, NOT_CHECKED_IN_TIME})
+#: `CHANGES_NOT_SAVED` for a held file: never "commit and push", which would publish the key. Each command runs as shown.
+_FIX_HELD = (
+    'if {file} holds no real key, run `probe run allow-file {run} {path} --why "..."` in its folder; if it does, run '
+    "`probe run allow-file {run} {path} --skip`"
+)
+#: The same where other changes are missing too.
+_FIX_HELD_AND_OTHERS = "commit and push the other changes, then run {here} in that folder. Then, " + _FIX_HELD
+#: `NOT_TRACKED` with a reason. No `git add .`: it would add a `.env` git was never told to ignore.
+_ADD_FILES = (
+    '`git add` the code files, `git commit -m "add code"` and `git push`, then run {here} in that folder. If git has it '
+    "elsewhere, run {named}"
+)
+#: In a `CHANGES_NOT_SAVED` reason: a file git never had, so often data nobody wants in it.
+NEW_FILE_OVER_1_MB = "new file over 1 MB"
+#: Why such a file, and any other of that size, is not saved, as a changed file's `not_saved`.
+OVER_1_MB = "over 1 MB"
+#: Of a large file whose time stamp differs, whose size does not, and that nobody had the time to read. A
+#: `CHANGES_NOT_SAVED` reason that starts with it names only such files: nothing says that they changed.
+NOT_COMPARED = "not compared with the commit"
+_FIX_NOT_COMPARED = (
+    "run `git status` in that folder, which compares them, commit and push what it lists, then run {here} there"
+)
+#: Starts the reason, and a changed file's `not_saved`, of a repository whose changes git had no time to list: its commit is
+#: recorded, and nobody knows what differed from it (`reading the changes took over 10 s`).
+CHANGES_NOT_READ = "reading the changes took over"
+#: The reason of `GIT_UNREADABLE`, and a changed file's `not_saved`, of a repository git had no time to open.
+GIT_TIMEOUT = "timeout"
+#: A changed file's `not_saved`: it was read later than the run's start, and its time says that it may have changed since.
+CHANGED_AFTER_START = "changed after the start"
+#: The folder holds other code by now: recording it as it is would say that this ran.
+_FIX_CHANGED_AFTER_START = "put back the code that ran, commit and push it, then run {here} in that folder"
+_FIX_NEW_LARGE_FILE = "commit and push the changes, or list the data in `.probeignore`, then run {here} in that folder"
+#: The same for a commit named by hand: there may be no folder to run anything in.
+_FIXES_BY_HAND = {
+    NOT_PUSHED: "push the commit, then run {named} again",
+    NOT_CHECKED: "where git can read that repository, run {named}",
+}
+#: The same where the run has a commit, so what git could not read is a submodule: no commit named here says what it was.
+_FIX_UNREADABLE_SUBMODULE = "make git work there, then run {here} in that folder"
+WARNING_STATES = frozenset(_FIXES)
+#: The longest named command a fix spells out; a longer one says URL and SHA.
+_MAX_NAMED_CHARS = 200
+_PLAIN_REMOTE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~%+@:/-]*")
+_FULL_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 #: What no path in a repository is: absolute, with a backslash or a drive (`C:/`), or with an empty, `.`, `..` or `.git`
 #: part. Matched without case, by Python and by Postgres (`!~*`) alike; no brace in it, as some SQL is a format string.
 UNSAFE_PATH_PATTERN = r"^[a-z]:/|\\|(^|/)(\.|\.\.|\.git)?(/|\Z)"
 _UNSAFE_PATH = re.compile(UNSAFE_PATH_PATTERN, re.IGNORECASE)
 
+#: `helper::address` names a git helper, which may repeat; the address after it is one like any other.
+HELPER_PREFIX = re.compile(r"\A(?:[A-Za-z0-9][\w+.-]*::)+")
+#: A URL's scheme and the login git reads in it (`clean_remote` drops that one).
+_URL_START = re.compile(r"[A-Za-z][\w+.-]*://(?:[^/\s]*@)?")
+#: A password where git reads none. In ssh's short form (`user:TOKEN@host:team/repo`), with an email as the user
+#: (`me@corp.com:TOKEN@github.com:team/repo`), or with the scheme forgotten (`x:TOKEN@host/team/repo`): text after the first
+#: `:` and before a second `host:`, or before `host/` when no path can stand there. An `@` in a path is none: after a user
+#: (`git@host:team/repo@v2`), an ssh config's alias (`work:team/repo@v2/sub`), `~` (`gl:~me@corp.com/repo`) or a drive (`C:/`).
+_WEB_HOST = r"@[^/@:]+\.[A-Za-z]{2,}/[^/]+/"
+_SHORT_FORM_LOGIN = re.compile(
+    rf"(?![A-Za-z]:[/\\])(?:[^@/:]+@)?[^@/:]*:(?:.*@[^/@:]+:|(?!~)[^/]*{_WEB_HOST})"
+    rf"|(?![A-Za-z]:[/\\])[^@/:]*:(?!~)(?:[^/]*@[^/@:]+/|.*{_WEB_HOST})",
+    re.S,
+)
+#: The same in a URL, where a `/` in the password hides it from git: `https://user:TO/KEN@host/repo`. Not a port.
+_URL_LOGIN = re.compile(r"(?!\[)[^@/:]*:(?!\d*(?:[/?#]|\Z)).*?@[^/@:]+[:/]", re.S)
+
 #: The longest client-written reason a reader shows.
 REASON_MAX_CHARS = 200
+#: Files left out of the diff a reason names; the record names all.
+_SHOWN_FILES = 3
+#: The path in `changed_files` of what is said of no single file: "3 more new files outside the launch folder".
+NO_SINGLE_FILE = "."
+#: The longest path a fix spells out in a command.
+_TYPED_PATH_CHARS = 50
 #: How many dropped submodule paths a reason names, and how much of each.
 _SHOWN_PATHS = 2
 _SHOWN_PATH_CHARS = 80
@@ -139,6 +270,14 @@ def build_code_diff_name(snapshot_id: str, path: str | None = None, *, submodule
     if submodule_path is not None:
         return f"code-diff/{snapshot_id}/submodules/{submodule_path}.diff.gz"
     return f"code-diff/{snapshot_id}/{'files/' + path if path is not None else 'code'}.diff.gz"
+
+
+def get_listed_path(meta: Any) -> str | None:
+    """Of a held file's own diff (its row's `meta`): the path the run's record lists that file under."""
+    if not isinstance(meta, dict):
+        return None
+    path = meta.get(LISTED_AS_KEY) or meta.get(DIFF_PATH_KEY)
+    return path if isinstance(path, str) else None
 
 
 def is_safe_repo_path(path: Any) -> bool:
@@ -156,9 +295,37 @@ def clean_repo_path(path: Any) -> str | None:
     return path if is_safe_repo_path(path) else None
 
 
+def has_misplaced_login(remote: Any) -> bool:
+    """Whether a remote carries a password where git reads none: it is never stored or shown."""
+    if not isinstance(remote, str):
+        return False
+    address = HELPER_PREFIX.sub("", remote.strip(), count=1)
+    start = _URL_START.match(address)
+    pattern, rest = (_SHORT_FORM_LOGIN, address) if start is None else (_URL_LOGIN, address[start.end() :])
+    return pattern.match(rest) is not None
+
+
+def drop_misplaced_logins(code: Mapping[str, Any]) -> dict[str, Any]:
+    """A record's `code`, or a snapshot row's meta, with `DROPPED_REMOTE_KEY` for each remote that holds a password, its
+    submodules' too."""
+    cleaned = dict(code)
+    if has_misplaced_login(cleaned.get("remote")):
+        del cleaned["remote"]
+        cleaned[DROPPED_REMOTE_KEY] = True
+    if isinstance(modules := cleaned.get(SUBMODULES_KEY), list):
+        cleaned[SUBMODULES_KEY] = [drop_misplaced_logins(module) if isinstance(module, dict) else module for module in modules]
+    return cleaned
+
+
+def _has_dropped_remote(code: Mapping[str, Any]) -> bool:
+    modules = code.get(SUBMODULES_KEY)
+    found = [code, *(modules if isinstance(modules, list) else [])]
+    return any(isinstance(part, dict) and part.get(DROPPED_REMOTE_KEY) is True for part in found)
+
+
 def read_code_state(meta: Any) -> dict[str, Any] | None:
-    """`{state, reason, checked}` of a snapshot row's meta; None when it has none or a state no client stores (an older
-    or newer client). `checked` is False when the remote did not answer, None when nothing says."""
+    """`{state, reason, checked}` of a snapshot row's meta, and `set_by_hand` when it says so; None when it has none or a
+    state no client stores (an older or newer client). `checked` is False when the remote did not answer, None when nothing says."""
     found = meta.get(CODE_STATE_KEY) if isinstance(meta, dict) else None
     if not isinstance(found, dict) or not isinstance(found.get("state"), str):
         return None
@@ -166,7 +333,11 @@ def read_code_state(meta: Any) -> dict[str, Any] | None:
         return None
     reason, checked = found.get("reason"), found.get("checked")
     reason = _clean_text(reason, REASON_MAX_CHARS) if isinstance(reason, str) else None
-    return {"state": found["state"], "reason": reason or None, "checked": checked if isinstance(checked, bool) else None}
+    state = {
+        "state": found["state"], "reason": reason or None, "checked": checked if isinstance(checked, bool) else None,
+        **({SET_BY_HAND_KEY: True} if found.get(SET_BY_HAND_KEY) is True else {}),
+    }  # fmt: skip
+    return apply_dropped_remote(state, _has_dropped_remote(meta))
 
 
 def apply_diff_state(found: dict[str, Any] | None, diff_state: str | None) -> dict[str, Any] | None:
@@ -194,28 +365,191 @@ def apply_dropped_paths(found: dict[str, Any] | None, dropped: Any) -> dict[str,
     return _add_reason(found, f"submodule path not inside the repository: {shown}{more}")
 
 
+def apply_dropped_remote(found: dict[str, Any] | None, is_dropped: bool) -> dict[str, Any] | None:
+    """The state of a run one of whose remotes was not stored (`DROPPED_REMOTE_KEY`): always a warning."""
+    if found is None or not is_dropped or REMOTE_NOT_SAVED in (found["reason"] or ""):
+        return found
+    if not is_code_warning(found["state"]):
+        found = {**found, "state": NOT_CHECKED, "reason": None, "checked": False}
+    return _add_reason(found, REMOTE_NOT_SAVED)
+
+
 def _add_reason(found: dict[str, Any], reason: str) -> dict[str, Any]:
     return {**found, "reason": "; ".join(filter(None, [found["reason"], reason]))}
 
 
 def _clean_text(text: str, max_chars: int) -> str:
-    """One line, with no backtick to end the code it may stand beside."""
-    return " ".join(text.replace("`", "'").split())[:max_chars]
+    """One line of printing characters (no colour code, no right-to-left mark), with no backtick to end the code it
+    may stand beside."""
+    shown = "".join(char for char in text.replace("`", "'") if char.isprintable() or char.isspace())
+    return " ".join(shown.split())[:max_chars]
+
+
+def _read_list(code: Mapping[str, Any], key: str) -> list[Any]:
+    """A list a client wrote, or none when it wrote something else there."""
+    value = code.get(key)
+    return value if isinstance(value, list) else []
+
+
+def has_only_files_left_out(code: Any) -> bool:
+    """Whether what a `changes_not_saved` snapshot lacks is single files its `changed_files` names, every diff being
+    there: a warning. Else a whole diff was never sent (too large, or no time to read the changes), or a whole repository was
+    not saved. `code` is the record's section or the row's meta."""
+    if not isinstance(code, dict):
+        return False
+    modules = {str(entry.get("path")): entry for entry in _read_list(code, SUBMODULES_KEY) if isinstance(entry, dict)}
+    has_file_left_out = False
+    for file in _read_list(code, "changed_files"):
+        if not isinstance(file, dict):
+            continue
+        if file.get("not_saved"):
+            if file.get("is_repository") or str(file["not_saved"]).startswith(CHANGES_NOT_READ):
+                return False
+            has_file_left_out |= not file.get("is_optional")
+        elif file.get("status") != "deleted":
+            inside = [path for path in modules if str(file.get("path")).startswith(f"{path}/")]
+            if not (modules[max(inside, key=len)] if inside else code).get(DIFF_SHA256_KEY):
+                return False
+    return has_file_left_out
+
+
+def has_unread_changes(code: Any) -> bool:
+    """Whether git ran out of time for a repository of this `code` (a record's, or a row's meta): for its changes, or for a
+    submodule's commit too."""
+    files = _read_list(code, "changed_files") if isinstance(code, Mapping) else []
+    reasons = [str(file.get("not_saved")) for file in files if isinstance(file, dict)]
+    return any(reason == GIT_TIMEOUT or reason.startswith(CHANGES_NOT_READ) for reason in reasons)
+
+
+def list_files_left_out(code: Any) -> list[dict[str, Any]]:
+    """The files of a record's `code` (or the row's meta) that keep the run from being rebuilt, as `changed_files` has
+    them."""
+    return [
+        file for file in (_read_list(code, "changed_files") if isinstance(code, Mapping) else [])
+        if isinstance(file, dict) and file.get("not_saved") and not file.get("is_optional")
+    ]  # fmt: skip
+
+
+def is_held_file(file: Mapping[str, Any]) -> bool:
+    """Whether a `changed_files` entry was held back as a possible key: `probe run allow-file` settles it."""
+    why = file.get("not_saved")
+    return isinstance(why, str) and why in _HELD_WORDS
+
+
+def describe_files_left_out(files: list[dict[str, Any]]) -> str:
+    """The reason of `CHANGES_NOT_SAVED`: the first files left out, each with why, and how many more. When nobody knows that
+    any of them changed, it says so first (`describe_code_fix` reads it there)."""
+    shown = files[:_SHOWN_FILES]
+    if files and all(file.get("not_saved") == NOT_COMPARED for file in files):
+        named = f"{NOT_COMPARED}: " + ", ".join(str(file.get("path")) for file in shown)
+    else:
+        named = ", ".join(_describe_left_out(file) for file in shown)
+    more = len(files) - _SHOWN_FILES
+    return f"{named} and {more:,} more" if more > 0 else named
+
+
+def _describe_left_out(file: Mapping[str, Any]) -> str:
+    """`train.py: over 1 MB`; the reason alone for what is said of no single file."""
+    reason = _describe_reason(file)
+    return str(reason) if file.get("path") == NO_SINGLE_FILE else f"{file.get('path')}: {reason}"
+
+
+def _describe_reason(file: Mapping[str, Any]) -> Any:
+    return NEW_FILE_OVER_1_MB if (file.get("status"), file["not_saved"]) == ("added", OVER_1_MB) else file["not_saved"]
 
 
 def is_code_warning(state: str) -> bool:
     return state in WARNING_STATES
 
 
-def describe_code_state(state: str, reason: str | None = None, is_checked: bool | None = None) -> str:
-    """The state in words: `code not tracked: git could not be read (timeout)`."""
+def describe_code_state(
+    state: str, reason: str | None = None, is_checked: bool | None = None, is_set_by_hand: bool = False
+) -> str:
+    """The state in words: `code not tracked: git could not be read (timeout)`. A folder in git whose code is not says so
+    instead: `code not tracked: 301 code files were never added to git`."""
+    if reason and (state == NOT_TRACKED or (state == CHANGES_NOT_SAVED and reason.startswith(NOT_COMPARED))):
+        return f"code not tracked: {reason}"
     notes = [reason] if reason else []
     if state == TRACKED and is_checked is False:
         notes.append("not checked with the remote")
+    if state == TRACKED and is_set_by_hand:
+        notes.append("git details set by hand")
     return STATE_WORDS[state] + (f" ({'; '.join(notes)})" if notes else "")
 
 
-def describe_code_fix(state: str, run_ref: str) -> str | None:
-    """What clears a warning: `push the commit, then run `probe snapshot RUN` from that folder`. None: no warning."""
-    fix = _FIXES.get(state)
-    return f"{fix}, then run `probe snapshot {run_ref}` from that folder" if fix else None
+def describe_code_fix(
+    state: str, run_ref: str, reason: str | None = None, is_set_by_hand: bool = False, code: Mapping[str, Any] | None = None
+) -> str | None:
+    """What clears a warning: `push the commit, then run `probe snapshot RUN` in that folder`. None: no warning.
+    ``reason`` is the state's: a folder that is in git needs its files added, not a repository, and a large new file may
+    be no code. ``code``: what the run recorded; its `remote`, `base_commit` and `folder` are filled in when they were set by hand
+    and are to be given again."""
+    fix = _FIXES_BY_HAND.get(state) if is_set_by_hand else None
+    words = _build_named_words(code) if fix else None
+    if state == GIT_UNREADABLE and (code or {}).get("base_commit"):
+        fix = _FIX_UNREADABLE_SUBMODULE
+    if state == NOT_TRACKED and reason:
+        fix = _ADD_FILES
+    if state == CHANGES_NOT_SAVED:
+        fix = _build_held_fix(run_ref, reason, code) or _choose_file_fix(reason or "", code)
+    elif state in (NOT_PUSHED, NOT_CHECKED, GIT_UNREADABLE) and not is_set_by_hand and _has_late_file(code):
+        fix = _FIX_CHANGED_AFTER_START
+    fix = fix or _FIXES.get(state)
+    command = f"probe snapshot {run_ref}"
+    # Not `format`: a run or file name may hold a brace.
+    return fix.replace("{here}", f"`{command}`").replace("{named}", f"`{command} {words or '--repo URL --commit SHA'}`") if fix else None
+
+
+def _has_late_file(code: Mapping[str, Any] | None) -> bool:
+    return any(CHANGED_AFTER_START in str(file["not_saved"]) for file in list_files_left_out(code))
+
+
+def _choose_file_fix(reason: str, code: Mapping[str, Any] | None) -> str:
+    """`CHANGES_NOT_SAVED` with no file held as a possible key. The reason names the first files only, so those of ``code``
+    say it too: a snapshot of a file that changed since the start would record what did not run."""
+    if CHANGED_AFTER_START in reason or _has_late_file(code):
+        return _FIX_CHANGED_AFTER_START
+    if reason.startswith(NOT_COMPARED) or CHANGES_NOT_READ in reason or has_unread_changes(code):
+        return _FIX_NOT_COMPARED
+    return _FIX_NEW_LARGE_FILE if NEW_FILE_OVER_1_MB in reason else _FIXES[CHANGES_NOT_SAVED]
+
+
+def _build_held_fix(run_ref: str, reason: str | None, code: Mapping[str, Any] | None) -> str | None:
+    """What settles the files held as possible keys, once however many; None when none is held. Other changes are
+    missing too unless the reason names held files only."""
+    files = list_files_left_out(code)
+    held = [file for file in files if is_held_file(file)]
+    if not held:
+        return None
+    said = _clean_text(reason or "", REASON_MAX_CHARS)
+    is_all = len(held) == len(files) and said == _clean_text(describe_files_left_out(files), REASON_MAX_CHARS)
+    path = _quote_path(held[0].get("path")) if len(held) == 1 else None
+    fix = _FIX_HELD if is_all else _FIX_HELD_AND_OTHERS
+    if NEW_FILE_OVER_1_MB in said:
+        fix = fix.replace("the other changes,", "the other changes, or list the data in `.probeignore`,")
+    if _has_late_file(code):
+        fix = "put back the code that ran, " + fix
+    return fix.replace("{file}", "the file" if len(held) == 1 else "a file").replace("{run}", run_ref).replace("{path}", path or "PATH")
+
+
+def _quote_path(path: Any) -> str | None:
+    """A path for a shell, inside a text; None for one with a key hidden in it, one that reads as a flag, or one too long
+    or odd to print."""
+    if not isinstance(path, str) or not path.isprintable() or path.startswith("-") or set(path) & set("`<{"):
+        return None
+    quoted = shlex.quote(path)
+    return quoted if len(quoted) <= _TYPED_PATH_CHARS else None
+
+
+def _build_named_words(code: Mapping[str, Any] | None) -> str | None:
+    """`--repo https://host/a --commit 1f... --path rl`, to be copied as it is; None when a part is missing or odd: the
+    text is a client's."""
+    remote, commit, folder = ((code or {}).get(key) for key in ("remote", "base_commit", "folder"))
+    if not isinstance(remote, str) or not _PLAIN_REMOTE.fullmatch(remote) or has_misplaced_login(remote):
+        return None
+    if not isinstance(commit, str) or not _FULL_COMMIT.fullmatch(commit):
+        return None
+    if folder and (not is_safe_repo_path(folder) or "`" in folder or not folder.isprintable()):
+        return None
+    words = shlex.join(["--repo", remote, "--commit", commit, *(["--path", folder] if folder else [])])
+    return words if len(words) <= _MAX_NAMED_CHARS else None

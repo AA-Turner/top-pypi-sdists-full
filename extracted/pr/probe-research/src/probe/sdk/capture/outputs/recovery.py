@@ -9,12 +9,20 @@ from pathlib import Path
 from typing import Any
 
 from ....foundation.os_backend import os_backend as oscompat
+from ....generated.held_outputs import NO_LIST, SHARED_FOLDER, OutputSweep
+from ...held_files import mask_path
+from ...keep_secrets import set_run_keep_reason
 from ...recording_rules import recording_rules as _ignore
 from ...settings.hosted import is_same_service
 from ..logs import stream as _logstream
-from ..logs.logs import _spawn_recovery, read_stats, restore_tail
+from ..logs.handover import ENDED_SUFFIX, _spawn_recovery
+from ..logs.logs import read_stats, restore_tail
+from ...delivery.ops.ingest_queue import DATA_PENDING_CODE, get_data_pending_points
 #: A recovery claim older than this belongs to a recoverer that died.
 CLAIM_STALE_SECONDS = 600
+#: `writer_gone`: a run whose points the server still stores ends only when asked again.
+ASK_AGAIN_SECONDS = 120.0
+ASK_AGAIN_EVERY_SECONDS = 5.0
 
 
 # -- recovery ------------------------------------------------------------------------------
@@ -46,6 +54,12 @@ def _claim(entry: Path) -> bool:
         os.close(fd)
         return True
     return False
+
+
+def get_recovery_budget() -> float:
+    """Seconds to inspect files: the close's own, but not its finish timeout, as nobody waits for this."""
+    budget = _env_seconds(BUDGET_ENV)
+    return CLOSE_BUDGET_SECONDS if budget is None else budget
 
 
 def _is_offline_queue(journal_dir: str | None) -> bool:
@@ -99,7 +113,10 @@ def _recovery_client(record: dict) -> tuple[Any, Any]:
             raise RuntimeError("the run's context now points elsewhere")
         from ...delivery.journal.journal import Journal
 
+        from ...delivery.outbox.kept_key import keep_key_while_queued
+
         journal = Journal(record.get("journal_dir") or None, context=context)
+        keep_key_while_queued(journal, settings)  # what this queues may outlive it, as the run's own writes do
         client = Client(settings=settings, journal=journal)
         return client, journal
     except Exception:  # noqa: BLE001 -- no credentials here: queue for a later drain
@@ -109,12 +126,14 @@ def _recovery_client(record: dict) -> tuple[Any, Any]:
 
 
 def recover(entry_path: str) -> dict | None:
-    """Finish the capture of a run whose process died: sweep its folder against
-    the baseline it recorded, queue its log, deliver what can be delivered.
+    """Finish the capture of a run whose process died: queue its log, send the
+    files its plan names (`RecoveryPlanMixin._open_plan`), deliver what can be
+    delivered.
 
-    Started by the log helper the moment it sees the run's process gone. Runs
+    Started by the log helper once it has listed what the dead process left. Runs
     in a fresh interpreter with the run's own environment."""
     entry = Path(entry_path)
+    folder_fd = take_folder_fd()
     try:
         record = json.loads(entry.read_text())
     except (OSError, ValueError):
@@ -122,9 +141,15 @@ def recover(entry_path: str) -> dict | None:
     if not isinstance(record, dict) or not _claim(entry):
         return None
     client, journal = _recovery_client(record)
+    baseline_file = Path(record["baseline"]) if record.get("baseline") else None
+    is_over = False  # nothing is left that a later recovery could do
+    is_unlisted = False
     try:
         if client is None and journal is None:
+            is_over = True
             return None  # an offline run whose queue was deleted: nothing to queue into
+        # As the run opened: it covers the log, and the files of a job that died before it swept.
+        set_run_keep_reason(record["run_id"], record.get("keep_secrets"))
         capture = OutputCapture(
             client,
             record["run_id"],
@@ -138,21 +163,29 @@ def recover(entry_path: str) -> dict | None:
             writer=record.get("writer") or ({"write_epoch": record["write_epoch"]} if record.get("write_epoch") else None),
         )
         capture._entry = entry
+        capture._key = entry.stem  # the dead window's: its sweep and this one are one to a reader
         capture.log_name = str(record.get("log_name") or LOG_NAME)
-        capture._baseline_file = Path(record["baseline"]) if record.get("baseline") else None
-        if capture._baseline_file is None:
-            capture._sweep_done = True  # a log-only recovery (see _recover_stale_logs)
-        else:
-            try:
-                raw = json.loads(capture._baseline_file.read_text())
-                capture.baseline = {k: (int(v[0]), int(v[1])) for k, v in raw.items()}
-            except (OSError, ValueError, TypeError, IndexError, AttributeError):
-                # Without its baseline every file would look new: never guess.
-                capture._sweep_done = True
+        capture._baseline_file = baseline_file
+        capture.sweeps = bool(record.get("sweeps"))
+        if record.get("is_swept"):
+            capture._log_done = capture._sweep_done = True  # only the sending was left
+        elif capture.sweeps:
+            capture._folder_fd = folder_fd
+            capture._plan = plan = capture._open_plan()
+            if plan is None:
+                capture._unlisted_because = SHARED_FOLDER if record.get("shared_with") else NO_LIST
+                is_unlisted = True
+            else:
+                capture._logged = plan.logged
+                set_run_keep_reason(record["run_id"], plan.keep_reason)  # a script may set it after the run opened
+                if plan.is_opaque_blocked:
+                    os.environ[OPAQUE_POLICY_ENV] = "block"
         log_path = record.get("log_path")
         if log_path:
             restore_tail(log_path)  # the helper died too: the log's ending is in the tail's copy (C-13)
-        summary = capture.finalize(log_path=log_path, log_stats=read_stats(log_path) if log_path else None)
+        summary = capture.finalize(
+            log_path=log_path, log_stats=read_stats(log_path) if log_path else None, budget=get_recovery_budget()
+        )
         if log_path:
             # The live stream's last lines -- often the crash itself -- from
             # where the dead process's shipper stopped.
@@ -165,6 +198,7 @@ def recover(entry_path: str) -> dict | None:
                 stream=record.get("log_stream") or None,
                 write_epoch=record.get("write_epoch"),
             )
+        is_over = _end_recovery(capture)
         if client is not None:
             try:
                 client.flush(run_ref=record["run_id"])
@@ -172,8 +206,25 @@ def recover(entry_path: str) -> dict | None:
                 client._kick_drainer(force=True)
         return summary
     finally:
-        for path in (entry, _claim_path(entry), *entry.parent.glob(f"{entry.name}.writer-*")):
+        # With files of a plan left, or its last word, the machine's next run starts this again.
+        has_plan = baseline_file is not None and get_plan_path(baseline_file).exists()
+        is_kept = not is_over and (has_plan or is_unlisted)
+        done = [entry, Path(str(entry) + ENDED_SUFFIX), *entry.parent.glob(f"{entry.name}.writer-*")]
+        done += [baseline_file, get_plan_path(baseline_file)] if baseline_file is not None else []
+        for path in (*([] if is_kept else done), _claim_path(entry)):
             path.unlink(missing_ok=True)
+
+
+def _end_recovery(capture: OutputCapture) -> bool:
+    """The run's last word on its outputs, and whether a later recovery would have nothing to do. Not that they are over
+    because this one ran: a file neither sent nor named keeps the run's outputs pending. With no plan nothing more can
+    follow, and the row says why."""
+    if not capture.sweeps:
+        return True
+    if capture._unlisted_because is not None or (capture._sweep_done and not capture._has_left):
+        return capture._say_sweep_over()
+    capture._say_if_unsaid()
+    return False
 
 
 def send_late_log(request_path: str) -> dict | None:
@@ -195,6 +246,7 @@ def send_late_log(request_path: str) -> dict | None:
         client, journal = _recovery_client(record)
         if client is None and journal is None:
             return None
+        set_run_keep_reason(record["run_id"], record.get("keep_secrets"))
         capture = OutputCapture(
             client,
             record["run_id"],
@@ -296,9 +348,10 @@ def writer_gone(entry_path: str) -> dict | None:
     Started by the log helper the moment the run's process is reparented away
     from it -- a SIGKILL, the OOM killer, a segfault -- so the server can end a
     sole-writer run within seconds instead of after the reaper's 900 s. One
-    report per record (``ENTRY.gone``, created exclusively, then holding the
+    reporter per record (``ENTRY.gone``, created exclusively, then holding the
     outcome). Only to a server that declares ``run_writer_gone``; one retry on
-    a transient failure, then the op is queued for the drainer. The server
+    a transient failure, then the op is queued for the drainer. A server that
+    still stores the run's points is asked again for `ASK_AGAIN_SECONDS`. The server
     decides whether the report is the whole story (sole writer, same epoch),
     so a report is never a verdict on its own.
     """
@@ -335,6 +388,10 @@ def writer_gone(entry_path: str) -> dict | None:
             # exited, and its child carries the run on (review of #2049).
             outcome["reason"] = "writer_continues"
             outcome["pid"] = survivor
+            return outcome
+        if record.get("is_close_over"):
+            # The close ended without its capture (Ctrl-C in it): the run's end is said, or queued. Not a death.
+            outcome["reason"] = "closed"
             return outcome
         client, journal = _recovery_client(record)
 
@@ -374,22 +431,30 @@ def writer_gone(entry_path: str) -> dict | None:
             return queue()
         from ... import errors as _errors
 
-        for attempt in range(2):
+        if record.get("sweeps"):
+            _say_outputs_pending(client, str(run_id), entry, record)
+        until, failures = time.monotonic() + ASK_AGAIN_SECONDS, 0
+        while failures < 2:
             try:
-                outcome.update(client.report_writer_gone(str(run_id), body) or {})
-                outcome["sent"] = True
-                return outcome
-            except _errors.TransportError as exc:
+                answer = client.report_writer_gone(str(run_id), body) or {}
+                outcome.update(answer, sent=True)
+                is_pending = answer.get("reason") == DATA_PENDING_CODE
+            except (_errors.TransportError, _errors.ServerError) as exc:
                 outcome["error"] = type(exc).__name__
-                if attempt == 0:
-                    time.sleep(1.0)
-            except _errors.ServerError as exc:
-                outcome["error"] = type(exc).__name__
-                if attempt == 0:
+                is_pending = get_data_pending_points(exc) is not None
+                failures += not is_pending
+                if failures < 2 and not is_pending:
                     time.sleep(1.0)
             except Exception as exc:  # noqa: BLE001 -- a refusal is final
                 outcome["error"] = type(exc).__name__
                 return outcome
+            else:
+                if not is_pending:
+                    return outcome
+            if is_pending:
+                if time.monotonic() >= until:
+                    return outcome if outcome["sent"] else queue()  # reported: the server's own sweep ends the run
+                time.sleep(ASK_AGAIN_EVERY_SECONDS)
         return queue()
     finally:
         try:
@@ -398,11 +463,28 @@ def writer_gone(entry_path: str) -> dict | None:
             pass
 
 
+def _say_outputs_pending(client: Any, run_id: str, entry: Path, record: dict) -> None:
+    """Before the run reads `crashed`: its outputs are not all stored, until the recovery says they are."""
+    baseline = record.get("baseline")
+    plan = SweepPlan.load(get_plan_path(Path(str(baseline)))) if baseline else None
+    count = len(plan.files) if plan is not None else None
+    try:
+        if should_say_sweeps(client):
+            sweep = OutputSweep(
+                entry.stem, host=record.get("host"), root=mask_path(str(record.get("root"))), file_count=count,
+                is_held_open=_helper_alive(record) and not Path(str(entry) + ENDED_SUFFIX).exists(),
+            )  # fmt: skip
+            client.transport.post(f"/v1/runs/{run_id}/artifacts", make_sweep_row(sweep))
+    except Exception:  # noqa: BLE001 -- the report matters more
+        pass
+
+
 def _recover_stale_logs() -> None:
     """Records whose process died and whose helper could not recover them (the
-    whole process group was killed, or log capture was off). Only the LOG is
-    sent: sweeping a folder long after the run would attribute other runs'
-    files to it. A record whose helper still runs is its helper's to recover."""
+    whole process group was killed, or log capture was off). A sweep that had
+    begun left its plan, so its files are known. Else only the LOG is sent:
+    sweeping a folder long after the run would attribute other runs' files to
+    it. A record whose helper still runs is its helper's to recover."""
     try:
         registry = _registry()
         entries = _entries()
@@ -413,10 +495,10 @@ def _recover_stale_logs() -> None:
             continue
         try:
             baseline = record.get("baseline")
-            if baseline:
+            if baseline and not os.path.lexists(get_plan_path(Path(str(baseline)))):
                 Path(str(baseline)).unlink(missing_ok=True)
-            record["baseline"] = None  # log only
-            _write_json(path, record)
+                record["baseline"] = None  # log only
+                _write_json(path, record)
         except (OSError, TypeError, ValueError):
             continue
         _spawn_recovery(str(path))
@@ -441,7 +523,10 @@ def _default_signals() -> None:
             pass
 from probe.sdk.capture.outputs.host_registry import _entries, _helper_alive, _record_alive, _registry, _write_json  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.capture.outputs.log import AFTER_FINISH_SEND_SECONDS, LOG_NAME, _discard_local_log, _prune  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.capture.outputs.outputs import OutputCapture  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.outputs.sweep import BUDGET_ENV  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.outputs.plan import OPAQUE_POLICY_ENV, SweepPlan, get_plan_path, take_folder_fd  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.outputs.unfinished import make_sweep_row, should_say_sweeps  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.capture.outputs.outputs import CLOSE_BUDGET_SECONDS, OutputCapture, _env_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
 
 
 def run_command(argv: list[str]) -> None:

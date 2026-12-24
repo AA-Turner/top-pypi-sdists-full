@@ -158,7 +158,7 @@ class ProgressPrinter:
             "Recording saved: ",
             "Run failed: ",
             "  control: ", "  startup: ", "  dispatch: ", "  policy: ",
-            "  data-plane RTT: ", "  worker: ", "  buffer: ", "  route: ",
+            "  data-plane RTT: ", "  worker: ", "  buffer: ",
             "Cloud task closed",
             "Prediction only: ",
             "Cartesian conversion: ",

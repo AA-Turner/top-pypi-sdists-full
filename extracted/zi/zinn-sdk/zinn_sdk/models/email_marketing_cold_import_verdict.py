@@ -19,6 +19,8 @@ class EmailMarketingColdImportVerdict:
         email (str):
         verdict (EmailMarketingColdImportVerdictVerdict): Why the row was refused. `overAllowance` = a NEW lead past the
             Cold Outreach plan's active-lead allowance (`cold_leads`); updates to leads already held are never refused.
+            `ownDomain` = an address at one of the org's own sending domains (or one of our own brands): a box of ours,
+            never a prospect. `suppressed` = unsubscribed, complained, or on the org's or the platform's suppression list.
         country (str):
     """
 

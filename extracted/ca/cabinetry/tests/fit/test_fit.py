@@ -42,23 +42,52 @@ def test__fit_model_pyhf(mock_minos, example_spec, example_spec_multibin):
     pyhf.set_backend("numpy", "scipy")
     model, data = model_utils.model_and_data(example_spec)
     fit_results = fit._fit_model_pyhf(model, data)
+    assert fit_results.minuit_obj is not None
     assert np.allclose(fit_results.bestfit, [8.33624084, 1.1])
+    assert np.allclose(fit_results.minuit_obj.values, [8.33624084, 1.1])
     assert np.allclose(fit_results.uncertainty, [0.38182003, 0.0])
+    assert np.allclose(
+        np.where(fit_results.minuit_obj.fixed, 0.0, fit_results.minuit_obj.errors),
+        [0.38182003, 0.0],
+    )
     assert fit_results.labels == ["Signal strength", "staterror_Signal-Region[0]"]
+    assert fit_results.minuit_obj.parameters == (
+        "Signal strength",
+        "staterror_Signal-Region[0]",
+    )
     assert np.allclose(fit_results.best_twice_nll, 7.82495235)
+    assert np.allclose(fit_results.minuit_obj.fval, 7.82495235)
     assert np.allclose(fit_results.corr_mat, [[1.0, 0.0], [0.0, 0.0]])
+    assert np.allclose(
+        fit_results.minuit_obj.covariance.correlation(), [[1.0, 0.0], [0.0, 0.0]]
+    )
+
     assert pyhf.get_backend()[1].name == "scipy"  # optimizer was reset
 
     # Asimov fit, with fixed gamma (fixed not to Asimov MLE)
     model, data = model_utils.model_and_data(example_spec, asimov=True)
     fit_results = fit._fit_model_pyhf(model, data)
+    assert fit_results.minuit_obj is not None
     # the gamma factor is multiplicative and fixed to 1.1, so the
     # signal strength needs to be 1/1.1 to compensate
     assert np.allclose(fit_results.bestfit, [0.90917877, 1.1])
+    assert np.allclose(fit_results.minuit_obj.values, [0.90917877, 1.1])
     assert np.allclose(fit_results.uncertainty, [0.12628017, 0.0])
+    assert np.allclose(
+        np.where(fit_results.minuit_obj.fixed, 0.0, fit_results.minuit_obj.errors),
+        [0.12628017, 0.0],
+    )
     assert fit_results.labels == ["Signal strength", "staterror_Signal-Region[0]"]
+    assert fit_results.minuit_obj.parameters == (
+        "Signal strength",
+        "staterror_Signal-Region[0]",
+    )
     assert np.allclose(fit_results.best_twice_nll, 5.61189476)
+    assert np.allclose(fit_results.minuit_obj.fval, 5.61189476)
     assert np.allclose(fit_results.corr_mat, [[1.0, 0.0], [0.0, 0.0]])
+    assert np.allclose(
+        fit_results.minuit_obj.covariance.correlation(), [[1.0, 0.0], [0.0, 0.0]]
+    )
 
     # parameters held constant via keyword argument
     model, data = model_utils.model_and_data(example_spec_multibin)
@@ -71,15 +100,26 @@ def test__fit_model_pyhf(mock_minos, example_spec, example_spec_multibin):
     fit_results = fit._fit_model_pyhf(
         model, data, init_pars=init_pars, fix_pars=fix_pars
     )
+    assert fit_results.minuit_obj is not None
     assert np.allclose(fit_results.bestfit, [1.48041923, 0.9, 1.1, 0.97511112])
+    assert np.allclose(
+        fit_results.minuit_obj.values, [1.48041923, 0.9, 1.1, 0.97511112]
+    )
     assert np.allclose(fit_results.uncertainty, [0.20694409, 0.0, 0.0, 0.11792805])
+    assert np.allclose(
+        np.where(fit_results.minuit_obj.fixed, 0.0, fit_results.minuit_obj.errors),
+        [0.20694409, 0.0, 0.0, 0.11792805],
+    )
     assert np.allclose(fit_results.best_twice_nll, 10.4531891)
+    assert np.allclose(fit_results.minuit_obj.fval, 10.4531891)
 
     # custom parameter bounds
     model, data = model_utils.model_and_data(example_spec)
     par_bounds = [(0, 5), (0.1, 2)]
     fit_results = fit._fit_model_pyhf(model, data, par_bounds=par_bounds)
+    assert fit_results.minuit_obj is not None
     assert np.allclose(fit_results.bestfit, [5.0, 1.1])
+    assert np.allclose(fit_results.minuit_obj.values, [5.0, 1.1])
 
     # propagation of strategy, max iterations, tolerance
     model, data = model_utils.model_and_data(example_spec)
@@ -88,8 +128,7 @@ def test__fit_model_pyhf(mock_minos, example_spec, example_spec_multibin):
         # could alternatively use mocker.spy from pytest-mock
         with pytest.raises(ValueError):
             fit._fit_model_pyhf(model, data)
-        # strategy kwarg not used in call, so not propagated to pyhf
-        assert "strategy" not in mock_fit.call_args[1].keys()
+        assert mock_fit.call_args[1]["strategy"] is None
         assert mock_fit.call_args[1]["maxiter"] is None
         assert mock_fit.call_args[1]["tolerance"] is None
 
@@ -101,7 +140,9 @@ def test__fit_model_pyhf(mock_minos, example_spec, example_spec_multibin):
 
     # including minos, one parameter is unknown
     model, data = model_utils.model_and_data(example_spec)
-    fit_results = fit._fit_model_pyhf(model, data, minos=["Signal strength", "abc"])
+    fit_results = fit._fit_model_pyhf(
+        model, data, minos=["Signal strength", "abc"], minos_cl=0.95
+    )
     assert fit_results.minos_uncertainty["Signal strength"] == (-0.1, 0.2)
     assert mock_minos.call_count == 1
     # first argument to minos call is the Minuit instance
@@ -110,6 +151,7 @@ def test__fit_model_pyhf(mock_minos, example_spec, example_spec_multibin):
         "Signal strength",
         "staterror_Signal-Region[0]",
     ]
+    assert mock_minos.call_args[0][3] == 0.95
     assert mock_minos.call_args[1] == {}
 
 
@@ -119,23 +161,51 @@ def test__fit_model_custom(mock_minos, example_spec, example_spec_multibin):
     pyhf.set_backend("numpy", "scipy")
     model, data = model_utils.model_and_data(example_spec)
     fit_results = fit._fit_model_custom(model, data)
+    assert fit_results.minuit_obj is not None
     assert np.allclose(fit_results.bestfit, [8.33625071, 1.1])
+    assert np.allclose(fit_results.minuit_obj.values, [8.33625071, 1.1])
     assert np.allclose(fit_results.uncertainty, [0.38182151, 0.0])
+    assert np.allclose(
+        np.where(fit_results.minuit_obj.fixed, 0.0, fit_results.minuit_obj.errors),
+        [0.38182151, 0.0],
+    )
     assert fit_results.labels == ["Signal strength", "staterror_Signal-Region[0]"]
+    assert fit_results.minuit_obj.parameters == (
+        "Signal strength",
+        "staterror_Signal-Region[0]",
+    )
     assert np.allclose(fit_results.best_twice_nll, 7.82495235)
+    assert np.allclose(fit_results.minuit_obj.fval, 7.82495235)
     assert np.allclose(fit_results.corr_mat, [[1.0, 0.0], [0.0, 0.0]])
+    assert np.allclose(
+        fit_results.minuit_obj.covariance.correlation(), [[1.0, 0.0], [0.0, 0.0]]
+    )
     assert pyhf.get_backend()[1].name == "scipy"  # optimizer was reset
 
     # Asimov fit, with fixed gamma (fixed not to Asimov MLE)
     model, data = model_utils.model_and_data(example_spec, asimov=True)
     fit_results = fit._fit_model_custom(model, data)
+    assert fit_results.minuit_obj is not None
     # the gamma factor is multiplicative and fixed to 1.1, so the
     # signal strength needs to be 1/1.1 to compensate
     assert np.allclose(fit_results.bestfit, [0.90917877, 1.1])
+    assert np.allclose(fit_results.minuit_obj.values, [0.90917877, 1.1])
     assert np.allclose(fit_results.uncertainty, [0.12628023, 0.0])
+    assert np.allclose(
+        np.where(fit_results.minuit_obj.fixed, 0.0, fit_results.minuit_obj.errors),
+        [0.12628023, 0.0],
+    )
     assert fit_results.labels == ["Signal strength", "staterror_Signal-Region[0]"]
+    assert fit_results.minuit_obj.parameters == (
+        "Signal strength",
+        "staterror_Signal-Region[0]",
+    )
     assert np.allclose(fit_results.best_twice_nll, 5.61189476)
+    assert np.allclose(fit_results.minuit_obj.fval, 5.61189476)
     assert np.allclose(fit_results.corr_mat, [[1.0, 0.0], [0.0, 0.0]])
+    assert np.allclose(
+        fit_results.minuit_obj.covariance.correlation(), [[1.0, 0.0], [0.0, 0.0]]
+    )
 
     # parameters held constant via keyword argument
     model, data = model_utils.model_and_data(example_spec_multibin)
@@ -148,15 +218,26 @@ def test__fit_model_custom(mock_minos, example_spec, example_spec_multibin):
     fit_results = fit._fit_model_custom(
         model, data, init_pars=init_pars, fix_pars=fix_pars
     )
+    assert fit_results.minuit_obj is not None
     assert np.allclose(fit_results.bestfit, [1.48041923, 0.9, 1.1, 0.97511112])
+    assert np.allclose(
+        fit_results.minuit_obj.values, [1.48041923, 0.9, 1.1, 0.97511112]
+    )
     assert np.allclose(fit_results.uncertainty, [0.20694409, 0.0, 0.0, 0.11792805])
+    assert np.allclose(
+        np.where(fit_results.minuit_obj.fixed, 0.0, fit_results.minuit_obj.errors),
+        [0.20694409, 0.0, 0.0, 0.11792805],
+    )
     assert np.allclose(fit_results.best_twice_nll, 10.45318909)
+    assert np.allclose(fit_results.minuit_obj.fval, 10.45318909)
 
     # custom parameter bounds
     model, data = model_utils.model_and_data(example_spec)
     par_bounds = [(0, 5), (0.1, 2)]
     fit_results = fit._fit_model_custom(model, data, par_bounds=par_bounds)
+    assert fit_results.minuit_obj is not None
     assert np.allclose(fit_results.bestfit, [5.0, 1.1])
+    assert np.allclose(fit_results.minuit_obj.values, [5.0, 1.1])
 
     # propagation of strategy, max iterations, tolerance
     model, data = model_utils.model_and_data(example_spec)
@@ -180,7 +261,9 @@ def test__fit_model_custom(mock_minos, example_spec, example_spec_multibin):
 
     # including minos
     model, data = model_utils.model_and_data(example_spec)
-    fit_results = fit._fit_model_custom(model, data, minos=["Signal strength"])
+    fit_results = fit._fit_model_custom(
+        model, data, minos=["Signal strength"], minos_cl=0.95
+    )
     assert fit_results.minos_uncertainty["Signal strength"] == (-0.1, 0.2)
     assert mock_minos.call_count == 1
     # first argument to minos call is the Minuit instance
@@ -189,6 +272,7 @@ def test__fit_model_custom(mock_minos, example_spec, example_spec_multibin):
         "Signal strength",
         "staterror_Signal-Region[0]",
     ]
+    assert mock_minos.call_args[0][3] == 0.95
     assert mock_minos.call_args[1] == {}
 
 
@@ -214,6 +298,7 @@ def test__fit_model(mock_pyhf, mock_custom, example_spec):
     assert mock_pyhf.call_args[0][1] == data
     assert mock_pyhf.call_args[1] == {
         "minos": None,
+        "minos_cl": None,
         "init_pars": None,
         "fix_pars": None,
         "par_bounds": None,
@@ -228,6 +313,7 @@ def test__fit_model(mock_pyhf, mock_custom, example_spec):
         model,
         data,
         minos=["Signal strength"],
+        minos_cl=0.95,
         init_pars=[1.5, 2.0],
         fix_pars=[False, True],
         par_bounds=[(0, 5), (0.1, 10.0)],
@@ -240,6 +326,7 @@ def test__fit_model(mock_pyhf, mock_custom, example_spec):
     assert mock_pyhf.call_args[0][1] == data
     assert mock_pyhf.call_args[1] == {
         "minos": ["Signal strength"],
+        "minos_cl": 0.95,
         "init_pars": [1.5, 2.0],
         "fix_pars": [False, True],
         "par_bounds": [(0, 5), (0.1, 10.0)],
@@ -256,6 +343,7 @@ def test__fit_model(mock_pyhf, mock_custom, example_spec):
     assert mock_custom.call_args[0][1] == data
     assert mock_custom.call_args[1] == {
         "minos": None,
+        "minos_cl": None,
         "init_pars": None,
         "fix_pars": None,
         "par_bounds": None,
@@ -270,6 +358,7 @@ def test__fit_model(mock_pyhf, mock_custom, example_spec):
         model,
         data,
         minos=["Signal strength"],
+        minos_cl=0.95,
         init_pars=[1.5, 2.0],
         fix_pars=[False, True],
         par_bounds=[(0, 5), (0.1, 10.0)],
@@ -283,6 +372,7 @@ def test__fit_model(mock_pyhf, mock_custom, example_spec):
     assert mock_custom.call_args[0][1] == data
     assert mock_custom.call_args[1] == {
         "minos": ["Signal strength"],
+        "minos_cl": 0.95,
         "init_pars": [1.5, 2.0],
         "fix_pars": [False, True],
         "par_bounds": [(0, 5), (0.1, 10.0)],
@@ -310,11 +400,17 @@ def test__run_minos(caplog):
     m.errordef = 1
     m.migrad()
 
-    minos_results = fit._run_minos(m, ["b"], ["a", "b"])
+    minos_results = fit._run_minos(m, ["b"], ["a", "b"], minos_cl=None)
     assert np.allclose(minos_results["b"][0], -0.72622053)
     assert np.allclose(minos_results["b"][1], 0.47381869)
     assert "running MINOS for b" in [rec.message for rec in caplog.records]
     assert "b =  1.5909 -0.7262 +0.4738" in [rec.message for rec in caplog.records]
+    caplog.clear()
+
+    # custom confidence level
+    minos_results = fit._run_minos(m, ["b"], ["a", "b"], minos_cl=0.95)
+    assert np.allclose(minos_results["b"][0], -1.47037911)
+    assert np.allclose(minos_results["b"][1], 0.81994008)
     caplog.clear()
 
     # unknown parameter, MINOS does not run
@@ -322,7 +418,7 @@ def test__run_minos(caplog):
     m.errordef = 1
     m.migrad()
 
-    minos_results = fit._run_minos(m, ["x2"], ["a", "b"])
+    minos_results = fit._run_minos(m, ["x2"], ["a", "b"], minos_cl=None)
     assert minos_results == {}
     assert [rec.message for rec in caplog.records] == [
         "parameter x2 not found in model",
@@ -353,17 +449,19 @@ def test__goodness_of_fit(
     assert mock_pars.call_args[1] == {}
     assert mock_count.call_count == 1
     assert mock_count.call_args[0][0].spec == model.spec
-    assert mock_count.call_args[1] == {}
+    assert mock_count.call_args[1] == {"fix_pars": None}
     assert "Delta NLL = 0.084185" in [rec.message for rec in caplog.records]
     assert np.allclose(p_val, 0.91926079)
     caplog.clear()
 
-    # same setup but using custom auxdata
+    # same setup but using custom auxdata and custom fixed parameters
     model, _ = model_utils.model_and_data(example_spec_multibin)
     data = [35, 8, 10] + [0.9, 1.1, 0.8]  # custom aux
-    p_val = fit._goodness_of_fit(model, data, 9.964913)
+    fix_pars = [False, False, False, True]  # custom fixed
+    p_val = fit._goodness_of_fit(model, data, 9.964913, fix_pars=fix_pars)
     assert mock_pars.call_count == 2
     assert np.allclose(mock_pars.call_args[0][1], [0.9, 1.1, 0.8])  # aux picked up
+    assert mock_count.call_args[1] == {"fix_pars": fix_pars}  # fixed pars picked up
     assert np.allclose(p_val, 0.91926079)  # same result as before
 
     # no auxdata and zero degrees of freedom in chi2 test
@@ -372,7 +470,7 @@ def test__goodness_of_fit(
     assert mock_pars.call_count == 2  # no new call (no auxdata)
     assert mock_count.call_count == 3
     assert mock_count.call_args[0][0].spec == model.spec
-    assert mock_count.call_args[1] == {}
+    assert mock_count.call_args[1] == {"fix_pars": None}
     assert (
         "cannot calculate p-value: 0 degrees of freedom and Delta NLL = 0.000000"
         in [rec.message for rec in caplog.records]
@@ -400,6 +498,7 @@ def test_fit(mock_fit, mock_print, mock_gof):
             (model, data),
             {
                 "minos": None,
+                "minos_cl": None,
                 "init_pars": None,
                 "fix_pars": None,
                 "par_bounds": None,
@@ -415,7 +514,7 @@ def test_fit(mock_fit, mock_print, mock_gof):
     assert mock_print.call_args[0][0].uncertainty == [0.1]
     assert mock_print.call_args[0][0].labels == ["par"]
     assert mock_gof.call_count == 0
-    assert fit_results.bestfit == [1.0]
+    assert np.allclose(fit_results.bestfit, [1.0])
 
     # custom fit, init/fix pars, par bounds, strategy/maxiter/tolerance
     init_pars = [2.0]
@@ -437,6 +536,7 @@ def test_fit(mock_fit, mock_print, mock_gof):
         (model, data),
         {
             "minos": None,
+            "minos_cl": None,
             "init_pars": init_pars,
             "fix_pars": fix_pars,
             "par_bounds": par_bounds,
@@ -448,13 +548,14 @@ def test_fit(mock_fit, mock_print, mock_gof):
     )
     assert mock_print.call_args[0][0].bestfit == [1.0]
     assert mock_print.call_args[0][0].uncertainty == [0.1]
-    assert fit_results.bestfit == [1.0]
+    assert np.allclose(fit_results.bestfit, [1.0])
 
     # parameters for MINOS
-    fit_results = fit.fit(model, data, minos=["abc"])
+    fit_results = fit.fit(model, data, minos=["abc"], minos_cl=0.95)
     assert mock_fit.call_count == 3
     assert mock_fit.call_args[1] == {
         "minos": ["abc"],
+        "minos_cl": 0.95,
         "init_pars": None,
         "fix_pars": None,
         "par_bounds": None,
@@ -463,11 +564,14 @@ def test_fit(mock_fit, mock_print, mock_gof):
         "tolerance": None,
         "custom_fit": False,
     }
-    assert fit_results.bestfit == [1.0]
-    fit_results = fit.fit(model, data, minos="abc", custom_fit=True)
+    assert np.allclose(fit_results.bestfit, [1.0])
+
+    # custom fit
+    fit_results = fit.fit(model, data, minos="abc", minos_cl=0.95, custom_fit=True)
     assert mock_fit.call_count == 4
     assert mock_fit.call_args[1] == {
         "minos": ["abc"],
+        "minos_cl": 0.95,
         "init_pars": None,
         "fix_pars": None,
         "par_bounds": None,
@@ -476,11 +580,12 @@ def test_fit(mock_fit, mock_print, mock_gof):
         "tolerance": None,
         "custom_fit": True,
     }
-    assert fit_results.bestfit == [1.0]
+    assert np.allclose(fit_results.bestfit, [1.0])
 
     # goodness-of-fit test
-    fit_results_gof = fit.fit(model, data, goodness_of_fit=True)
-    assert mock_gof.call_args_list == [((model, data, 2.0), {})]
+    fit_results_gof = fit.fit(model, data, goodness_of_fit=True, fix_pars=fix_pars)
+    assert mock_gof.call_args[0] == (model, data, 2.0)
+    assert mock_gof.call_args[1] == {"fix_pars": fix_pars}
     assert fit_results_gof.goodness_of_fit == 0.1
 
 
@@ -688,6 +793,7 @@ def test_scan(mock_fit, example_spec):
 
     # parameter range specified, custom fit, init/fixed pars, par bounds,
     # strategy/maxiter/tolerance
+    fix_pars = [False, False]
     scan_results = fit.scan(
         model,
         data,
@@ -695,7 +801,7 @@ def test_scan(mock_fit, example_spec):
         par_range=(1.0, 1.5),
         n_steps=5,
         init_pars=[1.0, 1.0],
-        fix_pars=[False, False],
+        fix_pars=fix_pars,
         par_bounds=[(0, 5), (0.1, 10)],
         strategy=2,
         maxiter=100,
@@ -714,6 +820,7 @@ def test_scan(mock_fit, example_spec):
         "tolerance": 0.01,
         "custom_fit": True,
     }
+    assert fix_pars == [False, False]  # ensure that argument is unchanged (issue #545)
 
     # unknown parameter
     with pytest.raises(ValueError, match="parameter abc not found in model"):
@@ -796,8 +903,8 @@ def test_limit(example_spec_with_background, caplog):
             poi_name="Signal strength",
         )
     assert (
-        "CLs values at 1.0000 and 2.0000 do not bracket CLs=0.1000, try a different "
-        "starting bracket" in [rec.message for rec in caplog.records]
+        "CLs values for Signal strength=1.0000 and 2.0000 do not bracket CLs=0.1000, "
+        "try a different starting bracket" in [rec.message for rec in caplog.records]
     )
     caplog.clear()
 

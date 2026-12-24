@@ -8,6 +8,7 @@ unittest-parallel command-line script main module
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import copyreg
 from functools import partial
 import importlib
 from io import StringIO
@@ -55,7 +56,7 @@ def main(argv=None):
     group_parallel = parser.add_argument_group('parallelization options')
     group_parallel.add_argument('-j', '--jobs', metavar='COUNT', type=int, default=0,
                                 help='The number of test workers (default is 0, all cores)')
-    group_parallel.add_argument('--level', choices=['module', 'class', 'test'], default='module',
+    group_parallel.add_argument('--level', choices=['module', 'class', 'fixture', 'test'], default='module',
                                 help="Set the test parallelism level (default is 'module')")
     group_parallel.add_argument('--disable-process-pooling', action='store_true', default=False,
                                 help='Do not reuse processes used to run test suites')
@@ -85,6 +86,8 @@ def main(argv=None):
         args.coverage = True
     if args.thread and args.buffer:
         parser.error('--buffer cannot be used with --thread (unittest buffering is process-global)')
+    if args.thread and args.level == 'fixture':
+        parser.error('--level=fixture cannot be used with --thread (module cleanups are process-global)')
 
     # Determine the number of test processes
     process_count = max(0, args.jobs)
@@ -122,6 +125,8 @@ def main(argv=None):
         # Get the parallelizable test suites
         if args.level == 'test':
             test_suites = list(_iter_test_cases(discover_suite))
+        elif args.level == 'fixture':
+            test_suites = list(_iter_fixture_suites(discover_suite))
         elif args.level == 'class':
             test_suites = list(_iter_class_suites(discover_suite))
         else: # args.level == 'module'
@@ -147,6 +152,12 @@ def main(argv=None):
                 test_fn = partial(_run_tests_thread, args, threading.Event())
                 results = list(executor.map(test_fn, test_suites))
         else:
+            # Discovery creates a new class for each module that raises SkipTest, so tell pickle how to re-create it
+            for test_case in _iter_test_cases(discover_suite):
+                test_class = type(test_case)
+                if test_class.__module__ == 'unittest.loader' and test_class.__name__ == 'ModuleSkipped':
+                    copyreg.pickle(test_class, _reduce_module_skipped)
+
             multiprocessing_context = multiprocessing.get_context(method='spawn')
             maxtasksperchild = 1 if args.disable_process_pooling else None
             failfast_event = multiprocessing_context.Event()
@@ -308,6 +319,54 @@ def _iter_test_cases(test_suite):
     else:
         for suite in test_suite:
             yield from _iter_test_cases(suite)
+
+
+# Iterate fixture-level test suites - test cases grouped by shared module or class fixtures
+def _iter_fixture_suites(test_suite):
+    groups = {}
+    for module_suite in _iter_module_suites(test_suite):
+        if _has_custom_suite(module_suite):
+            yield module_suite
+        else:
+            # Class and module cleanups only run within a test suite, so even a lone test case needs one
+            for test_case in _iter_test_cases(module_suite):
+                groups.setdefault(_get_fixture_key(test_case), unittest.TestSuite()).addTest(test_case)
+    yield from groups.values()
+
+
+# Does the test suite contain a custom suite (from load_tests)? Custom suites can override run, so they can't be split.
+def _has_custom_suite(test_suite):
+    if isinstance(test_suite, unittest.TestCase):
+        return False
+    # pylint: disable-next=unidiomatic-typecheck
+    return type(test_suite) is not unittest.TestSuite or any(_has_custom_suite(suite) for suite in test_suite)
+
+
+# Get the key of the fixture a test case shares - its module, its class, or (if neither has fixtures) itself
+def _get_fixture_key(test_case):
+    test_class = type(test_case)
+
+    # Module fixtures?
+    test_module = sys.modules.get(test_class.__module__)
+    if hasattr(test_module, 'setUpModule') or hasattr(test_module, 'tearDownModule'):
+        return test_class.__module__
+
+    # Class fixtures?
+    class_bases = [base for base in test_class.__mro__ if base is not unittest.TestCase]
+    class_fixtures = ('setUpClass', 'tearDownClass', 'doClassCleanups')
+    if getattr(test_class, '_class_cleanups', None) or any(name in vars(base) for base in class_bases for name in class_fixtures):
+        return test_class
+
+    # Test cases with the same class and method name are equal, so use the identity
+    return id(test_case)
+
+
+# Pickle a skipped module's test case as a call to the unittest function that created it
+def _reduce_module_skipped(test_case):
+    # pylint: disable=protected-access
+    method_name = test_case._testMethodName
+    skip_reason = getattr(test_case, method_name).__unittest_skip_why__
+    return unittest.loader._make_skipped_test, (method_name, skip_reason, unittest.TestSuite)
 
 
 _WORKER_FAILFAST_EVENT = []

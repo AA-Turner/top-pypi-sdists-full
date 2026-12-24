@@ -1,0 +1,9 @@
+[package]
+name = "discord-markdown-bytes"
+description = "Byte sets and scans for the Discord Markdown parser"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fearless_simd = "1.4.0"
+memchr = "2.7.4"

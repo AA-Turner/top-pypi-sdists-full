@@ -1,27 +1,9 @@
 use super::*;
 use crate::oracle::PoolRelations;
 use pyo3::types::{PyBytes, PyDict};
+use valgebra_core::SeqShape;
 use valgebra_core::descr::lower::{Constants, Operand};
 use valgebra_core::{ClassIx, ConstIx, Kind};
-use valgebra_core::{DefIx, Field, MapClause, SeqShape};
-
-/// A validator whose root is a bare back edge, so every schema it declares
-/// sits in the definitions table. This is the shape a rewrite reaching only
-/// the root leaves untouched, and it is what `recursive` builds.
-fn recursive_record() -> Validator {
-    Validator::new(
-        Schema::Ref(DefIx::new(0)),
-        Vec::new(),
-        vec![Schema::record(
-            vec![Field {
-                name: "a".into(),
-                schema: Schema::Int,
-                required: true,
-            }],
-            Openness::Closed,
-        )],
-    )
-}
 
 /// An oracle over a pool of objects, for the reader the descriptor uses.
 fn pooled_over(literals: Vec<Py<PyAny>>) -> Validator {
@@ -158,60 +140,14 @@ fn a_class_that_answers_isinstance_itself_refuses_the_lowering() {
     });
 }
 
-#[test]
-fn map_schemas_rewrites_the_definitions_table() {
-    Python::attach(|py| {
-        let mapped = recursive_record()
-            .map_schemas(py, |schema| schema.with_records_open(Openness::Open))
-            .expect("opening one record stays within the construction bounds");
-        // The root is a leaf, so the rewrite has to land in the definitions
-        // table for the record to have been opened at all.
-        assert_eq!(mapped.schema, Schema::Ref(DefIx::new(0)));
-        let Schema::KeyedMap { defaults, .. } = &mapped.definitions[0] else {
-            panic!("the definition is a record");
-        };
-        assert_eq!(
-            &defaults[..],
-            [MapClause::top()],
-            "the record in the definitions table gained its catch-all clause"
-        );
-    });
-}
-
-#[test]
-fn map_schemas_measures_what_the_rewrite_produced() {
-    Python::attach(|py| {
-        // Routing through `checked` rather than `new` is what rejects a
-        // rewrite that grows the schema past the node bound.
-        let wide = Validator::new(
-            Schema::Union(vec![Schema::Int; MAX_SCHEMA_NODES / 2].into()),
-            Vec::new(),
-            Vec::new(),
-        );
-        assert!(wide.map_schemas(py, Schema::clone).is_ok());
-        let doubled = wide.map_schemas(py, |schema| {
-            Schema::Union(vec![schema.clone(), schema.clone()].into())
-        });
-        assert!(
-            doubled.is_err(),
-            "a rewrite that doubles the node count is past the bound"
-        );
-    });
-}
-
-/// A refusal reports the count asked for: one under `fail_fast`, `limit` where
-/// it is given, and every one otherwise. A count of none, and `fail_fast` beside
-/// a count other than one, are refused before any walk.
+/// A refusal reports the count asked for, `limit` where it is given and every one
+/// otherwise. A count of none is refused before any walk.
 #[test]
 fn a_report_holds_the_count_its_caller_asks_for() {
-    assert_eq!(failures_reported(false, None).ok(), Some(usize::MAX));
-    assert_eq!(failures_reported(true, None).ok(), Some(1));
-    assert_eq!(failures_reported(true, Some(1)).ok(), Some(1));
-    assert_eq!(failures_reported(false, Some(1)).ok(), Some(1));
-    assert_eq!(failures_reported(false, Some(2)).ok(), Some(2));
-    assert!(failures_reported(false, Some(0)).is_err());
-    assert!(failures_reported(true, Some(0)).is_err());
-    assert!(failures_reported(true, Some(2)).is_err());
+    assert_eq!(failures_reported(None).ok(), Some(usize::MAX));
+    assert_eq!(failures_reported(Some(1)).ok(), Some(1));
+    assert_eq!(failures_reported(Some(2)).ok(), Some(2));
+    assert!(failures_reported(Some(0)).is_err());
     Python::attach(|py| {
         let words = Validator::new(
             Schema::list(SeqShape::homogeneous(Schema::Int)),
@@ -222,7 +158,7 @@ fn a_report_holds_the_count_its_caller_asks_for() {
         // The summary names how many failures it holds, as its first line.
         let reported = |limit: Option<usize>| {
             let refused = words
-                .validate(value.as_any(), false, limit)
+                .validate(value.as_any(), limit)
                 .expect_err("four words are no list of integers");
             refused
                 .value(py)
@@ -232,16 +168,19 @@ fn a_report_holds_the_count_its_caller_asks_for() {
                 .map(str::to_owned)
         };
         assert_eq!(reported(None).as_deref(), Some("4 validation errors:"));
-        assert_eq!(reported(Some(2)).as_deref(), Some("2 validation errors:"));
+        let cut =
+            |count| format!("the first {count} validation errors (stopped at limit={count}):");
+        assert_eq!(reported(Some(2)), Some(cut(2)));
+        assert_eq!(reported(Some(4)), Some(cut(4)));
         assert_eq!(reported(Some(9)).as_deref(), Some("4 validation errors:"));
         // A set reports every failing element, its reports sorted, and the
         // report is cut to the count after it.
         let set = Validator::new(Schema::set(Schema::Int), Vec::new(), Vec::new());
         let words = pyo3::types::PySet::new(py, ["a", "b", "c", "d"]).expect("a set builds");
         let refused = set
-            .validate(words.as_any(), false, Some(2))
+            .validate(words.as_any(), Some(2))
             .expect_err("four words are no set of integers");
         let summary = refused.value(py).to_string();
-        assert_eq!(summary.lines().next(), Some("2 validation errors:"));
+        assert_eq!(summary.lines().next().map(str::to_owned), Some(cut(2)));
     });
 }

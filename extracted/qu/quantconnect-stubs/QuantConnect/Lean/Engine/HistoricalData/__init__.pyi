@@ -151,7 +151,7 @@ class SubscriptionDataReaderHistoryProvider(QuantConnect.Lean.Engine.HistoricalD
 
 
 class SineHistoryProvider(QuantConnect.Data.HistoryProviderBase):
-    """Implements a History provider that always return a IEnumerable of Slice with prices following a sine function"""
+    """Implements a History provider that always returns an IEnumerable of Slice with prices following a sine function"""
 
     @property
     def data_point_count(self) -> int:

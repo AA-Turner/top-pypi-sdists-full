@@ -53,6 +53,7 @@ from ...models import (
     PaymentsConfig,
     RealtimeConfig,
     RegistrationConfig,
+    TestAccountsConfig,
     SimpleHistoryConfig,
     SpectacularConfig,
     StorageConfig,
@@ -503,6 +504,23 @@ class DjangoConfig(BaseModel):
         ),
     )
 
+    test_accounts: TestAccountsConfig = Field(
+        default_factory=TestAccountsConfig,
+        description=(
+            "Fixed sign-in codes for accounts with is_test_account that cannot read their mail (a store's reviewer): "
+            "TEST_ACCOUNTS__CODES=email=code,... Never for staff."
+        ),
+    )
+
+    account_erase_after_days: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Days after a person deleted their account until its address is erased for good (daily job; until then the deletion "
+            "can be undone). None (default) keeps the address of deleted accounts."
+        ),
+    )
+
     account_emails: AccountEmailsConfig = Field(
         default_factory=AccountEmailsConfig,
         description=(
@@ -595,7 +613,7 @@ class DjangoConfig(BaseModel):
 
     payments: Optional[PaymentsConfig] = Field(
         default=None,
-        description="Payments engine: provider-agnostic checkout, webhooks, refunds (Stripe-first)",
+        description="Payments: one-time payments and subscriptions, Stripe by default",
     )
 
     # ╔══════════════════════════════════════════════════════════════════════════╗

@@ -49,6 +49,7 @@ from bitfab.postgres_calls import install as install_postgres_interception
 from bitfab.postgres_calls import postgres_live_sandbox
 from bitfab.recorded_placeholders import recorded_placeholder_hint
 from bitfab.replay_branch import DbBranchOptions
+from bitfab.replay_failures import kept_replay_failure
 from bitfab.replay_heartbeat import replay_heartbeat
 from bitfab.replay_interrupt import (
     ReplayInterrupt,
@@ -3794,6 +3795,10 @@ async def _execute_item_async(
                     fn_result = await fn(*args, **kwargs)
                 else:
                     fn_result = await asyncio.to_thread(fn, *args, **kwargs)
+                kept_failure = kept_replay_failure()
+                if isinstance(kept_failure, Exception):
+                    fn_result = None
+                    raise kept_failure
                 replay_duration_ms = round(
                     (time.perf_counter() - replay_started) * 1000
                 )

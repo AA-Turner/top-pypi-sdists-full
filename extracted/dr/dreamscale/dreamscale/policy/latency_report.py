@@ -21,6 +21,7 @@ from contextlib import suppress
 from typing import Any
 
 OPT_OUT_ENV = "DREAMSCALE_TELEMETRY"
+FIRST_FLUSH_S = 5.0
 FLUSH_EVERY_S = 30.0
 FLUSH_TIMEOUT_S = 2.0
 MAX_BUFFER = 900
@@ -127,6 +128,7 @@ class LatencyReporter:
         self._dropped = 0
         self._connect: dict[str, Any] | None = None
         self._connect_sent = False
+        self._flushed_once = False
         self._last_flush = clock()
         self._flushing = False
         # Wall clock = monotonic + this, taken once: no wall-clock read per request.
@@ -142,7 +144,8 @@ class LatencyReporter:
             self._dropped += 1
         else:
             self._buffer.append(entry)
-        if not self._flushing and self._clock() - self._last_flush >= FLUSH_EVERY_S:
+        interval = FLUSH_EVERY_S if self._flushed_once else FIRST_FLUSH_S
+        if not self._flushing and self._clock() - self._last_flush >= interval:
             self._flushing = True
             self._spawn(self.flush())
 
@@ -158,6 +161,7 @@ class LatencyReporter:
         records, dropped, connect = self._buffer, self._dropped, self._connect
         self._buffer, self._dropped, self._connect = [], 0, None
         self._connect_sent = self._connect_sent or connect is not None
+        self._flushed_once = True
         self._last_flush = self._clock()
         try:
             if (records or connect) and self.enabled and self._send is not None:

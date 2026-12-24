@@ -7,14 +7,17 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 import gzip
 import json
 import logging
+import math
 
 import requests
 
+from . import apis
 from .abstraction import Device, sep, Task
 from .config import lqcloud_base_url
 from .utils import SubmissionRejected, SubmissionUnknown
 from ..abstractcircuit import AbstractCircuit
 from ..compiler.qiskit_compiler import qiskit_compile, properties_to_target
+from ..translation import _get_float
 from ..utils import is_sequence
 
 logger = logging.getLogger(__name__)
@@ -329,6 +332,11 @@ def _native_instructions(
                     "clbits": [qc.find_bit(inst.clbits[0]).index],
                 }
             )
+        elif name == "rx" and math.isclose(
+            inst.operation.params[0], math.pi / 2, abs_tol=1e-6
+        ):
+            # xhalf of the compiler set by ``apis.set_compiler``, as TC has no sx
+            ops.append({"name": "xhalf", "qubits": qubits, "params": []})
         elif name in _lq_gates:
             ops.append(
                 {
@@ -343,6 +351,90 @@ def _native_instructions(
         if op["name"] == "barrier":
             op["qubits"] = [q for q in op["qubits"] if q in started]
     return [op for op in ops if op["qubits"]], dropped
+
+
+def _native_program(
+    circuit: AbstractCircuit,
+) -> Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]]:
+    """
+    Translate a compiled circuit into the instructions of the LQCloud program
+    directly, without a qiskit circuit between. The results are those of
+    :py:func:`_logical_qiskit` and :py:func:`_native_instructions`, but the
+    angles keep the precision given.
+
+    :param circuit: the circuit after compilation, e.g. the one returned by the
+        compiler set by :py:func:`tensorcircuit.cloud.apis.set_compiler`, where
+        qubit ``i`` is physical qubit ``i`` of the device. It starts from
+        |0> without custom ``inputs``, and has only
+
+        - the gates ``rz`` of any angle, ``rx`` of pi/2, ``x`` and ``cz``
+        - ``delay_instruction``, with the duration in nanoseconds, and
+          ``barrier_instruction``
+        - ``measure_instruction``, with nothing but barriers after it on the same
+          qubit, each to a different classical bit; all qubits are measured if
+          there is none
+
+        The circuit is not modified, and whether its ``cz`` gates are on couplers
+        of the device is not checked here.
+    :type circuit: AbstractCircuit
+    :return: None if the circuit has anything else, e.g. other gates, resets or
+        mid-circuit measurements, for the caller to translate it by qiskit.
+        Otherwise the instructions in time order, each with its ``name``,
+        where ``rx`` is ``xhalf``, ``qubits``, and ``params`` or ``clbits`` if any,
+        the readout windows, here only the final one, and the number of classical
+        bits
+    :rtype: Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]]
+    """
+    if circuit.circuit_param.get("inputs") is not None:
+        return None
+    qir = circuit.to_qir(enable_instruction=True)
+    records = iter(AbstractCircuit._measurement_records(qir))
+    ops: List[Dict[str, Any]] = []
+    final: Dict[int, int] = {}
+    measured: Set[int] = set()
+    started: Set[int] = set()
+    for d in qir:
+        name, qubits = str(d["gatef"]), list(d["index"])
+        if name == "barrier":
+            ops.append({"name": name, "qubits": qubits})
+            continue
+        if not measured.isdisjoint(qubits):
+            return None
+        started.update(qubits)
+        params: List[float] = []
+        if name == "measure":
+            record = next(records)
+            if record in final:
+                return None
+            final[record] = qubits[0]
+            measured.update(qubits)
+            continue
+        if name in ["rx", "rz"]:
+            theta = d["parameters"].get("theta", 0.0)
+            if not isinstance(theta, float):
+                theta = _get_float(d["parameters"], "theta")
+        if name == "rx":
+            if not math.isclose(theta, math.pi / 2, abs_tol=1e-6):
+                return None
+            name = "xhalf"
+        elif name == "rz":
+            params = [theta]
+        elif name == "delay":
+            params = [float(d["parameters"]["duration"])]
+        elif name not in ["x", "cz"]:
+            return None
+        ops.append({"name": name, "qubits": qubits, "params": params})
+    if not final:
+        final = {q: q for q in range(circuit._nqubits)}
+    ops.append({"name": "barrier", "qubits": list(range(circuit._nqubits))})
+    started.update(final.values())
+    for r, q in sorted(final.items()):
+        ops.append({"name": "measure", "qubits": [q], "clbits": [r]})
+    for op in ops:
+        if op["name"] == "barrier":
+            op["qubits"] = [q for q in op["qubits"] if q in started]
+    windows = [{"kind": "final", "records": sorted(final)}]
+    return [op for op in ops if op["qubits"]], windows, max(final) + 1
 
 
 def compile_circuit(
@@ -389,7 +481,8 @@ def compile_circuit(
         defaults to True
     :type compiling: bool, optional
     :param compiled_options: ``qiskit.transpile`` options overriding the defaults,
-        e.g. ``initial_layout``, defaults to None
+        e.g. ``initial_layout``, or the options of the compiler set by
+        :py:func:`tensorcircuit.cloud.apis.set_compiler`, defaults to None
     :type compiled_options: Optional[Dict[str, Any]], optional
     :param noise_aware: whether choose the layout by the error rates of the device
         when compiling, with the qubits and couplers of unknown errors unused, see
@@ -406,32 +499,61 @@ def compile_circuit(
     import qiskit
 
     _check_circuit(circuit)
-    logical, windows = _logical_qiskit(circuit)
-    options: Dict[str, Any] = {"basis_gates": list(properties["native_gates"])}
-    # the coupling_map or basis_gates given by the user is kept
-    noise_aware = noise_aware and not {"coupling_map", "basis_gates"} & set(
-        compiled_options or {}
-    )
-    if compiling:
-        options.update(optimization_level=2, seed_transpiler=default_seed)
-        if noise_aware:
-            options["target"] = properties_to_target(
-                properties, options.pop("basis_gates")
-            )
+    native = None
+    if apis.default_compiler is not None:
+        given = dict(compiled_options or {}, properties=properties)
+        if not compiling:
+            given.setdefault("initial_layout", list(range(circuit._nqubits)))
+        circuit, info = apis.default_compiler(circuit, compiled_options=given)
+        compiler = {
+            "name": getattr(apis.default_compiler, "__name__", "external"),
+            "compiling": compiling,
+            "info": info,
+        }
+        native = _native_program(circuit)
+    if native is None:
+        logical, windows = _logical_qiskit(circuit)
+        n_clbits = logical.num_clbits
+        compiled = logical
+    if apis.default_compiler is None:
+        options: Dict[str, Any] = {"basis_gates": list(properties["native_gates"])}
+        # the coupling_map or basis_gates given by the user is kept
+        noise_aware = noise_aware and not {"coupling_map", "basis_gates"} & set(
+            compiled_options or {}
+        )
+        if compiling:
+            options.update(optimization_level=2, seed_transpiler=default_seed)
+            if noise_aware:
+                options["target"] = properties_to_target(
+                    properties, options.pop("basis_gates")
+                )
+            else:
+                options["coupling_map"] = [list(link) for link in properties["links"]]
         else:
-            options["coupling_map"] = [list(link) for link in properties["links"]]
-    else:
-        # without a coupling map, level 1 keeps the qubits and merges single qubit gates
-        options["optimization_level"] = 1
-    options.update(compiled_options or {})
-    compiled, _ = qiskit_compile(
-        logical,
-        output="qiskit",
-        compiled_options=options,
-        remove_barriers=False,
-    )
+            # without a coupling map, level 1 keeps the qubits and merges single
+            # qubit gates
+            options["optimization_level"] = 1
+        options.update(compiled_options or {})
+        compiled, _ = qiskit_compile(
+            logical,
+            output="qiskit",
+            compiled_options=options,
+            remove_barriers=False,
+        )
+        compiler = {
+            "name": "qiskit",
+            "version": qiskit.__version__,
+            "compiling": compiling,
+            "noise_aware": compiling and noise_aware,
+            # the target is built from the properties, see ``calibration``
+            "options": {k: v for k, v in options.items() if k != "target"},
+        }
     two_state = _two_state(properties)
-    instructions, dropped = _native_instructions(compiled, two_state)
+    dropped: List[int] = []
+    if native is None:
+        instructions, dropped = _native_instructions(compiled, two_state)
+    else:
+        instructions, windows, n_clbits = native
     physical_qubits = sorted(
         {q for op in instructions if op["name"] != "barrier" for q in op["qubits"]}
     )
@@ -439,20 +561,13 @@ def compile_circuit(
         "schema_version": compilation_schema_version,
         "shots": shots,
         "physical_qubits": physical_qubits,
-        "n_clbits": logical.num_clbits,
+        "n_clbits": n_clbits,
         "instructions": instructions,
         "windows": windows,
         "dropped_resets": dropped,
         # the readout the x21 restores are compiled for, checked when sending
         "two_state_readout": two_state,
-        "compiler": {
-            "name": "qiskit",
-            "version": qiskit.__version__,
-            "compiling": compiling,
-            "noise_aware": compiling and noise_aware,
-            # the target is built from the properties, see ``calibration``
-            "options": {k: v for k, v in options.items() if k != "target"},
-        },
+        "compiler": compiler,
         "calibration_time": properties["calibration_time"],
         "calibration": _calibration(properties, instructions, physical_qubits),
     }

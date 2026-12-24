@@ -16,6 +16,7 @@ import attn_gym.linear.kda.context_parallel as kda_context_parallel
 from attn_gym.linear import (
     TuningOptions,
     chunk_gdn,
+    gate_transform,
     l2norm,
     paged_chunk_gdn,
     paged_chunk_kda,
@@ -68,6 +69,52 @@ def paged_chunk(operation: Callable, inputs: Callable[[], Tensors], options) -> 
     return output, state_cache
 
 
+@pytest.mark.parametrize("operation", [paged_chunk_kda, paged_chunk_gdn])
+def test_batch_invariant_paged_slots(operation, no_benchmarking):
+    """Repack a request after another sequence; compare its output and entire updated slot."""
+    inputs = kda_inputs() if operation is paged_chunk_kda else gdn_inputs()
+    initial = torch.randn(3, 2, 128, 128, device="cuda") / 8
+    slots = torch.tensor([2, 1], device="cuda", dtype=torch.int32)
+    prefix = 61
+
+    def run(start):
+        pool = initial.clone()
+        cu = cumulative_sequence_offsets([prefix, TOKENS - prefix]) if start == 0 else None
+        output = operation(
+            *(x[:, start:] for x in inputs),
+            pool,
+            slots if start == 0 else slots[1:],
+            cu_seqlens=cu,
+            kernel_options={"batch_invariant": True},
+        )
+        return output[:, prefix - start :], pool[1]
+
+    for alone, packed in zip(run(prefix), run(0), strict=True):
+        assert torch.equal(alone.view(torch.uint8), packed.view(torch.uint8))
+
+
+def test_batch_invariant_preprocessing(no_benchmarking):
+    """A decode row and its cotangent must survive a change of L2 launch geometry."""
+    torch.manual_seed(42)
+    # Cross 2048 rows and move the target off the first row of the backward tile.
+    x = torch.randn(1, 514, 4, 128, device="cuda", dtype=torch.bfloat16)
+    dy = torch.randn_like(x)
+    a_log, bias = torch.randn(4, device="cuda"), torch.randn(4, 128, device="cuda")
+    options = {"batch_invariant": True}
+
+    def run(start):
+        rows = x[:, start:].requires_grad_()
+        cu = cumulative_sequence_offsets([1] * rows.shape[1])
+        normalized = l2norm(rows, cu_seqlens=cu, kernel_options=options)
+        gate = gate_transform(rows, a_log, bias, kind="bounded", lower_bound=-5, kernel_options=options)
+        (dx_norm,) = torch.autograd.grad(normalized, rows, dy[:, start:])
+        (dx_gate,) = torch.autograd.grad(gate, rows, dy[:, start:].float())
+        return normalized, gate, dx_norm, dx_gate
+
+    for alone, batched in zip(run(x.shape[1] - 1), run(0), strict=True):
+        assert torch.equal(alone.view(torch.uint8), batched[:, -1:].view(torch.uint8))
+
+
 def l2norm_output_and_gradient(options: TuningOptions | None) -> Tensors:
     x = kda_inputs()[0].requires_grad_()
     output = l2norm(x, kernel_options=options)
@@ -99,9 +146,7 @@ def staged_forward(stages: StagedOp, inputs: Callable[[], Tensors]):
     return prepared, *prepared.run(None, output_final_state=True)
 
 
-def staged_step(
-    stages: StagesFactory, inputs: Callable[[], Tensors], options: TuningOptions | None
-) -> Tensors:
+def staged_step(stages: StagesFactory, inputs: Callable[[], Tensors], options: TuningOptions | None) -> Tensors:
     """Run one forward and backward through both staged handles."""
     staged = stages(options)
     prepared, output, final_state = staged_forward(staged, inputs)
@@ -148,9 +193,7 @@ def test_deterministic_mode_gives_the_bits_of_autotune_false(operation, no_bench
 
 
 @pytest.mark.parametrize("name", ["chunk_kda_prepare", "chunk_gdn_prepare"])
-def test_staged_runs_follow_deterministic_mode_enabled_after_prepare(
-    name, isolated_winners, request
-):
+def test_staged_runs_follow_deterministic_mode_enabled_after_prepare(name, isolated_winners, request):
     stages, inputs = STAGES[name]
     staged = stages(None)
     prepared, output, final_state = staged_forward(staged, inputs)
@@ -174,9 +217,7 @@ def chunk_gdn_loss() -> tuple[torch.Tensor, Tensors]:
 
 
 @pytest.mark.parametrize("forward", [l2norm_loss, chunk_gdn_loss], ids=["l2norm", "chunk_gdn"])
-def test_backward_follows_deterministic_mode_enabled_after_the_forward(
-    forward, isolated_winners, request
-):
+def test_backward_follows_deterministic_mode_enabled_after_the_forward(forward, isolated_winners, request):
     loss, inputs = forward()
     request.getfixturevalue("no_benchmarking")
     request.getfixturevalue("deterministic_algorithms")

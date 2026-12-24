@@ -1,7 +1,6 @@
 # File generated from our OpenAPI spec by Spotless. See CONTRIBUTING.md for details.
 
 import email.utils
-import importlib.metadata
 import json
 import platform
 import re
@@ -18,6 +17,7 @@ from uuid import uuid4
 import httpx2
 from pydantic import BaseModel, PrivateAttr, TypeAdapter, ValidationError
 
+from trajectory._client_hints import apply_client_hints, build_client_hints, get_user_agent
 from trajectory._exceptions import (
   APIConnectionError,
   APIResponseValidationError,
@@ -56,17 +56,18 @@ _MAX_RETRY_DELAY = 8.0
 _DOT_SEGMENT_RE = re.compile(r"^(?:\.|%2[eE]){1,2}$")
 _PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
 _AUTH_ORIGIN_EXTENSION = "spotless_auth_origin"
+_ORIGIN_BOUND_HEADERS = {
+  "x-api-key",
+  "authorization",
+  "x-model-endpoint-access-token",
+  "trajectory-client",
+  "trajectory-agent",
+  "trajectory-agent-source",
+  "trajectory-ci",
+}
 
 
-def _get_sdk_version() -> str:
-  try:
-    return importlib.metadata.version("trajectory-sdk")
-  except importlib.metadata.PackageNotFoundError:
-    # Vendored or source-tree copies have no installed distribution metadata.
-    return "unknown"
-
-
-def _platform_headers() -> dict[str, str]:
+def _platform_headers(http_client: httpx2.Client | None) -> dict[str, str]:
   machine = platform.machine().lower()
   architecture = {
     "amd64": "x64",
@@ -80,7 +81,7 @@ def _platform_headers() -> dict[str, str]:
   operating_system = "MacOS" if system == "Darwin" else system or "Unknown"
   return {
     # The API logs this so it can tell which SDK release each caller runs.
-    "User-Agent": f"trajectory-sdk/{_get_sdk_version()}",
+    "User-Agent": get_user_agent(http_client),
     "X-Stainless-Lang": "python",
     "X-Stainless-OS": operating_system,
     "X-Stainless-Arch": architecture,
@@ -239,7 +240,7 @@ def _origin(url: httpx2.URL) -> tuple[str, str, int | None]:
 def _strip_auth_on_cross_origin_request(request: httpx2.Request) -> None:
   auth_origin = request.extensions.get(_AUTH_ORIGIN_EXTENSION)
   if auth_origin is not None and _origin(request.url) != auth_origin:
-    for header in ("X-API-Key", "Authorization", "X-Model-Endpoint-Access-Token"):
+    for header in _ORIGIN_BOUND_HEADERS:
       request.headers.pop(header, None)
 
 
@@ -300,7 +301,8 @@ class APIClient:
       self._base_url = self._base_url.copy_with(raw_path=self._base_url.raw_path + b"/")
     if isinstance(timeout, NotGiven):
       timeout = http_client.timeout if http_client is not None else DEFAULT_TIMEOUT
-    self._default_headers = _merge_headers(_platform_headers(), default_headers)
+    self._default_headers = _merge_headers(_platform_headers(http_client), default_headers)
+    self._client_hints = build_client_hints()
     self._default_query = dict(default_query or {})
     self._client = http_client or _DefaultHttpxClient(timeout=timeout)
     if _strip_auth_on_cross_origin_request not in self._client.event_hooks["request"]:
@@ -555,7 +557,7 @@ class APIClient:
     url = self._prepare_url(options.url)
     # httpx2 replaces an embedded query when params are provided, including page cursors.
     params = url.params.merge(options.params) if options.params else None
-    return self._client.build_request(
+    request = self._client.build_request(
       options.method,
       url,
       headers=headers,
@@ -566,6 +568,8 @@ class APIClient:
       timeout=self._timeout if isinstance(options.timeout, NotGiven) else options.timeout,
       extensions={_AUTH_ORIGIN_EXTENSION: _origin(self._base_url)},
     )
+    apply_client_hints(request.headers, self._client_hints, omitted_headers)
+    return request
 
   def _send_request(self, request: httpx2.Request, stream: bool = False) -> httpx2.Response:
     return self._client.send(request, stream=stream)

@@ -40,6 +40,7 @@ from pkscreener.classes.Pktalib import pktalib
 from PKDevTools.classes.OutputControls import OutputControls
 from PKDevTools.classes import Archiver, log
 from PKNSETools.morningstartools import Stock
+from pkscreener.classes import MorningstarGuard
 
 if sys.version_info >= (3, 11):
     import advanced_ta as ata
@@ -85,6 +86,35 @@ class StockDataNotAdequate(Exception):
 
 
 # This Class contains methods for stock analysis and screening validation
+
+def rolling_last_pctile(values, window=20, min_periods=10):
+    """Percentile rank (0-1] of the last value in each trailing window.
+
+    Vectorised equivalent of
+    ``Series.rolling(window, min_periods).apply(lambda x: pd.Series(x).rank(pct=True).iloc[-1])``
+    (average rank for ties, NaNs excluded, NaN when the last value is NaN or the
+    window holds fewer than ``min_periods`` valid observations), without
+    building a pandas object per window.
+    """
+    values = np.asarray(values, dtype=float)
+    n = len(values)
+    if n == 0:
+        return np.array([], dtype=float)
+    padded = np.concatenate([np.full(window - 1, np.nan), values])
+    windows = np.lib.stride_tricks.sliding_window_view(padded, window)
+    last = windows[:, -1][:, None]
+    valid = ~np.isnan(windows)
+    count = valid.sum(axis=1)
+    with np.errstate(invalid="ignore"):
+        less = ((windows < last) & valid).sum(axis=1)
+        equal = (windows == last).sum(axis=1)
+    rank = less + (equal + 1) / 2.0
+    with np.errstate(invalid="ignore", divide="ignore"):
+        result = rank / count
+    result[np.isnan(windows[:, -1]) | (count < min_periods)] = np.nan
+    return result
+
+
 class ScreeningStatistics:
     def __init__(self, configManager=None, default_logger=None,shouldLog=False) -> None:
         self.configManager = configManager
@@ -4682,8 +4712,8 @@ class ScreeningStatistics:
         data = data.replace([np.inf, -np.inf], 0)
         recent = data.head(1)
         data = data[1:]
-        maxHigh = round(data.describe()["high"]["max"], 2)
-        maxClose = round(data.describe()["close"]["max"], 2)
+        maxHigh = round(data["high"].max(), 2)
+        maxClose = round(data["close"].max(), 2)
         recentClose = round(recent["close"].iloc[0], 2)
         if np.isnan(maxClose) or np.isnan(maxHigh):
             saveDict["Breakout"] = "BO: 0 R: 0"
@@ -6030,10 +6060,10 @@ class ScreeningStatistics:
         recent = data.head(1)
         recentVolume = recent["volume"].iloc[0]
         recentClose = round(recent["close"].iloc[0] * 1.05, 2)
-        highestHigh200 = round(data.head(201).tail(200).describe()["high"]["max"], 2)
-        highestHigh30 = round(data.head(31).tail(30).describe()["high"]["max"], 2)
-        highestHigh200From30 = round(data.tail(200).describe()["high"]["max"], 2)
-        highestHigh8From30 = round(data.head(39).tail(8).describe()["high"]["max"], 2)
+        highestHigh200 = round(data.head(201).tail(200)["high"].max(), 2)
+        highestHigh30 = round(data.head(31).tail(30)["high"].max(), 2)
+        highestHigh200From30 = round(data.tail(200)["high"].max(), 2)
+        highestHigh8From30 = round(data.head(39).tail(8)["high"].max(), 2)
         data = data.head(200)
         data = data[::-1]  # Reverse the dataframe so that its the oldest date first
         vol200 = pktalib.SMA(data["volume"],timeperiod=200)
@@ -6761,6 +6791,27 @@ class ScreeningStatistics:
     def getCandleType(self, dailyData):
         return bool(dailyData["close"].iloc[0] >= dailyData["open"].iloc[0])
 
+    def _fetchMorningstarStock(self, stock, exchangeName="INDIA"):
+        """Return a Morningstar Stock or None. Stops hitting the network once it is unreachable."""
+        if not MorningstarGuard.is_available():
+            return None
+        try:
+            with SuppressOutput(suppress_stderr=True, suppress_stdout=True):
+                return Stock(stock,exchange=exchangeName)
+        except ValueError:
+            # We did not find the stock? It's okay. Move on to the next one.
+            pass
+        except KeyboardInterrupt: # pragma: no cover
+            raise KeyboardInterrupt
+        except Exception as e: # pragma: no cover
+            # requests' ConnectionError/Timeout derive from OSError
+            if isinstance(e, OSError):
+                MorningstarGuard.mark_unavailable()
+                self.default_logger.warning(f"Morningstar unreachable ({type(e).__name__}); skipping fair-value/MF-FII look-ups for {MorningstarGuard.COOL_DOWN_SECONDS}s")
+            else:
+                self.default_logger.debug(f"Morningstar look-up failed for {stock}: {type(e).__name__}: {e}")
+        return None
+
     def getFairValue(self, stock, hostData=None, force=False,exchangeName="INDIA"):
         if hostData is None or len(hostData) < 1:
             hostData = pd.DataFrame()
@@ -6775,20 +6826,7 @@ class ScreeningStatistics:
             if PKDateUtilities.currentDateTime().weekday() >= 5 or force:
                 security = None
                 # Refresh each saturday or sunday or when not found in saved data
-                try:
-                    with SuppressOutput(suppress_stderr=True, suppress_stdout=True):
-                        security = Stock(stock,exchange=exchangeName)
-                except ValueError: # pragma: no cover
-                    # We did not find the stock? It's okay. Move on to the next one.
-                    pass
-                except (TimeoutError, ConnectionError) as e:
-                    self.default_logger.debug(e, exc_info=True)
-                    pass
-                except KeyboardInterrupt: # pragma: no cover
-                    raise KeyboardInterrupt
-                except Exception as e: # pragma: no cover
-                    self.default_logger.debug(e, exc_info=True)
-                    pass
+                security = self._fetchMorningstarStock(stock, exchangeName)
                 if security is not None:
                     with SuppressOutput(suppress_stderr=True, suppress_stdout=True):
                         fv = security.fairValue()
@@ -6814,21 +6852,7 @@ class ScreeningStatistics:
         netChangeInst = 0
         latest_mfdate = None
         latest_instdate = None
-        security = None
-        try:
-            with SuppressOutput(suppress_stderr=True, suppress_stdout=True):
-                security = Stock(stock,exchange=exchangeName)
-        except ValueError:
-            # We did not find the stock? It's okay. Move on to the next one.
-            pass
-        except (TimeoutError, ConnectionError) as e:
-            self.default_logger.debug(e, exc_info=True)
-            pass
-        except KeyboardInterrupt: # pragma: no cover
-            raise KeyboardInterrupt
-        except Exception as e: # pragma: no cover
-            self.default_logger.debug(e, exc_info=True)
-            pass
+        security = self._fetchMorningstarStock(stock, exchangeName)
         if security is not None:
             try:
                 with SuppressOutput(suppress_stderr=True, suppress_stdout=True):
@@ -7011,7 +7035,7 @@ class ScreeningStatistics:
                 + colorText.END
             )
         predictionText = "Market may Open {} next day! {}".format(out, sug)
-        strengthText = "Probability/Strength of Prediction = {}%".format(
+        strengthText = "Model signal strength = {}% (not a probability)".format(
             Utility.tools.getSigmoidConfidence(pred[0])
         )
         OutputControls().printOutput(
@@ -7293,8 +7317,9 @@ class ScreeningStatistics:
             cutoff_date = datetime.datetime.strptime(cutoff_date_str, "%Y-%m-%d").date()
             # Filter: keep rows where the index date <= cutoff_date
             data = data[data.index.date <= cutoff_date]
+        pendingColumns = {}  # indicator columns, added in ONE concat (13 separate inserts were costly)
         try:
-            data = data.replace(np.inf, np.nan).replace(-np.inf, np.nan).dropna(how="all")
+            data = data.replace([np.inf, -np.inf], np.nan).dropna(how="all")
             if data.empty:
                 return (data,data)
             # self.default_logger.info(f"Preprocessing data:\n{data.head(1)}\n")
@@ -7306,33 +7331,33 @@ class ScreeningStatistics:
                 lma = pktalib.EMA(data["close"], timeperiod=200)
                 ssma = pktalib.EMA(data["close"], timeperiod=9)
                 ssma20 = pktalib.EMA(data["close"], timeperiod=20)
-                data.insert(len(data.columns), "SMA", sma)
-                data.insert(len(data.columns), "LMA", lma)
-                data.insert(len(data.columns), "SSMA", ssma)
-                data.insert(len(data.columns), "SSMA20", ssma20)
-                data.insert(len(data.columns), "Volatility", volatility)
+                pendingColumns["SMA"] = sma
+                pendingColumns["LMA"] = lma
+                pendingColumns["SSMA"] = ssma
+                pendingColumns["SSMA20"] = ssma20
+                pendingColumns["Volatility"] = volatility
             else:
                 sma = pktalib.SMA(data["close"], timeperiod=50)
                 lma = pktalib.SMA(data["close"], timeperiod=200)
                 ssma = pktalib.SMA(data["close"], timeperiod=9)
                 ssma20 = pktalib.SMA(data["close"], timeperiod=20)
-                data.insert(len(data.columns), "SMA", sma)
-                data.insert(len(data.columns), "LMA", lma)
-                data.insert(len(data.columns), "SSMA", ssma)
-                data.insert(len(data.columns), "SSMA20", ssma20)
-                data.insert(len(data.columns), "Volatility", volatility)
+                pendingColumns["SMA"] = sma
+                pendingColumns["LMA"] = lma
+                pendingColumns["SSMA"] = ssma
+                pendingColumns["SSMA20"] = ssma20
+                pendingColumns["Volatility"] = volatility
             vol = pktalib.SMA(data["volume"], timeperiod=20)
             rsi = pktalib.RSI(data["close"], timeperiod=14)
-            data.insert(len(data.columns), "VolMA", vol)
-            data.insert(len(data.columns), "RSI", rsi)
+            pendingColumns["VolMA"] = vol
+            pendingColumns["RSI"] = rsi
             cci = pktalib.CCI(data["high"], data["low"], data["close"], timeperiod=14)
-            data.insert(len(data.columns), "CCI", cci)
+            pendingColumns["CCI"] = cci
             try:
                 fastk, fastd = pktalib.STOCHRSI(
                     data["close"], timeperiod=14, fastk_period=5, fastd_period=3, fastd_matype=0
                 )
-                data.insert(len(data.columns), "FASTK", fastk)
-                data.insert(len(data.columns), "FASTD", fastd)
+                pendingColumns["FASTK"] = fastk
+                pendingColumns["FASTD"] = fastd
             except KeyboardInterrupt: # pragma: no cover
                 raise KeyboardInterrupt
             except Exception as e: # pragma: no cover
@@ -7343,11 +7368,13 @@ class ScreeningStatistics:
         except Exception as e: # pragma: no cover
                 self.default_logger.debug(e, exc_info=True)
                 pass
+        if pendingColumns:
+            data = pd.concat([data, pd.DataFrame(pendingColumns, index=data.index)], axis=1)
         if len(data) >= 20:
-            data["Volume_Pctile"] = data["volume"].rolling(20, min_periods=10).apply(
-                lambda x: pd.Series(x).rank(pct=True).iloc[-1], raw=False
-            )
-            data["Volume_Pctile"] = data["Volume_Pctile"].fillna(0.5)
+            data["Volume_Pctile"] = pd.Series(
+                rolling_last_pctile(data["volume"].to_numpy(dtype=float), window=20, min_periods=10),
+                index=data.index,
+            ).fillna(0.5)
         data = data[::-1]  # Reverse the dataframe
         # data = data.fillna(0)
         # data = data.replace([np.inf, -np.inf], 0)
@@ -7708,8 +7735,8 @@ class ScreeningStatistics:
         data = df.copy()
         data = data.fillna(0)
         data = data.replace([np.inf, -np.inf], 0)
-        hc = data.describe()["close"]["max"]
-        lc = data.describe()["close"]["min"]
+        hc = data["close"].max()
+        lc = data["close"].min()
         if (hc - lc) <= (hc * percentage / 100) and (hc - lc != 0):
             screenDict["Consol."] = (
                 colorText.GREEN
@@ -7911,7 +7938,7 @@ class ScreeningStatistics:
         data = df.copy()
         listingPrice = data[::-1].head(1)["open"].iloc[0]
         currentPrice = data.head(1)["close"].iloc[0]
-        ATH = data.describe()["high"]["max"]
+        ATH = data["high"].max()
         if ATH > (listingPrice + (listingPrice * percentage)):
             return False
         away = round(((currentPrice - listingPrice) / listingPrice) * 100, 1)
@@ -8066,7 +8093,7 @@ class ScreeningStatistics:
         recent = data.head(1)
         if len(recent) < 1:
             return False
-        if (recent["volume"].iloc[0] <= data.describe()["volume"]["min"]) and recent[
+        if (recent["volume"].iloc[0] <= data["volume"].astype(float).min()) and recent[
             "volume"
         ][0] != np.nan:
             return True
@@ -8419,7 +8446,7 @@ class ScreeningStatistics:
             recent = rangeData.head(1)
             if (
                 len(recent) == 1
-                and recent["Range"].iloc[0] == rangeData.describe()["Range"]["min"]
+                and recent["Range"].iloc[0] == rangeData["Range"].min()
             ):
                 if (
                     self.getCandleType(recent)
@@ -8444,7 +8471,7 @@ class ScreeningStatistics:
             rangeData = data.head(nr)
             rangeData.loc[:,'Range'] = abs(rangeData["close"] - rangeData["open"])
             recent = rangeData.head(1)
-            if recent["Range"].iloc[0] == rangeData.describe()["Range"]["min"]:
+            if recent["Range"].iloc[0] == rangeData["Range"].min():
                 screenDict["Pattern"] = (
                     saved[0] + colorText.GREEN + f"NR{nr}" + colorText.END
                 )

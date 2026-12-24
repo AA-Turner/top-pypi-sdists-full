@@ -1,3 +1,5 @@
+"""Download files from the Hugging Face Hub (``hf://`` URLs), with a token if needed."""
+
 import os
 import traceback
 import warnings
@@ -16,6 +18,9 @@ from huggingface_hub.errors import HfHubHTTPError, RepositoryNotFoundError
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
 
+# An hf:// URL names an owner, a repository and a file path in it.
+_HF_URL_PARTS = 3
+
 
 def parse_hf_url(url: str) -> tuple[str, str, str, str | None]:
     """Parse a Hugging Face URL into components.
@@ -30,7 +35,7 @@ def parse_hf_url(url: str) -> tuple[str, str, str, str | None]:
     """
     parts = url.split("/")[2:]
 
-    if len(parts) < 3:
+    if len(parts) < _HF_URL_PARTS:
         msg = (
             f"Invalid hf:// URL format: {url}. "
             "Expected format: hf://owner/repo/path/to/file[@version]"
@@ -102,7 +107,7 @@ def download_huggingface_dataset(
                 "is private, the URL is malformed, or the dataset does "
                 f"not exist. The full error is {traceback.format_exc()}"
             )
-            raise Exception(msg)  # noqa: TRY002  # another type changes the error's type name or what except clauses catch
+            raise Exception(msg) from error  # noqa: TRY002  # another type changes the error's type name or what except clauses catch
         requires_authentication = True
 
     authentication_token: str | None = None
@@ -150,8 +155,11 @@ def download_huggingface_dataset(
 
 
 def get_or_prompt_hf_token() -> str | None:
-    """Either get the Hugging Face token from the environment,
-    or prompt the user for it and store it in the environment.
+    """Get the Hugging Face token from the environment, or prompt the user for it.
+
+    The token is read from ``HUGGING_FACE_TOKEN``. The user is prompted only
+    when standard input is interactive (``os.isatty(0)``), and a token entered
+    there is stored in ``HUGGING_FACE_TOKEN`` for later calls in the process.
 
     Returns:
         str | None: The Hugging Face token, or None if not available

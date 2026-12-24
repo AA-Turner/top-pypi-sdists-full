@@ -55,7 +55,6 @@ COMMAND_GROUPS: tuple[str, ...] = (
     "agent_runtimes.commands.conformance",
     "agent_runtimes.commands.console",
     "agent_runtimes.commands.envs",
-    "agent_runtimes.commands.evals",
     "agent_runtimes.commands.events",
     "agent_runtimes.commands.executions",
     "agent_runtimes.commands.harness",
@@ -129,7 +128,7 @@ class AgentRuntimesCliExtension:
 
 
 def run_agent_cli(ctx: typer.Context) -> None:
-    """`datalayer agent …` is `agent …`: its workspace, `serve`, `chat`, `exec`
+    """`datalayer agent …` is `agent …`: its workspace, `run`, `chat`, `exec`
     and every other command, with its own options and help.
 
     Loaded when it runs, not when the host starts: the agent CLI's top imports

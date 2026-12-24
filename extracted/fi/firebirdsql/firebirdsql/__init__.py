@@ -34,6 +34,7 @@ from firebirdsql.fbcore import Connection as Connection
 from firebirdsql.array import (
     Array as Array, ArrayDimension as ArrayDimension, ArrayMeta as ArrayMeta
 )
+from firebirdsql.tpc import Xid as Xid
 import firebirdsql.services
 from firebirdsql.err import (
     Warning as Warning,
@@ -147,7 +148,7 @@ ARRAY = DBAPITypeObject(
 ROWID = DBAPITypeObject()
 
 
-__version__ = '1.5.1'
+__version__ = '1.5.2'
 apilevel = '2.0'
 threadsafety = 1
 paramstyle = 'qmark'

@@ -91,14 +91,18 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SiteCdnUsageTopUpRequest,
 ) -> Response[Error | SiteCdnUsageTopUp]:
-    """Add a one-off CDN top-up to this site for the rest of the month.
+    """Retired — CDN top-ups are no longer sold; buy a bandwidth pack instead.
 
-     Paid from the organization's Zinn® credit — never a card charge, and nothing renews. Idempotent on
-    `request_id`: a retry with the same id returns the same top-up and debits nothing more. A paused
-    site whose new allowance covers its spend is switched back on in the same call. Refused (422) for a
-    site with no allowance, an unknown tier, an account not in good standing, a tier too small to lift
-    the site back under its allowance (`enough: false`), or credit that does not cover the price.
-    Requires `hosting.cdn.manage`.
+     **Retired (L854, 2026-12-23).** One-off CDN top-ups are no longer sold: every request is refused
+    with 422 and the refusal key `refusal.cdnSpend.usePacks`. A monthly bandwidth pack (an
+    `extra_bandwidth_*` extra bought through checkout) raises the site's CDN allowance instead and
+    switches a paused CDN back on. Top-ups already confirmed this month still count until the month
+    ends. The behaviour below is the retired contract, kept for reference. Paid from the organization's
+    Zinn® credit — never a card charge, and nothing renews. Idempotent on `request_id`: a retry with the
+    same id returns the same top-up and debits nothing more. A paused site whose new allowance covers
+    its spend is switched back on in the same call. Refused (422) for a site with no allowance, an
+    unknown tier, an account not in good standing, a tier too small to lift the site back under its
+    allowance (`enough: false`), or credit that does not cover the price. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -131,14 +135,18 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SiteCdnUsageTopUpRequest,
 ) -> Error | SiteCdnUsageTopUp | None:
-    """Add a one-off CDN top-up to this site for the rest of the month.
+    """Retired — CDN top-ups are no longer sold; buy a bandwidth pack instead.
 
-     Paid from the organization's Zinn® credit — never a card charge, and nothing renews. Idempotent on
-    `request_id`: a retry with the same id returns the same top-up and debits nothing more. A paused
-    site whose new allowance covers its spend is switched back on in the same call. Refused (422) for a
-    site with no allowance, an unknown tier, an account not in good standing, a tier too small to lift
-    the site back under its allowance (`enough: false`), or credit that does not cover the price.
-    Requires `hosting.cdn.manage`.
+     **Retired (L854, 2026-12-23).** One-off CDN top-ups are no longer sold: every request is refused
+    with 422 and the refusal key `refusal.cdnSpend.usePacks`. A monthly bandwidth pack (an
+    `extra_bandwidth_*` extra bought through checkout) raises the site's CDN allowance instead and
+    switches a paused CDN back on. Top-ups already confirmed this month still count until the month
+    ends. The behaviour below is the retired contract, kept for reference. Paid from the organization's
+    Zinn® credit — never a card charge, and nothing renews. Idempotent on `request_id`: a retry with the
+    same id returns the same top-up and debits nothing more. A paused site whose new allowance covers
+    its spend is switched back on in the same call. Refused (422) for a site with no allowance, an
+    unknown tier, an account not in good standing, a tier too small to lift the site back under its
+    allowance (`enough: false`), or credit that does not cover the price. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -166,14 +174,18 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SiteCdnUsageTopUpRequest,
 ) -> Response[Error | SiteCdnUsageTopUp]:
-    """Add a one-off CDN top-up to this site for the rest of the month.
+    """Retired — CDN top-ups are no longer sold; buy a bandwidth pack instead.
 
-     Paid from the organization's Zinn® credit — never a card charge, and nothing renews. Idempotent on
-    `request_id`: a retry with the same id returns the same top-up and debits nothing more. A paused
-    site whose new allowance covers its spend is switched back on in the same call. Refused (422) for a
-    site with no allowance, an unknown tier, an account not in good standing, a tier too small to lift
-    the site back under its allowance (`enough: false`), or credit that does not cover the price.
-    Requires `hosting.cdn.manage`.
+     **Retired (L854, 2026-12-23).** One-off CDN top-ups are no longer sold: every request is refused
+    with 422 and the refusal key `refusal.cdnSpend.usePacks`. A monthly bandwidth pack (an
+    `extra_bandwidth_*` extra bought through checkout) raises the site's CDN allowance instead and
+    switches a paused CDN back on. Top-ups already confirmed this month still count until the month
+    ends. The behaviour below is the retired contract, kept for reference. Paid from the organization's
+    Zinn® credit — never a card charge, and nothing renews. Idempotent on `request_id`: a retry with the
+    same id returns the same top-up and debits nothing more. A paused site whose new allowance covers
+    its spend is switched back on in the same call. Refused (422) for a site with no allowance, an
+    unknown tier, an account not in good standing, a tier too small to lift the site back under its
+    allowance (`enough: false`), or credit that does not cover the price. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -204,14 +216,18 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SiteCdnUsageTopUpRequest,
 ) -> Error | SiteCdnUsageTopUp | None:
-    """Add a one-off CDN top-up to this site for the rest of the month.
+    """Retired — CDN top-ups are no longer sold; buy a bandwidth pack instead.
 
-     Paid from the organization's Zinn® credit — never a card charge, and nothing renews. Idempotent on
-    `request_id`: a retry with the same id returns the same top-up and debits nothing more. A paused
-    site whose new allowance covers its spend is switched back on in the same call. Refused (422) for a
-    site with no allowance, an unknown tier, an account not in good standing, a tier too small to lift
-    the site back under its allowance (`enough: false`), or credit that does not cover the price.
-    Requires `hosting.cdn.manage`.
+     **Retired (L854, 2026-12-23).** One-off CDN top-ups are no longer sold: every request is refused
+    with 422 and the refusal key `refusal.cdnSpend.usePacks`. A monthly bandwidth pack (an
+    `extra_bandwidth_*` extra bought through checkout) raises the site's CDN allowance instead and
+    switches a paused CDN back on. Top-ups already confirmed this month still count until the month
+    ends. The behaviour below is the retired contract, kept for reference. Paid from the organization's
+    Zinn® credit — never a card charge, and nothing renews. Idempotent on `request_id`: a retry with the
+    same id returns the same top-up and debits nothing more. A paused site whose new allowance covers
+    its spend is switched back on in the same call. Refused (422) for a site with no allowance, an
+    unknown tier, an account not in good standing, a tier too small to lift the site back under its
+    allowance (`enough: false`), or credit that does not cover the price. Requires `hosting.cdn.manage`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

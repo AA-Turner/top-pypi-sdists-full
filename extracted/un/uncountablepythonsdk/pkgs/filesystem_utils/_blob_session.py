@@ -2,7 +2,12 @@ from io import BytesIO
 from typing import Self, override
 
 from azure.core.credentials import AzureSasCredential
-from azure.storage.blob import BlobPrefix, BlobServiceClient, ContainerClient
+from azure.storage.blob import (
+    BlobPrefix,
+    BlobServiceClient,
+    ContainerClient,
+    ContentSettings,
+)
 
 from pkgs.filesystem_utils.file_type_utils import (
     FileObjectData,
@@ -184,3 +189,19 @@ class BlobSession(FileSystemSession):
 
             blob_client = self.container_client.get_blob_client(file_object.filepath)
             blob_client.delete_blob()
+
+    @override
+    def upload_files(self, files: list[FileObjectData]) -> None:
+        assert self.service_client is not None and self.container_client is not None, (
+            "call to upload_files on uninitialized blob session"
+        )
+        for file_object in files:
+            if file_object.filepath is None:
+                raise IncompatibleFileReferenceError()
+
+            self.container_client.upload_blob(
+                name=file_object.filepath,
+                data=file_object.file_data,
+                metadata=file_object.metadata,
+                content_settings=ContentSettings(content_type=file_object.mime_type),
+            )

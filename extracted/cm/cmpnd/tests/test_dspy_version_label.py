@@ -1,9 +1,8 @@
 """The client states one DSPy version: its trace label, the live-module bundle and the
 authored-source bundle all read it through ``labels.installed_dspy_version``.
 
-A release's ``dspy.__version__`` can lag the release it ships in (the 3.5.0 tag's reads
-"3.4.1"), and serve chooses a deployment's kernel line from what a bundle states, so
-each reader prefers the installed distribution's metadata.
+Each reader prefers the installed distribution's metadata because DSPy 3.5.0
+reports "3.4.1" in ``dspy.__version__``.
 """
 
 from __future__ import annotations

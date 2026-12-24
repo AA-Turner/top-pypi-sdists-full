@@ -65,6 +65,7 @@ from cayu._application_workflow_entrances import WorkflowEntrances
 from cayu._event_schema import private_event_linkage_value
 from cayu._policy_prices import PolicyPrices
 from cayu._store_notices import resolve_notice_store
+from cayu._store_task_progress import resolve_task_progress_store
 from cayu._store_task_steps import resolve_task_step_store
 from cayu._task_wait import collect_failures, combine_drain_results, wait_until_idle
 from cayu._validation import (
@@ -84,6 +85,7 @@ from cayu.approvals.authorization_grant_hosting import (
 )
 from cayu.approvals.review import (
     HumanReviewPolicy,
+    _human_review_key_from_environment,
 )
 from cayu.approvals.tool_call_preauthorization_hosting import (
     host_tool_call_preauthorizations as _host_tool_call_preauthorizations,
@@ -383,9 +385,9 @@ from cayu.runtime._checkpoint_store import (
 from cayu.runtime._compaction.automatic import AutomaticCompaction
 from cayu.runtime._compaction.explicit import SessionCompaction
 from cayu.runtime._continuation_deadline import (
+    _ResumeDeadlineState,
     after_settle_admission,
     plan_continuation_deadline,
-    prepare_continuation_deadline,
 )
 from cayu.runtime._continuation_task_failure import ApprovalTaskFailureIdentity
 from cayu.runtime._delegated_event_stream import (
@@ -879,7 +881,11 @@ if TYPE_CHECKING:
         SessionSteeringReceipt,
         StopAfterCurrentToolRoundRequest,
     )
-    from cayu.server.cloud_webhooks import CloudWebhookDelivery, CloudWebhookReceiver
+    from cayu.server.cloud_webhooks import (
+        CloudWebhookDelivery,
+        CloudWebhookReceiver,
+        DeliveryStep,
+    )
     from cayu.sessions._participant_discovery import (
         ParticipantSessionCursor,
         ParticipantSessionReference,
@@ -1021,6 +1027,7 @@ class CayuApp(
         loop_policies: Iterable[LoopPolicy] | None = None,
         mcp_manifest_policy: McpManifestPolicy | None = None,
         human_review_policy: HumanReviewPolicy | None = None,
+        inbox_ask_tools: bool = False,
         session_message_access_policy: SessionMessageAccessPolicy | None = None,
         collaboration_store: CollaborationStore | None = None,
         collaboration: CollaborationRegistration | None = None,
@@ -1125,12 +1132,10 @@ class CayuApp(
             raise ValueError(
                 "A trusted budget binding receiver is required when common-root binding is enabled."
             )
-        if task_progress_store is not None and not isinstance(
-            task_progress_store, TaskProgressStore
-        ):
-            raise TypeError("task_progress_store must be a TaskProgressStore.")
-        # Without its own, an app on a task store from ``open_application_stores``
-        # keeps saved steps in the store built beside it (``cayu._store_task_steps``).
+        # Without its own, an app on a task store from ``open_application_stores`` keeps
+        # progress and saved steps in the stores built beside it (``cayu._store_task_progress``,
+        # ``cayu._store_task_steps``).
+        task_progress_store = resolve_task_progress_store(task_progress_store, task_store)
         task_step_store = resolve_task_step_store(task_step_store, task_store)
         if notice_store is not None and not isinstance(notice_store, NoticeStore):
             raise TypeError("notice_store must be a NoticeStore.")
@@ -1266,6 +1271,8 @@ class CayuApp(
         for sink in sinks:
             if not isinstance(sink, EventSink):
                 raise TypeError("event_sinks must contain EventSink instances.")
+        # The handoff bound to this app, its own or one whose sink it was composed with.
+        self._bound_attention_handoff: attention.HumanAttentionHandoff | None = None
         self.human_attention_handoff = attention.attach_handoff(
             self, human_attention_handoff, sinks
         )
@@ -1345,6 +1352,8 @@ class CayuApp(
         self._notice_store = notice_store
         # Set when an agent registers a wake tool; task workers then reconcile wakes.
         self._uses_session_wakes = False
+        self._running_task_queries: list[TaskQuery | None] = []
+        self._own_tasks_proven: set[str] = set()
         # And when one may wake a call early (``may_wake_early``): its notices and sweep.
         self._early_wakes: Any = None
         self._external_wait_hosting: ExternalWaitHosting | None = None
@@ -1415,9 +1424,19 @@ class CayuApp(
         )
         self._runtime_hooks = tuple(hooks)
         self._loop_policies = tuple(policies)
-        self._configure_human_review(human_review_policy, self._public_authority_alias_codec)
+        if type(inbox_ask_tools) is not bool:
+            raise TypeError("inbox_ask_tools must be bool.")
+        # The code's default for the managed setting ``inbox.ask_tools``.
+        self._inbox_ask_tools = inbox_ask_tools
+        # Read once, here; a malformed value fails the build rather than being skipped.
+        review_key = _human_review_key_from_environment()
+        self._configure_human_review(
+            human_review_policy, self._public_authority_alias_codec, review_key
+        )
         codec = self._public_authority_alias_codec
-        self._knowledge_checks._bind_application(None if codec is None else codec.keyring, clock)
+        self._knowledge_checks._bind_application(
+            None if codec is None else codec.keyring, clock, review_key=review_key
+        )
         self._loop_policy_execution_profile_identities = policy_execution_profile_identities
         self._mcp_manifest_policy = manifest_policy
         self._tool_result_projection_policy = result_projection_policy
@@ -1479,7 +1498,9 @@ class CayuApp(
             fork_lineage_tools=lambda owner, session: (
                 self._agent_registry.require_fork_lineage_tools(owner, session)
             ),
-            fork_caps=lambda *key: self._agent_registry.fork_lineage_budget_limits(*key),
+            fork_caps=lambda *key: self._agent_registry.fork_lineage_budget_limits(
+                *key, clock=self._clock
+            ),
             fork_cap_pricing=lambda owner: self._agent_registry.price_fork_controller_caps(owner),
             session_caps=self.knowledge_recheck_caps.limits,
             session_cap_pricing=self.knowledge_recheck_caps.price,
@@ -6205,6 +6226,9 @@ class CayuApp(
         *,
         events: Iterable[str],
         task: TaskCreate | Callable[[CloudWebhookDelivery], TaskCreate],
+        check: DeliveryStep | None = None,
+        confirm: DeliveryStep | None = None,
+        default: bool = False,
     ) -> None:
         """Make each of ``events`` Cayu Cloud sends through connection slot ``slot`` one task.
 
@@ -6213,9 +6237,17 @@ class CayuApp(
         The slot must be declared (``require_connection`` or an agent's connector tools) by
         the time the service is built. ``task`` and the route are as
         :meth:`on_webhook_endpoint`'s; one slot may send different events to different tasks.
+
+        ``check`` and ``confirm`` are async functions of the delivery, run before the receiver
+        answers. ``check`` runs before there is a task, and ``confirm`` on every send of the
+        delivery once its task is kept. Either raises ``DeliveryRefused`` for an answer Cloud
+        drops the delivery on; after any other exception Cloud sends it again. With ``default``
+        the handler takes only those events no handler without it takes, whichever came first.
         """
 
-        self._cloud_webhooks().add_connection_event(slot, events=events, task=task)
+        self._cloud_webhooks().add_connection_event(
+            slot, events=events, task=task, check=check, confirm=confirm, default=default
+        )
 
     def _cloud_webhooks(self) -> CloudWebhookReceiver:
         from cayu.server.cloud_webhooks import CloudWebhookReceiver
@@ -6533,7 +6565,11 @@ class CayuApp(
 
     @property
     def task_progress_store(self) -> TaskProgressStore | None:
-        """Where the app's tasks report progress (``cayu.tasks.progress``), or ``None``."""
+        """Where the app's tasks report progress (``cayu.tasks.progress``), or ``None``.
+
+        An app on the stores of ``open_application_stores(..., task_progress=True)`` has
+        the one built beside its task store.
+        """
 
         return self._task_progress_store
 
@@ -7210,9 +7246,19 @@ class CayuApp(
         participant_permit_commitment: str | None = None,
         execution_to_wait: _ExecutionToWait | _ExternalExecutionToWait | None = None,
         producer_output: _ProducerExecution | None = None,
+        creation_handoff: Any = None,
     ) -> AsyncGenerator[Event, None]:
         if type(request) is not RunRequest:
             raise TypeError("Runtime run requires a RunRequest.")
+        if creation_handoff is not None:
+            from cayu.runtime._first_delivery import _FirstDeliveryHandoff
+
+            if (
+                type(creation_handoff) is not _FirstDeliveryHandoff
+                or creation_handoff.app is not self
+            ):
+                raise PermissionError("First-message creation requires the exact private handoff.")
+            creation_handoff.validate_request(request)
         request = with_event_base_deadline(request)
         if "execution_deadline" in request.model_fields_set:
             request = request.model_copy(
@@ -7295,6 +7341,7 @@ class CayuApp(
             execution_to_wait=execution_to_wait,
             producer_output=producer_output,
             on_admitted=admission.observe,
+            creation_handoff=creation_handoff,
         )
         if binding is not None:
             stream = guard_stream(
@@ -7382,21 +7429,34 @@ class CayuApp(
         fork_workspace = await self._fork_workspace_scope(stored)
         request = self._with_application_run_defaults(request, stored)
         request = _validate_resume_request(request)
-        if stored is not None:
-            stored = await prepare_continuation_deadline(
+        deadline_plan = (
+            None
+            if stored is None
+            else await plan_continuation_deadline(
                 self, stored, request, participant_context=participant_context
             )
-        boundary = resumed_execution_deadline(
-            stored.execution_deadline if stored is not None else ExecutionDeadline()
         )
+        if deadline_plan is not None:
+            stored = deadline_plan.timed_session()
+        target_deadline = stored.execution_deadline if stored is not None else ExecutionDeadline()
+        if (
+            deadline_plan is not None
+            and deadline_plan.deadline_admission is not None
+            and deadline_plan.deadline is not None
+        ):
+            target_deadline = effective_deadline(target_deadline, deadline_plan.deadline)
+        boundary = resumed_execution_deadline(target_deadline)
         boundary.require_admission("resume")
-        admission = DeadlineOutcomeAdmission()
+        admission = request._observed_admission or DeadlineOutcomeAdmission()
         stream = self._session_recovery.resume(
             request=request,
             store_resolved_session_id=store_resolved_session_id,
             continuation_handoff=continuation_handoff,
             participant_context=participant_context,
             execution_to_wait=execution_to_wait,
+            resume_deadline=(
+                _ResumeDeadlineState() if deadline_plan is None else deadline_plan.resume_state
+            ),
             on_admitted=admission.observe,
         )
         session_id = request.session_id

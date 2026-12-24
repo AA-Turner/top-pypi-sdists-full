@@ -111,6 +111,7 @@ if TYPE_CHECKING:
         CompanyReport,
         ComparativeStatements,
         CompareSuaCedulaParams,
+        CompleteCrmTaskParams,
         CompleteProductionOrderParams,
         ComplianceOpinion,
         ConnectIdseParams,
@@ -138,6 +139,8 @@ if TYPE_CHECKING:
         CreateCostCenterParams,
         CreateCostOfSalesParams,
         CreateCreditNoteParams,
+        CreateCrmActivityParams,
+        CreateCrmOpportunityParams,
         CreateCustomerDataRequestParams,
         CreateCustomerGroupParams,
         CreateCustomerParams,
@@ -161,6 +164,7 @@ if TYPE_CHECKING:
         CreateInvitationParams,
         CreateInvoiceBatchParams,
         CreateInvoiceShareLinkParams,
+        CreateInvoiceUploadParams,
         CreateIssuerOnboardingLinkParams,
         CreateIssuerParams,
         CreateJobFormParams,
@@ -220,6 +224,9 @@ if TYPE_CHECKING:
         CreateVatRefundRequestParams,
         CreateWarehouseParams,
         CreateWebhookEndpointParams,
+        CrmOpportunity,
+        CrmOpportunityDetail,
+        CrmStageList,
         CrossCheckCfdi,
         CrossChecks,
         Customer,
@@ -400,8 +407,10 @@ if TYPE_CHECKING:
         InvoiceSalesOrderParams,
         InvoiceShareLink,
         InvoiceTicketParams,
+        InvoiceUpload,
         IssueTrainingCertificatesParams,
         Issuer,
+        IssuerBankAccounts,
         IssuerBranding,
         IssuerOnboardingLink,
         JobForm,
@@ -434,6 +443,8 @@ if TYPE_CHECKING:
         ListCollectionRemindersParams,
         ListConsolidationEliminationsParams,
         ListCostCentersParams,
+        ListCrmOpportunitiesParams,
+        ListCrmStagesParams,
         ListCustomerDataRequestsParams,
         ListCustomerGroupsParams,
         ListCustomersParams,
@@ -598,6 +609,7 @@ if TYPE_CHECKING:
         PosSessionList,
         PostBankMovementParams,
         PrepaidExpense,
+        PreviewApplyAdvanceParams,
         PreviewExtraordinaryPayrollReceiptParams,
         PreviewPayrollReceiptParams,
         PriceList,
@@ -796,6 +808,7 @@ if TYPE_CHECKING:
         UpdateCollectionSettingsParams,
         UpdateConsolidationEliminationParams,
         UpdateCostCenterParams,
+        UpdateCrmOpportunityParams,
         UpdateCustomerCollectionParams,
         UpdateCustomerGroupParams,
         UpdateCustomerParams,
@@ -815,6 +828,7 @@ if TYPE_CHECKING:
         UpdateInventorySettingsParams,
         UpdateInvoiceNumberingParams,
         UpdateInvoiceParams,
+        UpdateIssuerBankAccountsParams,
         UpdateIssuerBrandingParams,
         UpdateIssuerParams,
         UpdateJobFormParams,
@@ -1335,6 +1349,48 @@ class IssuersResource:
         """
         result: IssuerBranding = self._client.request(
             "POST", f"/v1/issuers/{_path(id)}/branding", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def get_bank_accounts(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IssuerBankAccounts:
+        """Ver las cuentas bancarias
+
+        Dónde le pagan al emisor por transferencia: el banco, la CLABE, el beneficiario y la referencia que salen en el PDF y en la página de sus facturas. Es lo mismo que Ajustes › Cuentas bancarias en la app.
+
+        GET /v1/issuers/{id}/bank_accounts
+        https://fiscalisto.com/docs/api/referencia/emisores/get-issuer-bank-accounts
+        """
+        result: IssuerBankAccounts = self._client.request(
+            "GET", f"/v1/issuers/{_path(id)}/bank_accounts", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update_bank_accounts(
+        self,
+        id: str,
+        params: UpdateIssuerBankAccountsParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> IssuerBankAccounts:
+        """Cambiar las cuentas bancarias
+
+        Reemplaza las cuentas donde le pagan al emisor: mande la lista completa, en el orden en que se muestran. Se ven en el siguiente PDF que pida, también de lo ya timbrado. En producción avisamos por correo a los administradores de su cuenta cuando cambia la CLABE, el banco o el beneficiario, y queda en Desarrolladores › Actividad. En un RFC de su propia empresa, agregar una CLABE o cambiar su banco o beneficiario se hace en la app (403 bank_account_requires_app). En pruebas, los emisores comparten el RFC del SAT pero cada uno guarda sus cuentas.
+
+        POST /v1/issuers/{id}/bank_accounts
+        https://fiscalisto.com/docs/api/referencia/emisores/update-issuer-bank-accounts
+        """
+        result: IssuerBankAccounts = self._client.request(
+            "POST", f"/v1/issuers/{_path(id)}/bank_accounts", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -3089,7 +3145,7 @@ class AdvancesResource:
     ) -> Invoice:
         """Timbrar un anticipo
 
-        La factura del anticipo: un concepto «Anticipo del bien o servicio» (84111506, ACT). amount es lo que pagó el cliente con IVA.
+        La factura del anticipo: un concepto «Anticipo del bien o servicio» (84111506, ACT). amount es lo que pagó el cliente con IVA. Con folio la timbra con el suyo, como en POST /v1/invoices.
 
         POST /v1/advances
         https://fiscalisto.com/docs/api/referencia/anticipos/create-advance
@@ -3131,13 +3187,35 @@ class AdvancesResource:
     ) -> Invoice:
         """Aplicar un anticipo
 
-        Timbra la factura de lo vendido (el cuerpo de POST /v1/invoices) relacionada 07 al anticipo. Con method egreso, también la nota de aplicación. La misma Idempotency-Key continúa donde se quedó.
+        Timbra la factura de lo vendido (el cuerpo de POST /v1/invoices) relacionada 07 al anticipo. Con method egreso, también la nota de aplicación. Mande en items lo vendido completo, sin restar el anticipo: con method remanente Fiscalisto lo descuenta de los conceptos con el mismo IVA y agrega «CFDI por remanente de un anticipo» a su descripción. Lo que falta se paga ahora (payment_form) o después (payment_method PPD). Para aplicar varios anticipos del mismo cliente en la misma factura, mande los demás en additional_advances. La misma Idempotency-Key continúa donde se quedó.
 
         POST /v1/advances/{id}/apply
         https://fiscalisto.com/docs/api/referencia/anticipos/apply-advance
         """
         result: Invoice = self._client.request(
             "POST", f"/v1/advances/{_path(id)}/apply", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def preview_apply(
+        self,
+        id: str,
+        params: PreviewApplyAdvanceParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InvoicePreview:
+        """Revisar la aplicación de un anticipo sin timbrar
+
+        El mismo cuerpo y las mismas revisiones que POST /v1/advances/{id}/apply, sin timbrar, sin tomar nada del anticipo y sin usar timbres: devuelve la factura como se timbraría ahora, con el descuento de cada concepto, el IVA y el total que calcula Fiscalisto, el XML sin sellar y, en advance_application, cuánto se aplica de cada anticipo, cuánto le queda y cuánto debe el cliente (amount_due). No pide Idempotency-Key y sirve con una llave de solo lectura.
+
+        POST /v1/advances/{id}/apply/preview
+        https://fiscalisto.com/docs/api/referencia/anticipos/preview-apply-advance
+        """
+        result: InvoicePreview = self._client.request(
+            "POST", f"/v1/advances/{_path(id)}/apply/preview", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -12455,7 +12533,7 @@ class SatDownloadsResource:
     ) -> SatDownload:
         """Pedirle al SAT las facturas de un emisor
 
-        La descarga masiva del SAT: las facturas que el emisor recibió (o emitió) en un periodo de hasta un año, con su XML. Contesta 202 de inmediato; el SAT tarda de minutos a horas y al terminar llega sat_download.completed (o sat_download.failed) y las facturas quedan en GET /v1/sat_invoices. En producción necesita la e.firma guardada del emisor; en pruebas no se le pregunta al SAT: la descarga trae facturas de ejemplo al instante. En producción usa 1 timbre por cada 100 CFDI que trae (al menos 1). Si el SAT rechaza la solicitud inicial, se devuelven el timbre y la descarga del límite diario. Si la acepta, conserva el cargo aunque falle al prepararla.
+        La descarga masiva del SAT: las facturas que el emisor recibió (o emitió) en un periodo de hasta un año, con su XML. Contesta 202 de inmediato; el SAT tarda de minutos a horas y al terminar llega sat_download.completed (o sat_download.failed) y las facturas quedan en GET /v1/sat_invoices. En producción necesita la e.firma guardada del emisor; en pruebas no se le pregunta al SAT: la descarga trae facturas de ejemplo al instante. En producción usa 1 timbre por cada 100 CFDI que trae (al menos 1). Si el SAT rechaza la solicitud inicial, se devuelven el timbre y la descarga del límite diario. Si la acepta, conserva el cargo aunque falle al prepararla, salvo que no quepa completa en su espacio para CFDI o pase del máximo del SAT (200,000 por solicitud): entonces no se descarga nada, se devuelven los timbres y error_code dice por qué.
 
         POST /v1/sat_downloads
         https://fiscalisto.com/docs/api/referencia/descargas-del-sat/create-sat-download
@@ -12499,6 +12577,34 @@ class SatDownloadsResource:
         """
         result: SatDownload = self._client.request(
             "GET", f"/v1/sat_downloads/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
+class InvoiceUploadsResource:
+    """Descargas del SAT: fiscalisto.invoice_uploads."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def create(
+        self,
+        params: CreateInvoiceUploadParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> InvoiceUpload:
+        """Subir el XML de facturas de otro proveedor
+
+        Las facturas que el emisor timbró con otro proveedor, o que le hicieron, cuando tiene su XML y no quiere guardar la e.firma para descargarlas del SAT: como Subir XML en la app. Una vez dentro, un anticipo aparece en GET /v1/advances y se aplica con POST /v1/advances/{uuid}/apply. Cada archivo entra como emitido o recibido según el RFC del emisor; el de otro RFC no entra. Se puede repetir: un folio fiscal que ya estaba solo se cuenta. Entran sin verificar (sat_status null) y Fiscalisto consulta cada una en el SAT en segundo plano, normalmente en minutos: la cancelada queda marcada. En pruebas no se le pregunta al SAT y toda factura entra como active. Una llave restringida necesita sat_downloads con write; en un RFC de su empresa, quien creó la llave necesita el permiso sat:descargar. No usa timbres.
+
+        POST /v1/invoice_uploads
+        https://fiscalisto.com/docs/api/referencia/descargas-del-sat/create-invoice-upload
+        """
+        result: InvoiceUpload = self._client.request(
+            "POST", "/v1/invoice_uploads", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
         )
         return result
 
@@ -17295,6 +17401,158 @@ class QuotesResource:
         return result
 
 
+class CrmResource:
+    """CRM: fiscalisto.crm."""
+
+    def __init__(self, client: Core) -> None:
+        self._client = client
+
+    def list_stages(
+        self,
+        params: ListCrmStagesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CrmStageList:
+        """Ver las etapas del CRM
+
+        Las de la empresa, en su orden; las últimas dos siempre son won (ganada) y lost (perdida). Se cambian en la app.
+
+        GET /v1/crm/stages
+        https://fiscalisto.com/docs/api/referencia/crm/list-crm-stages
+        """
+        result: CrmStageList = self._client.request(
+            "GET", "/v1/crm/stages", query=params, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def create(
+        self,
+        params: CreateCrmOpportunityParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CrmOpportunityDetail:
+        """Crear una oportunidad
+
+        Una venta posible de un prospecto (account_name), de un cliente de su catálogo (customer) o de una cuenta que ya está en el CRM (account). Sin stage empieza en la primera etapa. No le llega nada al cliente. Con una Idempotency-Key, repetir la misma solicitud nunca crea otra: contesta la que ya se creó.
+
+        POST /v1/crm/opportunities
+        https://fiscalisto.com/docs/api/referencia/crm/create-crm-opportunity
+        """
+        result: CrmOpportunityDetail = self._client.request(
+            "POST", "/v1/crm/opportunities", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def list(
+        self,
+        params: ListCrmOpportunitiesParams | None = None,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> ListObject[CrmOpportunity]:
+        """Listar oportunidades
+
+        Las creadas más recientemente primero, cada una con su siguiente tarea. Las descartadas no salen, salvo con discarded=true. Para enterarse de lo que cambió, use updated[gte].
+
+        GET /v1/crm/opportunities
+        https://fiscalisto.com/docs/api/referencia/crm/list-crm-opportunities
+        """
+        return self._client.list("/v1/crm/opportunities", params, timeout=timeout, max_retries=max_retries, expand=expand)
+
+    def get(
+        self,
+        id: str,
+        *,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CrmOpportunityDetail:
+        """Ver una oportunidad
+
+        Con sus contactos, sus tareas pendientes, lo último de su historial y sus cotizaciones.
+
+        GET /v1/crm/opportunities/{id}
+        https://fiscalisto.com/docs/api/referencia/crm/get-crm-opportunity
+        """
+        result: CrmOpportunityDetail = self._client.request(
+            "GET", f"/v1/crm/opportunities/{_path(id)}", timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def update(
+        self,
+        id: str,
+        params: UpdateCrmOpportunityParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CrmOpportunityDetail:
+        """Cambiar una oportunidad
+
+        Solo lo que mande cambia. Mande la revision que leyó: si alguien la cambió después, contesta 409 opportunity_changed y no cambia nada. Al cambiar de etapa sin probability, toma la que sugiere la nueva. Para darla por perdida mande stage: lost y lost_reason.
+
+        POST /v1/crm/opportunities/{id}
+        https://fiscalisto.com/docs/api/referencia/crm/update-crm-opportunity
+        """
+        result: CrmOpportunityDetail = self._client.request(
+            "POST", f"/v1/crm/opportunities/{_path(id)}", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def add_activity(
+        self,
+        id: str,
+        params: CreateCrmActivityParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CrmOpportunityDetail:
+        """Registrar una actividad o programar una tarea
+
+        Sin due_on registra algo que ya pasó (una llamada, una reunión, un mensaje, un correo o una nota); con due_on queda como tarea pendiente. Solo se guarda en el CRM: no llama ni le manda nada al cliente.
+
+        POST /v1/crm/opportunities/{id}/activities
+        https://fiscalisto.com/docs/api/referencia/crm/create-crm-activity
+        """
+        result: CrmOpportunityDetail = self._client.request(
+            "POST", f"/v1/crm/opportunities/{_path(id)}/activities", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+    def complete_task(
+        self,
+        id: str,
+        task: str,
+        params: CompleteCrmTaskParams,
+        *,
+        idempotency_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+        expand: Sequence[str] | None = None,
+    ) -> CrmOpportunityDetail:
+        """Terminar una tarea
+
+        Con lo que resultó y, si lo sabe, el siguiente paso en next_task. Si ya estaba terminada, 409 opportunity_changed.
+
+        POST /v1/crm/opportunities/{id}/tasks/{task}/complete
+        https://fiscalisto.com/docs/api/referencia/crm/complete-crm-task
+        """
+        result: CrmOpportunityDetail = self._client.request(
+            "POST", f"/v1/crm/opportunities/{_path(id)}/tasks/{_path(task)}/complete", body=params, idempotent=True, idempotency_key=idempotency_key, timeout=timeout, max_retries=max_retries, expand=expand
+        )
+        return result
+
+
 class SalesOrdersResource:
     """Pedidos: fiscalisto.sales_orders."""
 
@@ -18582,6 +18840,11 @@ class FiscalistoApi(Core):
         return SatDownloadsResource(self)
 
     @cached_property
+    def invoice_uploads(self) -> InvoiceUploadsResource:
+        """Descargas del SAT."""
+        return InvoiceUploadsResource(self)
+
+    @cached_property
     def sat_invoices(self) -> SatInvoicesResource:
         """Descargas del SAT."""
         return SatInvoicesResource(self)
@@ -18825,6 +19088,11 @@ class FiscalistoApi(Core):
     def quotes(self) -> QuotesResource:
         """Cotizaciones."""
         return QuotesResource(self)
+
+    @cached_property
+    def crm(self) -> CrmResource:
+        """CRM."""
+        return CrmResource(self)
 
     @cached_property
     def sales_orders(self) -> SalesOrdersResource:

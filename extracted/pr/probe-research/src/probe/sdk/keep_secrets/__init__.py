@@ -1,0 +1,70 @@
+"""Keep text a secret check would hide, and hear what one hid (DESIGN.md)."""
+
+from .keep_secrets import (
+    KEEP_SECRETS_ENV,
+    KEEP_SECRETS_FLAG,
+    adopt_run,
+    can_server_keep,
+    copy_run_reason,
+    get_job_reason,
+    get_keep_reason,
+    is_text_kept,
+    keep_run_text,
+    load_job_reason,
+    set_job_reason,
+    set_run_keep_reason,
+    to_keep_reason,
+    use_keep_reason,
+    use_run_reason,
+)
+from .notices import (
+    can_server_keep_over,
+    collect_notices,
+    describe_hidden_text,
+    note_answer,
+    note_hidden,
+    say_field,
+    stamp_queued_op,
+    take_recorded_lines,
+    warn_if_not_kept,
+    warn_recorded_hidden,
+)
+from .paths import WITHHELD_PATH, should_withhold_path
+from .recorded import HIDDEN_SECRETS_FILE, Reader
+from .scrub import make_text_scrub, scrub_unless_kept
+from .stored_text import get_compared_fields
+
+__all__ = [
+    "HIDDEN_SECRETS_FILE",
+    "KEEP_SECRETS_ENV",
+    "KEEP_SECRETS_FLAG",
+    "Reader",
+    "WITHHELD_PATH",
+    "adopt_run",
+    "can_server_keep",
+    "can_server_keep_over",
+    "collect_notices",
+    "copy_run_reason",
+    "describe_hidden_text",
+    "get_compared_fields",
+    "get_job_reason",
+    "get_keep_reason",
+    "is_text_kept",
+    "keep_run_text",
+    "load_job_reason",
+    "note_answer",
+    "note_hidden",
+    "make_text_scrub",
+    "scrub_unless_kept",
+    "stamp_queued_op",
+    "set_run_keep_reason",
+    "say_field",
+    "set_job_reason",
+    "should_withhold_path",
+    "take_recorded_lines",
+    "to_keep_reason",
+    "use_keep_reason",
+    "use_run_reason",
+    "warn_if_not_kept",
+    "warn_recorded_hidden",
+]

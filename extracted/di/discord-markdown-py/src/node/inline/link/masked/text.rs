@@ -6,11 +6,11 @@ use crate::{
 	error::PResult,
 	lossless::TokenKind,
 	node::{
-		Elements, Ids,
+		Element, Elements,
 		inline::{self, link::is_suspicious_whitespace},
 	},
 	range,
-	span::{Span, Syntax, Trace},
+	span::{InputExt, Span, Syntax, Trace},
 };
 
 use super::{Scope, has_no_link};
@@ -29,15 +29,17 @@ pub fn segment_has_no_link<S: Span>(
 	nodes: &Elements<'_, S>,
 	context: &Context,
 ) -> Result<bool, OutOfFuel> {
-	let rendered =
-		range::resolve_inline(nodes.value.clone(), context.syntaxes, &mut Ids::default());
-	// TODO: figure out lifetimes to avoid this
-	let text = rendered
-		.iter()
-		.map(|span| span.content())
-		.collect::<String>();
+	// most text is a single run of it, which renders as it is
+	if let [node] = nodes.value.as_slice()
+		&& let Element::Text(text) = &node.value
+	{
+		return has_no_link(text, context);
+	}
 
-	has_no_link(&text, context)
+	has_no_link(
+		&range::resolved_text(&nodes.value, context.syntaxes),
+		context,
+	)
 }
 
 /// Whether the parsed text segment of a masked link shows the reader anything at all. Blank text
@@ -46,11 +48,14 @@ pub fn segment_has_no_link<S: Span>(
 /// Read before the delimiters resolve, so a segment of nothing but delimiters, like `[**]`, counts
 /// as empty.
 pub fn segment_is_not_whitespace<S: Span>(nodes: &Elements<'_, S>) -> bool {
-	nodes.iter().any(|node| {
-		node.value
-			.content()
-			.chars()
+	let shows = |text: &str| {
+		text.chars()
 			.any(|ch| !is_suspicious_whitespace(ch) && !ch.is_whitespace())
+	};
+	nodes.iter().any(|node| match &node.value {
+		// nearly all of it is text, which is read where it is
+		Element::Text(text) | Element::Code(text) => shows(text),
+		element => shows(&element.content()),
 	})
 }
 

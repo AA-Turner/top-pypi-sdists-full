@@ -21,7 +21,7 @@ def upload_config_file(run: Any, found: ConfigFile) -> str | None:
     try:
         if _has_config_file(run):
             return None
-        text = keep_config_text(found)
+        text = keep_config_text(found, run=run.id)
         folder = _get_staging_folder()
         handle, staged = tempfile.mkstemp(prefix="config-", suffix=os.path.splitext(found.path)[1], dir=folder)
         try:

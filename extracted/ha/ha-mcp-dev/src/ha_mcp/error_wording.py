@@ -75,17 +75,28 @@ def dashboard_save_in_recovery_mode(message: str) -> bool:
     return message == "Saving not supported in recovery mode"
 
 
-def hyphenated_url_path(message: str, url_path: str) -> str | None:
+def hyphen_refused(message: str) -> bool:
     """lovelace/dashboard.py DashboardsCollection._process_create_data: "Url
-    path needs to contain a hyphen (-)".
-    The path with hyphens for its underscores, when that is a different path."""
+    path needs to contain a hyphen (-)"."""
+    return "needs to contain a hyphen" in message
+
+
+def hyphenated_url_path(message: str, url_path: str) -> str | None:
+    """The path with hyphens for its underscores, when Core refused it for
+    having no hyphen and that is a different path."""
     hyphenated = url_path.replace("_", "-")
-    refused = "needs to contain a hyphen" in message
-    return hyphenated if refused and hyphenated != url_path else None
+    return hyphenated if hyphen_refused(message) and hyphenated != url_path else None
 
 
 # --- Core: automation and script validation (voluptuous text) --------------
 _INVALID_KEY = re.compile(r"Invalid (trigger|condition) ['\"]([^'\"]+)['\"] specified")
+_REJECTED_KEY = re.compile(r" at '(\w+)")
+
+
+def rejected_key(text: str) -> str | None:
+    """The config's own key in Core's "<reason> at 'actions[0].data'"."""
+    match = _REJECTED_KEY.search(text)
+    return match.group(1) if match else None
 
 
 def variables_not_a_mapping(text: str) -> bool:
@@ -129,6 +140,14 @@ RENDER_TIMEOUT_TEXT = "Exceeded maximum execution time"
 def render_timed_out(message: str, timeout: float) -> bool:
     """Sent as ``template_error``, the code of every other template failure."""
     return message == f"{RENDER_TIMEOUT_TEXT} of {float(timeout)}s"
+
+
+def names_exception_class(message: str) -> bool:
+    """Whether ``message`` is the render's TemplateError, which exceptions.py
+    writes as ``<ExceptionClass>: <message>``. The same failed render also
+    sends the template logger's bare message as an equal ``error`` event."""
+    name = message.partition(": ")[0]
+    return name.isidentifier() and name.endswith(("Error", "Exception"))
 
 
 # --- Core: config/view.py ---------------------------------------------------

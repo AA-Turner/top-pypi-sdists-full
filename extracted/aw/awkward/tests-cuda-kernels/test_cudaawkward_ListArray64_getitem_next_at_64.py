@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -19,6 +19,26 @@ from awkward._backends.cupy import CupyBackend
 
 cupy_backend = CupyBackend.instance()
 
+def _checked_kernel(kernel):
+    def checked(*args):
+        error = kernel(*args)
+        if error is not None and error.str is not None:
+            if (error.filename or b"").startswith(b"(cuda.compute:"):
+                raise ValueError(cupy_backend.format_kernel_error(error))
+            message = error.str.decode(errors="surrogateescape")
+            raise ValueError(f"{message} in compiled CUDA code ({kernel.key[0]})")
+        return error
+    return checked
+
+
+def _cuda_error_pattern(message, name):
+    if name in ('awkward_ListArray_getitem_jagged_apply', 'awkward_ListArray_getitem_jagged_expand', 'awkward_ListArray_getitem_next_array', 'awkward_ListArray_getitem_next_array_advanced', 'awkward_ListArray_getitem_next_at', 'awkward_ListArray_validity'):
+        return ("^" + re.escape(message)
+                + r"(?: while attempting to get index -?[0-9]+)?"
+                + re.escape(f" (in compiled code: cuda.compute: {name})") + "$")
+    return "^" + re.escape(f"{message} in compiled CUDA code ({name})") + "$"
+
+
 def test_cudaawkward_ListArray64_getitem_next_at_64_1():
     tocarry = cupy.array([123, 123, 123], dtype=cupy.int64)
     fromstarts = cupy.array([2, 0, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1], dtype=cupy.int64)
@@ -26,6 +46,7 @@ def test_cudaawkward_ListArray64_getitem_next_at_64_1():
     lenstarts = 3
     at = 0
     funcC = cupy_backend['awkward_ListArray_getitem_next_at', cupy.int64, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
     funcC(tocarry, fromstarts, fromstops, lenstarts, at)
 
     try:
@@ -42,4 +63,5 @@ def test_cudaawkward_ListArray64_getitem_next_at_64_2():
     lenstarts = 3
     at = 5
     funcC = cupy_backend['awkward_ListArray_getitem_next_at', cupy.int64, cupy.int64, cupy.int64]
+    funcC = _checked_kernel(funcC)
 

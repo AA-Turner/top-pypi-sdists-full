@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "datetime",
+    "json.decoder",
+    "singer_sdk.singerlib.exceptions",
+    "singer_sdk.singerlib.json",
+    "singer_sdk.singerlib.types",
+}
+
 import json.decoder
 import logging
 import sys
 import typing as t
-from collections.abc import Mapping  # noqa: TC003
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
@@ -14,6 +22,33 @@ from singer_sdk.singerlib.exceptions import InvalidInputLine
 from singer_sdk.singerlib.json import deserialize_json, serialize_json
 
 from .base import GenericSingerReader, GenericSingerWriter, SingerMessageType
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
+
+if t.TYPE_CHECKING:
+    import builtins
+
+    from singer_sdk.singerlib.types import KeyProperties
+
+    if sys.version_info >= (3, 11):
+        from typing import Self  # noqa: ICN003
+    else:
+        from typing_extensions import Self
+
+__all__ = [
+    "ActivateVersionMessage",
+    "Message",
+    "RecordMessage",
+    "SchemaMessage",
+    "SimpleSingerReader",
+    "SimpleSingerWriter",
+    "StateMessage",
+]
+
+Schema: t.TypeAlias = Mapping[str, t.Any]
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +81,7 @@ class Message:
         return asdict(self, dict_factory=exclude_null_dict)
 
     @classmethod
-    def from_dict(
-        cls: t.Type[Message],  # noqa: UP006
-        data: dict[str, t.Any],
-    ) -> Message:
+    def from_dict(cls: builtins.type[Self], data: dict[str, t.Any]) -> Self:
         """Create an encoding from a dictionary.
 
         Args:
@@ -69,7 +101,7 @@ class RecordMessage(Message):
     stream: str
     """The stream name."""
 
-    record: dict[str, t.Any]
+    record: Mapping[str, t.Any]
     """The record data."""
 
     version: int | None = None
@@ -79,7 +111,8 @@ class RecordMessage(Message):
     """The time the record was extracted."""
 
     @classmethod
-    def from_dict(cls: type[RecordMessage], data: dict[str, t.Any]) -> RecordMessage:
+    @override
+    def from_dict(cls: type[RecordMessage], data: Mapping[str, t.Any]) -> RecordMessage:
         """Create a record message from a dictionary.
 
         This overrides the default conversion logic, since it uses unnecessary
@@ -101,6 +134,7 @@ class RecordMessage(Message):
             else None,
         )
 
+    @override
     def to_dict(self) -> dict[str, t.Any]:
         """Return a dictionary representation of the message.
 
@@ -139,35 +173,47 @@ class RecordMessage(Message):
             self.time_extracted = self.time_extracted.astimezone(timezone.utc)
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, init=False)
 class SchemaMessage(Message):
     """Singer schema message."""
 
     stream: str
     """The stream name."""
 
-    schema: dict[str, t.Any]
+    schema: Schema
     """The schema definition."""
 
-    key_properties: t.Sequence[str] | None = None
+    key_properties: tuple[str, ...] | None = None
     """The key properties."""
 
-    bookmark_properties: list[str] | None = None
+    bookmark_properties: tuple[str, ...] | None = None
     """The bookmark properties."""
 
-    def __post_init__(self) -> None:
-        """Post-init processing.
-
-        Raises:
-            ValueError: If bookmark_properties is not a string or list of strings.
-        """
+    def __init__(
+        self,
+        stream: str,
+        schema: Schema,
+        key_properties: KeyProperties | str | None = None,
+        bookmark_properties: Sequence[str] | None = None,
+    ) -> None:
+        """Initialize schema object."""
         self.type = SingerMessageType.SCHEMA
-
-        if isinstance(self.bookmark_properties, (str, bytes)):
-            self.bookmark_properties = [self.bookmark_properties]  # type: ignore[unreachable]
-        if self.bookmark_properties and not isinstance(self.bookmark_properties, list):
-            msg = "bookmark_properties must be a string or list of strings"  # type: ignore[unreachable]
-            raise ValueError(msg)
+        self.stream = stream
+        self.schema = schema
+        self.key_properties = (
+            None
+            if key_properties is None
+            else (key_properties,)
+            if isinstance(key_properties, str)
+            else tuple(key_properties)
+        )
+        self.bookmark_properties = (
+            None
+            if bookmark_properties is None
+            else (bookmark_properties,)
+            if isinstance(bookmark_properties, str)
+            else tuple(bookmark_properties)
+        )
 
 
 @dataclass(slots=True)
@@ -202,7 +248,8 @@ class SimpleSingerReader(GenericSingerReader[str]):
 
     default_input = sys.stdin
 
-    def deserialize_json(self, line: str) -> dict:  # noqa: PLR6301
+    @override
+    def deserialize_json(self, line: str) -> dict:
         """Deserialize a line of json.
 
         Args:
@@ -225,7 +272,8 @@ class SimpleSingerReader(GenericSingerReader[str]):
 class SimpleSingerWriter(GenericSingerWriter[str, Message]):
     """Interface for all plugins writing Singer messages to stdout."""
 
-    def serialize_message(self, message: Message) -> str:  # noqa: PLR6301
+    @override
+    def serialize_message(self, message: Message) -> str:
         """Serialize a dictionary into a line of json.
 
         Args:
@@ -236,6 +284,7 @@ class SimpleSingerWriter(GenericSingerWriter[str, Message]):
         """
         return serialize_json(message.to_dict())
 
+    @override
     def write_message(self, message: Message) -> None:
         """Write a message to stdout.
 

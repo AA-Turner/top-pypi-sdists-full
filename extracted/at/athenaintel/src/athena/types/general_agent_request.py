@@ -26,7 +26,7 @@ class GeneralAgentRequest(UniversalBaseModel):
 
     thread_id: typing.Optional[str] = pydantic.Field(default=None)
     """
-    Optional thread ID for conversation persistence. If not provided, a new thread will be created.
+    Optional thread ID for conversation persistence. If not provided, a new thread will be created. A new thread's ID is lower-case letters, digits, `_` and `-`, begins with a letter or a digit, is at most 128 characters long and does not begin with `asset_`.
     """
 
     if IS_PYDANTIC_V2:

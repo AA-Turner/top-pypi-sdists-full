@@ -14,6 +14,7 @@ Use ``impl`` to select fused kernels or the eager reference where available.
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from functools import partial
 from numbers import Real
 from typing import Literal
@@ -21,16 +22,17 @@ from typing import Literal
 import torch
 
 from attn_gym._backends.autotune import should_autotune
+from attn_gym.backends import dispatch_fused, get_device_backend
 from attn_gym.linear._delta_rule.constants import DEFAULT_CHUNK_SIZE as _CHUNK_SIZE
+from attn_gym.linear._delta_rule.paged_call import validate_paged_chunk_call
+from attn_gym.linear._delta_rule.recurrent_ops import validate_recurrent_state_mode
 from attn_gym.linear._delta_rule.reference import reference_delta_rule
-from attn_gym.linear._delta_rule.state_checkpoints import validate_state_checkpoints
+from attn_gym.linear._delta_rule.replay import copy_replay_tails
 from attn_gym.linear._delta_rule.validation import (
-    require_inference_only,
     resolve_chunk_backend,
     resolve_decode_out,
     resolve_scale,
     validate_decode_inputs,
-    validate_paged_state,
 )
 from attn_gym.linear.kda.constants import LOG2_E
 from attn_gym.linear.kda.impl.fused import chunk_forward as _fused_chunk_forward
@@ -40,7 +42,6 @@ from attn_gym.linear.kda.impl.warpdrive import (
     paged_chunk_forward as _warpdrive_paged_chunk_forward,
 )
 from attn_gym.linear.kda.naive import naive_chunk_kda, naive_recurrent_kda
-from attn_gym.linear.kda.ops import copy_replay_tails_op
 from attn_gym.linear.kda.ops import recurrent_decode_forward as _fused_recurrent_decode_forward
 from attn_gym.linear.kda.ops import recurrent_forward as _fused_recurrent_forward
 from attn_gym.linear.kda.validation import (
@@ -48,7 +49,6 @@ from attn_gym.linear.kda.validation import (
     resolve_intra_chunk_dtypes,
     resolve_kernel_options,
     validate_kda_inputs,
-    validate_replay_state,
 )
 from attn_gym.linear.types import (
     RECURRENT_OPTION_SPEC,
@@ -59,7 +59,7 @@ from attn_gym.linear.types import (
     StateCheckpoints,
     resolve_impl,
 )
-from attn_gym.types import validate_kernel_options
+from attn_gym.types import BATCH_INVARIANT_OPTION_SPEC, BatchInvariantOptions, validate_kernel_options
 
 _DECODE_GATE_TRANSFORMS = {
     "bounded": True,
@@ -72,9 +72,7 @@ def _resolve_decode_gate_transform(gate_transform: str) -> bool:
         return _DECODE_GATE_TRANSFORMS[gate_transform]
     except KeyError:
         supported = ", ".join(sorted(_DECODE_GATE_TRANSFORMS))
-        raise ValueError(
-            f"gate_transform must be one of {{{supported}}}, got {gate_transform!r}"
-        ) from None
+        raise ValueError(f"gate_transform must be one of {{{supported}}}, got {gate_transform!r}") from None
 
 
 def chunk_kda(
@@ -90,7 +88,7 @@ def chunk_kda(
     output_final_state: bool = False,
     fastmath: bool = True,
     impl: Impl | str = Impl.FUSED,
-    kernel_options: KernelOptions | None = None,
+    kernel_options: KernelOptions | Mapping[str, object] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Apply chunk-parallel KDA for training and prefill.
 
@@ -135,36 +133,54 @@ def chunk_kda(
             precision" in ``docs/linear.md``). The reference backend uses normal PyTorch math
             for either value. Configure gate production separately with ``bound_gate`` or
             ``gate_transform``.
-        impl: ``"fused"`` uses optimized kernels and ``"reference"`` uses
-            differentiable eager PyTorch in FP32. There is no automatic fallback between
-            the two.
+        impl: ``"fused"`` uses a registered device handler if available, or the
+            optimized CUDA kernels otherwise. ``"reference"`` uses differentiable eager
+            PyTorch in FP32. There is no automatic fallback between the two.
         kernel_options: Backend-specific options. This is a sneaky BC trick.
             It is annoying to have a bunch of kwargs that its hard to know when they apply
             but, this trick allows us to add new options without breaking the API. I will
             do my best to add new options by providing a nice typed dict and hopefully
             your agent will now how to use this and be able to find the right option to wiggle.
-            See :class:`attn_gym.linear.types.KernelOptions`. With ``"backend": "auto"`` (default),
-            both FP16 and BF16 use warpdrive on supported SM100-family GPUs with CuTeDSL
-            installed; other devices use Triton (see "Chunk backend selection" in
+            Registered device handlers receive these options unchanged. For the built-in CUDA
+            options, see :class:`attn_gym.linear.types.KernelOptions`. The default backend,
+            ``"auto"``, uses warpdrive for FP16 and BF16 on supported SM100-family GPUs with
+            CuTeDSL installed; other CUDA devices use Triton (see "Chunk backend selection" in
             ``docs/linear.md``). ``"autotune"`` (default ``True``) tunes Triton
             configurations. Warpdrive chooses a plan without benchmarking.
             ``"intra_chunk_dtypes"`` sets warpdrive operand precision in forward and backward.
             BF16 kernels accept ``"tf32+bf16"`` (TF32 decay, BF16 solve; default), ``"tf32"``
             or ``"bf16"``. FP16 kernels have one fixed set and reject the option.
             Replay-backed ``paged_chunk_kda`` uses BF16 even for FP16 inputs. Incompatible
-            choices raise on every implementation. See "Operand precision" in ``docs/linear.md``.
-            With explicit warpdrive, ``"batch_invariant": True`` keeps each sequence's outputs,
-            final state and gradients bitwise independent of its neighbors.
+            choices raise on the CUDA and reference paths. See "Operand precision" in
+            ``docs/linear.md``.
+            ``"batch_invariant": True`` keeps each sequence's outputs, final state and gradients
+            bitwise independent of its neighbors. It pins Triton tiles or disables warpdrive
+            piece splitting, without changing the backend.
             ``"exact_recompute"`` (omit to infer it from grad mode) keeps a warpdrive forward
             off the shared prep that the backward's recompute does not reproduce.
+            ``"device_plan": True`` lets CUDA-graph replays choose the warpdrive forward plan
+            from their lengths. Eager calls and exact recomputation keep the host plan.
 
     Returns:
         The output in ``q.dtype`` and either an FP32 final state with one entry
         per logical sequence or ``None``.
     """
     selected_impl = resolve_impl(impl)
-    options = resolve_kernel_options(kernel_options)
-    autotune = should_autotune(options.autotune)
+    if selected_impl is Impl.FUSED and get_device_backend("chunk_kda", q.device.type) is None:
+        # The built-in path checks the inputs for the backend it selects.
+        return _chunk_kda_cuda(
+            q,
+            k,
+            v,
+            gate,
+            beta,
+            initial_state,
+            cu_seqlens=cu_seqlens,
+            scale=scale,
+            output_final_state=output_final_state,
+            fastmath=fastmath,
+            kernel_options=kernel_options,
+        )
     validate_kda_inputs(
         q,
         k,
@@ -176,30 +192,12 @@ def chunk_kda(
         op_name="chunk_kda",
         gate_name="gate",
     )
-    intra_chunk_dtypes = resolve_intra_chunk_dtypes(
-        options.intra_chunk_dtypes, kernel_dtype(q, k, v), op_name="chunk_kda"
-    )
     scale = resolve_scale(scale, q.shape[-1])
     if selected_impl is Impl.FUSED:
-        if resolve_chunk_backend(options.backend, q) == "warpdrive":
-            return _warpdrive_chunk_forward(
-                q,
-                k,
-                v,
-                gate,
-                beta,
-                initial_state,
-                cu_seqlens=cu_seqlens,
-                scale=scale,
-                output_final_state=output_final_state,
-                fastmath=fastmath,
-                split_backward=options.split_backward,
-                split_forward=options.split_forward,
-                intra_chunk_dtypes=intra_chunk_dtypes,
-                batch_invariant=options.batch_invariant,
-                exact_recompute=options.exact_recompute,
-            )
-        return _fused_chunk_forward(
+        return dispatch_fused(
+            "chunk_kda",
+            q.device,
+            _chunk_kda_cuda,
             q,
             k,
             v,
@@ -210,9 +208,11 @@ def chunk_kda(
             scale=scale,
             output_final_state=output_final_state,
             fastmath=fastmath,
-            autotune=autotune,
-            schedule=options.schedule,
+            kernel_options=kernel_options,
         )
+
+    options = resolve_kernel_options(kernel_options)
+    resolve_intra_chunk_dtypes(options.intra_chunk_dtypes, kernel_dtype(q, k, v), op_name="chunk_kda")
     return reference_delta_rule(
         partial(naive_chunk_kda, chunk_size=_CHUNK_SIZE),
         q,
@@ -225,6 +225,74 @@ def chunk_kda(
         initial_state=initial_state,
         cu_seqlens=cu_seqlens,
         output_final_state=output_final_state,
+    )
+
+
+def _chunk_kda_cuda(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    gate: torch.Tensor,
+    beta: torch.Tensor,
+    initial_state: torch.Tensor | None,
+    *,
+    cu_seqlens: torch.Tensor | None,
+    scale: float | None,
+    output_final_state: bool,
+    fastmath: bool,
+    kernel_options: KernelOptions | Mapping[str, object] | None,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    options = resolve_kernel_options(kernel_options)
+    warpdrive = resolve_chunk_backend(options.backend, q) == "warpdrive"
+    validate_kda_inputs(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        initial_state,
+        cu_seqlens,
+        op_name="chunk_kda",
+        gate_name="gate",
+        warpdrive_operator=warpdrive,
+    )
+    scale = resolve_scale(scale, q.shape[-1])
+    intra_chunk_dtypes = resolve_intra_chunk_dtypes(
+        options.intra_chunk_dtypes, kernel_dtype(q, k, v), op_name="chunk_kda"
+    )
+    if warpdrive:
+        return _warpdrive_chunk_forward(
+            q,
+            k,
+            v,
+            gate,
+            beta,
+            initial_state,
+            cu_seqlens=cu_seqlens,
+            scale=scale,
+            output_final_state=output_final_state,
+            fastmath=fastmath,
+            split_backward=options.split_backward,
+            split_forward=options.split_forward,
+            intra_chunk_dtypes=intra_chunk_dtypes,
+            batch_invariant=options.batch_invariant,
+            exact_recompute=options.exact_recompute,
+            device_plan=options.device_plan,
+        )
+    return _fused_chunk_forward(
+        q,
+        k,
+        v,
+        gate,
+        beta,
+        initial_state,
+        cu_seqlens=cu_seqlens,
+        scale=scale,
+        output_final_state=output_final_state,
+        fastmath=fastmath,
+        autotune=should_autotune(options.autotune),
+        batch_invariant=options.batch_invariant,
+        schedule=options.schedule,
     )
 
 
@@ -242,6 +310,7 @@ def paged_chunk_kda(
     kernel_options: KernelOptions | None = None,
     replay_state: ReplayState | None = None,
     state_checkpoints: StateCheckpoints | None = None,
+    out: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Apply inference-only chunk KDA while advancing a paged state cache in place.
 
@@ -264,13 +333,15 @@ def paged_chunk_kda(
         cu_seqlens: Packed offsets shaped ``[N + 1]`` for batch-one inputs, as
             contiguous ``int32`` on ``q.device``. They start at zero, never
             decrease, may repeat for empty sequences, and may end before ``T``; output rows
-            past ``cu_seqlens[-1]`` are not written and hold unspecified values.
+            past ``cu_seqlens[-1]`` are unspecified.
         has_initial_state: Optional contiguous boolean mask, one per logical sequence.
             False entries ignore the selected cache contents and start from zero before
             advancing that slot. This is useful when a slot has just been assigned.
-        kernel_options: Backend, schedule, precision and batch invariance follow ``chunk_kda``.
+        kernel_options: Backend, schedule, precision, batch invariance and ``device_plan`` follow ``chunk_kda``.
             Replay casts Q/K/V to BF16 before choosing operand precision. Paged execution does
-            not support split schedules. ``"autotune"`` only tunes Triton kernels.
+            not support split schedules. ``"autotune"`` only tunes Triton kernels. Static Triton
+            schedules launch one program per 64-token chunk slot and raise ``ValueError`` past
+            65,535 slots, about 33,000 replay requests; ``"schedule": "persistent"`` does not.
         replay_state: Optional :class:`ReplayState` persistent cache.
             Q, K, and V use BF16, gate and beta use FP32, and count uses int32. The five
             token caches have shape ``[num_slots, 64, ...]``; every count must remain in
@@ -279,26 +350,38 @@ def paged_chunk_kda(
             after the last complete 64-token chunk, while ``replay_state`` retains the unfinished
             suffix. For example, after 150 tokens they hold the state at token 128 and the final
             22 tokens, respectively. Callers must preserve and pass both across invocations;
-            switching to state-only decode would discard that suffix. When supplied, calls with
-            one token per dense batch row use replay-backed decode; other calls use streaming
-            prefill. Both paths support ``torch.compile`` and CUDA graph capture.
+            switching to state-only decode would discard that suffix. Decode, speculative
+            verify rows and prefill share one path: each request's suffix and new tokens run in
+            one packed forward. It supports ``torch.compile`` and CUDA graph capture.
 
             Persistent storage consists of the five per-slot token caches plus their counts.
-            Replay prefill additionally allocates five prefix buffers with token capacity
-            ``total_input_capacity + 63 * num_requests`` rounded up to a multiple of 64 and five
-            tail buffers shaped ``[num_requests, 64, ...]``, plus routing and compute
+            Each call additionally allocates five packed buffers with token capacity
+            ``total_input_capacity + 63 * num_requests``, plus routing and compute
             intermediates. CUDA graph users such as vLLM must budget this workspace for every
-            captured bucket. Graph replay may change packed offsets, slot routing, initialization
-            flags, and replay counts while tensor shapes remain fixed to that bucket.
+            captured bucket. The pack capacity must fit signed int32 offsets.
+            Graph replay may change packed offsets, slot routing, initialization flags, and replay
+            counts while tensor shapes remain fixed to that bucket.
 
         state_checkpoints: Optional per-sequence checkpoints written into caller-chosen slots of a
             state pool. See :class:`attn_gym.linear.StateCheckpoints` for layout and boundary
             semantics. With replay, only the completed boundary state is saved. The caller must
             separately preserve any replay tail needed to resume.
+        out: Optional caller-owned output shaped like ``v`` in ``q.dtype``, for example a slice of
+            a serving engine's buffer, with contiguous, 16-byte aligned ``[H, V]`` token rows. It must
+            not overlap another operand or require grad; see "Caller-owned paged outputs" in
+            ``docs/linear.md`` for the full contract. Layouts the kernels cannot store into raise
+            before any state moves. Rows past ``cu_seqlens[-1]`` are unspecified; null routes zero
+            their rows. Replay (either backend) stores into ``out`` directly, as warpdrive without
+            replay does when Q/K/V are FP16 or BF16; other paths copy their result into it.
 
     Returns:
-        The output in ``q.dtype``. ``state_cache`` is advanced in place.
+        The output in ``q.dtype`` (``out`` when given). ``state_cache`` is advanced in place.
     """
+    options = resolve_kernel_options(kernel_options, op_name="paged_chunk_kda")
+    if options.split_backward or options.split_forward:
+        raise ValueError("split schedules are not supported by paged_chunk_kda")
+    backend = resolve_chunk_backend(options.backend, q)
+    warpdrive_operator = backend == "warpdrive" and replay_state is None
     validate_kda_inputs(
         q,
         k,
@@ -309,28 +392,28 @@ def paged_chunk_kda(
         cu_seqlens,
         op_name="paged_chunk_kda",
         gate_name="gate",
+        warpdrive_operator=warpdrive_operator,
     )
-    validate_paged_state(
+    replay_state = validate_paged_chunk_call(
         q,
+        k,
         v,
+        gate,
+        beta,
         state_cache,
-        cu_seqlens,
         state_indices,
+        cu_seqlens=cu_seqlens,
         has_initial_state=has_initial_state,
+        state_checkpoints=state_checkpoints,
+        replay_state=replay_state,
+        out=out,
+        warpdrive_operator=warpdrive_operator,
     )
-    options = resolve_kernel_options(kernel_options, op_name="paged_chunk_kda")
     # Replay runs Q/K/V in BF16, so FP16 replay calls resolve the option as their BF16 cast.
     compute_dtype = kernel_dtype(q, k, v) if replay_state is None else torch.bfloat16
     intra_chunk_dtypes = resolve_intra_chunk_dtypes(
         options.intra_chunk_dtypes, compute_dtype, op_name="paged_chunk_kda"
     )
-    if options.split_backward or options.split_forward:
-        raise ValueError("split schedules are not supported by paged_chunk_kda")
-    validate_state_checkpoints(state_checkpoints, q, v, cu_seqlens)
-    backend = resolve_chunk_backend(options.backend, q)
-    if replay_state is not None:
-        replay_state = ReplayState(*replay_state)
-        validate_replay_state(replay_state, q, v, state_cache.shape[0])
     if backend == "warpdrive":
         return _warpdrive_paged_chunk_forward(
             q,
@@ -347,6 +430,8 @@ def paged_chunk_kda(
             state_checkpoints=state_checkpoints,
             intra_chunk_dtypes=intra_chunk_dtypes,
             batch_invariant=options.batch_invariant,
+            device_plan=options.device_plan,
+            out=out,
         )
     return _fused_paged_chunk_forward(
         q,
@@ -362,54 +447,7 @@ def paged_chunk_kda(
         schedule=options.schedule,
         replay_state=replay_state,
         state_checkpoints=state_checkpoints,
-    )
-
-
-def copy_replay_tails(
-    replay_state: ReplayState,
-    inputs: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
-    *,
-    cu_seqlens: torch.Tensor,
-    state_indices: torch.Tensor,
-    checkpoint_positions: torch.Tensor,
-    checkpoint_slots: torch.Tensor,
-    has_initial_state: torch.Tensor | None = None,
-) -> None:
-    """Copy the unfinished KDA chunk for each selected prefix into its destination replay slot.
-
-    Call immediately **before** packed ``paged_chunk_kda`` on the same stream, with the same
-    Q, K, V, gate, beta inputs, replay state, packed offsets and source routing. The helper
-    reads the pre-call counts (zero for a fresh route). Pass the positions and slots used by
-    ``StateCheckpoints``; publish the destinations only after both calls complete. This op
-    copies replay data, not the recurrent boundary state.
-
-    Positions count new tokens in this call. With 19 buffered tokens and position 50, the
-    last completed boundary is at new-token position 45: copy input rows [45:50] and set the
-    count to five. At position 45, just reset the count. Inactive routes, non-positive
-    destinations and prefixes that reach no boundary in this call do not write.
-
-    The contiguous int32 position and slot vectors have one entry per sequence. Written slots
-    must be in bounds, distinct, and disjoint from **all** active source slots. The replay
-    buffers may share packed pages but their rows must not overlap one another or the inputs.
-    Mixed-dtype views of one allocation work in eager mode and CUDA graphs. For
-    ``torch.compile(fullgraph=True)``, use separate backing allocations: AOTAutograd cannot
-    functionalize mutations of differently typed views on the same storage. This inference-only
-    CUDA operation updates the destination buffers and counts in place.
-    """
-    require_inference_only((*inputs, *replay_state), "copy_replay_tails is inference-only")
-    q, k, v, gate, beta = inputs
-    copy_replay_tails_op(
-        q,
-        k,
-        v,
-        gate,
-        beta,
-        *replay_state,
-        cu_seqlens,
-        state_indices,
-        has_initial_state,
-        checkpoint_positions,
-        checkpoint_slots,
+        out=out,
     )
 
 
@@ -490,9 +528,7 @@ def recurrent_kda(
     separate launches, and speculative-decoding rollback is unsupported.
     """
     selected_impl = resolve_impl(impl)
-    options = validate_kernel_options(
-        kernel_options, RECURRENT_OPTION_SPEC, op_name="recurrent_kda"
-    )
+    options = validate_kernel_options(kernel_options, RECURRENT_OPTION_SPEC, op_name="recurrent_kda")
     # A paged pool's leading dimension is the slot count, not the sequence count, so the
     # shared per-sequence state check does not apply; the pool is checked below instead.
     validate_kda_inputs(
@@ -507,16 +543,16 @@ def recurrent_kda(
         gate_name="gate",
         allow_grouped_heads=True,
     )
-    if state_indices is not None:
-        if initial_state is None:
-            raise ValueError("state_indices requires initial_state as the paged state pool")
-        if output_final_state:
-            raise ValueError("state_indices advances the pool in place; drop output_final_state")
-        validate_paged_state(q, v, initial_state, cu_seqlens, state_indices, has_initial_state)
-        if selected_impl is not Impl.FUSED:
-            raise ValueError("state_indices requires impl='fused'")
-    elif has_initial_state is not None:
-        raise ValueError("has_initial_state requires state_indices")
+    validate_recurrent_state_mode(
+        q,
+        v,
+        initial_state,
+        cu_seqlens,
+        state_indices,
+        has_initial_state,
+        output_final_state=output_final_state,
+        impl=selected_impl,
+    )
     scale = resolve_scale(scale, q.shape[-1])
     if selected_impl is Impl.FUSED:
         return _fused_recurrent_forward(
@@ -563,6 +599,7 @@ def recurrent_kda_decode(
     lower_bound: float = -5.0,
     scale: float | None = None,
     out: torch.Tensor | None = None,
+    kernel_options: BatchInvariantOptions | None = None,
 ) -> torch.Tensor:
     """Run one-token paged KDA decode with preprocessing fused into the recurrence.
 
@@ -597,6 +634,8 @@ def recurrent_kda_decode(
         out: Optional caller-owned contiguous output buffer shaped ``[1, B, H, V]``
             in ``packed_qkv.dtype`` on the same device. When supplied, the kernel
             writes into and returns this exact tensor. It must not alias any input.
+        kernel_options: Set ``{"batch_invariant": True}`` to keep output and updated state bits
+            independent of batch size and neighbors. This does not match chunked KDA arithmetic.
 
     Returns:
         Decode output shaped ``[1, B, H, V]`` in ``packed_qkv.dtype``. This is
@@ -606,6 +645,7 @@ def recurrent_kda_decode(
     the output projection from recurrent state are performed in one Triton kernel.
     The operation is inference-only and advances ``state_cache`` in place.
     """
+    options = validate_kernel_options(kernel_options, BATCH_INVARIANT_OPTION_SPEC, op_name="recurrent_kda_decode")
     batch, heads, value_dim, key_dim = validate_decode_inputs(
         packed_qkv,
         raw_gate,
@@ -619,21 +659,12 @@ def recurrent_kda_decode(
     )
     expected_channels = heads * (2 * key_dim + value_dim)
     if packed_qkv.shape[1] != expected_channels:
-        raise ValueError(
-            f"packed_qkv must have shape ({batch}, {expected_channels}), "
-            f"got {tuple(packed_qkv.shape)}"
-        )
+        raise ValueError(f"packed_qkv must have shape ({batch}, {expected_channels}), got {tuple(packed_qkv.shape)}")
     if raw_gate.shape != (1, batch, heads, key_dim) or raw_gate.stride()[2:] != (key_dim, 1):
-        raise ValueError(
-            f"raw_gate must have shape {(1, batch, heads, key_dim)} and dense [H, K] rows"
-        )
+        raise ValueError(f"raw_gate must have shape {(1, batch, heads, key_dim)} and dense [H, K] rows")
     if raw_beta.shape != (1, batch, heads) or raw_beta.stride(2) != 1:
         raise ValueError(f"raw_beta must have shape {(1, batch, heads)} with contiguous heads")
-    if (
-        dt_bias.shape != (heads, key_dim)
-        or dt_bias.dtype != torch.float32
-        or not dt_bias.is_contiguous()
-    ):
+    if dt_bias.shape != (heads, key_dim) or dt_bias.dtype != torch.float32 or not dt_bias.is_contiguous():
         raise ValueError(f"dt_bias must be contiguous float32 with shape ({heads}, {key_dim})")
 
     use_lower_bound = _resolve_decode_gate_transform(gate_transform)
@@ -666,6 +697,7 @@ def recurrent_kda_decode(
         lower_bound,
         use_lower_bound,
         scale,
+        options["batch_invariant"],
     )
 
 

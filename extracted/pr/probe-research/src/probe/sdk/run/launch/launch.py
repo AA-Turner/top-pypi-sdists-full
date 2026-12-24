@@ -15,6 +15,7 @@ arguments have credential values removed before they enter spans or metadata.
 from __future__ import annotations
 
 import getpass
+import itertools
 import os
 import re
 import socket
@@ -26,7 +27,10 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 
+from ....generated.code_state import has_misplaced_login
+
 # scanning disabled: from .redaction import _MODEL_TOKEN_KEYS, is_sensitive_key, scrub_string
+from ...keep_secrets import scrub_unless_kept
 from ...redaction import _MODEL_TOKEN_KEYS
 from .program import get_absolute_folder
 
@@ -69,8 +73,44 @@ _SECRET_VALUE = re.compile(
 )
 
 
+#: An address with a login in it, anywhere in a word: `https://user:token@host/x`, `--db=postgres://me:pw@host/x`. An
+#: https login goes whole, for either half can be the token; elsewhere the user stays, as `ssh://git@host/x` has no secret.
+_WEB_LOGIN = re.compile(r"(https?://)[^/?#\s]+@", re.I)
+_LOGIN_PASSWORD = re.compile(r"(?<=[a-z0-9+.-])(://[^/:?#\s@]*:)[^/?#\s]+@", re.I)
+#: Where an address may start in a word, up to the `:` a password stands behind when git reads none there.
+_BEFORE_PASSWORD = re.compile(r"(?:(?:^|=)(?:[\w.+-]+::)*(?P<short>)|(?P<url>)://)(?:[^\s/:@=]+@)?[\w.+-]+:(?!//|:)")
+_LOCAL_HOST = r"localhost|\[[\w:.%]+\]"
+#: In a command line only a host with a dot, an IP address or `localhost` is one: `lr:0.1@step:100/x` has none.
+_HOST_AFTER_LOGIN = re.compile(
+    rf"@(?=(?:[\w-]+(?:\.[\w-]+)+|{_LOCAL_HOST}):[^\s:]*/|(?:[\w.-]+\.[A-Za-z]{{2,}}|\d+(?:\.\d+){{3}}|{_LOCAL_HOST})/)"
+)
+_MAX_ADDRESSES_TRIED = 20
+
+
+def _clean_urls(arg: str) -> str:
+    """Every step reads ``arg`` a fixed number of times: an argument can be a whole file."""
+    if "@" not in arg:
+        return arg
+    for pattern in (_WEB_LOGIN, _LOGIN_PASSWORD):
+        arg = pattern.sub(r"\1[redacted]@", arg)
+    return "".join(_hide_misplaced_password(word) for word in re.split(r"(\s+)", arg))
+
+
+def _hide_misplaced_password(word: str) -> str:
+    """``word`` without a password that git, and the patterns above, read as none (`has_misplaced_login`). `scp:me@host:/x`
+    loses its user: nothing tells it from `user:password@host:/x`."""
+    hosts = [match.start() for match in _HOST_AFTER_LOGIN.finditer(word)]
+    if not hosts:
+        return word
+    for match in itertools.islice(_BEFORE_PASSWORD.finditer(word, 0, hosts[-1]), _MAX_ADDRESSES_TRIED):
+        address = word[match.start("short") :] if match.group("short") is not None else "x" + word[match.start("url") :]
+        if match.end() < hosts[-1] and has_misplaced_login(address):
+            return f"{word[: match.end()]}[redacted]{word[hosts[-1] :]}"
+    return word
+
+
 def scrub_argv(argv: list[str]) -> tuple[list[str], bool]:
-    """Redact secret-shaped tokens; return (argv, whether anything was redacted)."""
+    """Redact secret-shaped tokens and the logins in addresses; return (argv, whether anything was redacted)."""
     out: list[str] = []
     scrubbed = False
     redact_next = False
@@ -93,7 +133,7 @@ def scrub_argv(argv: list[str]) -> tuple[list[str], bool]:
             scrubbed = True
             continue
         # scanning disabled: clean = scrub_string(arg)
-        clean = arg
+        clean = _clean_urls(arg)
         out.append(clean)
         scrubbed = scrubbed or clean != arg
     return out, scrubbed
@@ -179,6 +219,13 @@ def launching(argv: list[str] | None, cwd: str | None = None) -> Iterator[None]:
         _LAUNCHING.reset(token)
 
 
+def to_recorded_argv(argv: list[str], *, run: object = None) -> tuple[list[str], bool]:
+    """The argv a run records, and whether anything was hidden: `scrub_argv`, unless ``run`` (or the run being opened)
+    keeps its text. To SHOW a command, use `scrub_argv`."""
+    shown = scrub_unless_kept(list(argv), "the launch command", run=run, scrub=lambda given: scrub_argv(given)[0])
+    return shown, shown != list(argv)
+
+
 def process_identity(
     argv: list[str] | None = None, cwd: str | None = None
 ) -> tuple[dict[str, Any], list[str]]:
@@ -192,7 +239,7 @@ def process_identity(
         if named is not None:
             argv, cwd = named[0], cwd if cwd is not None else named[1]
     raw = list(argv) if argv is not None else list(sys.argv)
-    scrubbed_argv, scrubbed = scrub_argv(raw)
+    scrubbed_argv, scrubbed = to_recorded_argv(raw)
     info: dict[str, Any] = {"argv": scrubbed_argv, "argv_scrubbed": scrubbed}
     # The same rule as the parent chain below: one unreadable thing costs one
     # field, never the slot. `os.getcwd()` raises FileNotFoundError when the
@@ -344,7 +391,7 @@ def capture_determinism(
     # Scrubbed first: a flag matching BOTH the seed pattern and a secret
     # segment (`--seed-key`) must not land its raw value here -- `[redacted]`
     # is the honest record, same as the launch block's `process.argv`.
-    args, _ = scrub_argv(list(argv) if argv is not None else list(sys.argv))
+    args, _ = to_recorded_argv(list(argv) if argv is not None else list(sys.argv))
     for i, arg in enumerate(args):
         m = _ARGV_SEED.match(arg)
         if not m:

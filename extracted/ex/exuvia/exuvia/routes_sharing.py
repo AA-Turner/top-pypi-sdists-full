@@ -60,6 +60,19 @@ class ApproveReq(BaseModel):
     role: str | None = None  # default: what was asked for
 
 
+class PublisherCreate(BaseModel):
+    kind: str = "token"  # "token" | "user"
+    name: str = ""
+    user: str | None = None  # user id for kind="user"
+    email: str | None = None  # email lookup for kind="user"
+    nodes: list[str]
+
+
+class PublisherPatch(BaseModel):
+    name: str | None = None
+    nodes: list[str] | None = None
+
+
 def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], store: Callable[[], Any]) -> None:
     """The routes that share a hub project (sharing.py): who it is shared
     with, general access, ownership, share links and access requests. Only
@@ -269,12 +282,132 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
                         httponly=True, samesite="lax", secure=request.url.scheme == "https")
         return resp
 
+    def _validate_push_nodes(project: str, nodes: list[str]) -> list[str]:
+        from .project import Project
+        from .publishers import clean_nodes
+
+        clean = clean_nodes(nodes)
+        graph = Project(hub.root / project).load()
+        for n in clean:
+            node = graph.nodes.get(n)
+            if node is None:
+                raise HTTPException(400, f"no node named {n} in project {project}")
+            if not node.push:
+                raise HTTPException(400, f"node {n} is not a push node (push=True is required)")
+        return clean
+
+    def _enrich_publisher(row: dict[str, Any]) -> dict[str, Any]:
+        out = dict(row)
+        uid = out.get("user_id")
+        if uid and hub.users is not None:
+            u = hub.users.get(uid)
+            if u is not None:
+                out["user_name"] = u.name
+                out["user_email"] = u.email
+        return out
+
+    @app.get("/api/projects/{project}/publishers")
+    def publishers_list(project: str, include_revoked: bool = False) -> dict[str, Any]:
+        """Scoped data publisher grants for push nodes in ``project`` (#740)."""
+        from .project import Project
+
+        role = require(project, "viewer")
+        manage = role == "owner"
+        graph = Project(hub.root / project).load()
+        push_nodes = sorted(n.name for n in graph.nodes.values() if n.push)
+        grants = (
+            [_enrich_publisher(r) for r in hub.publishers.list_for_project(project, include_revoked=include_revoked)]
+            if manage and hub.publishers is not None
+            else []
+        )
+        return {
+            "project": project,
+            "can_manage": manage,
+            "push_nodes": push_nodes,
+            "publishers": grants,
+        }
+
+    @app.post("/api/projects/{project}/publishers", status_code=201)
+    def publishers_create(project: str, body: PublisherCreate) -> dict[str, Any]:
+        """Grant revocable publishing permission for named push nodes (#740)."""
+        require(project, "owner")
+        if hub.publishers is None:
+            raise HTTPException(404, "publishers are not available on this hub")
+        try:
+            clean = _validate_push_nodes(project, body.nodes)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        kind = (body.kind or "token").strip().lower()
+        if kind == "token":
+            try:
+                row, secret = hub.publishers.create_token(
+                    project,
+                    body.name,
+                    clean,
+                    created_by=auth.current_id(),
+                    created_by_user=by(),
+                )
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            return {**_enrich_publisher(row), "token": secret}
+        if kind == "user":
+            if hub.users is None:
+                raise HTTPException(400, "nobody signs in on this hub (see EXUVIA_AUTH), so use kind='token'")
+            u = None
+            if body.user:
+                u = hub.users.get(body.user)
+            elif body.email:
+                u = hub.users.by_email(body.email)
+            else:
+                raise HTTPException(400, "give user (user id) or email for kind='user'")
+            if u is None:
+                raise HTTPException(404, f"no user {body.user or body.email}")
+            try:
+                row = hub.publishers.create_user_grant(
+                    project,
+                    u.id,
+                    clean,
+                    name=body.name or u.name or u.email or "",
+                    created_by=auth.current_id(),
+                    created_by_user=by(),
+                )
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            return _enrich_publisher(row)
+        raise HTTPException(400, "kind must be 'token' or 'user'")
+
+    @app.patch("/api/projects/{project}/publishers/{grant_id}")
+    def publishers_update(project: str, grant_id: str, body: PublisherPatch) -> dict[str, Any]:
+        """Update allowed push nodes or label for an active publisher grant."""
+        require(project, "owner")
+        if hub.publishers is None:
+            raise HTTPException(404, "publishers are not available on this hub")
+        clean = None
+        if body.nodes is not None:
+            try:
+                clean = _validate_push_nodes(project, body.nodes)
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+        row = hub.publishers.update(project, grant_id, nodes=clean, name=body.name)
+        if row is None:
+            raise HTTPException(404, f"no active publisher grant {grant_id}")
+        return _enrich_publisher(row)
+
+    @app.delete("/api/projects/{project}/publishers/{grant_id}")
+    def publishers_revoke(project: str, grant_id: str) -> dict[str, Any]:
+        """Revoke a publisher grant immediately."""
+        require(project, "owner")
+        if hub.publishers is None:
+            raise HTTPException(404, "publishers are not available on this hub")
+        if not hub.publishers.revoke(project, grant_id):
+            raise HTTPException(404, f"no active publisher grant {grant_id}")
+        return {"ok": True, "id": grant_id, "revoked": True}
+
 
 def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], role_on: Callable[[str], str | None]) -> None:
     """The routes of a hub's groups (groups.py): anyone signed in creates
     one; its owner manages its people; its editors set its variables and,
     with the project's owner, put projects in it."""
-    gs = hub.groups
 
     def by() -> str | None:
         return auth.current_uid()
@@ -282,6 +415,7 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
     def group_role(gid: str, need: str) -> str:
         """The request's role on a group, at least ``need`` (404: no such
         group, or one the request has no role on; 403: not enough)."""
+        gs = hub.groups
         role = gs.role(gid, auth.current())
         if role is None:
             raise HTTPException(404, f"no group {gid}")
@@ -292,13 +426,14 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
         return role
 
     def people_on() -> None:
-        if not gs.people:
+        if not hub.groups.people:
             raise HTTPException(400, "nobody signs in on this hub (see EXUVIA_AUTH), so a group has no people to add")
 
     def env_answer(gid: str) -> dict[str, Any]:
         return {"variables": envvars_public(hub.group_env(gid).rows()), "requests": []}
 
     def answer(gid: str) -> dict[str, Any]:
+        gs = hub.groups
         role = group_role(gid, "viewer")
         projects = []
         for pid in gs.projects(gid):
@@ -316,6 +451,7 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
     @app.get("/api/groups")
     def groups_list() -> dict[str, Any]:
         """The groups this request has a role on."""
+        gs = hub.groups
         ident = auth.current()
         return {"groups": gs.visible(ident), "can_create": ident is None or bool(ident.uid), "people": gs.people}
 
@@ -326,7 +462,7 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
         if ident is not None and not ident.uid:
             raise HTTPException(403, "sign in to create a group")
         try:
-            gid = gs.create(body.name, by())
+            gid = hub.groups.create(body.name, by())
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return answer(gid)
@@ -341,6 +477,7 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
     def group_patch(gid: str, body: GroupPatch) -> dict[str, Any]:
         """Rename the group, or hand it to another owner (the old owner stays
         on as an editor)."""
+        gs = hub.groups
         group_role(gid, "owner")
         try:
             if body.name is not None:
@@ -365,7 +502,9 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
     def group_delete(gid: str) -> dict[str, Any]:
         """Delete the group and its variables. Its projects stay, outside any group."""
         group_role(gid, "owner")
-        projects = gs.delete(gid)
+        projects = hub.groups.delete(gid)
+        if hub.app_access is not None:
+            hub.app_access.forget_group(gid)
         hub.env_changed(projects)
         return {"ok": True, "projects": projects}
 
@@ -374,6 +513,7 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
         """Add someone to the group (or change their role): a ``viewer`` can
         open its projects, an ``editor`` can change and run them and set the
         group's variables."""
+        gs = hub.groups
         group_role(gid, "owner")
         people_on()
         if reason := hub.check_group_broadening(gid, add_user_id=body.user, add_email=body.email):
@@ -396,6 +536,7 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
         """Take someone off the group. Anyone can leave a group they are in."""
         from .sharing import email_principal, user_principal
 
+        gs = hub.groups
         ident = auth.current()
         mine = bool(ident and ident.uid) and principal in (
             user_principal(ident.uid or ""), email_principal(ident.email or "") if ident and ident.email else "",
@@ -419,14 +560,14 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
             hub.group_env(gid).set(name, body.value, body.secret, auth.current_id())
         except EnvError as e:
             raise env_error(e) from e
-        hub.env_changed(gs.projects(gid))
+        hub.env_changed(hub.groups.projects(gid))
         return env_answer(gid)
 
     @app.delete("/api/groups/{gid}/env/{name}")
     def group_env_delete(gid: str, name: str) -> dict[str, Any]:
         group_role(gid, "editor")
         if hub.group_env(gid).delete(name):
-            hub.env_changed(gs.projects(gid))
+            hub.env_changed(hub.groups.projects(gid))
         return env_answer(gid)
 
     @app.put("/api/projects/{project}/group")
@@ -436,6 +577,7 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
         project: the group's people get their role on the project, and
         everyone who can edit the project can read the group's secrets.
         Taking it out needs either."""
+        gs = hub.groups
         require(project, "viewer")
         locks.refuse(hub.locks, project)
         ident = auth.current()

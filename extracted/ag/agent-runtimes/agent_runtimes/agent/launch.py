@@ -55,7 +55,7 @@ MAX_MINUTES = 480
 DEFAULT_ENVIRONMENT = "ai-agents-env"
 
 #: The agentspec Agent Runtimes ships as the default: what ``agent``,
-#: ``agent serve`` and ``agents`` start when no default agentspec was set.
+#: ``agent run`` and ``agents`` start when no default agentspec was set.
 SHIPPED_AGENTSPEC = "assistant"
 
 #: The person's preferences for ``agent``: ``{"default_agentspec": "<id>"}``.
@@ -630,7 +630,7 @@ class CloudLaunch:
             return False
 
     def end(self) -> bool:
-        """Stop the relay and delete the runtime (`agent runtimes delete`):
+        """Stop the relay and delete the runtime (`agent runtimes rm`):
         for a launch whose agent never came up, with nothing to keep.
         Whether the runtime said it was deleted.
         """
@@ -1981,16 +1981,30 @@ def launch_cloud(
     return launch
 
 
-#: The runtimes whose session was paused from the prompt: given back as the
-#: prompt ends, without asking.
-_GIVEN_BACK: set[str] = set()
+#: The runtimes whose session was transferred away from the prompt
+#: (`/transfer`): left running as the prompt ends, without asking — a session
+#: leaving its agent pauses it no more than a session's pause does.
+_SESSION_MOVED: set[str] = set()
 
 
-def give_back(runtime_name: str) -> None:
-    """Have a runtime paused as its prompt ends, without asking: its session
-    is paused, kept in the record, and resumed on another runtime.
+def session_moved(runtime_name: str) -> None:
+    """Have a runtime left running as its prompt ends, its session
+    transferred away from it: `agent runtimes pause` is the agent's own pause.
     """
-    _GIVEN_BACK.add(runtime_name)
+    _SESSION_MOVED.add(runtime_name)
+
+
+#: The runtimes whose session was paused from the prompt (`/pause`): left
+#: running as the prompt ends, without asking — a session's pause is never
+#: its agent's, which runs on with its other sessions.
+_SESSION_PAUSED: set[str] = set()
+
+
+def session_paused(runtime_name: str) -> None:
+    """Have a runtime left running as its prompt ends, its session paused
+    from the prompt: `agent runtimes pause` is the agent's own pause.
+    """
+    _SESSION_PAUSED.add(runtime_name)
 
 
 #: The session open on each runtime as its prompt left (`/exit`): said with
@@ -2024,6 +2038,9 @@ def leave_session(runtime_name: str, uid: str) -> None:
 
 #: What leads the commands said for a cloud agent left running.
 TO_GO_ON = "Open a new session on it, go on with this one, or pause it:"
+
+#: The same for one whose session left it (`/transfer`).
+TO_START_OR_PAUSE = "Open a new session on it, or pause it:"
 
 
 def command_line(command: str) -> str:
@@ -2101,19 +2118,45 @@ def finish_cloud(
     running. Every stop is a pause: its conversations are kept, and
     `agent runtimes resume` or the Datalayer UI carries on with it.
 
-    A runtime whose session was paused from the prompt (`give_back`) is
-    paused without asking: the session is in the record. A session left
-    open on it (`leave_session`) is said first, right above the question
-    whether to pause it.
+    A runtime whose session was paused from the prompt (`session_paused`),
+    or transferred away from it (`session_moved`), is left running without
+    asking, and said so with what it costs: a session's pause, or its move,
+    is never its agent's. A session left open on it (`leave_session`) is
+    said first, right above the question whether to pause it.
     """
     left = _LEFT_SESSIONS.pop(launch.runtime_name, None)
     opened = _OPEN_SESSIONS.pop(launch.runtime_name, None)
     # The session gone on with when it is left running: the one left at
     # /exit, else the one the prompt was in, else the one picked at the start.
     session = left or opened or launch.session or None
-    if left and not (launch.joined and launch.runtime_name not in _GIVEN_BACK):
+    if launch.runtime_name in _SESSION_PAUSED:
+        _SESSION_PAUSED.discard(launch.runtime_name)
+        launch.relay.stop()
+        say(
+            left_running_said(
+                launch,
+                f"The {launch.said} {launch.named} runs on with its other sessions, "
+                f"{'unmetered' if launch.unmetered else 'billed until its reservation ends'}. {TO_GO_ON}",
+                session,
+            )
+        )
+        return
+    if launch.runtime_name in _SESSION_MOVED:
+        _SESSION_MOVED.discard(launch.runtime_name)
+        launch.relay.stop()
+        # Its session is gone from it: only a new one, or its pause, is said.
+        say(
+            left_running_said(
+                launch,
+                f"The {launch.said} {launch.named} runs on without the session transferred, "
+                f"{'unmetered' if launch.unmetered else 'billed until its reservation ends'}. "
+                f"{TO_START_OR_PAUSE}",
+            )
+        )
+        return
+    if left and not launch.joined:
         say(session_paused_said(left))
-    if launch.joined and launch.runtime_name not in _GIVEN_BACK:
+    if launch.joined:
         # Joined for a session it was running: not this prompt's to pause.
         launch.relay.stop()
         say(
@@ -2124,17 +2167,6 @@ def finish_cloud(
                 session,
             )
         )
-        return
-    if launch.runtime_name in _GIVEN_BACK:
-        _GIVEN_BACK.discard(launch.runtime_name)
-        if launch.pause():
-            say(
-                f"{launch.said.capitalize()} {launch.named} given back: it is paused, its session too."
-            )
-        else:
-            say(
-                f"Could not pause {launch.said} {launch.named}: pause it with `agent runtimes pause {launch.runtime_name}`."
-            )
         return
     asking = interactive() if can_ask is None else can_ask
     # An unmetered runtime consumes no credits and is never culled for time;

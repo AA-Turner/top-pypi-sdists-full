@@ -10,12 +10,14 @@ from pathlib import Path
 import pytest
 
 from shipmill import history
-from shipmill.cli import main
+from shipmill.commands import history as command
+from shipmill.domain import gate_history
 from shipmill.errors import ReleaseError
 from shipmill.launchd import label
 
+from .host_commands import main, refused
 from .test_gate_prune import GATE, REPO, repo
-from .test_history import gate_state, launch_line, quiet
+from .test_history import gate_state, launch_line, own_state, quiet
 from .test_worktrees import Checkout
 
 __all__ = ["repo"]  # the fixture, imported for the tests below
@@ -91,20 +93,20 @@ def fleet_home(c: Checkout, tmp_path: Path) -> Path:
 
 
 def test_s136_8_percentiles_are_nearest_rank() -> None:
-    assert history.nearest_rank([10, 20, 30], 50) == 20  # rank ceil(1.5) = 2
-    assert history.nearest_rank([10, 20, 30], 90) == 30  # rank ceil(2.7) = 3
-    assert history.nearest_rank(list(range(1, 11)), 50) == 5  # rank 5, not the mean of 5 and 6
-    assert history.nearest_rank(list(range(1, 11)), 90) == 9
-    assert history.nearest_rank([7], 90) == 7
+    assert gate_history.nearest_rank([10, 20, 30], 50) == 20  # rank ceil(1.5) = 2
+    assert gate_history.nearest_rank([10, 20, 30], 90) == 30  # rank ceil(2.7) = 3
+    assert gate_history.nearest_rank(list(range(1, 11)), 50) == 5  # rank 5, not the mean of 5 and 6
+    assert gate_history.nearest_rank(list(range(1, 11)), 90) == 9
+    assert gate_history.nearest_rank([7], 90) == 7
     with pytest.raises(ValueError, match="needs a wait"):
-        history.nearest_rank([], 50)
+        gate_history.nearest_rank([], 50)
 
 
 def test_s136_8_waits_prints_the_summary_then_each_wait_in_time_order(
     repo: Checkout, capsys: pytest.CaptureFixture[str]
 ) -> None:
     seed_waits(gate_state(repo))
-    assert main(waits_args(repo)) == 0
+    assert main(waits_args(repo), environ=own_state(repo.root)) == 0
     head, *lines = capsys.readouterr().out.splitlines()
     assert head.startswith(
         "3 waits, p50 1 min 35 s, p90 3 min 5 s, max 3 min 5 s (updated 1, due 1, seen 1); sessions at once: peak "
@@ -123,7 +125,7 @@ def test_s136_8_with_no_wait_it_says_so_and_the_sessions_part_follows(
     quiet_tick(state, NOW, NOW + MINUTE)
     launch(state, FIRST, NOW + 2 * MINUTE)  # a line written before spec 136: no waits
     quiet_tick(state, NOW + HOUR)  # the newest tick, at --until: its end ends the unended session
-    assert main(waits_args(repo)) == 0
+    assert main(waits_args(repo), environ=own_state(repo.root)) == 0
     assert capsys.readouterr().out == (
         "no wait recorded in that window; sessions at once: peak 1, 1 for 0 h 58 min, 0 for 0 h 2 min\n"
     )
@@ -144,8 +146,8 @@ def test_s136_9_each_session_runs_launched_to_ended_an_unended_one_to_the_newest
         FIRST: history.SessionEnd(FIRST, None, NOW + MINUTE, NOW + 31 * MINUTE, 1800, "success", None),
         "c": history.SessionEnd("c", None, NOW + 41 * MINUTE, None, None, None, None),
     }
-    report = history.waits_report(lines, ends, NOW, NOW + HOUR)
-    assert report.at_once == history.AtOnce(2, (630, 1770, 1200))
+    report = gate_history.waits_report(lines, ends, NOW, NOW + HOUR)
+    assert report.at_once == gate_history.AtOnce(2, (630, 1770, 1200))
     assert report.at_once.text() == "sessions at once: peak 2, 2 for 0 h 20 min, 1 for 0 h 29 min, 0 for 0 h 10 min"
 
 
@@ -156,8 +158,8 @@ def test_s136_9_the_time_at_each_count_is_clipped_to_the_window_and_the_journall
         history.TickLine(NOW + 3 * HOUR, NOW + 3 * HOUR + MINUTE, "QUIET", "no change", None, None, {}),
     ]
     ends = {FIRST: history.SessionEnd(FIRST, None, NOW + 30 * MINUTE, NOW + 3.5 * HOUR, None, None, None)}
-    report = history.waits_report(lines, ends, NOW - HOUR, NOW + 4 * HOUR)
-    assert report.at_once == history.AtOnce(1, (60 + 1800, 1800))
+    report = gate_history.waits_report(lines, ends, NOW - HOUR, NOW + 4 * HOUR)
+    assert report.at_once == gate_history.AtOnce(1, (60 + 1800, 1800))
 
 
 def test_s136_9_the_cli_prints_the_sessions_at_once_from_sessions_jsonl(
@@ -169,7 +171,7 @@ def test_s136_9_the_cli_prints_the_sessions_at_once_from_sessions_jsonl(
     ended(state, FIRST, NOW + MINUTE, NOW + 31 * MINUTE)
     ended(state, SECOND, NOW + 11 * MINUTE, None)  # it left no log: not counted
     quiet_tick(state, NOW + 50 * MINUTE)
-    assert main(waits_args(repo)) == 0
+    assert main(waits_args(repo), environ=own_state(repo.root)) == 0
     assert capsys.readouterr().out.endswith("sessions at once: peak 1, 1 for 0 h 30 min, 0 for 0 h 30 min\n")
 
 
@@ -177,10 +179,10 @@ def test_s136_9_the_cli_prints_the_sessions_at_once_from_sessions_jsonl(
 
 
 def test_s136_10_until_takes_the_forms_of_since_naming_itself() -> None:
-    assert history.since_of("2h", NOW, "--until") == NOW - 2 * HOUR
-    assert history.since_of(NOW.isoformat(), NOW, "--until") == NOW
+    assert command.since_of("2h", NOW, "--until") == NOW - 2 * HOUR
+    assert command.since_of(NOW.isoformat(), NOW, "--until") == NOW
     with pytest.raises(ReleaseError, match="--until 'tomorrow' is not a time"):
-        history.since_of("tomorrow", NOW, "--until")
+        command.since_of("tomorrow", NOW, "--until")
 
 
 def test_s136_10_until_limits_the_tick_lines_and_defaults_to_now(
@@ -190,19 +192,20 @@ def test_s136_10_until_limits_the_tick_lines_and_defaults_to_now(
     quiet_tick(state, NOW, NOW + MINUTE)
     launch(state, FIRST, NOW + 5 * MINUTE)
     since = ["--repo", str(repo.root / GATE), "history", "--since", NOW.isoformat()]
-    assert main([*since, "--until", (NOW + 5 * MINUTE).isoformat()]) == 0  # a tick at --until is after it
+    until = (NOW + 5 * MINUTE).isoformat()  # a tick at --until is after it
+    assert main([*since, "--until", until], environ=own_state(repo.root)) == 0
     [only] = capsys.readouterr().out.splitlines()
     assert only.endswith("QUIET no change")
-    assert main(since, now=NOW + 2 * MINUTE) == 0
+    assert main(since, now=NOW + 2 * MINUTE, environ=own_state(repo.root)) == 0
     assert len(capsys.readouterr().out.splitlines()) == 1
-    assert main(since, now=NOW + 6 * MINUTE) == 0
+    assert main(since, now=NOW + 6 * MINUTE, environ=own_state(repo.root)) == 0
     assert len(capsys.readouterr().out.splitlines()) == 2
 
 
 def test_s136_10_until_bounds_the_waits_too(repo: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     seed_waits(gate_state(repo))
     args = ["--repo", str(repo.root / GATE), "history", "--waits", "--since", NOW.isoformat()]
-    assert main([*args, "--until", (NOW + 10 * MINUTE).isoformat()]) == 0
+    assert main([*args, "--until", (NOW + 10 * MINUTE).isoformat()], environ=own_state(repo.root)) == 0
     assert capsys.readouterr().out.startswith("2 waits, ")
 
 
@@ -210,15 +213,22 @@ def test_s136_10_until_bounds_the_waits_too(repo: Checkout, capsys: pytest.Captu
 def test_s136_10_an_until_not_after_since_is_refused_naming_both(repo: Checkout, offset: dt.timedelta) -> None:
     since, until = NOW.isoformat(), (NOW + offset).isoformat()
     args = ["--repo", str(repo.root / GATE), "history", "--since", since, "--until", until]
-    with pytest.raises(ReleaseError, match=re.escape(f"--until {until} is not after --since {since}")):
-        main(args)
+    assert re.search(
+        re.escape(f"--until {until} is not after --since {since}"), refused(args, environ=own_state(repo.root))
+    )
 
 
 @pytest.mark.parametrize("flags", [["--until", "1h"], ["--waits"]])
 def test_s136_10_until_or_waits_with_chart_is_refused(repo: Checkout, tmp_path: Path, flags: list[str]) -> None:
     chart = tmp_path / "x.svg"
-    with pytest.raises(ReleaseError, match=f"--chart draws up to now and takes no {flags[0]}"):
-        main(["--repo", str(repo.root / GATE), "history", "--chart", str(chart), *flags], now=NOW)
+    assert re.search(
+        f"--chart draws up to now and takes no {flags[0]}",
+        refused(
+            ["--repo", str(repo.root / GATE), "history", "--chart", str(chart), *flags],
+            now=NOW,
+            environ=own_state(repo.root),
+        ),
+    )
     assert not chart.exists()
 
 
@@ -227,9 +237,9 @@ def test_s136_10_until_or_waits_with_chart_is_refused(repo: Checkout, tmp_path: 
 
 def test_s136_11_json_is_one_object_of_the_named_keys(repo: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     seed_waits(gate_state(repo))
-    assert main(waits_args(repo, "--json")) == 0
+    assert main(waits_args(repo, "--json"), environ=own_state(repo.root)) == 0
     found = json.loads(capsys.readouterr().out)
-    assert set(found) == {"since", "until", "waits", "summary", "at_once"}
+    assert set(found) == {"ok", "command", "since", "until", "waits", "summary", "at_once"}
     assert found["since"] == NOW.isoformat() and found["until"] == (NOW + HOUR).isoformat()
     assert [w["subject"] for w in found["waits"]] == [12, 13, None]
     assert found["waits"][0] == wait(FIRST, 12, 185, "updated", NOW) | {"at": NOW.isoformat()}
@@ -246,7 +256,7 @@ def test_s136_11_json_is_one_object_of_the_named_keys(repo: Checkout, capsys: py
 
 def test_s136_11_json_with_no_wait_has_null_percentiles(repo: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     quiet_tick(gate_state(repo), NOW, NOW + MINUTE)
-    assert main(waits_args(repo, "--json")) == 0
+    assert main(waits_args(repo, "--json"), environ=own_state(repo.root)) == 0
     found = json.loads(capsys.readouterr().out)
     assert found["waits"] == [] and found["summary"]["p50"] is None and found["summary"]["p90"] is None
     assert found["at_once"] == {"peak": 0, "seconds": {"0": 3600}}
@@ -258,12 +268,12 @@ def test_s136_11_fleet_reads_every_gate_job_one_entry_each(
     seed_waits(gate_state(repo))
     home = fleet_home(repo, tmp_path)
     window = ["history", "--waits", "--fleet", "--since", NOW.isoformat(), "--until", (NOW + HOUR).isoformat()]
-    assert main(window, home=home) == 0
+    assert main(window, home=home, environ=own_state(repo.root)) == 0
     head, *lines = capsys.readouterr().out.splitlines()
     assert head.startswith(f"{REPO}: 3 waits, ") and len(lines) == 3
-    assert main([*window, "--json"], home=home) == 0
+    assert main([*window, "--json"], home=home, environ=own_state(repo.root)) == 0
     found = json.loads(capsys.readouterr().out)
-    assert set(found) == {"since", "until", "repos"}
+    assert set(found) == {"ok", "command", "since", "until", "repos"}
     [entry] = found["repos"]
     assert entry["repo"] == REPO and set(entry) == {"repo", "waits", "summary", "at_once"}
     assert entry["summary"]["count"] == 3

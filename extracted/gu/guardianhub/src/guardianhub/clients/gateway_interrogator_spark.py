@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import socket
 
 
@@ -173,6 +174,31 @@ async def connect_gateway_ws(headers: Dict[str, str], attempts: int = None, open
                     await asyncio.sleep(2 ** attempt)
     logger.error(f"[CONN] ❌ Failed to connect to the gateway ({', '.join(candidates)}): {last_error}")
     raise last_error if last_error else ConnectionError("no gateway URL configured")
+
+
+# `<server>__<tool>`: how prompts name an MCP tool. OpenClaw offers those through dispatch_action only
+_MCP_TOOL = re.compile(r"(?<![A-Za-z0-9_:])([a-z][a-z0-9_]*?_brain)__([a-z0-9_]*[a-z0-9])(?![A-Za-z0-9_*])")
+
+
+def with_tool_ids(message: Any) -> Any:
+    """`message` with the way to call the MCP tools it names, or unchanged when it names none.
+
+    An agent that calls `mailroom_brain__gmail_get_message` by that name gets "Tool ... not found" and spends calls
+    searching (24 Dec: every such call failed, on more than one agent). The id OpenClaw resolves is
+    `mcp:<server>:<server>__<tool>`. Every task goes through this client, so the rule is here and not in each agent.
+    """
+    if not isinstance(message, str):
+        return message
+    names = list(dict.fromkeys(m.group(0) for m in _MCP_TOOL.finditer(message)))
+    if not names:
+        return message
+    server = names[0].split("__", 1)[0]
+    ids = "\n".join(f"- `mcp:{n.split('__', 1)[0]}:{n}`" for n in names)
+    # Before the task: what a task asks for last, its result line, stays last
+    return (f"How to call a tool: a tool written as `<server>__<tool>` is called through `dispatch_action`, "
+            f"with `id` = `mcp:<server>:<server>__<tool>` (the server's name twice) and `args` = its arguments, e.g. "
+            f"`dispatch_action(id=\"mcp:{server}:{names[0]}\", args={{...}})`. By its name alone it is not found; do not "
+            f"search for a tool that is named here. The ids of the tools named in this task:\n{ids}\n\n{message}")
 
 
 class GatewayInterrogatorSpark:
@@ -1019,8 +1045,14 @@ class GatewayInterrogatorSpark:
         The task is masked first as the mission's purpose says (guardianhub.privacy); when that cannot be done it is
         not sent. `masked`: the caller has masked the personal data in it (and kept its own instructions as they are).
 
+        Inside a mission's activity the session is noted in the ledger before the task is sent, the activity's
+        heartbeat is sent on every poll, and nothing is left working: a session without an answer, of a cancelled
+        activity or of a stopped mission is aborted (guardianhub.agents.openclaw_sessions).
+
         Returns {"ok", "session_key", "final_text", "tool_calls", "error"} (+ "budget_exhausted" when it was hit).
         """
+        from guardianhub.agents import mission_stop, openclaw_sessions
+        work = mission_stop.WORK.get()
         label = session_label or f"task_{uuid.uuid4().hex[:8]}"
         key = f"agent:{agent_id}:{label}"
         result: Dict[str, Any] = {"ok": False, "session_key": key, "final_text": "", "tool_calls": 0, "error": None}
@@ -1031,14 +1063,36 @@ class GatewayInterrogatorSpark:
                 result["error"] = f"the task was not sent, its personal data could not be masked: {str(e)[:200]}"
                 logger.error(f"🔒 [OPENCLAW_HELD] {key}: {result['error']}")
                 return result
+        message = with_tool_ids(message)               # after masking: the ids are ours and stay as written
         if self.ws is None:
             registered = await self.register_self_with_gateway()
             if not (registered or {}).get("ok"):
                 result["error"] = f"gateway handshake failed: {(registered or {}).get('error')}"
                 return result
+        # Noted before it is sent, and stopped or not is asked after it is noted: whoever stops the mission now finds
+        # the session in the ledger, or we find the stop
+        why: Optional[str] = "the step was cancelled"
+        try:
+            await openclaw_sessions.begin(self._call, work, key)
+            await self._send_and_await(agent_id, key, message, result, work, timeout, poll_interval, on_progress,
+                                       result_marker, on_messages, max_tool_calls=max_tool_calls,
+                                       wrap_up_message=wrap_up_message, wrap_up_grace=wrap_up_grace)
+            why = None if result["ok"] and not result.pop("unfinished", False) else str(result["error"] or "no answer")
+            return result
+        except Exception as e:
+            why = f"{type(e).__name__}: {e}"
+            raise
+        finally:                                    # also when the activity is cancelled: the abort runs to its end
+            await asyncio.shield(asyncio.ensure_future(openclaw_sessions.finish(self._call, work, key, why)))
+
+    async def _send_and_await(self, agent_id: str, key: str, message: str, result: Dict[str, Any], work: Any,
+                              timeout: float, poll_interval: float, on_progress: Any, result_marker: Optional[str],
+                              on_messages: Any, **limits: Any) -> Dict[str, Any]:
         created = await self._call("sessions.create", {"key": key})
         if not created.get("ok"):
             result["error"] = f"sessions.create failed: {created.get('error')}"
+            return result
+        if await self._stopped(work, result, fresh=True):
             return result
         sent = await self._call("sessions.send", {"key": key, "message": message})
         if not sent.get("ok"):
@@ -1050,15 +1104,39 @@ class GatewayInterrogatorSpark:
         run_trace = AgentRunTrace(agent_id, key, message)
         try:
             return await self._await_agent_answer(key, result, timeout, poll_interval, on_progress, result_marker,
-                                                  on_messages, run_trace, max_tool_calls=max_tool_calls,
-                                                  wrap_up_message=wrap_up_message, wrap_up_grace=wrap_up_grace)
+                                                  on_messages, run_trace, work=work, **limits)
         finally:
             run_trace.end(result)
+
+    @staticmethod
+    async def _stopped(work: Any, result: Dict[str, Any], fresh: bool = False) -> bool:
+        """The mission this task is for was stopped (the reason becomes the result's error)."""
+        if work is None:
+            return False
+        from guardianhub.agents.mission_stop import why_stopped
+        for mission in work.missions or (work.session,):
+            reason = await why_stopped(work.tenant, mission, fresh=fresh)
+            if reason:
+                result["error"] = f"the mission was stopped: {reason}"
+                logger.info(f"🛑 [OPENCLAW_TASK] {result['session_key']}: {result['error']}")
+                return True
+        return False
+
+    @staticmethod
+    def _heartbeat(note: str) -> None:
+        """Tell Temporal the activity lives; Temporal answers with a cancellation, if there is one."""
+        try:
+            from temporalio import activity
+            if activity.in_activity():
+                activity.heartbeat(note)
+        except ImportError:
+            pass
 
     async def _await_agent_answer(self, key: str, result: Dict[str, Any], timeout: float, poll_interval: float,
                                   on_progress: Any, result_marker: Optional[str], on_messages: Any,
                                   run_trace: Any, max_tool_calls: Optional[int] = None,
-                                  wrap_up_message: Optional[str] = None, wrap_up_grace: float = 120.0) -> Dict[str, Any]:
+                                  wrap_up_message: Optional[str] = None, wrap_up_grace: float = 120.0,
+                                  work: Any = None) -> Dict[str, Any]:
         from guardianhub.agents import mission_usage
         from guardianhub.agents.observability import MISSION
         deadline = time.monotonic() + timeout
@@ -1067,6 +1145,9 @@ class GatewayInterrogatorSpark:
         reminded_at, prose = None, ""                     # the reply without the result line, and where we asked
         while time.monotonic() < deadline:
             await asyncio.sleep(poll_interval)
+            self._heartbeat(f"{key}: waiting for its answer")
+            if await self._stopped(work, result):
+                return result
             history = await self._call("chat.history", {"sessionKey": key})
             messages = (history.get("payload") or {}).get("messages") or []
             if len(messages) > streamed:
@@ -1133,7 +1214,7 @@ class GatewayInterrogatorSpark:
                     logger.info(f"✋ [OPENCLAW_TASK] {key}: tool budget {max_tool_calls} reached ({calls} calls), "
                                 f"asked to answer now ({'sent' if sent.get('ok') else sent.get('error')})")
         if prose:                                   # asked for the line and it never came: the reply as before
-            result.update(ok=True, final_text=prose)
+            result.update(ok=True, final_text=prose, unfinished=True)      # it may still be working on the line
             logger.info(f"🤖 [OPENCLAW_TASK] {key}: no {result_marker} after the reminder; the reply stands")
             return result
         if wrapping_up:
@@ -1195,7 +1276,7 @@ class GatewayInterrogatorSpark:
         logger.info(f"[TOOL]   ├─ Sending request (req_id: {send_id[:8]}...)")
         await self.ws.send(json.dumps({
             "type": "req", "id": send_id, "method": "sessions.send",
-            "params": {"key": target_key, "message": tool_call_msg}
+            "params": {"key": target_key, "message": with_tool_ids(tool_call_msg)}
         }))
         await self._wait_for_response(send_id)
         await self.wait_for_actual_completion(send_id)

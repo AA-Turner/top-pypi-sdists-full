@@ -309,6 +309,32 @@ class TestAccessors:
         pd.testing.assert_series_equal(df["a"].vbt.ffill(), df["a"].ffill())
         pd.testing.assert_frame_equal(df.vbt.ffill(), df.ffill())
 
+    @pytest.mark.parametrize("method", ["bfill", "ffill"])
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int64, np.bool_])
+    def test_bfill_ffill_empty(self, method, dtype):
+        kernel_1d = getattr(nb, f"{method}_1d_nb")
+        kernel_2d = getattr(nb, f"{method}_nb")
+        py_1d = getattr(kernel_1d, "py_func", kernel_1d)
+        py_2d = getattr(kernel_2d, "py_func", kernel_2d)
+        checked_1d = njit(boundscheck=True)(py_1d)
+
+        empty_1d = np.empty(0, dtype=dtype)
+        for res_1d in (kernel_1d(empty_1d), py_1d(empty_1d), checked_1d(empty_1d)):
+            assert res_1d.shape == (0,)
+            assert res_1d.dtype == dtype
+
+        for shape in ((0, 2), (0, 0), (2, 0)):
+            for order in ("C", "F"):
+                empty_2d = np.empty(shape, dtype=dtype, order=order)
+                for res_2d in (kernel_2d(empty_2d), py_2d(empty_2d)):
+                    assert res_2d.shape == shape
+                    assert res_2d.dtype == dtype
+
+        sr = pd.Series(np.empty(0, dtype=dtype), name="s")
+        frame = pd.DataFrame(np.empty((0, 2), dtype=dtype), columns=["a", "b"])
+        pd.testing.assert_series_equal(getattr(sr.vbt, method)(engine="numba"), getattr(sr, method)())
+        pd.testing.assert_frame_equal(getattr(frame.vbt, method)(engine="numba"), getattr(frame, method)())
+
     def test_product(self):
         assert df["a"].vbt.product() == df["a"].product()
         np.testing.assert_array_equal(df.vbt.product(), df.product())
@@ -388,7 +414,7 @@ class TestAccessors:
             # assert_array_equal treats 0.0 == -0.0, so check the sign separately
             np.testing.assert_array_equal(np.signbit(out), np.signbit(exp))
 
-    @pytest.mark.parametrize("test_window,test_minp", list(product([1, 2, 3, 4, 5], [1, None])))
+    @pytest.mark.parametrize("test_window,test_minp", list(product([1, 2, 3, 4, 5], [0, 1, None])))
     def test_rolling_mean(self, test_window, test_minp):
         if test_minp is None:
             test_minp = test_window
@@ -400,6 +426,17 @@ class TestAccessors:
             df.vbt.rolling_mean(test_window, minp=test_minp), df.rolling(test_window, min_periods=test_minp).mean()
         )
         pd.testing.assert_frame_equal(df.vbt.rolling_mean(test_window), df.rolling(test_window).mean())
+
+    @pytest.mark.parametrize(
+        "test_dtype,test_value",
+        [(np.bool_, 1), (np.int8, 100), (np.uint8, 200), (np.int16, 30000), (np.int32, 2**30), (np.float32, 0.1)],
+    )
+    def test_rolling_mean_narrow_dtype(self, test_dtype, test_value):
+        # Each window mean fits the dtype, but the running sum over all rows doesn't
+        sr = pd.Series((np.random.default_rng(seed).integers(0, 2, 1000) * test_value).astype(test_dtype))
+        expected = sr.astype(np.float64).rolling(10).mean()
+        pd.testing.assert_series_equal(sr.vbt.rolling_mean(10, engine="numba"), expected, rtol=1e-12)
+        np.testing.assert_allclose(vbt.MA.run(sr, 10, engine="numba").ma.values, expected.values, rtol=1e-12)
 
     @pytest.mark.parametrize("test_window,test_minp,test_ddof", list(product([1, 2, 3, 4, 5], [1, None], [0, 1])))
     def test_rolling_std(self, test_window, test_minp, test_ddof):
@@ -659,6 +696,73 @@ class TestAccessors:
                 np.array([[2.28571429, 2.28571429, 2.28571429], [2.0, 2.0, 2.0]]),
                 index=pd.DatetimeIndex(["2018-01-01", "2018-01-04"], dtype="datetime64[ns]", freq="3D"),
                 columns=df.columns,
+            ),
+        )
+
+    def test_resample_apply_edge_cases_and_dtypes(self):
+        @njit
+        def count_nb(i, col, a):
+            return len(a)
+
+        @njit
+        def has_multiple_nb(i, col, a):
+            return len(a) > 1
+
+        @njit
+        def f32_mean_nb(i, col, a):
+            return np.float32(np.nanmean(a))
+
+        no_gap_df = pd.DataFrame(
+            {"a": [1.0, 2.0, 3.0]},
+            index=pd.DatetimeIndex(["2020-01-01", "2020-01-01", "2020-01-02"]),
+        )
+        assert no_gap_df.vbt.resample_apply("1D", count_nb)["a"].dtype == np.int64
+        assert no_gap_df.vbt.resample_apply("1D", has_multiple_nb)["a"].dtype == np.bool_
+        assert no_gap_df.vbt.resample_apply("1D", f32_mean_nb)["a"].dtype == np.float32
+
+        gap_df = pd.DataFrame(
+            {"a": [1.0, 2.0, 3.0]},
+            index=pd.DatetimeIndex(["2020-01-01", "2020-01-01", "2020-01-03"]),
+        )
+        pd.testing.assert_frame_equal(
+            gap_df.vbt.resample_apply("1D", count_nb),
+            pd.DataFrame(
+                {"a": [2.0, np.nan, 1.0]},
+                index=pd.DatetimeIndex(["2020-01-01", "2020-01-02", "2020-01-03"], freq="D"),
+            ),
+        )
+        assert gap_df.vbt.resample_apply("1D", f32_mean_nb)["a"].dtype == np.float32
+
+        empty_sr = pd.Series([], index=pd.DatetimeIndex([]), dtype=float, name="e")
+        got_empty = empty_sr.vbt.resample_apply("1D", i_col_nanmean_nb)
+        assert len(got_empty) == 0
+        assert got_empty.name == "e"
+        assert got_empty.index.freq == pd.tseries.frequencies.to_offset("1D")
+
+        zero_col_df = pd.DataFrame(index=pd.DatetimeIndex(["2020-01-01", "2020-01-03"]))
+        got_zero_col = zero_col_df.vbt.resample_apply("1D", i_col_nanmean_nb)
+        assert got_zero_col.shape == (3, 0)
+        assert got_zero_col.index.freq == pd.tseries.frequencies.to_offset("1D")
+
+        df_on = pd.DataFrame({"ts": pd.DatetimeIndex(["2020-01-01", "2020-01-03"])})
+        pd.testing.assert_frame_equal(
+            df_on.vbt.resample_apply("1D", count_nb, on="ts"),
+            pd.DataFrame(
+                {"ts": [1.0, np.nan, 1.0]},
+                index=pd.DatetimeIndex(["2020-01-01", "2020-01-02", "2020-01-03"], freq="D", name="ts"),
+            ),
+        )
+
+        idx_mi = pd.MultiIndex.from_arrays(
+            [pd.DatetimeIndex(["2020-01-01", "2020-01-03"]), ["x", "y"]],
+            names=["dt", "sym"],
+        )
+        df_mi = pd.DataFrame({"a": [1.0, 3.0]}, index=idx_mi)
+        pd.testing.assert_frame_equal(
+            df_mi.vbt.resample_apply("1D", i_col_nanmean_nb, level="dt"),
+            pd.DataFrame(
+                {"a": [1.0, np.nan, 3.0]},
+                index=pd.DatetimeIndex(["2020-01-01", "2020-01-02", "2020-01-03"], freq="D", name="dt"),
             ),
         )
 
@@ -1626,6 +1730,21 @@ class TestAccessors:
         )
         pd.testing.assert_series_equal(
             sr3.vbt.crossed_above(sr4, wait=1), pd.Series([False, False, False, False, False, False, False])
+        )
+
+    def test_crossed_touch(self):
+        # Touching the other array after a crossover isn't a new crossover
+        sr = pd.Series([1.0, 3.0, 2.0, 3.0, 3.0, 1.0, 2.0, 3.0, 3.0])
+        above = pd.Series([False, True, False, False, False, False, False, True, False])
+        above_wait = pd.Series([False, False, False, False, False, False, False, False, True])
+        pd.testing.assert_series_equal(sr.vbt.crossed_above(2), above)
+        pd.testing.assert_series_equal(sr.vbt.crossed_above(2, wait=1), above_wait)
+        pd.testing.assert_series_equal((-sr).vbt.crossed_below(-2), above)
+        pd.testing.assert_series_equal((-sr).vbt.crossed_below(-2, wait=1), above_wait)
+        df = pd.DataFrame({"a": sr, "b": -sr})
+        pd.testing.assert_frame_equal(
+            df.vbt.crossed_above([[2, -2]]),
+            pd.DataFrame({"a": above, "b": [False, False, False, False, False, True, False, False, False]}),
         )
 
     def test_crossed_below_nb(self):

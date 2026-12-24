@@ -32,10 +32,10 @@ def plan_from_warpdrive(kernel, *, cta: int = 0, name: str | None = None) -> Pip
     per-end ``Resource.epoch_walks``. Only pairs of joining ends contribute uniform edges on
     such a ring; ``schedule`` cannot turn the rotating ends' role ranges into epoch timings.
     """
-    kernel._collect()
+    view = kernel._cta_view(cta)
     cluster = kernel.cluster
-    roles = [r for r in kernel._ws_roles if cta in cluster.ctas(r.cta)]
-    in_cta = {r.name for r in roles}
+    roles = list(view.roles)
+    in_cta = view.role_names
     plan = PipelinePlan(
         name or _kernel_name(kernel),
         iteration_name="work item" if kernel._ws_streams else "launch",
@@ -46,16 +46,12 @@ def plan_from_warpdrive(kernel, *, cta: int = 0, name: str | None = None) -> Pip
         plan.add_region(Region(r.name, r.name, r.name, 0, 1))
     channels = {}
     for cname, ch in kernel._ws_chans.items():
-        producers = [p.name for p, _ in ch.producers if p.name in in_cta]
-        consumers = [c.name for c, _ in ch.consumers if c.name in in_cta]
+        producers = [p.name for p in view.producers(ch)]
+        consumers = [c.name for c in view.consumers(ch)]
         if any(p != c for p in producers for c in consumers):
             walks = ()
             if any(isinstance(ch.sharing(s), RoundRobin) for s in SIDES):
-                walks = tuple(
-                    (side, ri.name, *ch.epoch_walk(side, ri))
-                    for side in SIDES
-                    for ri, _ in ch.bound(side)
-                )
+                walks = tuple((side, ri.name, *ch.epoch_walk(side, ri)) for side in SIDES for ri, _ in ch.bound(side))
                 joined = {who for _, who, _, step in walks if step == 1}
                 producers = [p for p in producers if p in joined]
                 consumers = [c for c in consumers if c in joined]
@@ -68,30 +64,24 @@ def plan_from_warpdrive(kernel, *, cta: int = 0, name: str | None = None) -> Pip
                 if prod == cons:
                     continue
                 if _reaches(downstream, cons, prod):
-                    plan.add_dependency(
-                        Dependency(prod, cons, cname, 1, "state", f"{cname} (feedback)")
-                    )
+                    plan.add_dependency(Dependency(prod, cons, cname, 1, "state", f"{cname} (feedback)"))
                 else:
                     downstream[prod].add(cons)
                     plan.add_dependency(Dependency(prod, cons, cname, 0, "data", cname))
-    uses = kernel._ws_uses
+    uses = kernel._ws_results.uses
     work_rings = {st._channel_name(name, "ring") for name, st in kernel._ws_streams.items()}
     for cname, (ch, producers, consumers) in channels.items():
         bound = {ri.name for ri, slot in [*ch.producers, *ch.consumers] if slot is not None}
         for prod in producers:
             others = [c for c in consumers if c != prod]
             # Reuse waits on the join's last arrivals in data order.
-            for cons in [
-                c for c in others if not any(_reaches(downstream, c, o) for o in others if o != c)
-            ]:
+            for cons in [c for c in others if not any(_reaches(downstream, c, o) for o in others if o != c)]:
                 per_item = (uses.get((prod, cname), 1), uses.get((cons, cname), 1))
                 # A role bound to one slot of Slots reuses that slot only.
                 capacity = 1 if bound & {prod, cons} else ch.n
                 distance = 1 if 0 in per_item else max(1, capacity // max(per_item))
                 distance += cname in work_rings
-                plan.add_dependency(
-                    Dependency(cons, prod, cname, distance, "reuse", f"reuse {cname}")
-                )
+                plan.add_dependency(Dependency(cons, prod, cname, distance, "reuse", f"reuse {cname}"))
     return plan
 
 

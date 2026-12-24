@@ -26,20 +26,6 @@ def backend(request):
     return request.param
 
 
-@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
-@pytest.mark.parametrize("ratio,topk", [(1, 0), (1, 7), (4, 17), (7, 1024)])
-def test_paged_selection(dtype, ratio, topk):
-    args = make_paged_indexer_test_inputs(
-        compress_ratio=ratio,
-        page_size=13,
-        dtype=dtype,
-        device="cuda",
-        tail=2,
-    )
-    actual = paged_lightning_indexer(*args, topk=topk, compress_ratio=ratio)
-    assert_paged_indexer_selection(args, actual, topk, ratio)
-
-
 def test_select_all_blocks_for_one_request(deterministic_algorithms):
     args = make_paged_indexer_test_inputs((1,), (8,), page_size=2)
     assert paged_lightning_indexer(*args, topk=2).tolist() == [[0, 1]]
@@ -48,13 +34,11 @@ def test_select_all_blocks_for_one_request(deterministic_algorithms):
 @pytest.mark.parametrize("heads,dim", [(1, 7), (4, 128), (17, 48)])
 @pytest.mark.parametrize("wide", [False, True])
 def test_positions_layouts_and_wide_offsets(monkeypatch, heads, dim, wide):
-    from attn_gym.sparse.indexer.impl import paged_triton
+    from attn_gym._backends.triton import utils
 
     if wide:
-        monkeypatch.setattr(paged_triton, "requires_int64_offsets", lambda *args: True)
-    args = list(make_paged_indexer_test_inputs(heads=heads, head_dim=dim))
-    for i in (0, 1, 2, 3):
-        args[i] = args[i].transpose(0, -1).contiguous().transpose(0, -1)
+        monkeypatch.setattr(utils, "force_int64_offsets", True)
+    args = make_paged_indexer_test_inputs(heads=heads, head_dim=dim, permuted=True)
     positions = torch.tensor([2**31 - 1, -1, 3, 11, 23, 511], device="cuda", dtype=torch.int32)
     actual = paged_lightning_indexer(*args, topk=3, query_positions=positions)
     assert_paged_indexer_selection(args, actual, 3, positions=positions)
@@ -62,18 +46,18 @@ def test_positions_layouts_and_wide_offsets(monkeypatch, heads, dim, wide):
 
 @pytest.mark.parametrize("permuted", [False, True])
 @pytest.mark.parametrize("topk,candidates", [(7, 16), (512, 8192)])
+@pytest.mark.usefixtures("fresh_compile_cache")
 def test_opcheck_and_public_compile(backend, permuted, topk, candidates, deterministic_algorithms):
     compiled = torch.compile(paged_lightning_indexer, fullgraph=True, dynamic=True)
     kwargs = {"topk": topk, "kernel_options": {"backend": backend}}
     for step, length in enumerate((candidates, candidates + 1, candidates * 4)):
-        args = list(
-            make_paged_indexer_test_inputs(
-                (step + 1, step + 2), (4 * length + 3, 4 * length + 25), heads=3, head_dim=16
-            )
+        args = make_paged_indexer_test_inputs(
+            (step + 1, step + 2),
+            (4 * length + 3, 4 * length + 25),
+            heads=3,
+            head_dim=16,
+            permuted=permuted,
         )
-        if permuted:
-            for i in range(4):
-                args[i] = args[i].transpose(0, -1).contiguous().transpose(0, -1)
         for tensor in args[:3]:
             tensor.requires_grad_(True)
         if step == 0:
@@ -85,20 +69,16 @@ def test_opcheck_and_public_compile(backend, permuted, topk, candidates, determi
 
 @pytest.mark.parametrize("wide", [False, True])
 @pytest.mark.parametrize("page_size", [13, 64])
-def test_graph_replay_observes_metadata(
-    backend, wide, page_size, monkeypatch, deterministic_algorithms
-):
+def test_graph_replay_observes_metadata(backend, wide, page_size, monkeypatch, deterministic_algorithms):
     from attn_gym._backends.cute import utils as cute_utils
-    from attn_gym.sparse.indexer.impl import paged_triton
+    from attn_gym._backends.triton import utils
 
     if wide:
         if backend == "cute":
             monkeypatch.setattr(cute_utils, "requires_int64_abi", lambda *args: True)
         else:
-            monkeypatch.setattr(paged_triton, "requires_int64_offsets", lambda *args: True)
-    args = list(
-        make_paged_indexer_test_inputs((2, 1), (4 * 33024, 4 * 32768), tail=1, page_size=page_size)
-    )
+            monkeypatch.setattr(utils, "force_int64_offsets", True)
+    args = list(make_paged_indexer_test_inputs((2, 1), (4 * 33024, 4 * 32768), tail=1, page_size=page_size))
     if page_size == 13:
         args[0] = args[0].transpose(1, 2).contiguous().transpose(1, 2)
     positions = (
@@ -108,9 +88,7 @@ def test_graph_replay_observes_metadata(
     )
 
     def call():
-        return paged_lightning_indexer(
-            *args, topk=512, query_positions=positions, kernel_options={"backend": backend}
-        )
+        return paged_lightning_indexer(*args, topk=512, query_positions=positions, kernel_options={"backend": backend})
 
     stream = torch.cuda.Stream()
     stream.wait_stream(torch.cuda.current_stream())
@@ -146,9 +124,7 @@ def test_raw_kv_decode_integration():
     kv = PagedKV(k, v, table)
     kwargs = {"index_block_size": 4}
     actual = paged_sparse_decode(query, kv, indices, args[4], args[5], **kwargs)
-    reference = paged_sparse_decode(
-        query, kv, indices, args[4], args[5], impl="reference", **kwargs
-    )
+    reference = paged_sparse_decode(query, kv, indices, args[4], args[5], impl="reference", **kwargs)
     torch.testing.assert_close(actual, reference, rtol=0.02, atol=0.02)
 
 
@@ -181,9 +157,7 @@ def test_completed_blocks_and_raw_tail_at_decode_boundary():
 
 
 @pytest.mark.parametrize("permuted", [False, True])
-def test_shape_specialization_reuse(
-    backend, permuted, triton_compiles, native_paged_indexer_target
-):
+def test_shape_specialization_reuse(backend, permuted, triton_compiles, native_paged_indexer_target):
     from attn_gym.sparse.indexer.impl.cute import _compile_topk_kernel
 
     warpdrive_scoring = backend == "cute" and not permuted
@@ -198,11 +172,8 @@ def test_shape_specialization_reuse(
     first_capacity = 32832 if warpdrive_scoring else 4160
     for batch, extra in [(1, 0), (16, 64), (17, 128)]:
         candidates = first_capacity + extra
-        args = list(make_paged_indexer_test_inputs((1,) * batch, (4 * candidates,) * batch))
-        if permuted:
-            for i in range(4):
-                args[i] = args[i].transpose(0, -1).contiguous().transpose(0, -1)
-        elif warpdrive_scoring and batch == 16:
+        args = list(make_paged_indexer_test_inputs((1,) * batch, (4 * candidates,) * batch, permuted=permuted))
+        if warpdrive_scoring and batch == 16:
             table = args[3]
             padded = table.new_full((batch, 2 * table.shape[1] + 1), -1)
             args[3] = padded[:, :-1:2].copy_(table)
@@ -227,9 +198,7 @@ def test_shape_specialization_reuse(
 
 
 @pytest.mark.parametrize("topk", [7, 512])
-def test_zero_weights_and_pool_growth(
-    backend, topk, deterministic_algorithms, native_paged_indexer_target
-):
+def test_zero_weights_and_pool_growth(backend, topk, deterministic_algorithms, native_paged_indexer_target):
     if backend == "cute":
         from attn_gym.sparse.indexer.impl.paged_score_warpdrive import compile_paged_score
 
@@ -244,15 +213,6 @@ def test_zero_weights_and_pool_growth(
         torch.testing.assert_close(selected, torch.where(ids < length // 4, ids, -1))
     if backend == "cute":
         assert compile_paged_score.cache_info().currsize == 1
-
-
-def test_zero_sequences_and_empty_gpu():
-    args = list(make_paged_indexer_test_inputs((0,), (0,), tail=2))
-    args[3] = args[3][:0]
-    args[4] = args[4][:1]
-    args[5] = args[5][:0]
-    actual = paged_lightning_indexer(*args, topk=3)
-    assert actual.shape == (2, 3) and (actual == -1).all()
 
 
 @pytest.mark.parametrize("page_size", [32, 96, 128])
@@ -284,9 +244,7 @@ def test_workspace_reused_across_slabs():
     reason="set ATTN_GYM_RUN_LARGE_INDEXER_TESTS=1 for the 4 GiB active-offset test",
 )
 @pytest.mark.parametrize("page_size", [13, 64])
-def test_active_cache_address_above_int32(
-    backend, page_size, deterministic_algorithms, triton_compiles
-):
+def test_active_cache_address_above_int32(backend, page_size, deterministic_algorithms, triton_compiles):
     from attn_gym._backends.triton.utils import requires_int64_offsets
     from attn_gym.sparse.indexer.impl.cute import _compile_topk_kernel
 

@@ -265,6 +265,12 @@ class DrainSettleMixin:
         self.notify_delivered(op)
         self.settled_upload = self.settled_upload or op.get("kind") in BLOB_KINDS
 
+    def _drop_untrue(self, path: Path, op: dict) -> None:
+        """A write that says all of its run arrived, when that will not be true: it leaves the queue unsent."""
+        _unlink_landed(path)
+        fsync_directory(self.journal.ops_dir)
+        self.report.note_run_progress(op, delivered=False)
+
     # -- settling -------------------------------------------------------------------------------
     def count_delivered(self, op: dict) -> None:
         """Credit one landed op to the producer that enqueued it. Runs AFTER the op file is gone
@@ -658,8 +664,9 @@ class DrainSettleMixin:
             # every op fails alike until a person runs `probe workspace limit`, so none may
             # run out of patience meanwhile. Ordinary lane backoff, never a hot loop.
             and not isinstance(exc, errors.WorkspaceLimitError)
-            # A write the stall rule set aside goes back to held/, never to failed/ (R9).
-            and not was_held(op)
+            # A write the stall rule set aside goes back to held/, never to failed/ (R9); one its lane waits for
+            # is given up, or a run's snapshot row would never say its code was not saved.
+            and (not was_held(op) or is_lane_followed(op))
             # A finished run's log copy waits out any outage: nothing waits for it (B2).
             and not is_after_finish(op)
             and _failing_for_seconds(op, time.time()) >= _transient_budget_seconds()
@@ -798,11 +805,13 @@ class DrainSettleMixin:
         self.settled_upload = self.settled_upload or op.get("kind") in BLOB_KINDS
         return "continue"
 
-    def _set_best_effort_aside(self, path: Path, op: dict, lane: Any) -> bool:
+    def _set_best_effort_aside(
+        self, path: Path, op: dict, lane: Any, *, cause: HeldCause | None = None
+    ) -> bool:
         with holding_run_lock(self.journal, lane) as locked:
             if not locked:
                 return False
-            if hold_op(path, op, cause=HeldCause.STALLED, retry_seconds=best_effort_retry(op)) is None:
+            if hold_op(path, op, cause=cause or HeldCause.STALLED, retry_seconds=best_effort_retry(op)) is None:
                 return False
         self.report.note_run_progress(op, delivered=False)
         return True
@@ -811,16 +820,20 @@ class DrainSettleMixin:
         """Set a write let out of held/ aside again: a metric, step or upload alone (the rest of
         its run goes on), anything else by holding its run's lane, so nothing passes it."""
         if not is_set_aside_alone(op):
-            if lane is None or not hold_lane(
-                self.journal.dir, lane, path, run_ref=op.get("run_ref"), error=op.get("last_error")
-            ):
-                return False
-            self.held_lanes.add(lane)
-            return True
+            return self._hold_lane(path, op, lane)
         with holding_run_lock(self.journal, lane) as locked:
             if not locked or hold_op(path, op, cause=HeldCause.STALLED) is None:
                 return False
         self.report.note_run_progress(op, delivered=False)
+        return True
+
+    def _hold_lane(self, path: Path, op: dict, lane: Any) -> bool:
+        """Hold ``op``'s lane in place, for this pass too."""
+        if lane is None or not hold_lane(
+            self.journal.dir, lane, path, run_ref=op.get("run_ref"), error=op.get("last_error")
+        ):
+            return False
+        self.held_lanes.add(lane)
         return True
 
     def _record_fallback_row(self, op: dict) -> None:
@@ -859,7 +872,7 @@ class DrainSettleMixin:
                 row = self.journal._base_op("http", op.get("run_ref"), path=shaped[0])
                 # Sent as the upload would have been: its credential and attribution, not this drain's.
                 row.update(context=op.get("context"), attribution=op.get("attribution", row["attribution"]))
-                for key in ("agent_session", "event_at", "write_origin", UPLOADER_SESSION_KEY):
+                for key in ("agent_session", "event_at", "write_origin", "keep_secrets", UPLOADER_SESSION_KEY):
                     if key in op:
                         row[key] = op[key]
                     else:
@@ -911,10 +924,10 @@ class DrainSettleMixin:
             self.options.set_best_effort_aside
             and is_best_effort(op)
             and not self.journal.receipt_enabled
-            and self._set_best_effort_aside(path, op, lane)
+            and (self._hold_lane if is_lane_followed(op) else self._set_best_effort_aside)(path, op, lane)
         ):
             # Best-effort (lineage, captured outputs, the exit span): never holds its run's line,
-            # its close included. Aside at once, tried again in a minute, doubling (R9).
+            # its close included. Aside at once (a code diff with its row), tried again in a minute, doubling (R9).
             report.held_again += 1
             return "continue"
         if was_held(op) and not self.journal.receipt_enabled and self._hold_again(path, op, lane):
@@ -961,6 +974,7 @@ from probe.sdk.delivery.outbox.held import (  # noqa: E402 -- pieces need each o
     hold_lane,
     hold_op,
     is_best_effort,
+    is_lane_followed,
     is_set_aside_alone,
     was_held,
 )

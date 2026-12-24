@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 from contextlib import suppress
 from pathlib import Path
 
 import click
 
-from .chunker import _HEADING_RE
+from .chunker import _HEADING_RE, _heading_lines
 from .compact import DEFAULT_OPENAI_MODEL
 from .config import (
     GLOBAL_CONFIG_PATH,
@@ -75,15 +76,25 @@ _PARAM_MAP = {
     "collection": "milvus.collection",
     "milvus_uri": "milvus.uri",
     "milvus_token": "milvus.token",
-    "llm_provider": "compact.llm_provider",
-    "llm_model": "compact.llm_model",
-    "prompt_file": "compact.prompt_file",
-    "llm_base_url": "compact.base_url",
-    "llm_api_key": "compact.api_key",
+    "llm_provider": "llm.provider",
+    "llm_model": "llm.model",
+    "prompt_file": "prompts.compact",
+    "llm_base_url": "llm.base_url",
+    "llm_api_key": "llm.api_key",
     "max_chunk_size": "chunking.max_chunk_size",
     "overlap_lines": "chunking.overlap_lines",
     "debounce_ms": "watch.debounce_ms",
     "reranker_model": "reranker.model",
+}
+
+# Override the matching [compact] field too, before config loading resolves
+# any env: reference in a legacy value that the flag replaces.
+_LEGACY_COMPACT_FIELDS = {
+    "llm_provider": "llm_provider",
+    "llm_model": "llm_model",
+    "prompt_file": "prompt_file",
+    "llm_base_url": "base_url",
+    "llm_api_key": "api_key",
 }
 
 
@@ -99,6 +110,8 @@ def _build_cli_overrides(**kwargs) -> dict:
             continue
         section, field = dotted_key.split(".")
         result.setdefault(section, {})[field] = val
+        if param in _LEGACY_COMPACT_FIELDS:
+            result.setdefault("compact", {})[_LEGACY_COMPACT_FIELDS[param]] = val
     return result
 
 
@@ -356,7 +369,7 @@ def index(
     "--source-prefix",
     default=None,
     type=click.Path(),
-    help="Only search chunks whose source path starts with this prefix.",
+    help="Filter by literal path prefix. End with / to scope a directory even if it is missing locally.",
 )
 @_common_options
 @click.option("--reranker-model", default=None, help="Cross-encoder model for reranking (empty string disables).")
@@ -514,7 +527,11 @@ def expand(
             click.echo(f"Source file not found: {source}", err=True)
             sys.exit(1)
 
-        all_lines = read_utf8_text_replace(source_path).splitlines()
+        # Chunk line numbers count "\n" only. str.splitlines() also breaks on form
+        # feeds, U+2028 and others, which would shift every line after them.
+        all_lines = re.split(r"\r?\n", read_utf8_text_replace(source_path))
+        if not all_lines[-1]:
+            all_lines.pop()
         if start_line > len(all_lines):
             click.echo(
                 f"Warning: chunk start_line {start_line} is past the end of {source} "
@@ -531,9 +548,11 @@ def expand(
             # Show N lines before/after the chunk
             ctx_start = max(0, start_line - 1 - lines)
             ctx_end = min(len(all_lines), end_line + lines)
-            expanded = "\n".join(all_lines[ctx_start:ctx_end])
+            window = all_lines[ctx_start:ctx_end]
+            expanded = "\n".join(window)
             expanded_start = ctx_start + 1
             expanded_end = ctx_end
+            anchor_text = _chunk_anchor_context(window, start_line - expanded_start)
         else:
             # Show full section under the same heading
             expanded, expanded_start, expanded_end = _extract_section(
@@ -541,13 +560,11 @@ def expand(
                 start_line,
                 heading_level,
             )
-
-        # Parse any anchor comments in the expanded text
-        import re
+            anchor_text = expanded
 
         anchor_match = re.search(
             r"<!--\s*session:(\S+)\s+turn:(\S+)\s+transcript:(\S+)\s*-->",
-            expanded,
+            anchor_text,
         )
         anchor = {}
         if anchor_match:
@@ -588,6 +605,21 @@ def expand(
             store.close()
 
 
+def _chunk_anchor_context(window: list[str], offset: int) -> str:
+    """Keep neighboring turns visible in --lines without borrowing their transcript anchors."""
+    if not 0 <= offset < len(window):
+        return ""
+    # The chunker starts a new section at every heading, regardless of depth.
+    heading_lines = _heading_lines(window)
+    start = offset
+    while start > 0 and not _HEADING_RE.match(heading_lines[start]):
+        start -= 1
+    end = offset + 1
+    while end < len(window) and not _HEADING_RE.match(heading_lines[end]):
+        end += 1
+    return "\n".join(window[start:end])
+
+
 def _extract_section(
     all_lines: list[str],
     start_line: int,
@@ -596,26 +628,30 @@ def _extract_section(
     """Extract the full section containing the chunk.
 
     Walks backward to find the section heading, then forward to the next
-    heading of equal or higher level (or EOF).
+    heading of equal or higher level (or EOF). A preamble spans the lines
+    before the first heading. In a headingless file, expand from the chunk
+    to EOF.
     """
     # Find section start — walk backward to the heading, starting at the
     # chunk's own first line (clamped in case the file shrank since indexing)
+    heading_lines = _heading_lines(all_lines)
     section_start = start_line - 1  # 0-indexed
     if heading_level > 0:
         for i in range(min(start_line, len(all_lines)) - 1, -1, -1):
-            m = _HEADING_RE.match(all_lines[i])
+            m = _HEADING_RE.match(heading_lines[i])
             if m and len(m.group(1)) <= heading_level:
                 section_start = i
                 break
 
     # Find section end — walk forward to the next heading of same or higher level
     section_end = len(all_lines)
-    if heading_level > 0:
-        for i in range(start_line, len(all_lines)):
-            m = _HEADING_RE.match(all_lines[i])
-            if m and len(m.group(1)) <= heading_level:
-                section_end = i
-                break
+    for i in range(start_line, len(all_lines)):
+        m = _HEADING_RE.match(heading_lines[i])
+        if m and (heading_level == 0 or len(m.group(1)) <= heading_level):
+            section_end = i
+            if heading_level == 0:
+                section_start = 0
+            break
 
     content = "\n".join(all_lines[section_start:section_end])
     return content, section_start + 1, section_end
@@ -808,13 +844,13 @@ def compact(
     )
 
     prompt_template = prompt
-    # Resolve prompt: CLI --prompt > prompts.compact > compact.prompt_file > built-in
+    # Resolve prompt: --prompt > --prompt-file > prompts.compact > compact.prompt_file > built-in
     if not prompt_template and cfg.prompts.compact:
         prompt_template = Path(cfg.prompts.compact).expanduser().read_text(encoding="utf-8")
     if not prompt_template and cfg.compact.prompt_file:
         prompt_template = Path(cfg.compact.prompt_file).read_text(encoding="utf-8")
 
-    # Resolve LLM settings: [llm] > [compact] (deprecated) > defaults
+    # Resolve LLM settings: --llm-* flags > [llm] > [compact] (deprecated) > defaults
     eff_provider = cfg.llm.provider or cfg.compact.llm_provider
     eff_model = cfg.llm.model or cfg.compact.llm_model or None
     eff_base_url = cfg.llm.base_url or cfg.compact.base_url or None
@@ -1177,7 +1213,7 @@ def config_init(project: bool) -> None:
         result["chunking"]["max_chunk_size"] = click.prompt(
             "  Max chunk size (chars)",
             default=current.chunking.max_chunk_size,
-            type=int,
+            type=click.IntRange(min=1),
         )
         result["chunking"]["overlap_lines"] = click.prompt(
             "  Overlap lines",
@@ -1253,7 +1289,7 @@ def config_init(project: bool) -> None:
     result["chunking"]["max_chunk_size"] = click.prompt(
         "  Max chunk size (chars)",
         default=current.chunking.max_chunk_size,
-        type=int,
+        type=click.IntRange(min=1),
     )
     result["chunking"]["overlap_lines"] = click.prompt(
         "  Overlap lines",

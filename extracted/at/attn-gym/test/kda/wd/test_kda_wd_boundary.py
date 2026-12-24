@@ -9,11 +9,14 @@ fused backend.
 from __future__ import annotations
 
 import math
+from functools import partial
 
 import pytest
 import torch
 
 pytest.importorskip("cutlass.cute", reason="the warpdrive backend requires CuTeDSL")
+
+from kda_forward_args import warpdrive_forward_args
 
 from attn_gym._backends.arch import cuda_runs_sm100_kernels
 from attn_gym._backends.cute import tensor_supports_contiguous_dim, tensor_supports_tma
@@ -41,13 +44,10 @@ HEADS = 2
 
 def run(inputs, kernel_options, cotangent_seed=5, **kwargs):
     """Return the output, final state, and gradients of every input."""
-    output, final_state = chunk_kda(
-        *inputs, output_final_state=True, kernel_options=kernel_options, **kwargs
-    )
+    output, final_state = chunk_kda(*inputs, output_final_state=True, kernel_options=kernel_options, **kwargs)
     generator = torch.Generator(device="cuda").manual_seed(cotangent_seed)
     cotangents = tuple(
-        torch.randn(t.shape, device="cuda", generator=generator).to(t.dtype)
-        for t in (output, final_state)
+        torch.randn(t.shape, device="cuda", generator=generator).to(t.dtype) for t in (output, final_state)
     )
     return (output, final_state, *torch.autograd.grad((output, final_state), inputs, cotangents))
 
@@ -78,9 +78,7 @@ def test_dense_batch_matches_packed_rows_and_fused() -> None:
 
     packed = tuple(t.reshape(1, batch * tokens, *t.shape[2:]) for t in dense[:5])
     offsets = cumulative_sequence_offsets([tokens] * batch)
-    expected = run(
-        clone_kda_inputs((*packed, dense[5]), requires_grad=True), WARPDRIVE, cu_seqlens=offsets
-    )
+    expected = run(clone_kda_inputs((*packed, dense[5]), requires_grad=True), WARPDRIVE, cu_seqlens=offsets)
     for index, (got, want) in enumerate(zip(actual, expected, strict=True)):
         torch.testing.assert_close(got, want.reshape(got.shape), rtol=0, atol=0, msg=str(index))
 
@@ -114,14 +112,8 @@ def test_dtype_policy_matches_cast_operands_and_fused(caller_dtypes) -> None:
     base = make_inputs(sum(lengths), sequences=len(lengths))
     offsets = cumulative_sequence_offsets(lengths)
     caller = clone_kda_inputs(_cast(base, caller_dtypes), requires_grad=True)
-    qkv_dtype = (
-        caller_dtypes[0]
-        if caller_dtypes[0] in (_FP16, _BF16) and len(set(caller_dtypes[:3])) == 1
-        else _BF16
-    )
-    canonical = clone_kda_inputs(
-        _cast(caller, (qkv_dtype,) * 3 + (_FP32,) * 3), requires_grad=True
-    )
+    qkv_dtype = caller_dtypes[0] if caller_dtypes[0] in (_FP16, _BF16) and len(set(caller_dtypes[:3])) == 1 else _BF16
+    canonical = clone_kda_inputs(_cast(caller, (qkv_dtype,) * 3 + (_FP32,) * 3), requires_grad=True)
 
     actual = run(caller, WARPDRIVE, cu_seqlens=offsets)
     expected = run(canonical, WARPDRIVE, cu_seqlens=offsets)
@@ -129,9 +121,7 @@ def test_dtype_policy_matches_cast_operands_and_fused(caller_dtypes) -> None:
     assert actual[1].dtype == _FP32
     torch.testing.assert_close(actual[0], expected[0].to(caller_dtypes[0]), rtol=0, atol=0)
     torch.testing.assert_close(actual[1], expected[1], rtol=0, atol=0)
-    for index, (got, want, dtype) in enumerate(
-        zip(actual[2:], expected[2:], caller_dtypes, strict=True)
-    ):
+    for index, (got, want, dtype) in enumerate(zip(actual[2:], expected[2:], caller_dtypes, strict=True)):
         assert got.dtype == dtype, f"gradient {index}"
         torch.testing.assert_close(got, want.to(dtype), rtol=0, atol=0, msg=f"gradient {index}")
 
@@ -197,9 +187,7 @@ def test_unaligned_layouts_match_compact_operands(stateful: bool) -> None:
 @pytest.mark.parametrize("layout", ["strided-key", "transposed"])
 def test_noncontiguous_entry_state_trains_like_compact_state(layout: str) -> None:
     compact = make_inputs(65)
-    state = (
-        _strided_inner(compact[-1]) if layout == "strided-key" else compact[-1].transpose(-1, -2)
-    ).requires_grad_()
+    state = (_strided_inner(compact[-1]) if layout == "strided-key" else compact[-1].transpose(-1, -2)).requires_grad_()
     assert state.dtype == torch.float32 and state.stride(-1) != 1
     caller = (*clone_kda_inputs(compact[:5], requires_grad=True), state)
     canonical = clone_kda_inputs((*caller[:5], state.contiguous()), requires_grad=True)
@@ -225,7 +213,6 @@ def test_normalized_operands_return_the_fake_layouts() -> None:
     """Results computed from copied operands get back the strides the fake kernels declare."""
     from attn_gym.linear.kda.impl.warpdrive_ops import (
         chunk_warpdrive_packed_fwd_op,
-        chunk_warpdrive_packed_fwd_with_state_op,
         chunk_warpdrive_packed_local_bwd_op,
     )
 
@@ -237,11 +224,13 @@ def test_normalized_operands_return_the_fake_layouts() -> None:
     offsets = cumulative_sequence_offsets(lengths)
     scale = 128**-0.5
     test_utils = ("test_schema", "test_faketensor", "test_aot_dispatch_dynamic")
-    for op, args in (
-        (chunk_warpdrive_packed_fwd_op, (*tensors, offsets, False, scale)),
+    forward = partial(warpdrive_forward_args, *tensors, offsets, scale=scale)
+    for op, args, kwargs in (
+        (chunk_warpdrive_packed_fwd_op, forward(), {}),
         (
-            chunk_warpdrive_packed_fwd_with_state_op,
-            (*tensors, state, offsets, scale),
+            chunk_warpdrive_packed_fwd_op,
+            forward(initial_state=state, output_final_state=True),
+            {},
         ),
         (
             chunk_warpdrive_packed_local_bwd_op,
@@ -252,11 +241,37 @@ def test_normalized_operands_return_the_fake_layouts() -> None:
                 False,
                 scale,
             ),
+            PRECISION,
         ),
     ):
-        torch.library.opcheck(
-            op, args, kwargs=PRECISION, test_utils=test_utils, rtol=2e-2, atol=2e-2
-        )
+        torch.library.opcheck(op, args, kwargs=kwargs, test_utils=test_utils, rtol=2e-2, atol=2e-2)
+
+
+@pytest.mark.parametrize("operand", ["q", "value"])
+@pytest.mark.parametrize("stored", ["nothing", "final_state", "entry_states"])
+def test_forward_op_names_a_malformed_operand(operand: str, stored: str) -> None:
+    """A wrong-rank operand is named before any output or tape is shaped from it."""
+    from attn_gym.linear.kda.impl.warpdrive_ops import chunk_warpdrive_packed_fwd_op
+
+    tokens = 64
+    q, k, value, gate, beta = make_kda_test_inputs(tokens, heads=HEADS)
+    offsets = cumulative_sequence_offsets([tokens])
+    operands = {"q": q, "value": value}
+    operands[operand] = operands[operand][0]
+    args = warpdrive_forward_args(
+        operands["q"],
+        k,
+        operands["value"],
+        gate,
+        beta,
+        offsets,
+        scale=128**-0.5,
+        output_final_state=stored == "final_state",
+        exact_recompute=stored == "entry_states",
+        entry_rows=int(stored == "entry_states"),
+    )
+    with pytest.raises(ValueError, match=operand):
+        chunk_warpdrive_packed_fwd_op(*args)
 
 
 def test_layout_restore_allocates_only_to_copy() -> None:

@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -228,6 +228,161 @@ def test_unit_cpuawkward_RegularArray_combinations_64_7():
     for row1, row2 in zip(pytest_tocarry, tocarry_np_arr_2d[:len(pytest_tocarry)]):
         assert row1 == pytest.approx(row2)
     pytest_toindex = [30, 30]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_RegularArray_combinations_64_8():
+    tocarry = [[123, 123, 123, 123, 123, 123]]
+    int64Ptr = ctypes.POINTER(ctypes.c_int64)
+    int64PtrPtr = ctypes.POINTER(int64Ptr)
+    dim0 = len(tocarry)
+    dim1 = len(tocarry[0])
+    tocarry_np_arr_2d = np.empty([dim0, dim1], dtype=np.int64)
+    for i in range(dim0):
+        for j in range(dim1):
+            tocarry_np_arr_2d[i][j] = tocarry[i][j]
+    tocarry_ct_arr = np.ctypeslib.as_ctypes(tocarry_np_arr_2d)
+    int64PtrArr = int64Ptr * tocarry_ct_arr._length_
+    tocarry_ct_ptr = ctypes.cast(int64PtrArr(*(ctypes.cast(row, int64Ptr) for row in tocarry_ct_arr)), int64PtrPtr)
+    tocarry = tocarry_ct_ptr
+    toindex = [123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    fromindex = [6, 17, 17]
+    fromindex = (ctypes.c_int64*len(fromindex))(*fromindex)
+    n = 1
+    replacement = False
+    size = 3
+    length = 2
+    funcC = getattr(lib, 'awkward_RegularArray_combinations_64')
+    ret_pass = funcC(tocarry, toindex, fromindex, n, replacement, size, length)
+    pytest_tocarry = [[0, 1, 2, 3, 4, 5]]
+    for row1, row2 in zip(pytest_tocarry, tocarry_np_arr_2d[:len(pytest_tocarry)]):
+        assert row1 == pytest.approx(row2)
+    pytest_toindex = [6]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_RegularArray_combinations_64_9():
+    tocarry = [[123, 123], [123, 123], [123, 123]]
+    int64Ptr = ctypes.POINTER(ctypes.c_int64)
+    int64PtrPtr = ctypes.POINTER(int64Ptr)
+    dim0 = len(tocarry)
+    dim1 = len(tocarry[0])
+    tocarry_np_arr_2d = np.empty([dim0, dim1], dtype=np.int64)
+    for i in range(dim0):
+        for j in range(dim1):
+            tocarry_np_arr_2d[i][j] = tocarry[i][j]
+    tocarry_ct_arr = np.ctypeslib.as_ctypes(tocarry_np_arr_2d)
+    int64PtrArr = int64Ptr * tocarry_ct_arr._length_
+    tocarry_ct_ptr = ctypes.cast(int64PtrArr(*(ctypes.cast(row, int64Ptr) for row in tocarry_ct_arr)), int64PtrPtr)
+    tocarry = tocarry_ct_ptr
+    toindex = [123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    fromindex = [6, 6, 7, 17, 17]
+    fromindex = (ctypes.c_int64*len(fromindex))(*fromindex)
+    n = 3
+    replacement = False
+    size = 3
+    length = 2
+    funcC = getattr(lib, 'awkward_RegularArray_combinations_64')
+    ret_pass = funcC(tocarry, toindex, fromindex, n, replacement, size, length)
+    pytest_tocarry = [[0, 3], [1, 4], [2, 5]]
+    for row1, row2 in zip(pytest_tocarry, tocarry_np_arr_2d[:len(pytest_tocarry)]):
+        assert row1 == pytest.approx(row2)
+    pytest_toindex = [2, 2, 2]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_RegularArray_combinations_64_10():
+    tocarry = [[123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123], [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123], [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]]
+    int64Ptr = ctypes.POINTER(ctypes.c_int64)
+    int64PtrPtr = ctypes.POINTER(int64Ptr)
+    dim0 = len(tocarry)
+    dim1 = len(tocarry[0])
+    tocarry_np_arr_2d = np.empty([dim0, dim1], dtype=np.int64)
+    for i in range(dim0):
+        for j in range(dim1):
+            tocarry_np_arr_2d[i][j] = tocarry[i][j]
+    tocarry_ct_arr = np.ctypeslib.as_ctypes(tocarry_np_arr_2d)
+    int64PtrArr = int64Ptr * tocarry_ct_arr._length_
+    tocarry_ct_ptr = ctypes.cast(int64PtrArr(*(ctypes.cast(row, int64Ptr) for row in tocarry_ct_arr)), int64PtrPtr)
+    tocarry = tocarry_ct_ptr
+    toindex = [123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    fromindex = [6, 6, 6, 17, 17]
+    fromindex = (ctypes.c_int64*len(fromindex))(*fromindex)
+    n = 3
+    replacement = True
+    size = 3
+    length = 2
+    funcC = getattr(lib, 'awkward_RegularArray_combinations_64')
+    ret_pass = funcC(tocarry, toindex, fromindex, n, replacement, size, length)
+    pytest_tocarry = [[0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 5], [0, 0, 0, 1, 1, 2, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 4, 4, 5, 5], [0, 1, 2, 1, 2, 2, 1, 2, 2, 2, 3, 4, 5, 4, 5, 5, 4, 5, 5, 5]]
+    for row1, row2 in zip(pytest_tocarry, tocarry_np_arr_2d[:len(pytest_tocarry)]):
+        assert row1 == pytest.approx(row2)
+    pytest_toindex = [20, 20, 20]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_RegularArray_combinations_64_11():
+    tocarry = [[], [], [], []]
+    int64Ptr = ctypes.POINTER(ctypes.c_int64)
+    int64PtrPtr = ctypes.POINTER(int64Ptr)
+    dim0 = len(tocarry)
+    dim1 = len(tocarry[0])
+    tocarry_np_arr_2d = np.empty([dim0, dim1], dtype=np.int64)
+    for i in range(dim0):
+        for j in range(dim1):
+            tocarry_np_arr_2d[i][j] = tocarry[i][j]
+    tocarry_ct_arr = np.ctypeslib.as_ctypes(tocarry_np_arr_2d)
+    int64PtrArr = int64Ptr * tocarry_ct_arr._length_
+    tocarry_ct_ptr = ctypes.cast(int64PtrArr(*(ctypes.cast(row, int64Ptr) for row in tocarry_ct_arr)), int64PtrPtr)
+    tocarry = tocarry_ct_ptr
+    toindex = [123, 123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    fromindex = [4, 4, 5, 6, 17, 17]
+    fromindex = (ctypes.c_int64*len(fromindex))(*fromindex)
+    n = 4
+    replacement = False
+    size = 2
+    length = 2
+    funcC = getattr(lib, 'awkward_RegularArray_combinations_64')
+    ret_pass = funcC(tocarry, toindex, fromindex, n, replacement, size, length)
+    pytest_tocarry = [[], [], [], []]
+    for row1, row2 in zip(pytest_tocarry, tocarry_np_arr_2d[:len(pytest_tocarry)]):
+        assert row1 == pytest.approx(row2)
+    pytest_toindex = [0, 0, 0, 0]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_RegularArray_combinations_64_12():
+    tocarry = [[], [], []]
+    int64Ptr = ctypes.POINTER(ctypes.c_int64)
+    int64PtrPtr = ctypes.POINTER(int64Ptr)
+    dim0 = len(tocarry)
+    dim1 = len(tocarry[0])
+    tocarry_np_arr_2d = np.empty([dim0, dim1], dtype=np.int64)
+    for i in range(dim0):
+        for j in range(dim1):
+            tocarry_np_arr_2d[i][j] = tocarry[i][j]
+    tocarry_ct_arr = np.ctypeslib.as_ctypes(tocarry_np_arr_2d)
+    int64PtrArr = int64Ptr * tocarry_ct_arr._length_
+    tocarry_ct_ptr = ctypes.cast(int64PtrArr(*(ctypes.cast(row, int64Ptr) for row in tocarry_ct_arr)), int64PtrPtr)
+    tocarry = tocarry_ct_ptr
+    toindex = [123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    fromindex = [0, 17, 17, 17, 17]
+    fromindex = (ctypes.c_int64*len(fromindex))(*fromindex)
+    n = 3
+    replacement = False
+    size = 0
+    length = 2
+    funcC = getattr(lib, 'awkward_RegularArray_combinations_64')
+    ret_pass = funcC(tocarry, toindex, fromindex, n, replacement, size, length)
+    pytest_tocarry = [[], [], []]
+    for row1, row2 in zip(pytest_tocarry, tocarry_np_arr_2d[:len(pytest_tocarry)]):
+        assert row1 == pytest.approx(row2)
+    pytest_toindex = [0, 0, 0]
     assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
     assert not ret_pass.str
 

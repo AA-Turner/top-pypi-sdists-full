@@ -19,24 +19,22 @@ from attn_gym.sparse.indexer.impl.cute_score_mxfp8 import (
     _compile_mxfp8_kernel,
     _compile_mxfp8_scores,
 )
-from attn_gym.testing.indexer import assert_mxfp8_score_row, make_indexer_mxfp8_test_inputs
-from attn_gym.warpdrive.cache import detect_compile_target, get_compile_target, set_compile_target
+from attn_gym.testing.indexer import (
+    assert_mxfp8_score_row,
+    make_indexer_mxfp8_test_inputs,
+    require_mxfp8_cuda,
+)
+from attn_gym.warpdrive.cache.target import compile_target_scope, detect_compile_target
 from attn_gym.warpdrive.named import TMEM_TEARDOWN_BARRIER_ID
 from attn_gym.warpdrive.ptx_check import capture_ptx, check_tcgen05_sync, read_ptx
 
 
 @pytest.fixture(autouse=True)
 def _supported_gpu(monkeypatch):
-    if not torch.cuda.is_available() or torch.cuda.get_device_capability() not in (
-        (10, 0),
-        (10, 3),
-    ):
-        pytest.skip("MXFP8 score kernel requires SM100 or SM103")
-    previous = get_compile_target()
+    require_mxfp8_cuda()
     monkeypatch.setattr(torch.backends.cuda.matmul, "fp32_precision", "ieee")
-    set_compile_target(detect_compile_target(torch.cuda.current_device()))
-    yield
-    set_compile_target(previous)
+    with compile_target_scope(detect_compile_target()):
+        yield
 
 
 def _inputs(batch: int, tokens: int, heads: int, ratio: int, weight_dtype: torch.dtype):
@@ -193,12 +191,8 @@ def test_mxfp8_score_scale_magnitudes():
     for values in inputs[:2]:
         values.copy_((values.float() * 32).clamp(-448, 448))
     qs, ks = inputs[3:]
-    qs.view(torch.uint8).copy_(
-        (torch.arange(qs.numel(), device="cuda").reshape(qs.shape) % 41 + 107).to(torch.uint8)
-    )
-    ks.view(torch.uint8).copy_(
-        (torch.arange(ks.numel(), device="cuda").reshape(ks.shape) % 61 + 97).to(torch.uint8)
-    )
+    qs.view(torch.uint8).copy_((torch.arange(qs.numel(), device="cuda").reshape(qs.shape) % 41 + 107).to(torch.uint8))
+    ks.view(torch.uint8).copy_((torch.arange(ks.numel(), device="cuda").reshape(ks.shape) % 61 + 97).to(torch.uint8))
     _run_slab(tuple(inputs), 60, causal=False, ratio=1)
 
 
@@ -248,9 +242,7 @@ def test_mxfp8_score_group_scale_sentinel(heads):
     k.copy_(torch.ones(k.shape, device="cuda"))
     weights.fill_(1)
     # Independent row/group exponents distinguish the hardware SF swizzle from row-major.
-    qs.view(torch.uint8).copy_(
-        (torch.arange(qs.numel(), device="cuda").reshape(qs.shape) % 7 + 124).to(torch.uint8)
-    )
+    qs.view(torch.uint8).copy_((torch.arange(qs.numel(), device="cuda").reshape(qs.shape) % 7 + 124).to(torch.uint8))
     ks.view(torch.uint8).copy_(
         torch.tensor(
             [[128, 125, 127, 130], [126, 129, 124, 128], [129, 124, 128, 126]],
@@ -265,9 +257,7 @@ def test_mxfp8_score_group_scale_sentinel(heads):
 
 
 @pytest.mark.parametrize("heads", [32, 64])
-@pytest.mark.parametrize(
-    "packed_q,packed_k", [(False, False), (False, True), (True, False), (True, True)]
-)
+@pytest.mark.parametrize("packed_q,packed_k", [(False, False), (False, True), (True, False), (True, True)])
 def test_mxfp8_score_packed_scales(heads, packed_q, packed_k):
     inputs = list(_inputs(2, 527, heads, 4, torch.float32))
     for index, packed in ((3, packed_q), (4, packed_k)):

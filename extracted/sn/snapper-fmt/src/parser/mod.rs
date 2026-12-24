@@ -1,4 +1,6 @@
 pub mod asciidoc;
+#[cfg(test)]
+mod direct_cases;
 pub mod latex;
 pub mod markdown;
 pub mod org;
@@ -7,12 +9,14 @@ pub mod pandoc;
 pub mod plaintext;
 pub mod rst;
 pub mod span;
+mod tex_reading;
 pub mod typst;
 
 pub use span::{
     ByteSpan, CodeSpans, Line, ProseBuf, RegionOrigin, SpannedRegion, flush_prose_spanned,
     iter_lines, join_prose_gap, join_prose_gap_string, push_prose_line,
 };
+pub use tex_reading::tex_reading;
 
 /// A region of text classified by a format parser.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,11 +68,17 @@ pub fn source_line_payloads(
     let spanned = parser_for_format_config(format, config).parse_full(input);
     iter_lines(input)
         .into_iter()
-        .map(|line| line_prose_payload(input, line, &spanned))
+        .map(|line| line_prose_payload(input, line, &spanned, format))
         .collect()
 }
 
-fn line_prose_payload(input: &str, line: Line<'_>, spanned: &[SpannedRegion]) -> Option<String> {
+fn line_prose_payload(
+    input: &str,
+    line: Line<'_>,
+    spanned: &[SpannedRegion],
+    format: crate::format::Format,
+) -> Option<String> {
+    use crate::format::Format;
     let lo = line.start;
     let hi = line.start + line.text.len();
     let mut out = String::new();
@@ -83,7 +93,13 @@ fn line_prose_payload(input: &str, line: Line<'_>, spanned: &[SpannedRegion]) ->
         let start = span.start.max(lo);
         let end = span.end.min(hi);
         if start < end {
-            out.push_str(&input[start..end]);
+            let piece = &input[start..end];
+            let text = match format {
+                // A later line of a quoted paragraph starts with its markers.
+                Format::Markdown if span.start < lo => markdown::behind_quote_markers(piece),
+                _ => None,
+            };
+            out.push_str(text.unwrap_or(piece));
         }
     }
     if out.trim().is_empty() {
@@ -292,5 +308,83 @@ mod tests {
         assert!(latex_starts_in_preamble(
             "\\ProvidesPackage{foo}\n% comments only\n"
         ));
+    }
+
+    /// A continuation is indented by the characters of its marker. Parsing
+    /// that indent again keeps the second sentence in the same footnote or
+    /// item, and a second format leaves the text as it is.
+    #[test]
+    fn non_ascii_marker_columns_keep_the_second_sentence() {
+        use crate::format::Format;
+        use crate::format_text;
+
+        let cases = [
+            (Format::Org, "[fn:café] First sentence. Second sentence.\n"),
+            (Format::Org, "[fn:你好] First sentence. Second sentence.\n"),
+            (Format::Rst, ".. [#café] First sentence. Second sentence.\n"),
+            (Format::Rst, ".. [#你好] First sentence. Second sentence.\n"),
+            (
+                Format::Markdown,
+                "[^café]: First sentence. Second sentence.\n",
+            ),
+            (
+                Format::Markdown,
+                "[^你好]: First sentence. Second sentence.\n",
+            ),
+            (
+                Format::AsciiDoc,
+                "café:: First sentence. Second sentence.\n",
+            ),
+            (
+                Format::AsciiDoc,
+                "你好:: First sentence. Second sentence.\n",
+            ),
+            (Format::Typst, "/ café: First sentence. Second sentence.\n"),
+            (Format::Typst, "/ 你好: First sentence. Second sentence.\n"),
+            (
+                Format::Typst,
+                "  / café: First sentence. Second sentence.\n",
+            ),
+            (Format::AsciiDoc, "• First sentence. Second sentence.\n"),
+            (Format::Org, "- café :: First sentence. Second sentence.\n"),
+        ];
+        for (format, input) in cases {
+            let cfg = crate::FormatConfig {
+                format,
+                ..Default::default()
+            }
+            .without_safety_backstops();
+            let out = format_text(input, &cfg).unwrap();
+            let again = format_text(&out, &cfg).unwrap();
+            assert_eq!(again, out, "{format:?} changed on the second run:\n{out}");
+            let regions = parser_for_format(format).parse(&out);
+            let holds_both = regions.iter().any(|region| {
+                matches!(
+                    region,
+                    Region::Prose(text)
+                        if text.contains("First sentence.") && text.contains("Second sentence.")
+                )
+            });
+            assert!(
+                holds_both,
+                "{format:?} dropped the second sentence out of the item:\n{out}\n{regions:?}"
+            );
+            let second = out
+                .lines()
+                .find(|line| line.contains("Second sentence."))
+                .unwrap_or("");
+            let marker = out.lines().next().unwrap_or("");
+            let marker_chars = marker
+                .find("First")
+                .map(|at| marker[..at].chars().count())
+                .unwrap_or(0);
+            let indent = second.chars().take_while(|c| *c == ' ').count();
+            if format != Format::Markdown {
+                assert_eq!(
+                    indent, marker_chars,
+                    "{format:?} indented the continuation by bytes or left it flush:\n{out}"
+                );
+            }
+        }
     }
 }

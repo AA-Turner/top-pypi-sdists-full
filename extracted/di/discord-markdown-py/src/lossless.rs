@@ -13,10 +13,9 @@ use std::{
 	iter::once,
 };
 
-use url::Url;
-
 pub use crate::node::inline::link::LinkKind;
 use crate::{
+	href::Href,
 	node::{
 		Id,
 		block::list::Type,
@@ -168,7 +167,7 @@ pub enum NodeKind<'data> {
 		kind: LinkKind,
 		/// Whether the URL was wrapped in `<>`. Discord does not unfurl or embed such a link.
 		bracketed: bool,
-		url: Url,
+		url: Href,
 		title: Option<String>,
 	},
 }

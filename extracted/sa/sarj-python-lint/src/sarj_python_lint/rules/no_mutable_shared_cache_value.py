@@ -11,6 +11,7 @@ from sarj_python_lint.rule_base import (
     RuleExample,
     Severity,
 )
+from sarj_python_lint.rules._ast_index import children as child_nodes, walk as walk_ast
 from sarj_python_lint.rules._ast_names import is_none
 from sarj_python_lint.rules._model_scope import (
     SPREAD,
@@ -144,7 +145,8 @@ class NoMutableSharedCacheValue(Rule):
             (
                 "Cached functions are those decorated with `functools.cache`, `functools.lru_cache` or "
                 "`async_lru.alru_cache`; their declared return type (without `None`) is checked. Instance caches "
-                "are methods that assign a local name to `self.<attribute>[key]` and return that same name."
+                "are methods that assign `self.<attribute>[key]` and return the assigned name or that same entry; "
+                "`setdefault` is skipped, because it usually hands out a collection to fill."
             ),
             (
                 "Records are module-level Pydantic models or plain dataclasses declared in the same file. A record "
@@ -239,7 +241,7 @@ def _wrapped_methods(
             pass
         case _:
             return
-    for node in ast.walk(function):
+    for node in walk_ast(function):
         match node:
             case (
                 ast.Assign(targets=[ast.Attribute(value=ast.Name(id=target), attr=attribute)], value=value)
@@ -286,7 +288,7 @@ def _functions(tree: ast.Module) -> Iterator[_Method]:
     pending = [_Scoped(tree, None)]
     while pending:
         node, owner = pending.pop()
-        for child in ast.iter_child_nodes(node):
+        for child in child_nodes(node):
             match child:
                 case ast.ClassDef():
                     pending.append(_Scoped(child, child))
@@ -314,19 +316,28 @@ def _decorator_target(decorator: ast.expr) -> ast.expr:
 
 def _instance_cache_store(function: _Function) -> ast.Assign | None:
     returned = {
-        node.value.id
-        for node in ast.walk(function)
-        if isinstance(node, ast.Return) and isinstance(node.value, ast.Name)
+        ast.unparse(node.value)
+        for node in walk_ast(function)
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Name | ast.Subscript)
     }
-    for node in ast.walk(function):
+    for node in walk_ast(function):
         match node:
-            case ast.Assign(
-                targets=[ast.Subscript(value=ast.Attribute(value=ast.Name(id="self")))], value=ast.Name(id=name)
-            ) if name in returned:
-                return node
+            case ast.Assign(targets=targets, value=value) if any(_is_instance_entry(target) for target in targets):
+                pass
             case _:
                 continue
+        held = (item for item in (*targets, value) if isinstance(item, ast.Name | ast.Subscript))
+        if not returned.isdisjoint(map(ast.unparse, held)):
+            return node
     return None
+
+
+def _is_instance_entry(target: ast.expr) -> bool:
+    match target:
+        case ast.Subscript(value=ast.Attribute(value=ast.Name(id="self")), slice=key):
+            return not isinstance(key, ast.Slice)
+        case _:
+            return False
 
 
 def _value_type(context: PythonFileContext, annotation: ast.expr, records: frozenset[str]) -> str | None:
@@ -405,7 +416,7 @@ def _field_names(node: ast.ClassDef) -> set[str]:
 
 def _written_attributes(tree: ast.Module) -> set[str]:
     written: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk_ast(tree):
         match node:
             case ast.Attribute(value=receiver, attr=name, ctx=ast.Store() | ast.Del()) if not (
                 isinstance(receiver, ast.Name) and receiver.id in {"self", "cls"}
@@ -425,7 +436,7 @@ def _written_attributes(tree: ast.Module) -> set[str]:
 def _attribute_assigned_names(tree: ast.Module) -> set[str]:
     return {
         node.value.id
-        for node in ast.walk(tree)
+        for node in walk_ast(tree)
         if isinstance(node, ast.Assign)
         and isinstance(node.value, ast.Name)
         and any(isinstance(target, ast.Attribute) for target in node.targets)

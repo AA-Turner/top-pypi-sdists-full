@@ -1,31 +1,15 @@
 [project]
 name = "commitizen"
-version = "4.21.0"
+version = "4.21.1"
 description = "Python commitizen client tool"
+readme = "docs/README.md"
+requires-python = ">=3.11,<4.0"
 license = "MIT"
 license-files = ["LICENSE"]
-readme = "docs/README.md"
-requires-python = ">=3.10,<4.0"
-dependencies = [
-    "questionary (>=2.0,<3.0)",
-    "prompt_toolkit!=3.0.52",
-    "decli (>=0.6.0,<1.0)",
-    "colorama (>=0.4.1,<1.0)",
-    "termcolor (>=1.1.0,<4.0.0)",
-    "packaging>=26",
-    "tomlkit (>=0.8.0,<1.0.0)",
-    "jinja2>=2.10.3",
-    "pyyaml>=3.08",
-    "argcomplete >=1.12.1,<3.10",
-    "typing-extensions (>=4.0.1,<5.0.0) ; python_version < '3.11'",
-    "charset-normalizer (>=2.1.0,<4)",
-    "deprecated (>=1.2.13, <4)",
-    "importlib-metadata >=8.0.0,<8.7.0 ; python_version < '3.10'",
-]
 keywords = [
     "commitizen",
-    "conventional",
     "commits",
+    "conventional",
     "git",
 ]
 classifiers = [
@@ -36,13 +20,26 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
+]
+dependencies = [
+    "argcomplete >=1.12.1,<3.10",
+    "charset-normalizer (>=2.1.0,<4)",
+    "colorama (>=0.4.1,<1.0)",
+    "decli (>=0.6.0,<1.0)",
+    "deprecated (>=1.2.13, <4)",
+    "jinja2>=2.10.3",
+    "packaging>=26",
+    "prompt_toolkit!=3.0.52",
+    "pyyaml>=3.08",
+    "questionary (>=2.0,<3.0)",
+    "termcolor (>=1.1.0,<4.0.0)",
+    "tomlkit (>=0.8.0,<1.0.0)",
 ]
 
 [[project.authors]]
@@ -51,7 +48,7 @@ email = "santiwilly@gmail.com"
 
 [[project.maintainers]]
 name = "Wei Lee"
-email = "weilee.rx@gmail.com"
+email = "dev@wei-lee.me"
 
 [[project.maintainers]]
 name = "Axel H."
@@ -62,11 +59,11 @@ name = "Tim Hsiung"
 email = "bear890707@gmail.com"
 
 [project.urls]
-Homepage = "https://github.com/commitizen-tools/commitizen"
-Documentation = "https://commitizen-tools.github.io/commitizen/"
-Repository = "https://github.com/commitizen-tools/commitizen"
-Issues = "https://github.com/commitizen-tools/commitizen/issues"
 Changelog = "https://github.com/commitizen-tools/commitizen/blob/master/CHANGELOG.md"
+Documentation = "https://commitizen-tools.github.io/commitizen/"
+Homepage = "https://github.com/commitizen-tools/commitizen"
+Issues = "https://github.com/commitizen-tools/commitizen/issues"
+Repository = "https://github.com/commitizen-tools/commitizen"
 
 [project.scripts]
 cz = "commitizen.cli:main"
@@ -100,38 +97,38 @@ semver2 = "commitizen.version_schemes:SemVer2"
 
 [dependency-groups]
 dev = [
-    { include-group = "base" },
-    { include-group = "test" },
-    { include-group = "linters" },
-    { include-group = "documentation" },
-    { include-group = "script" },
     "ipython>=8.0",
     "tox>4",
     "tox-uv",
+    { include-group = "base" },
+    { include-group = "documentation" },
+    { include-group = "linters" },
+    { include-group = "script" },
+    { include-group = "test" },
 ]
 base = [
     "mkdocs-llmstxt>=0.5.0",
     "poethepoet>=0.34.0",
 ]
 test = [
+    "pre-commit>=4.5.1",
     "pytest>=9",
     "pytest-cov>=4",
+    "pytest-freezer>=0.4.6",
+    "pytest-gitconfig>=0.9.0",
     "pytest-mock>=3.10",
     "pytest-regressions>=2.4.0",
-    "pytest-freezer>=0.4.6",
     "pytest-xdist>=3.1.0",
-    "pytest-gitconfig>=0.9.0",
-    "pre-commit>=4.5.1",
 ]
 linters = [
-    "ruff>=0.11.5",
     "mypy>=1.16.0",
+    "prek>=0.2.28",
+    "ruff>=0.11.5",
+    "types-PyYAML>=5.4.3",
+    "types-colorama>=0.4.15.20240311",
     "types-deprecated>=1.2.9.2",
     "types-python-dateutil>=2.8.19.13",
-    "types-PyYAML>=5.4.3",
     "types-termcolor>=0.1.1",
-    "types-colorama>=0.4.15.20240311",
-    "prek>=0.2.28",
 ]
 documentation = [
     "mkdocs>=1.4.2,<2",
@@ -183,13 +180,12 @@ omit = [
 
 [tool.pytest]
 addopts = ["--strict-markers"]
-testpaths = ["tests/"]
 filterwarnings = ['ignore:Call to deprecated function \(or staticmethod\) get_smart_tag_range:DeprecationWarning']
+testpaths = ["tests/"]
 
 [tool.tox]
 requires = ["tox>=4.22"]
 env_list = [
-    "3.10",
     "3.11",
     "3.12",
     "3.13",

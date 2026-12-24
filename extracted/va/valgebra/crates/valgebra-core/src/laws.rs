@@ -10,7 +10,7 @@ use crate::descr::budget;
 use crate::descr::classes::{Attributes, Class, Hook, Member};
 use crate::descr::lower::{Constants, Operand, lower, lower_widened};
 use crate::descr::symbolic::Guard;
-use crate::ir::{Clauses, Polarity};
+use crate::ir::{Atom, Clauses, Polarity};
 use crate::kind::Kind;
 use crate::verdict::Relation;
 use proptest::prelude::*;
@@ -1018,6 +1018,37 @@ proptest! {
                 prop_assert!(!every || held, "{a:?} holds every {kind:?} and not {value:?}");
                 prop_assert!(!none || !held, "{a:?} holds no {kind:?} and holds {value:?}");
             }
+        }
+    }
+
+    // THEORY: an-opaque-part-has-two-bounds
+    /// A schema lies between its bounds whichever of its atoms are unknown, its maximal and
+    /// minimal materializations [CD24, §2.2]. A value it holds is in the widened one, and a value of the narrowed one is in it. The
+    /// schema as drawn is one reading of the atoms a draw calls unknown, so the law needs no
+    /// other reading of them.
+    #[test]
+    fn a_schema_lies_between_its_bounds_whatever_is_unknown(
+        a in decidable_schema(),
+        unknown in proptest::collection::vec(proptest::bool::ANY, 8),
+    ) {
+        use crate::ir::{Atom, Polarity};
+        let pool = const_pool();
+        let is_unknown = |at: usize| unknown.get(at % unknown.len()).copied().unwrap_or(false);
+        let known = |atom: Atom<'_>| match atom {
+            Atom::Node(Schema::Literal(at)) => !is_unknown(at.get()),
+            Atom::Node(_) => false,
+            Atom::Constraint(Constraint::MinLen(at) | Constraint::MaxLen(at)) => !is_unknown(*at),
+            Atom::Constraint(
+                Constraint::Ge(at) | Constraint::Gt(at) | Constraint::Le(at) | Constraint::Lt(at),
+            ) => !is_unknown(at.get() + 1),
+            Atom::Constraint(_) => !is_unknown(0),
+        };
+        let widened = a.materialized(Polarity::Widen, &known).unwrap_or_else(|| a.clone());
+        let narrowed = a.materialized(Polarity::Narrow, &known).unwrap_or_else(|| a.clone());
+        for value in boundary_values(&[&a, &widened, &narrowed]) {
+            let held = member_full(&a, &value, &pool);
+            prop_assert!(!held || member_full(&widened, &value, &pool), "{a:?} within {widened:?}: {value:?}");
+            prop_assert!(held || !member_full(&narrowed, &value, &pool), "{narrowed:?} within {a:?}: {value:?}");
         }
     }
 
@@ -2805,6 +2836,33 @@ proptest! {
                 held,
                 outside
             );
+        }
+    }
+
+    // THEORY: an-opaque-part-has-two-bounds
+    /// A meet of a set and the complement of another is read empty only where no answer of
+    /// a class gives it a value: each class taken as every value where it widens the meet
+    /// and as none under a complement, two occurrences of one class apart from each other,
+    /// the meet still holds no sampled value.
+    #[test]
+    fn a_meet_read_empty_holds_nothing_whatever_a_class_answers(
+        a in shaped_schema(),
+        b in shaped_schema(),
+    ) {
+        let _allowance = crate::descr::budget::law();
+        let meet = Schema::meet_within([built(&a), built(&b).complement()], &[]);
+        if meet.is_empty_with(&NoLeafRelations, &[]) {
+            let known = |atom: Atom<'_>| !matches!(atom, Atom::Node(Schema::Instance(_)));
+            let widened = meet
+                .materialized(Polarity::Widen, &known)
+                .unwrap_or_else(|| meet.clone());
+            let pool = const_pool();
+            for value in boundary_values(&[&widened]) {
+                prop_assert!(
+                    !member_full(&widened, &value, &pool),
+                    "{meet:?} is read empty and {widened:?} holds {value:?}"
+                );
+            }
         }
     }
 
@@ -6788,253 +6846,9 @@ fn unique_by_name(fields: Vec<Field>) -> Vec<Field> {
         .collect()
 }
 
-/// Whether no `complement` stands anywhere in the term.
-///
-/// The two laws that read the direction draw from `positive_schema`, so this is
-/// their detector rather than their filter: it says the fragment is the one
-/// they are about, and it fails if that stops being true.
-fn under_no_complement(schema: &Schema) -> bool {
-    !matches!(schema, Schema::Complement(_)) && schema.children().all(under_no_complement)
-}
-
-/// Whether a drawn term may carry a `complement`.
-///
-/// The projections rewrite the record they reach, and a negation between that
-/// record and the top of the term reverses which way the whole schema moves.
-/// Two laws are about the positive fragment and **draw** it rather than
-/// filtering for it: `prop_assume!` spends a case on every rejected draw and
-/// proptest stops a test that rejects more than a thousand, so at the nightly's
-/// case count a filter fails the lane instead of stating the law.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Negation {
-    Allowed,
-    Absent,
-}
-
 /// Every decidable shape, a negated one among them.
 pub(crate) fn decidable_schema() -> impl Strategy<Value = Schema> {
-    schema_fragment(Negation::Allowed, Producer::Any)
-}
-
-/// The same fragment with no `complement` anywhere in it.
-/// A mapping's clauses over the key atoms a mapping is written with -- a class
-/// among them, which construction cannot read as a set -- and values that do
-/// and do not admit every value.
-///
-/// The record generators draw a clause keyed by `str` and a value model keyed
-/// by strings, which the region `open` frees never reaches; this draws the
-/// clauses that region is folded into.
-fn mixed_clauses() -> impl Strategy<Value = Vec<MapClause>> {
-    let atom = prop_oneof![
-        Just(Schema::Int),
-        Just(Schema::Str),
-        Just(Schema::Bytes),
-        Just(Schema::NoneType),
-        Just(Schema::Literal(ConstIx::new(0))),
-        Just(Schema::Instance(ClassIx::new(0))),
-    ];
-    let key = prop::collection::vec(atom, 1..3).prop_map(Schema::union);
-    let value = prop_oneof![Just(Schema::ANYTHING), Just(Schema::Int), Just(Schema::Str)];
-    prop::collection::vec(
-        (key, value).prop_map(|(key, value)| MapClause { key, value }),
-        1..4,
-    )
-}
-
-/// A key a clause admitting every value may carry: a kind, or the complement
-/// of one, which is what `open` writes and what splits the top into parts.
-fn top_clause_key() -> impl Strategy<Value = Schema> {
-    prop_oneof![
-        Just(Schema::Int),
-        Just(Schema::Str),
-        Just(Schema::Bytes),
-        Just(Schema::NoneType),
-        Just(Schema::Int.complement()),
-        Just(Schema::Str.complement()),
-        Just(Schema::Literal(ConstIx::new(0))),
-        Just(Schema::Instance(ClassIx::new(0))),
-        Just(Schema::Instance(ClassIx::new(0)).complement()),
-    ]
-}
-
-// THEORY: open-and-close-read-the-region
-/// A key holding two regions a read would free, one after the other, loses both
-/// in one `close`: taking the outer complement out leaves the inner one the
-/// region of what stands, and a second pass would take it. Over a class, since
-/// the complement law folds the key to one complement over two kinds.
-#[test]
-fn closing_reads_what_stands_of_a_key_until_it_reads_as_itself() {
-    let class = Schema::Instance(ClassIx::new(0));
-    let both = Schema::union([class.clone(), Schema::Str]);
-    let freed = Schema::union([class.clone(), both.complement()]);
-    let freed_again = Schema::union([
-        freed.clone(),
-        Schema::union([freed, Schema::Str]).complement(),
-    ]);
-    let clause = |key, value| MapClause { key, value };
-    let map = Schema::keyed_map(
-        Vec::new(),
-        vec![
-            clause(freed_again, Schema::ANYTHING),
-            clause(Schema::Str, Schema::Int),
-        ],
-    );
-    let closed = Schema::keyed_map(
-        Vec::new(),
-        vec![
-            clause(class, Schema::ANYTHING),
-            clause(Schema::Str, Schema::Int),
-        ],
-    );
-    assert_eq!(map.with_records_open(Openness::Closed), closed);
-}
-
-// THEORY: open-and-close-read-the-region
-/// Every key is the others' keys beside their complement over a class, as it is
-/// the top: `~K: int` beside either closes to `~K: anything`, the part of the
-/// clause over what the other claims, and opening writes the top.
-#[test]
-fn a_class_key_beside_every_key_reads_as_every_key() {
-    let class = Schema::Instance(ClassIx::new(0));
-    let others = class.clone().complement();
-    let clause = |key, value| MapClause { key, value };
-    let beside = |key| {
-        Schema::keyed_map(
-            Vec::new(),
-            vec![
-                clause(others.clone(), Schema::Int),
-                clause(key, Schema::ANYTHING),
-            ],
-        )
-    };
-    let closed = Schema::keyed_map(Vec::new(), vec![clause(others.clone(), Schema::ANYTHING)]);
-    let every_key = Schema::union([others.clone(), class]);
-    assert_eq!(
-        beside(Schema::ANYTHING).with_records_open(Openness::Closed),
-        closed
-    );
-    assert_eq!(
-        beside(every_key.clone()).with_records_open(Openness::Closed),
-        closed
-    );
-    for key in [Schema::ANYTHING, every_key] {
-        assert_eq!(
-            beside(key).with_records_open(Openness::Open),
-            beside(Schema::ANYTHING)
-        );
-    }
-}
-
-// THEORY: open-and-close-read-the-region
-/// A set beside its complement is every key to `open` and `close`, whatever the
-/// constructor folds: a class, a union of classes, a predicate and a reference
-/// open and close as `int` does, each half of the pair alike, so the two maps
-/// that open to one term close to no more than their own closing. A key holding
-/// no such pair stands.
-#[test]
-fn a_set_beside_its_complement_is_every_key_to_a_rewrite() {
-    let clause = |key, value| MapClause { key, value };
-    let map = |clauses: Vec<MapClause>| Schema::keyed_map(Vec::new(), clauses);
-    let every_key = map(vec![MapClause::top()]);
-    let no_key = map(Vec::new());
-    let class = |at| Schema::Instance(ClassIx::new(at));
-    let called = Schema::Refine {
-        base: Arc::new(Schema::Str),
-        constraints: vec![Constraint::Predicate(PredIx::new(0))].into(),
-    };
-    for atom in [
-        Schema::Int,
-        class(0),
-        Schema::union([class(0), class(1)]),
-        called,
-        Schema::Ref(DefIx::new(0)),
-    ] {
-        let other = atom.clone().complement();
-        for key in [atom.clone(), other.clone()] {
-            let opened = map(vec![clause(key, Schema::ANYTHING)]).with_records_open(Openness::Open);
-            assert_eq!(opened, every_key, "{atom:?}");
-            assert_eq!(opened.with_records_open(Openness::Closed), no_key);
-        }
-        let spelled = Schema::union([atom.clone(), other.clone()]);
-        assert_eq!(
-            map(vec![clause(spelled, Schema::ANYTHING)]).with_records_open(Openness::Closed),
-            no_key,
-            "{atom:?}"
-        );
-        let split = map(vec![clause(atom, Schema::Int), clause(other, Schema::Str)]);
-        assert_eq!(split.with_records_open(Openness::Open), split);
-    }
-    for key in [
-        Schema::union([class(0), class(1).complement()]),
-        Schema::union([class(0), Schema::union([class(0), class(1)]).complement()]),
-    ] {
-        let written = map(vec![clause(key, Schema::ANYTHING)]);
-        assert_eq!(written.with_records_open(Openness::Closed), written);
-    }
-    // The pair is read however deep it stands: the complement of every key holds
-    // no key, so what stands beside it is the whole of the clause.
-    let no_key_beside = Schema::union([
-        class(1),
-        Schema::union([class(0), class(0).complement()]).complement(),
-    ]);
-    assert_eq!(
-        map(vec![clause(no_key_beside, Schema::ANYTHING)]).with_records_open(Openness::Closed),
-        map(vec![clause(class(1), Schema::ANYTHING)])
-    );
-}
-
-/// A clause list naming each key once, its keys overlapping as [`top_clause_key`]
-/// and the keys beside it allow: every key, a set beside its complement, a union
-/// and its complement, the key a rewrite reads beside a clause, and that key
-/// written a second time. Each over two kinds, where the complement law folds
-/// much of it, and over a class, where the constructor reads no such law.
-fn clauses_over_overlapping_keys() -> impl Strategy<Value = Vec<MapClause>> {
-    let written_over = |first: Schema| {
-        let both = Schema::union([first.clone(), Schema::Str]);
-        let freed = Schema::union([first.clone(), both.clone().complement()]);
-        let again = Schema::union([
-            freed.clone(),
-            Schema::union([freed.clone(), Schema::Str]).complement(),
-        ]);
-        let every_key = Schema::union([first.clone(), first.complement()]);
-        vec![both.clone(), both.complement(), freed, again, every_key]
-    };
-    let forms: Vec<Schema> = written_over(Schema::Int)
-        .into_iter()
-        .chain(written_over(Schema::Instance(ClassIx::new(0))))
-        .collect();
-    let key = prop_oneof![
-        top_clause_key(),
-        Just(Schema::ANYTHING),
-        prop::sample::select(forms),
-    ];
-    let value = prop_oneof![
-        Just(Schema::ANYTHING),
-        Just(Schema::Int),
-        Just(Schema::Int.complement())
-    ];
-    prop::collection::btree_map(key, value, 1..5).prop_map(|clauses| {
-        clauses
-            .into_iter()
-            .map(|(key, value)| MapClause { key, value })
-            .collect()
-    })
-}
-
-/// A key with the class [`clauses_over_overlapping_keys`] draws written as a kind
-/// no key there names, through the constructors, so what the complement law folds
-/// over the kind is folded.
-fn with_the_class_a_kind(key: &Schema) -> Schema {
-    match key {
-        Schema::Instance(_) => Schema::Float,
-        Schema::Union(members) => Schema::union(members.iter().map(with_the_class_a_kind)),
-        Schema::Complement(inner) => with_the_class_a_kind(inner).complement(),
-        other => other.clone(),
-    }
-}
-
-fn positive_schema() -> impl Strategy<Value = Schema> {
-    schema_fragment(Negation::Absent, Producer::Any)
+    schema_fragment(Producer::Any)
 }
 
 /// The fragment a caller can write: every refinement it draws is one the
@@ -7046,7 +6860,7 @@ fn positive_schema() -> impl Strategy<Value = Schema> {
 /// equivalence decided, a split placed -- is stated over this fragment, since
 /// a set the frontend refuses to name is not one the pages promise to decide.
 fn buildable_schema() -> impl Strategy<Value = Schema> {
-    schema_fragment(Negation::Allowed, Producer::Frontend)
+    schema_fragment(Producer::Frontend)
 }
 
 /// Who a drawn refinement is held to.
@@ -7106,7 +6920,7 @@ fn refined(base: Schema, constraints: Vec<Constraint>, producer: Producer) -> Sc
     }
 }
 
-fn schema_fragment(negation: Negation, producer: Producer) -> impl Strategy<Value = Schema> {
+fn schema_fragment(producer: Producer) -> impl Strategy<Value = Schema> {
     // `Copy`, and moved rather than borrowed: `prop_recursive` takes a closure
     // that outlives this frame.
     let leaf = prop_oneof![
@@ -7202,16 +7016,12 @@ fn schema_fragment(negation: Negation, producer: Producer) -> impl Strategy<Valu
             proptest::collection::vec(inner.clone(), 1..3)
                 .prop_map(|m| Schema::Intersection(m.into())),
         ];
-        match negation {
-            Negation::Absent => positive.boxed(),
-            // One arm in thirteen, which is the weight it carries where the
-            // thirteen are spelled out as alternatives of one another.
-            Negation::Allowed => prop_oneof![
-                12 => positive,
-                1 => inner.prop_map(|s| Schema::Complement(Arc::new(s))),
-            ]
-            .boxed(),
-        }
+        // One arm in thirteen, which is the weight it carries where the
+        // thirteen are spelled out as alternatives of one another.
+        prop_oneof![
+            12 => positive,
+            1 => inner.prop_map(|s| Schema::Complement(Arc::new(s))),
+        ]
     })
 }
 
@@ -7348,444 +7158,6 @@ proptest! {
         }
     }
 
-    // THEORY: open-and-close-read-the-region
-    /// Closing commutes with absorption: `a` and `a | (a & b)`, one set, close
-    /// to one set.
-    ///
-    /// Openness is the default of the key-type region no clause claims, and the
-    /// respelling absorption writes keeps every record of `a` as it was. That is
-    /// what this law holds, and no more: `close` is a rewrite of the term, and
-    /// two terms for one set need not close alike. A meet of two open records
-    /// is the record of their fields, and closing the meet closes each record
-    /// on its own, to two records no dict belongs to both of --
-    /// `test_a_meet_of_open_records_closes_apart_from_its_record` carries it.
-    /// Held over every pair the draw decides equal, the law would be false on
-    /// that pair, which the draw does not reach.
-    ///
-    /// The respelling is **absorption**, `a | (a & b)`, and the choice is the
-    /// whole worth of the law: `a | (a & a)` reads like a respelling and is
-    /// not one, because the constructors fold the meet to `a` and the union to
-    /// `a` and the law then compares a term with itself. A law that cannot
-    /// fail passes for the same reason a true one does.
-    #[test]
-    fn closing_commutes_with_absorption(
-        a in decidable_schema(),
-        b in decidable_schema(),
-    ) {
-        let pool = const_pool();
-        // Asked of the drawn term *and* of its opened form. Closing is the
-        // identity on every term this generator draws directly -- a record it
-        // builds is closed already, or carries a typed clause that is not the
-        // one an openness moves -- so a law asked only of those compares two
-        // terms neither of which the operator touched.
-        let opened = a.with_records_open(Openness::Open);
-        for spelling in [&a, &opened] {
-            let respelled =
-                Schema::union([spelling.clone(), Schema::meet([spelling.clone(), b.clone()])]);
-            let universe = boundary_values(&[spelling, &b, &respelled]);
-            for value in &universe {
-                prop_assert_eq!(
-                    member_full(&respelled, value, &pool),
-                    member_full(spelling, value, &pool),
-                    "absorption is a different set at {:?}", value
-                );
-            }
-
-            let closed = spelling.with_records_open(Openness::Closed);
-            let respelled_closed = respelled.with_records_open(Openness::Closed);
-            for value in &universe {
-                prop_assert_eq!(
-                    member_full(&closed, value, &pool),
-                    member_full(&respelled_closed, value, &pool),
-                    "absorption closed to two sets, parting at {:?}", value
-                );
-            }
-        }
-    }
-
-    // THEORY: open-and-close-read-the-region
-    /// Applying either operator a second time gives the term the first gave,
-    /// and so the set.
-    ///
-    /// A name the rewritten clauses say is said twice in the result, so the
-    /// first pass drops it rather than leaving it to the second:
-    /// `{"a"?: anything}` opens to the record naming no field, once and twice.
-    ///
-    /// The draw is asked as well beside an optional name of each bound under
-    /// each openness, which the generator rarely writes and which is the name
-    /// one rewrite can leave said twice.
-    #[test]
-    fn opening_or_closing_twice_gives_the_term_once_did(schema in decidable_schema()) {
-        let beside = |bound: Schema, openness| {
-            let field = |name: &str, schema, required| Field {
-                name: name.into(),
-                schema,
-                required,
-            };
-            Schema::record(
-                vec![field("a", schema.clone(), true), field("b", bound, false)],
-                openness,
-            )
-        };
-        let mut spellings = vec![schema.clone()];
-        for bound in [Schema::ANYTHING, Schema::Nothing] {
-            for openness in [Openness::Open, Openness::Closed] {
-                spellings.push(beside(bound.clone(), openness));
-            }
-        }
-        for spelled in &spellings {
-            for openness in [Openness::Open, Openness::Closed] {
-                let once = spelled.with_records_open(openness);
-                let twice = once.with_records_open(openness);
-                prop_assert_eq!(&twice, &once, "{:?} a second time is another term", openness);
-            }
-        }
-    }
-
-    // THEORY: open-and-close-read-the-region
-    /// A name the record already says changes no set either operator gives.
-    ///
-    /// `"b"?: nothing` beside a closed record's fields, or `"b"?: anything`
-    /// beside an open one's, says what the record says of every key it does
-    /// not name, so the record is one set with the name or without it, and
-    /// `open` and `close` give each one set for both. The field beside it is
-    /// what the operator reaches into, so it is drawn three ways: as drawn, and
-    /// as every value and as no value, each spelled through an open and a closed
-    /// record of the draw that one operator makes the same record. Those two
-    /// are the fields whose saying turns on the records inside them, and the
-    /// generator alone reaches neither.
-    #[test]
-    fn a_name_the_record_already_says_moves_no_set_either_operator_gives(
-        drawn in decidable_schema(),
-        spelling in 0..3usize,
-        written in prop_oneof![Just(Openness::Open), Just(Openness::Closed)],
-    ) {
-        let pool = const_pool();
-        let optional = |name: &str, schema: Schema| Field {
-            name: name.into(),
-            schema,
-            required: false,
-        };
-        // Keys the universe writes dicts with, so a value tells the records
-        // apart by them.
-        let free = Schema::record(vec![optional("c", drawn.clone())], Openness::Open);
-        let shut = Schema::record(vec![optional("c", drawn.clone())], Openness::Closed);
-        let inner = match spelling {
-            0 => drawn,
-            1 => Schema::union([free, shut.complement()]),
-            _ => Schema::meet([shut, free.complement()]),
-        };
-        let said = match written {
-            Openness::Open => Schema::ANYTHING,
-            Openness::Closed => Schema::Nothing,
-        };
-        let lone = Schema::record(vec![optional("a", inner.clone())], written);
-        let beside = Schema::record(vec![optional("a", inner), optional("b", said)], written);
-        for openness in [Openness::Open, Openness::Closed] {
-            let alone = lone.with_records_open(openness);
-            let with_it = beside.with_records_open(openness);
-            for value in &boundary_values(&[&lone, &alone, &with_it]) {
-                prop_assert_eq!(
-                    member_full(&alone, value, &pool),
-                    member_full(&with_it, value, &pool),
-                    "{:?} parted the record from itself with a said name, at {:?}",
-                    openness, value
-                );
-            }
-        }
-    }
-
-    // THEORY: open-and-close-read-the-region
-    /// `open` only widens, `close` only narrows, and closing an opened term is
-    /// **at most** closing the term.
-    ///
-    /// At most, and not equal, which is the shape this law read as until a
-    /// generator drew the term that parts them. `{"a"?: anything}` and `{}` are
-    /// two sets and both open to every dict, so `open` is not injective and
-    /// nothing `close` does can recover which of the two it was handed. The
-    /// equality holds wherever the opened term keeps its declared names; a name
-    /// a full catch-all makes redundant is dropped, because two spellings of
-    /// one set must close to one set, and
-    /// `an_optional_field_a_catch_all_already_says_is_dropped` carries the
-    /// value that shows it.
-    ///
-    /// Drawn from the fragment with no complement in it, and the law below is
-    /// the other half: under a negation the two operators swap, so "open admits
-    /// more" is a claim about the record the transform rewrites and about the
-    /// whole schema only where nothing negates it in between.
-    #[test]
-    fn opening_widens_closing_narrows_and_the_round_trip_is_at_most_closing(
-        schema in positive_schema(),
-    ) {
-        // The detector: a fragment that started carrying a negation would make
-        // both directions below read the other way round, and read green.
-        prop_assert!(under_no_complement(&schema));
-        let pool = const_pool();
-        let opened = schema.with_records_open(Openness::Open);
-        let closed = schema.with_records_open(Openness::Closed);
-        let round_trip = opened.with_records_open(Openness::Closed);
-        for value in &boundary_values(&[&schema, &opened, &closed]) {
-            prop_assert!(
-                !member_full(&schema, value, &pool) || member_full(&opened, value, &pool),
-                "opening dropped {:?}", value
-            );
-            prop_assert!(
-                !member_full(&closed, value, &pool) || member_full(&schema, value, &pool),
-                "closing admitted {:?}, which the term does not", value
-            );
-            prop_assert!(
-                !member_full(&round_trip, value, &pool) || member_full(&closed, value, &pool),
-                "closing an opened term admitted {:?}, which closing it does not",
-                value
-            );
-        }
-    }
-
-    // THEORY: open-and-close-read-the-region
-    /// `close` after `open` takes out the region `open` freed, and nothing else.
-    ///
-    /// `open` folds the region into the clause admitting every value, so the
-    /// clause `close` meets is the claimed keys beside the region's complement.
-    /// Over keys a class among them, and values admitting and refusing, the
-    /// round trip is never refuted below closing, and is closing exactly where
-    /// one clause admits every value, no two carry one value, and the
-    /// complement law leaves the opened key standing. Opening is a projection
-    /// on the term.
-    #[test]
-    fn closing_an_opened_mapping_takes_out_the_region_opening_freed(
-        clauses in mixed_clauses(),
-    ) {
-        let map = Schema::keyed_map(Vec::new(), clauses);
-        let opened = map.with_records_open(Openness::Open);
-        let round_trip = opened.with_records_open(Openness::Closed);
-        let closed = map.with_records_open(Openness::Closed);
-        prop_assert_eq!(&opened.with_records_open(Openness::Open), &opened);
-        prop_assert_ne!(
-            round_trip.subtype_relation_under(&closed, &NoLeafRelations, &[]),
-            Relation::Fails,
-            "closing {:?} admitted what closing {:?} refuses", opened, map
-        );
-        let carrying = |schema: &Schema| match schema {
-            Schema::KeyedMap { defaults, .. } => defaults
-                .iter()
-                .filter(|clause| clause.value == Schema::ANYTHING)
-                .map(|clause| clause.key.clone())
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
-        };
-        let standing = carrying(&opened).iter().all(|key| *key != Schema::ANYTHING);
-        // Opening also writes clauses carrying one value as one clause, so the
-        // terms are compared where no two clauses carry one value.
-        let values = match &map {
-            Schema::KeyedMap { defaults, .. } => {
-                defaults.iter().map(|clause| clause.value.clone()).collect::<Vec<_>>()
-            }
-            _ => Vec::new(),
-        };
-        let distinct = values
-            .iter()
-            .enumerate()
-            .all(|(at, value)| !values[at + 1..].contains(value));
-        if carrying(&map).len() == 1 && standing && distinct {
-            prop_assert_eq!(round_trip, closed);
-        }
-    }
-
-    /// The clauses admitting every value close as the one clause they are,
-    /// however they are split.
-    ///
-    /// Two clauses each admitting every value at their own keys are one clause
-    /// over the union of the keys, the wildcard of [Cas23, §4.4] written as the
-    /// union [Cas23, fn. 15] reads one as. Read one at a time, each would be
-    /// tested against the complement of the others' keys, and whether that
-    /// folds would decide the answer: `{int: any, ~int: any, ~str: any}` would
-    /// keep every clause where `{int | ~int | ~str: any}` closes to `{}`.
-    #[test]
-    fn the_clauses_admitting_every_value_close_as_one(
-        tops in prop::collection::vec(top_clause_key(), 1..4),
-        rest in mixed_clauses(),
-    ) {
-        let rest: Vec<MapClause> = rest
-            .into_iter()
-            .filter(|clause| clause.value != Schema::ANYTHING)
-            .collect();
-        let split: Vec<MapClause> = tops
-            .iter()
-            .map(|key| MapClause { key: key.clone(), value: Schema::ANYTHING })
-            .chain(rest.iter().cloned())
-            .collect();
-        let merged: Vec<MapClause> = std::iter::once(MapClause {
-            key: Schema::union(tops.iter().cloned()),
-            value: Schema::ANYTHING,
-        })
-        .chain(rest.iter().cloned())
-        .collect();
-        let close = |clauses: Vec<MapClause>| {
-            Schema::keyed_map(Vec::new(), clauses).with_records_open(Openness::Closed)
-        };
-        prop_assert_eq!(close(split), close(merged));
-    }
-
-    /// A map `open` or `close` rewrites names each key schema in one clause.
-    ///
-    /// A key is read by some clause, so two clauses over one key schema are one
-    /// clause over the join of their values; left as two, the render prints a
-    /// dict display that repeats a key, which reads back as the last of them.
-    /// The rewrite can leave two -- the top clause narrowed to the keys another
-    /// clause claims, beside that clause -- so it folds them.
-    #[test]
-    fn a_rewritten_map_names_each_key_schema_once(
-        tops in prop::collection::vec(top_clause_key(), 0..3),
-        rest in mixed_clauses(),
-    ) {
-        let clauses: Vec<MapClause> = tops
-            .iter()
-            .map(|key| MapClause { key: key.clone(), value: Schema::ANYTHING })
-            .chain(rest)
-            .collect();
-        for open in [Openness::Open, Openness::Closed] {
-            let rewritten = Schema::keyed_map(Vec::new(), clauses.clone()).with_records_open(open);
-            let Schema::KeyedMap { defaults, .. } = &rewritten else {
-                continue;
-            };
-            for (at, clause) in defaults.iter().enumerate() {
-                prop_assert!(
-                    defaults.iter().take(at).all(|earlier| earlier.key != clause.key),
-                    "{open:?} of {clauses:?} is {rewritten:?}"
-                );
-            }
-        }
-    }
-
-    // THEORY: open-and-close-read-the-region
-    /// A clause list naming each key once is rewritten once and for all, and
-    /// closing it takes nothing a clause short of every value admits: the clause
-    /// stands over its key, read off the term with a kind written for the class,
-    /// since no relation refutes a pair keyed by a class.
-    ///
-    /// The draw is keyed by what makes the operators' two folds reach each
-    /// other: every key, a kind and its complement, a union, and the key `open`
-    /// writes. So a clause over every key stands beside a split of the top, the
-    /// list a join would turn into the term of the region, and a value joined to
-    /// every value stands beside the clause over the rest of the keys, which only
-    /// a further merge folds.
-    #[test]
-    fn a_clause_list_rewritten_twice_gives_the_term_once_did(
-        clauses in clauses_over_overlapping_keys(),
-    ) {
-        let map = Schema::keyed_map(Vec::new(), clauses.clone());
-        for openness in [Openness::Open, Openness::Closed] {
-            let once = map.with_records_open(openness);
-            let twice = once.with_records_open(openness);
-            prop_assert_eq!(&twice, &once, "{:?} of {:?}", openness, map);
-            let Schema::KeyedMap { defaults, .. } = &once else {
-                continue;
-            };
-            for (at, clause) in defaults.iter().enumerate() {
-                prop_assert!(
-                    defaults.iter().take(at).all(|earlier| earlier.key != clause.key),
-                    "{openness:?} of {map:?} is {once:?}"
-                );
-            }
-        }
-        let closed = map.with_records_open(Openness::Closed);
-        let stands = |clause: &MapClause| match &closed {
-            Schema::KeyedMap { defaults, .. } => defaults.iter().any(|kept| {
-                with_the_class_a_kind(&kept.key) == with_the_class_a_kind(&clause.key)
-                    && Schema::union([kept.value.clone(), clause.value.clone()]) == kept.value
-            }),
-            _ => false,
-        };
-        for clause in clauses.iter().filter(|clause| clause.value != Schema::ANYTHING) {
-            prop_assert!(
-                stands(clause),
-                "closing {:?} takes the claim {:?} out of {:?}",
-                map,
-                clause,
-                closed
-            );
-        }
-    }
-
-    // THEORY: open-and-close-read-the-region
-    /// A class key rewrites as a kind does: a kind no other key names, written
-    /// for the class, gives the term the class gave with that kind written in,
-    /// two clauses over one key being one over the join of their values.
-    ///
-    /// The relations and the value oracle read no pair keyed by a class, so this
-    /// is what holds that half of the rewrite to the other, whose sets they do
-    /// read. A list two of whose keys are one key over the kind is no list a
-    /// display writes, and is left out.
-    #[test]
-    fn a_class_key_rewrites_as_a_kind_does(clauses in clauses_over_overlapping_keys()) {
-        let over_a_kind = |clauses: &[MapClause]| {
-            let mut read: Vec<MapClause> = clauses
-                .iter()
-                .map(|clause| MapClause {
-                    key: with_the_class_a_kind(&clause.key),
-                    value: clause.value.clone(),
-                })
-                .collect();
-            read.sort();
-            read.dedup_by(|later, earlier| {
-                let one_key = later.key == earlier.key;
-                if one_key {
-                    earlier.value = Schema::union([earlier.value.clone(), later.value.clone()]);
-                }
-                one_key
-            });
-            read
-        };
-        let kind_clauses = over_a_kind(&clauses);
-        if kind_clauses.len() == clauses.len() {
-            let map = Schema::keyed_map(Vec::new(), clauses);
-            let kind = Schema::keyed_map(Vec::new(), kind_clauses);
-            for openness in [Openness::Open, Openness::Closed] {
-                let (
-                    Schema::KeyedMap { defaults, .. },
-                    Schema::KeyedMap { defaults: by_kind, .. },
-                ) = (map.with_records_open(openness), kind.with_records_open(openness))
-                else {
-                    continue;
-                };
-                prop_assert_eq!(
-                    over_a_kind(&defaults), over_a_kind(&by_kind),
-                    "{:?} of {:?} and of {:?}", openness, map, kind
-                );
-            }
-        }
-    }
-
-    // THEORY: open-and-close-read-the-region
-    /// Under a negation the two operators swap, and the swap is exact.
-    ///
-    /// `open` rewrites the record it reaches whatever stands above it, so a
-    /// complement over a widened set is a narrowed one. A caller reads the
-    /// name and expects the schema to admit more; inside a `complement` it
-    /// admits less, and nothing about the call site says so. The law is here
-    /// so the direction is a property of the tree rather than a paragraph.
-    #[test]
-    fn opening_under_a_complement_narrows_and_closing_widens(
-        schema in positive_schema(),
-    ) {
-        // As above: the negation this law is about is the one it writes.
-        prop_assert!(under_no_complement(&schema));
-        let pool = const_pool();
-        let negated = schema.clone().complement();
-        let opened = negated.with_records_open(Openness::Open);
-        let closed = negated.with_records_open(Openness::Closed);
-        for value in &boundary_values(&[&schema, &negated]) {
-            prop_assert!(
-                !member_full(&opened, value, &pool) || member_full(&negated, value, &pool),
-                "opening under a complement admitted {:?}", value
-            );
-            prop_assert!(
-                !member_full(&negated, value, &pool) || member_full(&closed, value, &pool),
-                "closing under a complement dropped {:?}", value
-            );
-        }
-    }
-
     // THEORY: recursive-subtyping, subtyping-is-inclusion, two-fixpoints-one-procedure
     /// A proof over a fixpoint has no witness against it either.
     ///
@@ -7832,7 +7204,8 @@ proptest! {
 
 /// A key a drawn clause may carry: every hashable kind whole, the shapes and
 /// constants the clause rules must not read as a kind, and the connectives
-/// over them, a complement above all -- which is what `open` writes on a map.
+/// over them, a complement above all -- which is how a display frees the keys
+/// its other clauses leave over.
 fn drawn_key() -> impl Strategy<Value = Schema> {
     let atom = prop_oneof![
         Just(Schema::Str),
@@ -8746,7 +8119,7 @@ proptest! {
     /// about a key of another kind -- `{7: "x"}` against `{str: int}`, `{(): 1}`
     /// against a map keyed by no tuple -- names a value that model has no way
     /// to write. This draws the keys the clause rules read and the ones they
-    /// must leave alone (every hashable kind, the complements `open` writes,
+    /// must leave alone (every hashable kind, the complements that free a map,
     /// unions and meets of them, a tuple holding a list, a list, a literal) and
     /// holds both answers to a universe of dicts keyed by plain values of every
     /// hashable kind, by a name no drawn map declares, and by each declared
@@ -8890,6 +8263,152 @@ proptest! {
     }
 }
 
+/// Operand `i` is the integer `i - 2`, ordered as the integers are.
+struct SmallIntegers;
+
+impl SmallIntegers {
+    const POOL: [Obj; 6] = [
+        Obj::Int(-2),
+        Obj::Int(-1),
+        Obj::Int(0),
+        Obj::Int(1),
+        Obj::Int(2),
+        Obj::Int(3),
+    ];
+
+    fn value(index: OperandIx) -> Option<i64> {
+        match Self::POOL.get(index.get()) {
+            Some(Obj::Int(value)) => Some(*value),
+            _ => None,
+        }
+    }
+}
+
+impl Constants for SmallIntegers {
+    fn operand(&self, index: OperandIx) -> Option<Operand> {
+        Self::value(index).map(Operand::Integer)
+    }
+}
+
+impl LeafRelations for SmallIntegers {
+    fn leaf_subtype(&self, _: &Schema, _: &Schema) -> Option<bool> {
+        None
+    }
+    fn operand_kind(&self, index: OperandIx) -> Option<Kind> {
+        Self::value(index).map(|_| Kind::Int)
+    }
+    fn compare(&self, a: OperandIx, b: OperandIx) -> Option<core::cmp::Ordering> {
+        Some(Self::value(a)?.cmp(&Self::value(b)?))
+    }
+    fn no_int_between(
+        &self,
+        lo: OperandIx,
+        lo_strict: bool,
+        hi: OperandIx,
+        hi_strict: bool,
+    ) -> Option<bool> {
+        let least = Self::value(lo)? + i64::from(lo_strict);
+        Some(least > Self::value(hi)? - i64::from(hi_strict))
+    }
+}
+
+/// A union of the scalar kinds, each left out, held whole or held under bounds, or the
+/// complement of one that holds each kind whole: at most one refinement of a kind.
+fn a_union_of_scalar_kinds() -> impl Strategy<Value = Schema> {
+    let at = || (0..SmallIntegers::POOL.len()).prop_map(OperandIx::new);
+    let order = prop_oneof![
+        at().prop_map(Constraint::Ge),
+        at().prop_map(Constraint::Gt),
+        at().prop_map(Constraint::Le),
+        at().prop_map(Constraint::Lt),
+    ];
+    let bounds = |of: BoxedStrategy<Constraint>| proptest::collection::vec(of, 1..3);
+    let part = move |atom: Schema, of: BoxedStrategy<Constraint>| {
+        let whole = atom.clone();
+        prop_oneof![
+            2 => Just(None),
+            1 => Just(Some(whole)),
+            3 => bounds(of).prop_map(move |of| Some(Schema::refine(atom.clone(), of))),
+        ]
+    };
+    let numbers = order.boxed();
+    let lengths = a_length_bound().boxed();
+    let held = (
+        prop_oneof![Just(None), Just(Some(Schema::NoneType))],
+        part(Schema::Bool, numbers.clone()),
+        part(Schema::Int, numbers.clone()),
+        part(Schema::Float, numbers),
+        part(Schema::Str, lengths.clone()),
+        part(Schema::Bytes, lengths),
+    )
+        .prop_map(|(none, bools, integers, floats, texts, bytes)| {
+            let held = [none, bools, integers, floats, texts, bytes];
+            Schema::Union(held.into_iter().flatten().collect())
+        });
+    let left_out = proptest::sample::subsequence(
+        vec![
+            Schema::NoneType,
+            Schema::Bool,
+            Schema::Int,
+            Schema::Float,
+            Schema::Str,
+            Schema::Bytes,
+        ],
+        0..3,
+    )
+    .prop_map(|kinds| not(Schema::Union(kinds.into())));
+    prop_oneof![3 => held, 1 => left_out]
+}
+
+/// The values a meet of [`a_union_of_scalar_kinds`] is told from another at: the numbers
+/// past every bound by a period of any step, the halves between them, a text and bytes of
+/// each length past every bound, and one value of no scalar kind.
+fn a_value_of_each_scalar_part() -> Vec<Obj> {
+    [
+        Obj::List(vec![]),
+        Obj::None,
+        Obj::Bool(false),
+        Obj::Bool(true),
+    ]
+    .into_iter()
+    .chain((-9..=9).map(Obj::Int))
+    .chain((-18..=18).map(|halves| Obj::Float(f64::from(halves) / 2.0)))
+    .chain(SIZED.into_iter().map(Obj::Str))
+    .chain((0..SIZED.len()).map(Obj::Bytes))
+    .collect()
+}
+
+proptest! {
+    // THEORY: kinds-decompose-emptiness, a-refinement-narrows-its-base
+    /// A meet of unions of scalar kinds is read inhabited only where a plain value is in
+    /// it and empty only where none is, and one a plain integer is in is read inhabited,
+    /// however many unions the meet holds. One member steps, as two steps on one base are
+    /// left to the sets.
+    #[test]
+    fn a_meet_of_unions_of_scalars_answers_as_its_plain_values_do(
+        members in proptest::collection::vec(a_union_of_scalar_kinds(), 1..6),
+        step in proptest::option::of(3..SmallIntegers::POOL.len()),
+    ) {
+        let stepped = step.map(|step| {
+            let by = vec![Constraint::MultipleOf(OperandIx::new(step))];
+            let each = [Schema::Int, Schema::Float].map(|kind| Schema::refine(kind, by.clone()));
+            Schema::Union(each.into_iter().collect())
+        });
+        let meet = Schema::Intersection(members.into_iter().chain(stepped).collect());
+        let mut held = a_value_of_each_scalar_part();
+        held.retain(|value| member_full(&meet, value, &SmallIntegers::POOL));
+        let verdict = meet.verdict_under(&SmallIntegers);
+        match verdict {
+            Verdict::Empty => prop_assert!(held.is_empty(), "{meet:?} holds {held:?}"),
+            Verdict::Inhabited => prop_assert!(!held.is_empty(), "{meet:?} holds no value"),
+            Verdict::Unknown => prop_assert!(
+                !held.iter().any(|value| matches!(value, Obj::Int(_))),
+                "{meet:?} is left open and holds {held:?}"
+            ),
+        }
+    }
+}
+
 proptest! {
     /// A schema read as inhabited without a descent has a value, and the
     /// corpus holds it.
@@ -8897,7 +8416,9 @@ proptest! {
     /// Every refutation is read against the subject's own emptiness, at every
     /// level of one, so the shapes whose inhabitance is their own form answer
     /// without the descent the general fold takes: a scalar atom, a container
-    /// that admits an empty one, a union with such a member. That reading is a
+    /// that admits an empty one, a union with such a member. A record whose
+    /// required fields each show one shows its own
+    /// ([`Schema::shows_a_value`]). That reading is a
     /// *claim about values*, and the claim is checked against values rather
     /// than against the other reading -- the fold is conservative where this is
     /// exact (an empty closed record holds the empty mapping and the fold
@@ -8910,7 +8431,8 @@ proptest! {
     /// claim.
     #[test]
     fn a_shallow_reading_of_a_value_names_one(a in decidable_schema()) {
-        if a.holds_a_value_shallowly() {
+        prop_assert!(a.shows_a_value() || !a.holds_a_value_shallowly());
+        if a.shows_a_value() {
             let pool = const_pool();
             prop_assert!(
                 boundary_values(&[&a])
@@ -10442,6 +9964,106 @@ proptest! {
     }
 }
 
+/// The JSON values' own shape in a few kinds: a union the definition's lists and dicts are
+/// of again, which the sets read to a depth and no further.
+fn nested_values() -> Vec<Schema> {
+    let nested = Schema::Ref(DefIx::new(0));
+    vec![Schema::union([
+        Schema::NoneType,
+        Schema::Int,
+        Schema::Str,
+        Schema::list(SeqShape::homogeneous(nested.clone())),
+        texts_to(nested),
+    ])]
+}
+
+/// The dicts of `str` keys to `value`.
+fn texts_to(value: Schema) -> Schema {
+    let key = Schema::Str;
+    Schema::keyed_map(Vec::new(), vec![MapClause { key, value }])
+}
+
+/// A member of a meet over [`nested_values`]: the definition, a list or a dict of it, and a
+/// record of it holding a key or not, joined and complemented.
+fn a_member_over_nested_values() -> impl Strategy<Value = Schema> {
+    let nested = || Schema::Ref(DefIx::new(0));
+    let record = (0usize..3, proptest::bool::ANY, proptest::bool::ANY).prop_map(
+        move |(tag, required, is_open)| {
+            let either = Schema::union([Schema::Int, Schema::Str]);
+            let tag = Field {
+                name: "t".into(),
+                schema: [Schema::Int, either, Schema::ANYTHING][tag].clone(),
+                required,
+            };
+            let clause = if is_open {
+                (Schema::ANYTHING, Schema::ANYTHING)
+            } else {
+                (Schema::Str, nested())
+            };
+            let (key, value) = clause;
+            Schema::keyed_map(vec![tag], vec![MapClause { key, value }])
+        },
+    );
+    let leaf = prop_oneof![
+        Just(nested()),
+        Just(Schema::Int),
+        Just(Schema::list(SeqShape::homogeneous(nested()))),
+        Just(Schema::list(SeqShape::homogeneous(Schema::Int))),
+        Just(texts_to(nested())),
+        record.clone(),
+        record,
+    ];
+    leaf.prop_recursive(2, 6, 2, |inner| {
+        prop_oneof![
+            (inner.clone(), inner.clone()).prop_map(|(a, b)| Schema::union([a, b])),
+            inner.prop_map(Schema::complement),
+        ]
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        max_shrink_time: 2_000,
+        ..ProptestConfig::default()
+    })]
+
+    // THEORY: semantic-subtyping, emptiness-and-the-relation-below-nothing-are-two-procedures
+    /// `a ⊆ b` is `a ∧ ¬b = ∅` [FCB08, §4.1], and the relation answers it so: a set whose
+    /// difference from another is read empty is proved below it, whichever of the two is a
+    /// meet or a union, over a recursive definition, where the sets decide neither.
+    #[test]
+    fn a_set_is_below_another_where_their_difference_is_read_empty(
+        members in proptest::collection::vec(a_member_over_nested_values(), 1..4),
+        parts in proptest::collection::vec(a_member_over_nested_values(), 1..3),
+        shape in 0usize..4,
+        beside in proptest::option::of(a_member_over_nested_values()),
+    ) {
+        let defs = nested_values();
+        let meet = Schema::meet_within(members.clone(), &defs);
+        let subject = Schema::union([meet].into_iter().chain(beside));
+        // The supertypes the two procedures part at are made of the subject: a branch of a
+        // union of its own, a meet it is a member of, and the split of it by another set.
+        let of_a_union = members.iter().find_map(|member| match member {
+            Schema::Union(branches) => branches.first().cloned(),
+            _ => None,
+        });
+        let other = match (shape, of_a_union) {
+            (0, Some(branch)) => branch,
+            (1, _) => Schema::meet_within([subject.clone(), Schema::union(parts)], &defs),
+            (2, _) => {
+                let outside = Schema::meet_within([subject.clone(), parts[0].clone().complement()], &defs);
+                Schema::union([Schema::meet_within(parts, &defs), outside])
+            }
+            _ => Schema::union(parts),
+        };
+        let difference = Schema::meet_within([subject.clone(), other.clone().complement()], &defs);
+        if difference.is_empty_with(&NoLeafRelations, &defs) {
+            let below = subject.subtype_relation_under(&other, &NoLeafRelations, &defs);
+            prop_assert_eq!(below, Relation::Holds, "{:?} below {:?}", subject, other);
+        }
+    }
+}
+
 proptest! {
     /// A meet of two refinements of one base holds what the one refinement holding
     /// their constraints holds, `⟦b⟧ ∩ ⟦c1⟧ ∩ ⟦c2⟧` [JV20, §3.2], wherever that one is
@@ -10791,6 +10413,48 @@ fn schema_with_rules() -> impl Strategy<Value = Schema> {
                 .prop_map(|(base, constraints)| Schema::refine(base, constraints)),
         ]
     })
+}
+
+proptest! {
+    // THEORY: a-predicate-is-a-variable
+    /// An answer of a pair holding predicates is its answer under every assignment of sets
+    /// to them [CX11, (7)], read here with each predicate taking every value or none. No
+    /// pair is proved that one assignment refutes, or refuted that one proves.
+    #[test]
+    fn an_answer_stands_under_every_assignment_of_the_predicates(
+        left in schema_with_rules(),
+        right in schema_with_rules(),
+        beside in 0usize..4,
+        takes_all in [any::<bool>(), any::<bool>()],
+    ) {
+        let supertype = match beside {
+            0 => right,
+            1 => Schema::union([left.clone(), right]),
+            2 => Schema::meet([left.clone(), right]),
+            _ => Schema::union([right.clone(), Schema::meet([left.clone(), right.complement()])]),
+        };
+        let defs = [Schema::union([
+            Schema::Int,
+            Schema::list(SeqShape::homogeneous(Schema::Ref(DefIx::new(0)))),
+        ])];
+        let relation = |left: &Schema, right: &Schema| {
+            left.subtype_relation_under(right, &NoLeafRelations, &defs)
+        };
+        let assigned = |schema: &Schema| {
+            (0..).zip(takes_all).fold(schema.clone(), |read, (at, takes_all)| {
+                read.assigned(takes_all, &|atom| {
+                    !matches!(atom, Atom::Constraint(Constraint::Predicate(one)) if one.get() == at)
+                })
+                .unwrap_or(read)
+            })
+        };
+        let open = relation(&left, &supertype);
+        let closed = relation(&assigned(&left), &assigned(&supertype));
+        prop_assert!(
+            open == closed || [open, closed].contains(&Relation::Unknown),
+            "{left:?} <= {supertype:?}: {open:?}, and {closed:?} under {takes_all:?}"
+        );
+    }
 }
 
 /// [`Schema::asks_a_predicate`] by every member and every constraint, where that

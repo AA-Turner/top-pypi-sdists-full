@@ -234,6 +234,15 @@ repos:
         pass_filenames: false
         types_or: [python]
 
+      # A function a correlator byte-equality test relies on is one compiled
+      # body, so no caller gets its own copy to vectorize (#3782).
+      - id: one-body
+        name: equivalence-tested correlator functions are one body
+        entry: make -s lint-one-body
+        language: system
+        pass_filenames: false
+        files: (correlator_core\.c|check_one_body\.py)$
+
       # libm is ${DP_MATH_LIBRARY} in a link line, never a bare `m`: on
       # Windows `m` means m.lib, which does not exist (#1364).
       - id: bare-libm
@@ -486,6 +495,28 @@ repos:
       - id: cmake-script-policy
         name: cmake -P scripts declare cmake_minimum_required
         entry: make -s lint-cmake-script-policy
+        language: system
+        pass_filenames: false
+
+      # The repo root is walked up to, never counted to (#2711).
+      - id: repo-root
+        name: the package finds the repo root with repo_root()
+        entry: make -s lint-repo-root
+        language: system
+        pass_filenames: false
+
+      # Every branch of an if() registers the same test names (#3821).
+      - id: test-registration
+        name: a conditional test is registered in every branch
+        entry: make -s lint-test-registration
+        language: system
+        pass_filenames: false
+
+      # native/ and the consumer programs meant for Windows include
+      # doppler/dp_complex.h, not <complex.h> (#3803, #3874).
+      - id: complex-include
+        name: C reaches <complex.h> through dp_complex.h
+        entry: make -s lint-complex-include
         language: system
         pass_filenames: false
 

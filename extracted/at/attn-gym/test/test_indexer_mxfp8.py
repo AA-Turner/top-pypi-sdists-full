@@ -11,24 +11,12 @@ from attn_gym.testing.indexer import (
     assert_indexer_selection,
     assert_mxfp8_score_row,
     make_indexer_mxfp8_test_inputs,
+    require_mxfp8_cuda,
 )
 
 
-def require_mxfp8_cuda() -> None:
-    if not torch.cuda.is_available() or torch.cuda.get_device_capability() not in (
-        (10, 0),
-        (10, 3),
-    ):
-        pytest.skip("MXFP8 indexer requires SM100 or SM103")
-    pytest.importorskip("cutlass.cute")
-
-
-def check_result(
-    actual: torch.Tensor, inputs: ScaledIndexerInputs, topk: int, causal: bool, ratio: int
-) -> None:
-    assert_indexer_selection(
-        actual, **inputs._asdict(), topk=topk, causal=causal, compress_ratio=ratio
-    )
+def check_result(actual: torch.Tensor, inputs: ScaledIndexerInputs, topk: int, causal: bool, ratio: int) -> None:
+    assert_indexer_selection(actual, **inputs._asdict(), topk=topk, causal=causal, compress_ratio=ratio)
 
 
 def test_fused_unscaled_e4m3_rejected_before_empty_output():
@@ -68,9 +56,7 @@ def test_mxfp8_opposite_scale_exponents(route):
         torch.full((1, 2, 32, 4), 2.0**120, device=device).to(torch.float8_e8m0fnu),
         torch.full((1, 2, 4), 2.0**-120, device=device).to(torch.float8_e8m0fnu),
     )
-    kwargs = (
-        {"impl": "reference"} if route == "reference" else {"kernel_options": {"backend": route}}
-    )
+    kwargs = {"impl": "reference"} if route == "reference" else {"kernel_options": {"backend": route}}
     actual = lightning_indexer(**inputs.kwargs(), topk=1, **kwargs)
     # Candidate 1 has twice the score of candidate 0 for both queries.
     torch.testing.assert_close(actual, torch.ones_like(actual), rtol=0, atol=0)
@@ -173,12 +159,8 @@ def test_mxfp8_reference_query_and_key_group_scales_choose_different_keys():
 @pytest.mark.parametrize("weights_dtype", [torch.bfloat16, torch.float32])
 @pytest.mark.parametrize("causal,ratio", [(False, 1), (True, 1), (True, 4)])
 def test_mxfp8_reference_scales(weights_dtype, causal, ratio):
-    inputs = make_indexer_mxfp8_test_inputs(
-        17, 3, 64, weights_dtype, compress_ratio=ratio, device="cpu"
-    )
-    actual = lightning_indexer(
-        **inputs.kwargs(), topk=3, causal=causal, compress_ratio=ratio, impl="reference"
-    )
+    inputs = make_indexer_mxfp8_test_inputs(17, 3, 64, weights_dtype, compress_ratio=ratio, device="cpu")
+    actual = lightning_indexer(**inputs.kwargs(), topk=3, causal=causal, compress_ratio=ratio, impl="reference")
     check_result(actual, inputs, 3, causal, ratio)
 
 
@@ -230,17 +212,22 @@ def test_mxfp8_scale_metadata_rejected(fault, error, message):
 
 
 @pytest.mark.parametrize(
-    "weights_dtype,heads,ratio", [(torch.bfloat16, 32, 1), (torch.float32, 64, 4)]
+    "options,tokens,weights_dtype,heads,ratio",
+    [
+        pytest.param({"backend": "cute"}, 129, torch.bfloat16, 32, 1, id="cute-bf16"),
+        pytest.param({"backend": "cute"}, 129, torch.float32, 64, 4, id="cute-fp32-compressed"),
+        pytest.param(None, 65, torch.bfloat16, 32, 4, id="auto-bf16-compressed"),
+    ],
 )
-def test_mxfp8_public_matches_reference(weights_dtype, heads, ratio):
+def test_mxfp8_public_matches_reference(options, tokens, weights_dtype, heads, ratio):
     require_mxfp8_cuda()
-    inputs = make_indexer_mxfp8_test_inputs(129, heads, 128, weights_dtype, compress_ratio=ratio)
+    inputs = make_indexer_mxfp8_test_inputs(tokens, heads, 128, weights_dtype, compress_ratio=ratio)
     actual = lightning_indexer(
         **inputs.kwargs(),
         topk=7,
         causal=True,
         compress_ratio=ratio,
-        kernel_options={"backend": "cute"},
+        kernel_options=options,
     )
     check_result(actual, inputs, 7, True, ratio)
 
@@ -281,14 +268,13 @@ def test_mxfp8_registration(weights_dtype):
     check_result(actual, inputs, 16, True, 4)
 
 
+@pytest.mark.usefixtures("fresh_compile_cache")
 def test_mxfp8_dynamic_fullgraph_and_scale_replay():
     require_mxfp8_cuda()
     counter = CompileCounterWithBackend("inductor")
     compiled = torch.compile(lightning_indexer, fullgraph=True, dynamic=True, backend=counter)
     for tokens in (65, 129):
-        inputs = make_indexer_mxfp8_test_inputs(
-            tokens, 32, 128, torch.float32, batch=3, compress_ratio=4
-        )
+        inputs = make_indexer_mxfp8_test_inputs(tokens, 32, 128, torch.float32, batch=3, compress_ratio=4)
         actual = compiled(**inputs.kwargs(), topk=7, causal=True, compress_ratio=4)
         check_result(actual, inputs, 7, True, 4)
     assert counter.frame_count == 1
@@ -301,9 +287,7 @@ def test_mxfp8_dynamic_fullgraph_and_scale_replay():
     with torch.cuda.graph(graph):
         actual = run()
     for seed in (89, 90):
-        updated = make_indexer_mxfp8_test_inputs(
-            129, 32, 128, torch.float32, batch=3, compress_ratio=4, seed=seed
-        )
+        updated = make_indexer_mxfp8_test_inputs(129, 32, 128, torch.float32, batch=3, compress_ratio=4, seed=seed)
         inputs.q_scale.copy_(updated.q_scale)
         inputs.k_scale.copy_(updated.k_scale)
         graph.replay()
@@ -373,9 +357,7 @@ def test_mxfp8_cute_scale_specialization(monkeypatch, q_packed, k_packed, fallba
             storage = torch.empty(scale.numel() + 1, dtype=scale.dtype, device=scale.device)
             replacement = storage[1:].view(scale.shape)
         else:
-            storage = torch.empty(
-                (*scale.shape[:-1], scale.shape[-1] * 2), dtype=scale.dtype, device=scale.device
-            )
+            storage = torch.empty((*scale.shape[:-1], scale.shape[-1] * 2), dtype=scale.dtype, device=scale.device)
             replacement = storage[..., ::2]
         replacement.copy_(scale)
         inputs = inputs._replace(**{name: replacement})
@@ -414,18 +396,9 @@ def test_mxfp8_group_size_rejected():
         lightning_indexer(**inputs.kwargs(), topk=3, impl="reference")
 
 
-def test_mxfp8_default_route():
-    require_mxfp8_cuda()
-    inputs = make_indexer_mxfp8_test_inputs(65, 32, 128, torch.bfloat16, compress_ratio=4)
-    actual = lightning_indexer(**inputs.kwargs(), topk=7, causal=True, compress_ratio=4)
-    check_result(actual, inputs, 7, True, 4)
-
-
 @pytest.mark.parametrize("wide", [False, True])
 @pytest.mark.parametrize("weight_dtype", [torch.bfloat16, torch.float32])
-@pytest.mark.parametrize(
-    "packed_q,packed_k", [(False, False), (False, True), (True, False), (True, True)]
-)
+@pytest.mark.parametrize("packed_q,packed_k", [(False, False), (False, True), (True, False), (True, True)])
 def test_production_mxfp8_fake_signature(monkeypatch, wide, weight_dtype, packed_q, packed_k):
     """Inspect production fake promises, rather than a mirrored test compiler."""
     pytest.importorskip("cutlass.cute")
@@ -459,13 +432,15 @@ def test_mxfp8_packed_rejected(topk):
     require_mxfp8_cuda()
     inputs = make_indexer_mxfp8_test_inputs(17, 32, 128, torch.bfloat16, batch=1)
     offsets = torch.tensor([0, 8, 17], device="cuda", dtype=torch.int32)
-    with pytest.raises(ValueError, match="MXFP8.*packed cu_seqlens"):
-        lightning_indexer(
-            **inputs.kwargs(),
-            topk=topk,
-            cu_seqlens=offsets,
-            cu_seqlens_k=offsets,
-        )
+    for impl in ("reference", "fused"):
+        with pytest.raises(ValueError, match="MXFP8.*packed cu_seqlens"):
+            lightning_indexer(
+                **inputs.kwargs(),
+                topk=topk,
+                cu_seqlens=offsets,
+                cu_seqlens_k=offsets,
+                impl=impl,
+            )
     with pytest.raises(ValueError, match="MXFP8.*packed cu_seqlens"):
         _indexer_op(
             inputs.q,
@@ -507,9 +482,7 @@ def test_mxfp8_deterministic_selection(ties, deterministic_algorithms):
         if ties:
             lowest = torch.arange(7, dtype=torch.int32, device="cuda").expand(1, 65, 7)
             visible = torch.arange(1, 66, device="cuda").view(1, 65, 1) // 4
-            torch.testing.assert_close(
-                actual, lowest.masked_fill(lowest >= visible, -1), rtol=0, atol=0
-            )
+            torch.testing.assert_close(actual, lowest.masked_fill(lowest >= visible, -1), rtol=0, atol=0)
 
 
 def test_mxfp8_private_op_positional_tail():
@@ -541,9 +514,7 @@ def test_mxfp8_triton_rejected(tokens, ratio, topk):
     if not torch.cuda.is_available() or torch.version.hip:
         pytest.skip("NVIDIA CUDA required")
     inputs = make_indexer_mxfp8_test_inputs(tokens, 32, 128, torch.bfloat16, compress_ratio=ratio)
-    with pytest.raises(
-        ValueError, match=r"fused MXFP8 scoring requires the CuTe backend \(SM100 or SM103\)"
-    ):
+    with pytest.raises(ValueError, match=r"fused MXFP8 scoring requires the CuTe backend"):
         lightning_indexer(
             **inputs.kwargs(),
             topk=topk,
@@ -554,32 +525,21 @@ def test_mxfp8_triton_rejected(tokens, ratio, topk):
 
 
 def test_mxfp8_private_op_fake_signature():
-    import inspect
-
-    from attn_gym.sparse.indexer import ops
-
-    arguments = _indexer_op._schema.arguments
-    names = [argument.name for argument in arguments]
-    positional = [argument.name for argument in arguments if not argument.kwarg_only]
-    assert positional[-4:] == ["cu_seqlens", "cu_seqlens_k", "q_scale", "k_scale"]
-    assert list(inspect.signature(ops._indexer_fake).parameters) == names
-    assert list(inspect.signature(ops._indexer_cuda).parameters) == names
-    q = torch.empty(1, 17, 32, 128, device="meta", dtype=torch.float8_e4m3fn)
-    k = torch.empty(1, 17, 128, device="meta", dtype=q.dtype)
-    weights = torch.empty(1, 17, 32, device="meta", dtype=torch.bfloat16)
-    qs = torch.empty(1, 17, 32, 4, device="meta", dtype=torch.float8_e8m0fnu)
-    ks = torch.empty(1, 17, 4, device="meta", dtype=qs.dtype)
-    actual = _indexer_op(q, k, weights, 3, True, 1, "cute", None, None, qs, ks)
+    inputs = make_indexer_mxfp8_test_inputs(17, 32, 128, torch.bfloat16, batch=1, device="cpu")
+    q, k, weights, qs, ks = (tensor.to("meta") for tensor in inputs)
+    args = (q, k, weights, 3, True, 1, "cute", None, None, qs, ks)
+    actual = _indexer_op(*args, batch_invariant=False)
     assert actual.shape == (1, 17, 3)
     assert actual.dtype == torch.int32 and actual.is_contiguous()
+    # Both scales are positional; batch_invariant is keyword-only.
+    with pytest.raises(RuntimeError, match="positional"):
+        _indexer_op(*args, False)
 
 
 @pytest.mark.parametrize("tokens", [3, 9])
 def test_mxfp8_empty_or_all_selected_pool(tokens):
     require_mxfp8_cuda()
-    inputs = make_indexer_mxfp8_test_inputs(
-        tokens, 32, 128, torch.bfloat16, batch=1, compress_ratio=4
-    )
+    inputs = make_indexer_mxfp8_test_inputs(tokens, 32, 128, torch.bfloat16, batch=1, compress_ratio=4)
     actual = lightning_indexer(
         **inputs.kwargs(),
         topk=4,

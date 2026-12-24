@@ -6,9 +6,9 @@ use crate::error::{Fail, PResult};
 
 use super::{
 	Input,
+	bytes::ByteSet,
 	node::{block::quote, inline::link},
 	syntax::{Syntax, SyntaxSet},
-	util::ByteSet,
 };
 
 /// The scopes that require a prefix at the start of each of their lines.
@@ -54,7 +54,64 @@ pub enum Terminal {
 	Byte(u8),
 }
 
+/// Every scope.
+const SCOPES: [Scope; 8] = [
+	Scope::None,
+	Scope::Block,
+	Scope::InlineBlock,
+	Scope::Quote,
+	Scope::QuoteRest,
+	Scope::AutoLink,
+	Scope::MaskedLinkText,
+	Scope::MaskedLinkLink,
+];
+
+/// For each byte, the scopes that it stops whatever is inside them at, as the bits of a
+/// [`ScopeSet`]: the scopes it ends, and those whose [`Scope::bracket_delimiters`] it opens.
+const STOPPED_AT: [u8; 256] = {
+	let mut stopped = [0; 256];
+	let mut index = 0;
+	while index < SCOPES.len() {
+		let scope = SCOPES[index];
+		if let Terminal::Byte(byte) = scope.terminal() {
+			stopped[byte as usize] |= 1 << scope as u8;
+		}
+		if let Some((open, _)) = scope.bracket_delimiters() {
+			stopped[open as usize] |= 1 << scope as u8;
+		}
+		index += 1;
+	}
+	stopped
+};
+
+/// The scopes that end at a line ending or the end of the input, as the bits of a [`ScopeSet`].
+const ENDED_BY_LINE: u8 = {
+	let mut ended = 0;
+	let mut index = 0;
+	while index < SCOPES.len() {
+		if matches!(SCOPES[index].terminal(), Terminal::LineEnd) {
+			ended |= 1 << SCOPES[index] as u8;
+		}
+		index += 1;
+	}
+	ended
+};
+
 impl Scope {
+	/// The scopes among which any stops whatever is inside it at an input beginning with `byte`:
+	/// those whose [`Self::terminal`] it is, and those whose [`Self::bracket_delimiters`] it
+	/// opens. A line ending is not among them; see [`Self::ended_by_line`].
+	#[must_use]
+	pub fn stopped_at(byte: u8) -> ScopeSet {
+		ScopeSet::from_u8_truncated(STOPPED_AT[usize::from(byte)])
+	}
+
+	/// The scopes that end at a line ending or the end of the input.
+	#[must_use]
+	pub fn ended_by_line() -> ScopeSet {
+		ScopeSet::from_u8_truncated(ENDED_BY_LINE)
+	}
+
 	/// Whether this scope terminates every parser inside it at `input`, not only its own.
 	///
 	/// This differs from [`Scope::ends_at`] only for [`Scope::InlineBlock`]: a paragraph ends at a
@@ -74,7 +131,7 @@ impl Scope {
 
 	/// What ends this scope.
 	#[must_use]
-	pub fn terminal(self) -> Terminal {
+	pub const fn terminal(self) -> Terminal {
 		match self {
 			Self::None | Self::QuoteRest => Terminal::None,
 			Self::InlineBlock | Self::Block | Self::Quote => Terminal::LineEnd,
@@ -131,7 +188,7 @@ impl Scope {
 		match self {
 			// `>` plus exactly one space on a content line, or a bare `>` on an otherwise empty
 			// line. The latter leaves the line ending for the block loop to turn into an
-			// `Element::Empty`.
+			// `Event::Empty`.
 			//
 			// Only one space belongs to the prefix: the rest is content, and multi-line block rules
 			// need it to measure their own indentation. Consuming it greedily would flatten
@@ -161,7 +218,7 @@ impl Scope {
 	/// and close bytes. Used by [`crate::Context::matched_pairs`] to efficiently find the
 	/// matching close without running the full inner parser.
 	#[must_use]
-	pub fn bracket_delimiters(&self) -> Option<(u8, u8)> {
+	pub const fn bracket_delimiters(&self) -> Option<(u8, u8)> {
 		match self {
 			Self::MaskedLinkText => Some((link::masked::TEXT_OPENER, link::masked::TEXT_TERMINAL)),
 			_ => None,
@@ -189,6 +246,29 @@ mod test {
 	use enumset::enum_set;
 
 	use super::{LINE_PREFIX_SCOPES, Scope};
+
+	/// The tables read a scope's bit off its discriminant, and cover every scope.
+	#[test]
+	fn tables_cover_every_scope() {
+		use super::{SCOPES, ScopeSet, Terminal};
+
+		assert_eq!(SCOPES.into_iter().collect::<ScopeSet>(), ScopeSet::all());
+		for scope in SCOPES {
+			assert_eq!(ScopeSet::from(scope).as_u8(), 1 << scope as u8, "{scope:?}");
+			assert_eq!(
+				Scope::ended_by_line().contains(scope),
+				scope.terminal() == Terminal::LineEnd,
+				"{scope:?}"
+			);
+			for byte in 0..=u8::MAX {
+				let stops = scope.terminal() == Terminal::Byte(byte)
+					|| scope
+						.bracket_delimiters()
+						.is_some_and(|(open, _)| open == byte);
+				assert_eq!(Scope::stopped_at(byte).contains(scope), stops, "{scope:?}");
+			}
+		}
+	}
 
 	#[test]
 	fn set_consistency() {

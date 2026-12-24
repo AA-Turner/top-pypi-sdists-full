@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -123,7 +123,7 @@ def record_index_report(
         state["last_success_at"] = now
     else:
         state["last_failed_at"] = now
-        state["last_error"] = f"{len(report.failed_files)} file(s) failed during indexing."
+        state["last_error"] = f"{len(report.failed_files)} path(s) failed during indexing."
 
     _try_save_index_state(state_path, state)
 
@@ -207,4 +207,4 @@ def _try_save_index_state(state_path: Path, state: dict[str, Any]) -> None:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.now().astimezone().isoformat()

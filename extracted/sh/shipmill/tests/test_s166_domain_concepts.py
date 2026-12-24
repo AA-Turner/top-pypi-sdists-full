@@ -71,6 +71,7 @@ def test_s166_10_start_imports_clause_from_domain() -> None:
         "wip",
         "questions",
         "hold",
+        "found",  # spec 165 (S-165-6): last
     ]
     model_imports = {imp.target for imp in imports(SRC, SRC / "model.py")}
     assert "shipmill.start" not in model_imports
@@ -147,19 +148,17 @@ def test_s166_10_triage_states_reads_the_table_as_before() -> None:
     assert triage_states.issue_bucket("NO_SUCH_STATE") == "open"
 
 
-def test_s166_10_only_triage_states_reads_an_old_module_from_domain() -> None:
-    """S-166-10, spec 166 section 3: of `domain`, only `triage_states` imports the old tree, and
-    only `item_rules` and `state.triage`, the two `ALLOWED` entries 4.1 removes"""
+def test_s166_10_domain_reads_no_old_module() -> None:
+    """S-166-10, spec 166 section 3: no module of `domain` imports the old tree. `triage_states` did
+    until spec 169 slice 4 lifted `item_rules` (S-169-14), and the watch's row until the start record
+    moved into `domain` (#3416)"""
     found = set()
     for path in v2_files(SRC):
         for imp in imports(SRC, path):
             outside = under(imp.target, ("shipmill",)) and not under(imp.target, ("shipmill.domain",))
             if imp.module.startswith("shipmill.domain") and outside:
                 found.add((imp.module, imp.target))
-    assert found == {
-        ("shipmill.domain.triage_states", "shipmill.item_rules"),
-        ("shipmill.domain.triage_states", "shipmill.state"),
-    }
+    assert found == set()
 
 
 @pytest.mark.parametrize(

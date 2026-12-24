@@ -6,6 +6,7 @@ from typing import Any
 from .... import errors
 from ...anchors import Anchor
 from ...kept_coordinates import get_journal_dir, note_kept_coordinates
+from ....held_files import make_scoped_fields
 
 
 def _anchor_of(upload: dict) -> str:
@@ -181,6 +182,8 @@ def _create(client: Any, upload: dict) -> dict:
             coords=upload.get("coords") or None,
             labels=upload.get("labels") or None,
         )
+    else:
+        body.update(make_scoped_fields(client, upload.get("meta")))
     body = {k: v for k, v in body.items() if v is not None}
     try:
         # Idempotent: the same (anchor, name, bytes) gets its active upload back.

@@ -36,7 +36,7 @@ from .npm import NpmError
 from .npm import declared as npm_declared
 from .packages import PackagesError, agent_mode, missing_package
 from .project import (
-    NODE_NAME, NODE_SUFFIXES, README, VIEW_DIR, _hash, asset_note, coerce_param, doc_path, doc_summary, is_asset,
+    NODE_NAME, NODE_SUFFIXES, README, VIEW_ACTIONS, VIEW_DIR, _hash, asset_note, coerce_param, doc_path, doc_summary, is_asset,
 )
 from .report import log_tail, node_report
 from .locks import LOCKED_TOOLS
@@ -450,7 +450,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "docs": {"type": "array", "items": {"type": "string"}, "description": "doc names readable via useDoc"},
                 "actions": {
                     "type": "array",
-                    "items": {"type": "string", "enum": ["copyLink", "share", "run"]},
+                    "items": {"type": "string", "enum": list(VIEW_ACTIONS)},
                     "description": "allowed click actions",
                 },
                 "entry": {"type": "string", "description": "default App.tsx"},
@@ -2363,7 +2363,10 @@ class Agent:
             return False, str(e), extra
         url = mail.view_link(f"{source}{ws.api_prefix.removesuffix('api')}", view, params)
         assert url is not None
-        headers, done = mail.render_access(ws)
+        try:
+            headers, done = mail.render_access(ws, view=view, params=params)
+        except PermissionError as e:
+            return False, f"no picture of {view}: {e}", extra
         try:
             # At one pixel per CSS pixel: what a model reads, at a quarter of the size.
             png = await asyncio.to_thread(
@@ -2472,11 +2475,15 @@ class Agent:
             return False, str(e), {}
         except KeyError as e:
             return False, f"not found: {e.args[0]}", {}
-        info = await self._rendered(view, info)
+        compile_err = ws.check_view_compile(view) if info.get("state") != "error" else None
+        if compile_err is None:
+            info = await self._rendered(view, info)
         # A view is often written in pieces (manifest, then entry), so a view
         # that is not complete yet is reported, not treated as a failure.
         summary = {k: info[k] for k in ("name", "reads", "files", "state", "reason")}
         summary["browser"] = _browser_note(info)
+        if compile_err is not None:
+            summary["compile_error"] = compile_err
         try:
             said = _console_lines(ws.view_log(view)["entries"])
         except KeyError:

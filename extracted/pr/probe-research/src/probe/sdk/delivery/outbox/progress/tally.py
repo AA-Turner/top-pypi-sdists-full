@@ -49,8 +49,10 @@ class RunCount:
     #: Every dead letter of the run, blocking or not, final or not: what `probe outbox status` shows.
     dead_letters: int = 0
     #: Best-effort writes still in line (`held.is_best_effort`): waited for, never a reason to raise;
-    #: one set aside after a failure is not counted at all.
+    #: one set aside after a failure, alone or with its lane, is `best_effort_aside`.
     best_effort: int = 0
+    #: Those set aside: still to send, waited for by nothing.
+    best_effort_aside: int = 0
     #: A finished run's log copies in line or held (`ops.is_after_finish`): counted nowhere else, waited for by nothing.
     after_finish: int = 0
 
@@ -144,9 +146,11 @@ class QueueTally:
                             continue
                     if facts.best_effort and field_name in ("pending", "held"):
                         # Waited for while in line; once set aside after a failure, never.
-                        if field_name == "pending":
+                        if field_name == "pending" and facts.lane not in lanes_held:
                             counts.setdefault(facts.run_ref, RunCount()).best_effort += 1
                             queued += 1
+                        else:
+                            counts.setdefault(facts.run_ref, RunCount()).best_effort_aside += 1
                         continue
                     if field_name == "pending" and facts.lane in lanes_held:
                         # Its run's lane is held after a stall: waiting an hour, not in line.

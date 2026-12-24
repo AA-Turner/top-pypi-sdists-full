@@ -38,6 +38,7 @@ from trajectory.types.benchmark_ingestion_upload_urls import BenchmarkIngestionU
 
 MAX_PART_BYTES = 4 * 1024 * 1024
 MAX_PART_TASKS = 256
+RUNTIME_STRING_MAX_LENGTH = 8192
 MAX_REQUEST_BYTES = 128 * 1024
 # Per-file URL signing bounds these, and APIs before larger policy batches enforce them for both.
 MAX_ALLOCATION_FILES = 1000
@@ -92,7 +93,23 @@ class SubmissionUpload:
     self.database.close()
     self.directory.cleanup()
 
+  @staticmethod
+  def validate_run_command(name: object, command: object) -> None:
+    if not isinstance(command, str) or not command.strip():
+      raise ValueError(f"Task {name!r} must have a non-empty run_command")
+    if len(command) > RUNTIME_STRING_MAX_LENGTH:
+      raise ValueError(
+        f"Task {name!r} run_command must be at most {RUNTIME_STRING_MAX_LENGTH} characters"
+      )
+
   def add_task(self, task: dict[str, Any]) -> None:
+    if "run_command" in task:
+      self.validate_run_command(task["name"], task["run_command"])
+    resources = task.get("env_resources")
+    if isinstance(resources, dict):
+      for field in ("env", "setup_commands", "mcp_servers", "allowed_hosts"):
+        if field in resources and resources[field] is None:
+          raise ValueError(f"Task {task['name']!r} env_resources.{field} cannot be null")
     payload = bytearray()
     encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     for chunk in encoder.iterencode(task):

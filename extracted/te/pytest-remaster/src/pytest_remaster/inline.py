@@ -106,7 +106,7 @@ def split_label(label: str) -> tuple[str, str | None]:
     return (key, rest[:-1]) if opening else (key, None)
 
 
-def _applies(match: re.Match[str], version: tuple[int, ...]) -> bool:
+def applies(match: re.Match[str], version: tuple[int, ...]) -> bool:
     """Whether the expectation of *match* is written for *version*.
 
     *version* is cut to the precision of the condition: ``3.14`` is about
@@ -124,14 +124,14 @@ def _applies(match: re.Match[str], version: tuple[int, ...]) -> bool:
     return bool(_OPERATORS[match["op"]](version[: len(required)], required))
 
 
-def _target(match: re.Match[str], lineno: int) -> int:
+def target_line(match: re.Match[str], lineno: int) -> int:
     """Return the line the expectation of *match*, found on *lineno*, is about."""
     if (line := match["line"]) is None:
         return lineno
     return lineno + int(line) if line[0] in "+-" else int(line)
 
 
-def _expectations(
+def expectations(
     raw: str, pattern: re.Pattern[str], after_code: bool
 ) -> list[re.Match[str]]:
     """Return the expectation comments of one line.
@@ -146,7 +146,7 @@ def _expectations(
     return matches
 
 
-def _code(raw: str, pattern: re.Pattern[str]) -> str:
+def code_before(raw: str, pattern: re.Pattern[str]) -> str:
     """Return the text of a line before its expectation comments."""
     text = raw.rstrip("\r\n")
     first = pattern.search(text)
@@ -157,7 +157,7 @@ def has_expectation(
     lines: list[str], pattern: re.Pattern[str], after_code: bool = False
 ) -> bool:
     """Whether *lines* carry an expectation, for any version."""
-    return any(_expectations(raw, pattern, after_code) for raw in lines)
+    return any(expectations(raw, pattern, after_code) for raw in lines)
 
 
 def find_inline_lines(
@@ -174,10 +174,10 @@ def find_inline_lines(
     """
     expected: dict[int, dict[str, str]] = {}
     for lineno, raw in enumerate(lines, start=1):
-        for match in _expectations(raw, pattern, after_code):
-            if not _applies(match, version):
+        for match in expectations(raw, pattern, after_code):
+            if not applies(match, version):
                 continue
-            target = _target(match, lineno)
+            target = target_line(match, lineno)
             if not 1 <= target <= len(lines):
                 msg = (
                     f"{path}:{lineno}: {match[0]!r} points at line {target},"
@@ -189,7 +189,7 @@ def find_inline_lines(
         yield InlineLine(
             path=path,
             lineno=target,
-            code=_code(lines[target - 1], pattern),
+            code=code_before(lines[target - 1], pattern),
             expected=expected[target],
         )
 
@@ -204,7 +204,7 @@ def _rewrite_line(
     text = raw.rstrip("\r\n")
     ending = raw[len(text) :]
     for match in reversed(matches):
-        if (key := (_target(match, lineno), match["label"])) not in actual:
+        if (key := (target_line(match, lineno), match["label"])) not in actual:
             continue
         after = text[match.end() :]
         text = (
@@ -232,8 +232,8 @@ def rewrite_lines(
     for lineno, raw in enumerate(lines, start=1):
         matches = [
             match
-            for match in _expectations(raw, pattern, after_code)
-            if _applies(match, version)
+            for match in expectations(raw, pattern, after_code)
+            if applies(match, version)
         ]
         rewritten.append(_rewrite_line(raw, matches, lineno, actual))
     return rewritten
@@ -296,17 +296,99 @@ def inline_value(value: str, line: InlineLine) -> str:
     return value
 
 
+Matcher = Callable[[str, Any], bool]
+Update = Callable[[str, Any], "str | None"]
+# By line and label: the expected text, the new one, and the reason.
+InlineChanges = dict[tuple[int, str], tuple[str, str, str]]
+
+
+def _refusal(matcher: Matcher, expected: str, value: Any) -> str | None:
+    """Return why *matcher* refuses *expected* for *value*, None if it accepts."""
+    try:
+        accepted = matcher(expected, value)
+    except AssertionError as refusal:
+        return str(refusal)
+    return None if accepted else ""
+
+
+def _matched_change(
+    matcher: Matcher,
+    serializer: Callable[[Any], str],
+    line: InlineLine,
+    label: str,
+    value: Any,
+    *,
+    update: Update | None,
+) -> tuple[str, str, str] | None:
+    """Return the change of one comment read by *matcher*, None if it matches.
+
+    The comment is matched first: one that still matches, the usual case,
+    costs no serialization. An empty comment is a value to fill in, never
+    one to match. With *update*, what still matches in a comment is kept;
+    the whole comment is only written anew when *update* cannot do it.
+    """
+    expected = line.expected[label]
+    if (reason := _refusal(matcher, expected, value) if expected else "") is None:
+        return None
+    updated = update(expected, value) if update and expected else None
+    actual = inline_value(serializer(value) if updated is None else updated, line)
+    if _refusal(matcher, actual, value) is not None:
+        # Written as it is, the comment would fail the next run.
+        msg = (
+            f"{line.path}:{line.lineno}: {label}: the serializer writes"
+            f" {actual!r}, which the matcher refuses for this very value"
+        )
+        raise ValueError(msg)
+    return expected, actual, reason
+
+
 def inline_changes(
     lines: Iterator[InlineLine],
     extractors: Extractors,
     runner: Callable[[InlineLine], Any] | None,
     serializer: Callable[[Any], str],
-) -> dict[tuple[int, str], tuple[str, str]]:
-    """Return the expected and actual values that differ, by line and label."""
+    matcher: Matcher | None = None,
+    *,
+    update: Update | None = None,
+) -> InlineChanges:
+    """Return what differs, by line and label.
+
+    For each: the expected text, the one remaster writes, and why the *matcher*
+    refused the expected text (empty without a matcher, or when it only
+    answered no).
+    """
     changed = {}
     for line in lines:
         for label, value in inline_actuals(extractors, runner, line):
-            expected = line.expected[label]
-            if (actual := inline_value(serializer(value), line)) != expected:
-                changed[line.lineno, label] = (expected, actual)
+            if matcher is not None:
+                change = _matched_change(
+                    matcher, serializer, line, label, value, update=update
+                )
+            elif (actual := inline_value(serializer(value), line)) != (
+                expected := line.expected[label]
+            ):
+                change = (expected, actual, "")
+            else:
+                change = None
+            if change is not None:
+                changed[line.lineno, label] = change
     return changed
+
+
+def inline_mismatches(
+    path: Path, changed: Mapping[tuple[int, str], tuple[str, str, str]]
+) -> list[str]:
+    """Describe every change of *path*.
+
+    One line each, or the reason of the matcher when it gave one, with the
+    two texts below it, aligned to be compared.
+    """
+    return [
+        f"{path}:{lineno}: {label}: "
+        + (
+            f"{reason}\n  expected: {expected}\n  got:      {actual}"
+            if reason
+            else f"expected {expected!r}, got {actual!r}"
+        )
+        for (lineno, label), (expected, actual, reason) in changed.items()
+    ]

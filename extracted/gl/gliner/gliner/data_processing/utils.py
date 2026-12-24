@@ -3,6 +3,11 @@ from typing import Dict, List, Tuple, Sequence
 
 import torch
 
+from .._core_loader import (
+    prepare_word_mask_lists as _cpp_prepare_word_mask_lists,
+    prepare_word_mask_buffer as _cpp_prepare_word_mask_buffer,
+)
+
 
 def pad_2d_tensor(key_data, padding_value=0.0):
     """Pad a list of 2D tensors to uniform dimensions.
@@ -154,38 +159,93 @@ def prepare_word_mask(
     elif len(skip_first_words) != n:
         raise ValueError("skip_first_words must have same length as texts")
 
+    if _cpp_prepare_word_mask_lists is not None:
+        mode = 2 if (token_level or subtoken_pooling in {"mean", "max"}) else (0 if subtoken_pooling == "first" else 1)
+        word_ids_list = [tokenized_inputs.word_ids(i) for i in range(n)]
+        return _cpp_prepare_word_mask_lists(word_ids_list, skip_first_words, mode)
+
     words_masks: List[List[int]] = []
 
-    for i in range(n):
-        word_ids = tokenized_inputs.word_ids(i)
-        mask: List[int] = []
-        prev_word_id: int | None = None
-
-        for token_idx, wid in enumerate(word_ids):
-            if wid is None:
-                # Special tokens (CLS, SEP, PAD, etc.)
-                mask.append(0)
-            else:
-                is_first_subtoken = wid != prev_word_id
-                next_word_id = word_ids[token_idx + 1] if token_idx + 1 < len(word_ids) else None
-                is_last_subtoken = next_word_id != wid
-                select_subtoken = (
-                    token_level
-                    or subtoken_pooling in {"mean", "max"}
-                    or (subtoken_pooling == "first" and is_first_subtoken)
-                    or (subtoken_pooling == "last" and is_last_subtoken)
-                )
-
-                if wid < skip_first_words[i] or not select_subtoken:
-                    mask.append(0)
+    if token_level or subtoken_pooling in {"mean", "max"}:
+        for i in range(n):
+            word_ids = tokenized_inputs.word_ids(i)
+            skip = skip_first_words[i]
+            offset = 1 - skip
+            words_masks.append([wid + offset if wid is not None and wid >= skip else 0 for wid in word_ids])
+    elif subtoken_pooling == "first":
+        for i in range(n):
+            word_ids = tokenized_inputs.word_ids(i)
+            skip = skip_first_words[i]
+            offset = 1 - skip
+            prev_word_id: int | None = None
+            mask = [0] * len(word_ids)
+            for token_idx, wid in enumerate(word_ids):
+                if wid is not None:
+                    if wid != prev_word_id and wid >= skip:
+                        mask[token_idx] = wid + offset
+                    prev_word_id = wid
                 else:
-                    mask.append(wid - skip_first_words[i] + 1)
-
-            prev_word_id = wid
-
-        words_masks.append(mask)
+                    prev_word_id = None
+            words_masks.append(mask)
+    else:  # subtoken_pooling == "last"
+        for i in range(n):
+            word_ids = tokenized_inputs.word_ids(i)
+            skip = skip_first_words[i]
+            offset = 1 - skip
+            seq_len = len(word_ids)
+            mask = [0] * seq_len
+            for token_idx, wid in enumerate(word_ids):
+                if wid is not None and wid >= skip:
+                    next_wid = word_ids[token_idx + 1] if token_idx + 1 < seq_len else None
+                    if next_wid != wid:
+                        mask[token_idx] = wid + offset
+            words_masks.append(mask)
 
     return words_masks
+
+
+def prepare_word_mask_tensor(
+    texts: Sequence[Sequence[str]],
+    tokenized_inputs,
+    *,
+    skip_first_words: Sequence[int] | None = None,
+    token_level: bool = False,
+    subtoken_pooling: str = "first",
+) -> torch.Tensor:
+    """Create a 2D ``torch.int64`` word-mask tensor directly.
+
+    Uses the C++17 contiguous buffer builder (zero-copy ``torch.frombuffer``) when
+    available, avoiding intermediate nested Python lists and ``torch.tensor``
+    boxing overhead. Falls back to ``torch.tensor(prepare_word_mask(...))``.
+    """
+    supported_pooling = {"first", "last", "mean", "max"}
+    if subtoken_pooling not in supported_pooling:
+        supported = ", ".join(sorted(supported_pooling))
+        raise ValueError(f"Unknown subtoken pooling strategy {subtoken_pooling!r}. Expected one of: {supported}")
+
+    n = len(texts)
+    if skip_first_words is None:
+        skip_first_words = [0] * n
+    elif len(skip_first_words) != n:
+        raise ValueError("skip_first_words must have same length as texts")
+
+    if _cpp_prepare_word_mask_buffer is not None and n > 0:
+        mode = 2 if (token_level or subtoken_pooling in {"mean", "max"}) else (0 if subtoken_pooling == "first" else 1)
+        word_ids_list = [tokenized_inputs.word_ids(i) for i in range(n)]
+        buf, rows, cols = _cpp_prepare_word_mask_buffer(word_ids_list, skip_first_words, mode)
+        if rows == 0 or cols == 0:
+            return torch.empty((rows, cols), dtype=torch.int64)
+        return torch.frombuffer(buf, dtype=torch.int64).view(rows, cols)
+
+    return torch.tensor(
+        prepare_word_mask(
+            texts,
+            tokenized_inputs,
+            skip_first_words=skip_first_words,
+            token_level=token_level,
+            subtoken_pooling=subtoken_pooling,
+        )
+    )
 
 
 def make_mapping(types: List[str]) -> Tuple[Dict[str, int], Dict[int, str]]:
@@ -221,6 +281,10 @@ def make_mapping(types: List[str]) -> Tuple[Dict[str, int], Dict[int, str]]:
     return fwd, rev
 
 
+_SPAN_IDX_CACHE: Dict[int, torch.Tensor] = {}
+_SPAN_IDX_CACHE_MAX_TOKENS = 1024
+
+
 def prepare_span_idx(num_tokens, max_width):
     """Generate all possible span indices for a sequence.
 
@@ -240,25 +304,23 @@ def prepare_span_idx(num_tokens, max_width):
             w+1 tokens (e.g., width 0 is a single token).
 
     Returns:
-        List of (start, end) tuples representing all valid spans. Each tuple
-        contains:
-            - start: Starting token index (0-indexed, inclusive)
-            - end: Ending token index (0-indexed, inclusive)
-
-    Example:
-        >>> spans = prepare_span_idx(num_tokens=3, max_width=2)
-        >>> spans  # tensor([[0,0],[0,1],[1,1],[1,2],[2,2],[2,3]])
-        >>> # For sequence ["The", "cat", "sat"]:
-        >>> # (0, 0) = "The"
-        >>> # (0, 1) = "The cat"
-        >>> # (1, 1) = "cat"
-        >>> # (1, 2) = "cat sat"
-        >>> # (2, 2) = "sat"
-        >>> # (2, 3) would be invalid (beyond sequence length)
-
-    Returns:
         torch.LongTensor of shape (num_tokens * max_width, 2) with columns [start, end].
     """
+    if num_tokens <= 0 or max_width <= 0:
+        return torch.empty((0, 2), dtype=torch.long)
+
+    if num_tokens <= _SPAN_IDX_CACHE_MAX_TOKENS:
+        cached = _SPAN_IDX_CACHE.get(max_width)
+        if cached is None or cached.shape[0] < num_tokens * max_width:
+            cache_tokens = max(num_tokens, min(512, _SPAN_IDX_CACHE_MAX_TOKENS))
+            if cached is not None:
+                cache_tokens = min(_SPAN_IDX_CACHE_MAX_TOKENS, max(num_tokens, (cached.shape[0] // max_width) * 2))
+            starts = torch.arange(cache_tokens, dtype=torch.long).unsqueeze(1).expand(-1, max_width).reshape(-1)
+            offsets = torch.arange(max_width, dtype=torch.long).unsqueeze(0).expand(cache_tokens, -1).reshape(-1)
+            cached = torch.stack([starts, starts + offsets], dim=1)
+            _SPAN_IDX_CACHE[max_width] = cached
+        return cached[: num_tokens * max_width].clone()
+
     starts = torch.arange(num_tokens, dtype=torch.long).unsqueeze(1).expand(-1, max_width).reshape(-1)
     offsets = torch.arange(max_width, dtype=torch.long).unsqueeze(0).expand(num_tokens, -1).reshape(-1)
     return torch.stack([starts, starts + offsets], dim=1)

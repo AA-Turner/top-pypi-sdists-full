@@ -726,12 +726,14 @@ def _variable_attribute_checker(dataset: xr.Dataset, epoch_list: List[str], term
                                 if depend_number != 1:
                                     corresponding_label_key = f"LABL_PTR_{depend_number}"
                             if corresponding_label_key:
-                                if corresponding_label_key not in d[var].attrs:
+                                if corresponding_label_key not in d[var].attrs and not (
+                                    corresponding_label_key == "LABL_PTR_1" and "LABLAXIS" in d[var].attrs
+                                ):
                                     _warn_or_except(
                                         f"ISTP Compliance Warning: {corresponding_label_key} attribute is required for variable {var} with its current DISPLAY_TYPE and VAR_TYPE, because there are {depend_number} or more dimensions.",
                                         terminate_on_warning,
                                     )
-                                else:
+                                elif corresponding_label_key in d[var].attrs:
                                     if (
                                         d[var].attrs[corresponding_label_key] in dataset
                                         or d[var].attrs[corresponding_label_key] in dataset.coords
@@ -880,8 +882,10 @@ def _datetime_to_cdf_time(
         elif datetime_array.attrs["CDF_DATA_TYPE"] == "CDF_EPOCH16":
             cdf_epoch16 = True
 
-    if cdf_epoch16 or cdf_epoch:
-        dtype_for_time_data = np.float64
+    if cdf_epoch16:
+        dtype_for_time_data = np.complex128
+    elif cdf_epoch:
+        dtype_for_time_data = np.float64  # type: ignore
     else:
         dtype_for_time_data = np.int64  # type: ignore
 
@@ -916,12 +920,13 @@ def _datetime_to_cdf_time(
             picoseconds,
         ]
         if np.isnat(datetime64_data[i]):
+            # NaT is written as the ISTP fill value of each time type
             if cdf_epoch16:
-                cdf_time_data[i] == np.complex128(complex(-1e30, -1e30))
+                cdf_time_data[i] = np.complex128(complex(-1e31, -1e31))
             elif cdf_epoch:
-                cdf_time_data[i] == np.float64(-1e30)
+                cdf_time_data[i] = np.float64(-1e31)
             else:
-                cdf_time_data[i] == np.int64(-9223372036854775808)
+                cdf_time_data[i] = np.int64(-9223372036854775808)
         else:
             if cdf_epoch16:
                 converted_data = cdfepoch.compute(dd_to_convert)

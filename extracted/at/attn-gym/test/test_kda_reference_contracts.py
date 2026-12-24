@@ -6,6 +6,7 @@ import torch
 from attn_gym.testing.kda import (
     assert_matches_low_precision_reference,
     assert_rms_matches_low_precision_reference,
+    bwd_intra_reference,
     kda_reference,
 )
 
@@ -51,6 +52,15 @@ def test_accuracy_envelopes_keep_zero_and_finite_contracts(check, corruption):
         check(actual, zero, zero, "corrupt zero")
 
 
+def test_bwd_intra_reference_default_routing_covers_partial_tail():
+    one = torch.ones(1, 65, 1, 1, dtype=torch.float64)
+    dA = torch.ones(1, 65, 1, 64, dtype=torch.float64)
+    grads = bwd_intra_reference(one, one, torch.zeros_like(one), one[..., 0], dA, dA)
+    # The one-token chunk has only its diagonal: Aqk = q*k and Akk = beta*k*k.
+    # Neither depends on g because the query and key gates are the same token's.
+    assert tuple(grad[0, -1].item() for grad in grads) == (1, 3, 1, 0)
+
+
 def test_recurrent_reference_preserves_fp64_gate_bits():
     """A one-token carried state exposes a hidden FP32 gate cast in a supposed FP64 oracle."""
     one = torch.ones(1, 1, 1, 1, dtype=torch.float64)
@@ -64,7 +74,5 @@ def test_recurrent_reference_preserves_fp64_gate_bits():
     torch.testing.assert_close(state, expected, rtol=1e-14, atol=0)
     (gradient,) = torch.autograd.grad((output, state), gate, (one, one))
     torch.testing.assert_close(gradient, 2 * expected, rtol=1e-14, atol=0)
-    rounded, _ = kda_reference(
-        one, zero, zero, gate.detach().float().double(), beta, one, scale=1.0
-    )
+    rounded, _ = kda_reference(one, zero, zero, gate.detach().float().double(), beta, one, scale=1.0)
     assert not torch.equal(output, rounded)

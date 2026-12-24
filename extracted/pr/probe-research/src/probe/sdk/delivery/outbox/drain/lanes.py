@@ -237,7 +237,9 @@ class DrainLanesMixin:
             for _, op in self.queued
             if isinstance(op, dict) and (op.get("run_ref") is None or isinstance(op.get("run_ref"), str))
         }
-        self.multipart_turn = _pick_multipart_turn(journal.dir, multipart_queue)
+        # Among those this pass may send: the turn given to another's would leave every one of them for later.
+        self.multipart_turn = _pick_multipart_turn(
+            journal.dir, [item for item in multipart_queue if self._is_asked_for(item[1])])
         self.skip = set(options.skip_runs or ())
         self.stalled = self.report.stalled_runs
         # Runs parked for the pass behind an op this drainer must not send.
@@ -298,8 +300,7 @@ class DrainLanesMixin:
     def _is_not_for_this_pass(self, path: Path, op: dict) -> bool:
         """Outside what the caller asked for (``only_ops``, ``run_ref``), or a multipart upload
         whose turn it is not."""
-        only_ops = self.options.only_ops
-        if only_ops is not None and op.get("op_id") not in only_ops:
+        if not self._is_asked_for(op):
             return True
         if self.options.run_ref is not None and op.get("run_ref") != self.options.run_ref:
             return True
@@ -308,6 +309,10 @@ class DrainLanesMixin:
         if _is_multipart(op) and path != self.multipart_turn and not _multipart_waiting(op):
             return True  # not its turn: one upload at a time (plan (g))
         return False
+
+    def _is_asked_for(self, op: dict) -> bool:
+        only_ops = self.options.only_ops
+        return only_ops is None or op.get("op_id") in only_ops
 
     def _waits_for_own_lane(self, op: dict) -> bool:
         """A run's own pass (its close, a takeover): an op on a lane of its own (the open's archive)

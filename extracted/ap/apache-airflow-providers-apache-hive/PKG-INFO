@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: apache-airflow-providers-apache-hive
-Version: 10.0.0
+Version: 10.0.1
 Summary: Provider package apache-airflow-providers-apache-hive for Apache Airflow
 Keywords: airflow-provider,apache.hive,airflow,integration
 Author-email: Apache Software Foundation <dev@airflow.apache.org>
@@ -30,7 +30,6 @@ Requires-Dist: pandas>=2.1.2; python_version <"3.13"
 Requires-Dist: pandas>=2.2.3; python_version >="3.13" and python_version <"3.14"
 Requires-Dist: pandas>=2.3.3; python_version >="3.14"
 Requires-Dist: pyhive[hive-pure-sasl]>=0.7.0
-Requires-Dist: jmespath>=0.7.0
 Requires-Dist: apache-airflow-providers-amazon ; extra == "amazon"
 Requires-Dist: winkerberos>=0.7.0 ; extra == "gssapi" and ( sys_platform == "win32")
 Requires-Dist: kerberos>=1.3.0 ; extra == "gssapi" and ( sys_platform != "win32")
@@ -41,8 +40,8 @@ Requires-Dist: apache-airflow-providers-samba ; extra == "samba"
 Requires-Dist: sqlalchemy>=1.4.54,!=2.1.0 ; extra == "sqlalchemy"
 Requires-Dist: apache-airflow-providers-vertica ; extra == "vertica"
 Project-URL: Bug Tracker, https://github.com/apache/airflow/issues
-Project-URL: Changelog, https://airflow.apache.org/docs/apache-airflow-providers-apache-hive/10.0.0/changelog.html
-Project-URL: Documentation, https://airflow.apache.org/docs/apache-airflow-providers-apache-hive/10.0.0
+Project-URL: Changelog, https://airflow.apache.org/docs/apache-airflow-providers-apache-hive/10.0.1/changelog.html
+Project-URL: Documentation, https://airflow.apache.org/docs/apache-airflow-providers-apache-hive/10.0.1
 Project-URL: Mastodon, https://fosstodon.org/@airflow
 Project-URL: Slack Chat, https://s.apache.org/airflow-slack
 Project-URL: Source Code, https://github.com/apache/airflow
@@ -85,7 +84,7 @@ Import-Namespace: airflow.providers.apache
 
 Package ``apache-airflow-providers-apache-hive``
 
-Release: ``10.0.0``
+Release: ``10.0.1``
 
 
 `Apache Hive <https://hive.apache.org/>`__
@@ -98,7 +97,7 @@ This is a provider package for ``apache.hive`` provider. All classes for this pr
 are in ``airflow.providers.apache.hive`` python package.
 
 You can find package information and changelog for the provider
-in the `documentation <https://airflow.apache.org/docs/apache-airflow-providers-apache-hive/10.0.0/>`_.
+in the `documentation <https://airflow.apache.org/docs/apache-airflow-providers-apache-hive/10.0.1/>`_.
 
 Installation
 ------------
@@ -123,7 +122,6 @@ PIP package                                 Version required
 ``pandas``                                  ``>=2.2.3; python_version >= "3.13" and python_version < "3.14"``
 ``pandas``                                  ``>=2.3.3; python_version >= "3.14"``
 ``pyhive[hive_pure_sasl]``                  ``>=0.7.0``
-``jmespath``                                ``>=0.7.0``
 ==========================================  =================================================================
 
 Optional cross provider package dependencies
@@ -167,5 +165,5 @@ Extra                Dependencies
 ===================  =============================================================================================
 
 The changelog for the provider package can be found in the
-`changelog <https://airflow.apache.org/docs/apache-airflow-providers-apache-hive/10.0.0/changelog.html>`_.
+`changelog <https://airflow.apache.org/docs/apache-airflow-providers-apache-hive/10.0.1/changelog.html>`_.
 

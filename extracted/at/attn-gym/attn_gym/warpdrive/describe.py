@@ -13,6 +13,7 @@ from typing import Literal
 
 from attn_gym.warpdrive.channels import SIDES, Barriers, RoundRobin, Threads, Tma, Umma, Warps
 from attn_gym.warpdrive.fences import FenceStatus
+from attn_gym.warpdrive.ownership import OwnershipStatus
 from attn_gym.warpdrive.protocol import FenceSkip, OptOut
 from attn_gym.warpdrive.scheduling import _tile_grid, scheduler_role
 
@@ -20,7 +21,7 @@ WIDTH = 100  # wrap channel flows past this many columns
 _LABEL = 8  # width of the channel detail labels ("override")
 NOT_CHECKED = "not checked yet"  # no traced or restored result
 TmaVerdict = Literal["verified", "unverified", "opted out", "no copies", "not checked yet"]
-EpochsVerdict = Literal["verified", "unverified", "not checked yet"]
+EpochsVerdict = OwnershipStatus | Literal["not checked yet"]
 AliasStatus = Literal["no hazard found", "unverified", "potential hazard"]
 
 
@@ -29,8 +30,9 @@ class ChannelChecks:
     """One channel's verdicts, with None for checks that do not apply.
 
     ``tma`` checks copies from a managed ``Tma`` producer (``TmaReport.verdict``).
-    ``epochs`` checks round-robin or exclusive epoch ownership. Applicable checks are
-    ``NOT_CHECKED`` until compilation or cache restoration.
+    ``epochs`` checks round-robin or exclusive epoch ownership. ``"requires rendezvous"``
+    means ownership balances but the trace cannot establish a wait's parity. Applicable
+    checks are ``NOT_CHECKED`` until compilation or cache restoration.
     """
 
     tma: TmaVerdict | None = None
@@ -46,37 +48,39 @@ class KernelChecks:
     ``fences`` maps each explicit fence to its status, keyed by ``(channel, "commit_fence"``
     or ``"release_fence")``. Both are empty before compilation or with ``alias_check="off"``.
     ``liveness`` is ``"error"`` or ``"possible deadlock"`` with a finding, None before
-    compilation or with ``liveness_check="off"``.
+    compilation or with ``liveness_check="off"``. ``unbound_buffers`` names the buffers role bodies
+    take through ``self.buffer()`` without binding every channel that binds them or a buffer that
+    may overlap them: inspection findings, never raised; empty before compilation or with
+    ``alias_check="off"``.
     """
 
     channels: dict[str, ChannelChecks]
     aliases: dict[tuple[str, str], AliasStatus]
     fences: dict[tuple[str, str], FenceStatus]
     liveness: str | None = None
+    unbound_buffers: tuple[str, ...] = ()
 
 
 def kernel_checks(kernel) -> KernelChecks:
+    results = kernel._ws_results
     channels = {}
     for name, ch in kernel._ws_chans.items():
-        report = kernel._ws_tma.get(name)
+        report = results.tma.get(name)
         tma = report.verdict if report is not None else NOT_CHECKED if ch.checks_tma else None
         epochs = None
         if ch.owned_epochs:
-            ownership = kernel._ws_ownership.get(name)
-            epochs = NOT_CHECKED if ownership is None else ownership_verdict(ownership)
+            ownership = results.ownership.get(name)
+            epochs = NOT_CHECKED if ownership is None else ownership.verdict
         channels[name] = ChannelChecks(tma, epochs)
-    rep = kernel._ws_alias
+    rep = results.alias
     aliases = {} if rep is None else {r.names: r.status for r in rep.results}
-    fence_rep = kernel._ws_fences
+    fence_rep = results.fences
     fences = {} if fence_rep is None else {(r.channel, r.key): r.status for r in fence_rep.results}
-    live = kernel._ws_liveness
-    if live is None:
-        return KernelChecks(channels, aliases, fences)
-    return KernelChecks(channels, aliases, fences, live.verdict)
-
-
-def ownership_verdict(ownership: str) -> str:
-    return "verified" if ownership.startswith("verified") else "unverified"
+    live = results.liveness
+    unbound = () if rep is None else tuple(dict.fromkeys(u.buffer for u in rep.unbound))
+    return KernelChecks(
+        channels, aliases, fences, liveness=None if live is None else live.verdict, unbound_buffers=unbound
+    )
 
 
 def describe_kernel(kernel) -> str:
@@ -168,9 +172,7 @@ def _table(rows: list[list[str]], right: set[int] = frozenset()) -> list[str]:
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     lines = []
     for row in rows:
-        cells = [
-            c.rjust(w) if i in right else c.ljust(w) for i, (c, w) in enumerate(zip(row, widths))
-        ]
+        cells = [c.rjust(w) if i in right else c.ljust(w) for i, (c, w) in enumerate(zip(row, widths))]
         lines.append(("  " + "  ".join(cells)).rstrip())
     return lines
 
@@ -185,8 +187,8 @@ def _header(kernel) -> str:
         ["cluster", kernel.cluster.describe()],
         ["params", ctx.__name__ if ctx is not None else "unannotated (any object)"],
     ]
-    if kernel._ws_liveness is not None:
-        lines.append(kernel._ws_liveness.line())
+    if kernel._ws_results.liveness is not None:
+        lines.append(kernel._ws_results.liveness.line())
     return "\n".join(lines + _table(rows))
 
 
@@ -245,9 +247,7 @@ def channel_barriers(ch, cluster) -> list[tuple[str, str]]:
     """
     if ch.named:
         # One hardware barrier per slot and side; producers and consumers both arrive.
-        full_ids, empty_ids = (
-            [nb._allocated_id() for nb in bars] for bars in (ch.full_barriers, ch.empty_barriers)
-        )
+        full_ids, empty_ids = ([nb._allocated_id() for nb in bars] for bars in (ch.full_barriers, ch.empty_barriers))
         count = fmt_counts(ch.named_counts())
         named = f"full ids {full_ids}, empty ids {empty_ids}, {count} threads"
         if ch.turnstile is not None:
@@ -293,11 +293,8 @@ def channel_scope(ch, cluster) -> list[str]:
 
 
 def channel_storage(ch) -> list[str]:
-    """The channel's payload or plan buffers, then its fences."""
+    """The channel's plan buffers, then its fences."""
     extra = []
-    if ch.payload is not None:
-        dtype, shape = ch.payload
-        extra.append(f"payload {getattr(dtype, '__name__', dtype)}{tuple(shape)}")
     if ch.buffers:
         names = [k if k == b.name else f"{k}={b.name}" for k, b in ch.buffers.items()]
         extra.append(f"buffer {', '.join(names)}")
@@ -363,16 +360,13 @@ def _channels(kernel) -> str:
         if checks[name].epochs == NOT_CHECKED:
             details.append(("epochs", "ownership not traced"))
         elif checks[name].epochs is not None:
-            details.append(("epochs", kernel._ws_ownership[name]))
+            details.append(("epochs", kernel._ws_results.ownership[name].detail))
         if ch.external is not None:
             counts = ch.external_counts.replace("_", " ")
             details.append(
                 (
                     "external",
-                    (
-                        f"{ch.external} side driven by raw code; {counts} are the override's "
-                        "(unverified)"
-                    ),
+                    (f"{ch.external} side driven by raw code; {counts} are the override's (unverified)"),
                 )
             )
         scope = channel_scope(ch, kernel.cluster)
@@ -380,9 +374,8 @@ def _channels(kernel) -> str:
             details.append(("scope", ", ".join(scope)))
         extra = channel_storage(ch)
         if extra:
-            storage = ch.payload is not None or ch.buffers
-            details.append(("storage" if storage else "fences", ", ".join(extra)))
-        details += [("override", o) for o in _overrides(ch, kernel.cluster)]
+            details.append(("storage" if ch.buffers else "fences", ", ".join(extra)))
+        details += [("override", str(row)) for row in _overrides(ch, kernel.cluster)]
         tma = _tma_status(kernel, name, checks[name].tma)
         if tma:
             details.append(("tma", tma))
@@ -390,7 +383,16 @@ def _channels(kernel) -> str:
     return "\n".join(lines)
 
 
-def _overrides(ch, cluster) -> list[str]:
+@dataclass(frozen=True)
+class _Override:
+    text: str
+    differs: bool = False
+
+    def __str__(self) -> str:
+        return self.text + ("  (differs from derived)" if self.differs else "")
+
+
+def _overrides(ch, cluster) -> list[_Override]:
     """``key derived -> effective`` for every overridden value."""
     out = []
     derived = ch.derived_scope
@@ -398,16 +400,17 @@ def _overrides(ch, cluster) -> list[str]:
         if key == ch.external_counts:  # no role derives them (the "external" line)
             continue
         ours, theirs = getattr(derived, key), getattr(ch.scope, key)
-        note = "  (differs from derived)" if ours != theirs else ""
-        out.append(
-            f"{key} {_fmt_value(key, ours, cluster)} -> {_fmt_value(key, theirs, cluster)}{note}"
-        )
+        text = f"{key} {_fmt_value(key, ours, cluster)} -> {_fmt_value(key, theirs, cluster)}"
+        out.append(_Override(text, ours != theirs))
     if ch.wait != "suspend":
-        out.append(f"wait {ch.wait}")
-    if ch.remote_scope_overridden:
-        ours, theirs = ch.derived_remote_scope, ch.remote_scope
-        note = "  (differs from derived)" if ours != theirs else ""
-        out.append(f"remote_scope {ours} -> {theirs}{note}")
+        out.append(_Override(f"wait {ch.wait}"))
+    if ch.remote_scope_overridden and not ch.internal:
+        out.append(
+            _Override(
+                f"remote_scope {ch.derived_remote_scope} -> {ch.remote_scope}",
+                ch.remote_scope != ch.derived_remote_scope,
+            )
+        )
     # Internal channels own their fences; the st.async work ring needs none.
     fences = (
         ("commit_fence", ch.derived_commit_fence, ch.commit_fence_overridden, ch.commit_fence),
@@ -415,8 +418,7 @@ def _overrides(ch, cluster) -> list[str]:
     )
     for key, ours, overridden, theirs in fences:
         if ours and overridden and not ch.internal:
-            note = "  (differs from derived)" if ours != theirs else ""
-            out.append(f"{key} {'+'.join(ours)} -> {'+'.join(theirs) or 'none'}{note}")
+            out.append(_Override(f"{key} {'+'.join(ours)} -> {'+'.join(theirs) or 'none'}", ours != theirs))
     return out
 
 
@@ -425,7 +427,7 @@ def _tma_status(kernel, name: str, verdict: str | None) -> str:
         return ""
     if verdict == NOT_CHECKED:
         return f"{NOT_CHECKED} (compile to check the copies)"
-    return kernel._ws_tma[name].status(_sites)
+    return kernel._ws_results.tma[name].status(_sites)
 
 
 def _turnstiles(kernel) -> str:
@@ -465,18 +467,16 @@ def _raw_barriers(kernel) -> str:
 def _named_barriers(kernel) -> str:
     if not kernel._ws_named_bars:
         return ""
-    traced = kernel._ws_traced
+    results = kernel._ws_results
     rows = []
     for name, nb in kernel._ws_named_bars.items():
-        users = kernel._ws_named_users.get(name, {})
+        users = results.named_users.get(name, {})
         labels = {"arrive": "arrive", "sync": "sync", "native": "native id"}
         ops = [f"{labels[op]} by {', '.join(users[op])}" for op in labels if users.get(op)]
         ops += [f"unverified: {note}" for note in users.get("unverified", ())]
-        if not traced:
+        if not results.ready:
             ops = ["users known after a compile"]
-        rows.append(
-            [name, f"id {nb._allocated_id()}", f"{nb.threads} threads", "; ".join(ops) or "unused"]
-        )
+        rows.append([name, f"id {nb._allocated_id()}", f"{nb.threads} threads", "; ".join(ops) or "unused"])
     return "\n".join(["Named barriers", *_table(rows)])
 
 
@@ -487,10 +487,16 @@ def _streams(kernel) -> str:
     for name, st in kernel._ws_streams.items():
         pad = " " * (2 + len(name) + 2)
         lines.append(f"  {name}  {st.describe()}")
-        sched = next((r for r in kernel._ws_roles if r.fn is scheduler_role), None)
+        sched = next(
+            (r for r in kernel._ws_roles if r.fn is scheduler_role and r.role == f"{name}.scheduler"),
+            None,
+        )
+        relay = None
         if sched is not None:
+            relay = next((r for r in kernel._ws_roles if r.role == f"{name}.relay"), None)
+            extra = f" (peer relay via {st._channel_name(name, 'cluster')})" if relay is not None else ""
             lines.append(
-                f"{pad}scheduler warp {sched.first_warp} broadcasts over {st._channel_name(name, 'ring')}"
+                f"{pad}scheduler warp {sched.first_warp} broadcasts over {st._channel_name(name, 'ring')}{extra}"
             )
         else:
             grid = ""
@@ -504,7 +510,8 @@ def _streams(kernel) -> str:
                     }[st.schedule.grid]
                 )
             lines.append(f"{pad}decoded locally in every role{grid}")
-        users = [r for r in st.roles if sched is None or r != sched.name]
+        internal = {r.name for r in (sched, relay) if r is not None}
+        users = [r for r in st.roles if r not in internal]
         lines.append(f"{pad}roles: {', '.join(users)}")
     return "\n".join(lines)
 
@@ -518,30 +525,26 @@ def _tmem(kernel) -> str:
 
 
 def _smem(kernel) -> str:
-    plan = kernel.smem_plan
-    if plan is None:
+    buffers = kernel._ws_smem_buffers
+    if not buffers:
         return ""
-    resolved = kernel._ws_smem
+    resolved = kernel._ws_results.smem
     per_cta = " per CTA" if kernel.cluster.size > 1 else ""  # each CTA holds its own copy
     if resolved:
-        owned = [r.nbytes for r in resolved.values() if r.buffer.overlaps is None]
+        owned = [r.nbytes for name, r in resolved.items() if buffers[name].overlaps is None]
         total = "?" if None in owned else str(sum(owned))
         head = f"SMEM plan: {total} B{per_cta} in {len(owned)} buffer(s), plus alignment padding"
     else:
         head = f"SMEM plan: layouts bind at begin_roles (compile to see bytes){per_cta}"
     rows = []
-    for name, buf in plan.buffers.items():
+    for name, buf in buffers.items():
         res = resolved.get(name)
         size = "" if res is None or res.nbytes is None else f"{res.nbytes} B"
-        chans = [
-            n for n, ch in kernel._ws_chans.items() if any(b is buf for b in ch.buffers.values())
-        ]
+        chans = [n for n, ch in kernel._ws_chans.items() if any(b is buf for b in ch.buffers.values())]
         stages = ""  # the stage mode matters only to the channels binding the buffer
         if chans and res is not None and res.stages is not None:
             stages = f"{res.stages} stages (mode {buf.stage_axis})"
-        where = (
-            f"overlaps {buf.overlaps.name}" if buf.overlaps is not None else f"align {buf.align}"
-        )
+        where = f"overlaps {buf.overlaps.name}" if buf.overlaps is not None else f"align {buf.align}"
         rows.append(
             [
                 name,
@@ -556,25 +559,36 @@ def _smem(kernel) -> str:
 
 
 def _alias(kernel) -> str:
-    rep = kernel._ws_alias
+    rep = kernel._ws_results.alias
     return "" if rep is None else rep.describe()
 
 
 def _fences(kernel) -> str:
-    rep = kernel._ws_fences
+    rep = kernel._ws_results.fences
     return "" if rep is None else rep.describe()
 
 
 def _opt_outs(kernel) -> str:
-    checks = [o for o in kernel._ws_opt_outs if isinstance(o, OptOut)]
-    # One line per skip site: a call traced several times (an unrolled loop, a shared helper)
-    # registers a skip each time.
+    opt_outs = kernel._ws_results.opt_outs
+    # One line per site: a block or call traced several times (an unrolled loop, a helper shared
+    # by roles) registers an opt-out each time, and is stale only if none of them suppressed.
+    sites: dict = {}
     skips: dict = {}
-    for o in kernel._ws_opt_outs:
-        if isinstance(o, FenceSkip):
+    for o in opt_outs:
+        if isinstance(o, OptOut):
+            sites.setdefault((o.check, o.reason, o.site), []).append(o)
+        elif isinstance(o, FenceSkip):
             key = (o.skips, o.reason, o.site, o.op, o.role)
             merged = skips.setdefault(key, FenceSkip(*key))
             merged.suppressed += o.suppressed
+    checks = [
+        OptOut(
+            *key,
+            role=", ".join(dict.fromkeys(o.role for o in group if o.role)) or None,
+            suppressed=[s for o in group for s in o.suppressed],
+        )
+        for key, group in sites.items()
+    ]
     sections = []
     if checks:
         sections.append("\n".join(["Unchecked opt-outs", *(f"  {o.describe()}" for o in checks)]))

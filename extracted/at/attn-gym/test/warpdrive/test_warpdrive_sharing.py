@@ -16,6 +16,7 @@ pytest.importorskip("cutlass.cute")
 import cutlass
 from cutlass import cute
 from probe_kernels import probe_kernel
+from protocol_probe import compile_probe
 
 from attn_gym.testing.warpdrive import raises_protocol as _raises_protocol
 from attn_gym.warpdrive import (
@@ -24,12 +25,15 @@ from attn_gym.warpdrive import (
     Instance,
     OneShot,
     Producer,
+    ProtocolError,
     Ring,
     RoundRobin,
     Sharing,
     StaticPersistent,
     Threads,
     Tma,
+    Turn,
+    Turnstile,
     WarpSpecialized,
     WorkCursor,
     WorkStream,
@@ -118,9 +122,7 @@ class BothSides(Producers):
 
     def __init__(self, prod=RR, cons=RR, fills=(2, 2), waits=(2, 2), override=None):
         super().__init__(fills, waits)
-        self.ch = Ring(
-            2, Threads, Threads, producer_sharing=prod, consumer_sharing=cons, override=override
-        )
+        self.ch = Ring(2, Threads, Threads, producer_sharing=prod, consumer_sharing=cons, override=override)
 
     @role(warps=[range(2, 3), range(3, 4)])
     @cute.jit
@@ -152,17 +154,6 @@ class RetiringProducers(Producers):
         return self.fill(ch, work, 2 if self.join_retires else 3, retire_last=self.join_retires)
 
 
-@jit_cache
-def compile_probe(op):
-    unused = make_fake_compact_tensor(cutlass.Int32, (1,), assumed_align=4)
-    return compile_tvm_ffi(op, unused, cutlass.Int32(1), name="warpdrive_sharing_probe")
-
-
-def epochs(op) -> str:
-    compile_probe(op)
-    return next(line.strip() for line in op.describe().splitlines() if "epochs  " in line)
-
-
 @pytest.mark.parametrize(
     "op, verdict",
     [
@@ -190,7 +181,9 @@ def epochs(op) -> str:
     ],
 )
 def test_round_robin_ownership_verdicts(op, verdict):
-    assert epochs(op).startswith(f"epochs    {verdict}")
+    compile_probe(op)
+    epochs = [line.strip() for line in op.describe().splitlines() if "epochs  " in line]
+    assert len(epochs) == 1 and epochs[0].startswith(f"epochs    {verdict}"), epochs
 
 
 @pytest.mark.parametrize(
@@ -283,9 +276,7 @@ def test_external_side_binds_no_role():
     text = probe_kernel(external, {"prod": _prod}).describe()
     assert "ch  Ring(2)  prod -> raw code\n" in text, text
     assert "empty     1 x2" in text, text
-    assert (
-        "external  consumer side driven by raw code; empty counts are the override's (unverified)"
-    ) in text
+    assert ("external  consumer side driven by raw code; empty counts are the override's (unverified)") in text
     _raises_protocol(
         r"channel ch: its consumer side is external \(driven by raw code\), but roles "
         r"\['cons'\] take a Consumer end",
@@ -354,3 +345,40 @@ def test_external_channels_stay_cta_local():
         "external, driven by raw code in each CTA",
         op.describe,
     )
+
+
+def test_declarations_cannot_be_shared_across_kernels():
+    shared = Ring(1)
+
+    @role(warps=1)
+    @cute.jit
+    def wide_cons(self, ctx, *, ch: Consumer):
+        return ch
+
+    first = probe_kernel({"ch": lambda: shared}, {"prod": _prod, "cons": _cons})
+    first.describe()
+    before = first._barrier_plan()
+
+    second = probe_kernel({"ch": lambda: shared}, {"prod": _prod, "cons": wide_cons})
+    with pytest.raises(ProtocolError, match="this Ring now belongs to"):
+        second.describe()
+    assert first._barrier_plan() == before
+
+    @role(warps=[range(1), range(1, 2)])
+    @cute.jit
+    def worker(self, ctx, *, ts: Turn):
+        return ts
+
+    ts = Turnstile()
+    t1 = probe_kernel({"ts": lambda: ts}, {"worker": worker})
+    t1.describe()
+    t2 = probe_kernel({"ts": lambda: ts}, {"worker": worker})
+    with pytest.raises(ProtocolError, match="this Turnstile now belongs to"):
+        t2.describe()
+
+    # A failed collection does not claim the declaration.
+    retry = Ring(1)
+    with pytest.raises(ValueError, match="at least one role"):
+        probe_kernel({"ch": lambda: retry}, {}).describe()
+    ok = probe_kernel({"ch": lambda: retry}, {"prod": _prod, "cons": _cons})
+    ok.describe()

@@ -220,7 +220,7 @@ class BacktestingSetupHandler(System.Object, QuantConnect.Lean.Engine.Setup.ISet
 
     @property
     def starting_portfolio_value(self) -> float:
-        """Starting capital according to the users initialize routine."""
+        """Starting capital according to the user's initialize routine."""
         ...
 
     @starting_portfolio_value.setter

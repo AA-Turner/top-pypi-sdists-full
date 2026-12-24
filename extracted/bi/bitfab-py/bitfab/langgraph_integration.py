@@ -12,6 +12,11 @@ from bitfab.client import _active_span_context
 from bitfab.constants import _replay_context
 from bitfab.mock_matching import MATCHER, answers_from_recording
 from bitfab.mock_override import SpanNodeMeta
+from bitfab.replay_failures import (
+    MissingRecordingError,
+    failing_output_when_kept,
+    keeping_replay_failures,
+)
 from bitfab.unrecorded_tools import (
     RECORDED_OR_PLACEHOLDER,
     MockToolsOnReplay,
@@ -519,9 +524,8 @@ class BitfabLangGraphIntegration:
             return
 
         trace_function_key = self._recording_trace_function_key()
-        call_index, mock_entry = MATCHER.peek(
-            replay_context, self._recordings_key(replay_context, tool_name), arguments
-        )
+        recordings = self._recordings_key(replay_context, tool_name)
+        call_index, mock_entry = MATCHER.peek(replay_context, recordings, arguments)
         node = SpanNodeMeta(
             trace_function_key=trace_function_key,
             span_name=tool_name,
@@ -549,7 +553,13 @@ class BitfabLangGraphIntegration:
             and self._mock_tools_on_replay != RECORDED_OR_PLACEHOLDER
         ):
             raise RuntimeError(
-                no_recorded_result("LangGraph", tool_name, call_index + 1, arguments)
+                no_recorded_result(
+                    "LangGraph",
+                    tool_name,
+                    call_index + 1,
+                    arguments,
+                    MATCHER.recorded_arguments(replay_context, recordings),
+                )
             )
 
     def _recordings_key(self, replay_context: dict[str, Any], tool_name: str) -> str:
@@ -644,12 +654,13 @@ class BitfabLangGraphIntegration:
         tool_call_id = tool_call.get("id")
         should_mock = self._should_mock(tool_call["name"])
         arguments = tool_call.get("args", {})
-        recordings = self._recordings_to_match(tool_call["name"], should_mock)
-        if recordings is not None:
-            MATCHER.load_recorded_arguments(_replay_context.get(), recordings)
-        self._assert_replay_tool_call_is_safe(
-            tool_call["name"], tool_call_id, should_mock, arguments
-        )
+        with keeping_replay_failures(Exception):
+            recordings = self._recordings_to_match(tool_call["name"], should_mock)
+            if recordings is not None:
+                MATCHER.load_recorded_arguments(_replay_context.get(), recordings)
+            self._assert_replay_tool_call_is_safe(
+                tool_call["name"], tool_call_id, should_mock, arguments
+            )
         trace_id = self._recording_trace_id(tool_call["name"])
         if not tool_call_id or trace_id is None:
             return handler(request)
@@ -660,7 +671,8 @@ class BitfabLangGraphIntegration:
             def execute(_args: dict[str, Any]) -> Any:
                 return handler(request)
 
-            result = execute(arguments)
+            with keeping_replay_failures(MissingRecordingError):
+                result = execute(arguments)
         return self._finish_tool_call(request, result)
 
     async def awrap_tool_call(
@@ -673,14 +685,15 @@ class BitfabLangGraphIntegration:
         tool_call_id = tool_call.get("id")
         should_mock = self._should_mock(tool_call["name"])
         arguments = tool_call.get("args", {})
-        recordings = self._recordings_to_match(tool_call["name"], should_mock)
-        if recordings is not None:
-            await MATCHER.load_recorded_arguments_async(
-                _replay_context.get(), recordings
+        with keeping_replay_failures(Exception):
+            recordings = self._recordings_to_match(tool_call["name"], should_mock)
+            if recordings is not None:
+                await MATCHER.load_recorded_arguments_async(
+                    _replay_context.get(), recordings
+                )
+            self._assert_replay_tool_call_is_safe(
+                tool_call["name"], tool_call_id, should_mock, arguments
             )
-        self._assert_replay_tool_call_is_safe(
-            tool_call["name"], tool_call_id, should_mock, arguments
-        )
         trace_id = self._recording_trace_id(tool_call["name"])
         if not tool_call_id or trace_id is None:
             return await handler(request)
@@ -691,9 +704,10 @@ class BitfabLangGraphIntegration:
             async def execute(_args: dict[str, Any]) -> Any:
                 return await handler(request)
 
-            result = await execute(arguments)
+            with keeping_replay_failures(MissingRecordingError):
+                result = await execute(arguments)
         return self._finish_tool_call(request, result)
 
     def wrap_invoke(self, fn: Callable[P, T]) -> Callable[P, T]:
         """Wrap the application function that invokes the compiled graph."""
-        return self._root_span()(fn)
+        return self._root_span(failing_output_when_kept)(fn)

@@ -1109,22 +1109,26 @@ def models(
 @sessions_app.command("list")
 def sessions(
     json_output: bool = typer.Option(False, "--json", help="Print raw JSON."),
+    org: bool = typer.Option(False, "--org", help="Show open sessions across your organization."),
 ) -> None:
-    """List your open sessions."""
+    """List your open sessions (or your organization's with --org)."""
     from dreamscale.sessions_cmd import run_sessions
 
-    _run(run_sessions, json_output=json_output)
+    _run(run_sessions, json_output=json_output, org=org)
 
 
 @sessions_app.command("stop")
 def stop(
     session_id: str = typer.Argument(None, help="Session ID."),
     all: bool = typer.Option(False, "--all", help="Stop all your open sessions."),
+    org: bool = typer.Option(
+        False, "--org", help="Allow stopping any open session in your organization."
+    ),
 ) -> None:
     """Stop a session, or all of them, to end billing."""
     from dreamscale.sessions_cmd import run_stop
 
-    _run(run_stop, session_id=session_id, stop_all=all)
+    _run(run_stop, session_id=session_id, stop_all=all, org=org)
 
 
 _GRIPPER_RANGE_OPTION = typer.Option(
@@ -1491,12 +1495,15 @@ def deployments_list(
     model: str | None = typer.Option(
         None, "--model", help="Only deployments of this model.", callback=_model_name
     ),
+    archived: bool = typer.Option(
+        False, "--archived", help="Include archived deployments.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Print raw JSON."),
 ) -> None:
     """List your organization's deployments."""
     from dreamscale.checkpoints_cmd import run_list
 
-    _run(run_list, model=model, json_output=json_output)
+    _run(run_list, model=model, include_archived=archived, json_output=json_output)
 
 
 @deployments_app.command("show")
@@ -1594,6 +1601,112 @@ def deployments_rtc(
         message = str(error).replace("--rtc", "METHOD")
         raise typer.BadParameter(message, param_hint="METHOD") from None
     _run(run_rtc, checkpoint_id=checkpoint_id, method=method, max_delay=max_delay)
+
+
+@deployments_app.command("region")
+def deployments_region(
+    checkpoint_id: str = typer.Argument(..., help=_DEPLOYMENT_ARG),
+    region: str = typer.Argument(
+        ...,
+        help="Target region id (e.g. us-west, us-east, japan, eu-west), or auto for nearest.",
+    ),
+) -> None:
+    """Move a deployment to another served region without rebuilding."""
+    from dreamscale.checkpoints_cmd import parse_region, run_region
+
+    try:
+        chosen = parse_region(region)
+    except ValueError as error:
+        raise typer.BadParameter(str(error), param_hint="REGION") from None
+    _run(run_region, checkpoint_id=checkpoint_id, region=chosen)
+
+
+@deployments_app.command("archive")
+def deployments_archive(
+    checkpoint_id: str = typer.Argument(..., help=_DEPLOYMENT_ARG),
+) -> None:
+    """Archive a deployment: hides it from default lists and turns keep-warm off."""
+    from dreamscale.checkpoints_cmd import run_archive
+
+    _run(run_archive, checkpoint_id=checkpoint_id, archived=True)
+
+
+@deployments_app.command("unarchive")
+def deployments_unarchive(
+    checkpoint_id: str = typer.Argument(..., help=_DEPLOYMENT_ARG),
+) -> None:
+    """Restore an archived deployment back to the active list."""
+    from dreamscale.checkpoints_cmd import run_archive
+
+    _run(run_archive, checkpoint_id=checkpoint_id, archived=False)
+
+
+@deployments_app.command("revisions")
+def deployments_revisions(
+    checkpoint_id: str = typer.Argument(..., help=_DEPLOYMENT_ARG),
+    json_output: bool = typer.Option(False, "--json", help="Print raw JSON."),
+) -> None:
+    """List a deployment's revision history."""
+    from dreamscale.checkpoints_cmd import run_revisions
+
+    _run(run_revisions, checkpoint_id=checkpoint_id, json_output=json_output)
+
+
+@deployments_app.command("promote")
+def deployments_promote(
+    checkpoint_id: str = typer.Argument(..., help=_DEPLOYMENT_ARG),
+    source: str | None = typer.Argument(
+        None, help="Hugging Face repo (hf://owner/repo or owner/repo) to build as a new revision."
+    ),
+    from_deployment: str | None = typer.Option(
+        None, "--from-deployment",
+        help="Instantly promote weights from an already-ready deployment.",
+    ),
+    from_run: str | None = typer.Option(
+        None, "--from-run", help="Promote a checkpoint from a training run (tr_…).",
+    ),
+    step: int | None = typer.Option(
+        None, "--step", min=1, help="Training checkpoint step with --from-run.",
+    ),
+    revision: str | None = typer.Option(None, "--revision", help="HF branch, tag or commit."),
+    path: str | None = typer.Option(None, "--path", help="Checkpoint subfolder in the HF repo."),
+    hf_token: str | None = typer.Option(None, "--hf-token", help=_HF_TOKEN_HELP),
+    note: str | None = typer.Option(None, "--note", help="Short label for this revision."),
+    no_wait: bool = typer.Option(False, "--no-wait", help="Return once the revision build starts."),
+) -> None:
+    """Promote new weights into an existing deployment in place (zero-downtime)."""
+    from dreamscale.checkpoints_cmd import run_promote
+
+    if sum(bool(x) for x in (source, from_deployment, from_run)) != 1:
+        raise typer.BadParameter(
+            "pass exactly one source: a HF repo argument, --from-deployment, or --from-run"
+        )
+    _run(
+        run_promote,
+        checkpoint_id=checkpoint_id,
+        source=source,
+        revision=revision,
+        source_path=path,
+        hf_token=hf_token,
+        from_deployment=from_deployment,
+        from_run=from_run,
+        step=step,
+        note=note,
+        wait=not no_wait,
+    )
+
+
+@deployments_app.command("rollback")
+def deployments_rollback(
+    checkpoint_id: str = typer.Argument(..., help=_DEPLOYMENT_ARG),
+    to: str | None = typer.Option(
+        None, "--to", help="Specific revision number (e.g. 1) or rev_… ID to activate.",
+    ),
+) -> None:
+    """Roll a deployment back to its previous ready revision (or --to a specific revision)."""
+    from dreamscale.checkpoints_cmd import run_rollback
+
+    _run(run_rollback, checkpoint_id=checkpoint_id, to=to)
 
 
 @deployments_app.command("fallback")
@@ -2210,6 +2323,14 @@ def train_deploy(
     step: int | None = typer.Option(
         None, "--step", min=1, help="Checkpoint step (default: the latest)."
     ),
+    into: str | None = typer.Option(
+        None, "--into",
+        help="Promote into an existing deployment (<account>/<slug>, slug, or ckpt_…) instead "
+        "of creating a new one.",
+    ),
+    note: str | None = typer.Option(
+        None, "--note", help="Short revision label when promoting with --into.",
+    ),
     region: str = typer.Option(
         "auto", "--region",
         help="Where it serves: a region id such as us-west or japan, or auto: the nearest one "
@@ -2235,7 +2356,7 @@ def train_deploy(
         raise typer.BadParameter(str(error)) from None
     deployment = _run_train(
         run_deploy, run_id=run_id, step=step, region=region, region_fallback=region_fallback,
-        executed=executed, wait=not no_wait,
+        executed=executed, into=into, note=note, wait=not no_wait,
     )
     if deployment.get("status") == "failed":
         raise typer.Exit(code=1)

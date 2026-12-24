@@ -1,5 +1,5 @@
 import os
-from typing import List
+from typing import List, Hashable
 
 os.environ["TOKENIZERS_PARALLELISM"] = "true"
 
@@ -103,6 +103,9 @@ class GLiNERRelationExtractor(GLiNERBasePipeline):
         for prediction in predictions:
             curr_relations = []
             for target in prediction:
+                if target.get("start", shift) < shift:  # match inside the prompt
+                    continue
+
                 source, rel_label = target["label"].split("<>")
                 rel = {
                     "source": source.strip(),
@@ -132,11 +135,34 @@ class GLiNERRelationExtractor(GLiNERBasePipeline):
         relations: List[str] | None = None,
         entities: List[str] = ["named entity"],
         relation_labels: List[List[str]] | None = None,
-        ner_threshold: float = 0.5,
-        rel_threshold: float = 0.5,
+        ner_threshold: float | None = None,
+        rel_threshold: float | None = None,
         batch_size: int = 8,
+        threshold: float | None = None,
         **kwargs,
     ):
+        """
+        Extracts relations from the texts.
+
+        Args:
+            texts (str|list): Input text or list of texts.
+            relations (list, optional): Relation types. Needed if `relation_labels` is not given.
+            entities (list): Entity types for the entity recognition step.
+            relation_labels (list, optional): Per text "entity <> relation" labels. Skips entity recognition.
+            ner_threshold (float, optional): Entity threshold. Defaults to `threshold`, then to the constructor value.
+            rel_threshold (float, optional): Relation threshold. Defaults to `threshold`, then to the constructor value.
+            batch_size (int): Batch size for processing. Defaults to 8.
+            threshold (float, optional): Threshold for both steps.
+            **kwargs: Additional keyword arguments.
+
+        Returns:
+            list: List of relations for each text.
+        """
+        if ner_threshold is None:
+            ner_threshold = self.ner_threshold if threshold is None else threshold
+        if rel_threshold is None:
+            rel_threshold = self.rel_threshold if threshold is None else threshold
+
         if isinstance(texts, str):
             texts = [texts]
 
@@ -263,13 +289,14 @@ class GLiNERDocREDEvaluator(GLiNERRelationExtractor):
                 preds.append(result)
         return preds
 
-    def compute_f_score(self, predicts: List[str], true_labels: List[str]):
+    def compute_f_score(self, predicts: List[Hashable], true_labels: List[Hashable]):
         """
         Computes precision, recall, F1 score, and other metrics for the relation extraction task.
 
         Args:
-            predicts (list of str): Predicted relation labels in "source <> relation <> target" format.
-            true_labels (list of str): True relation labels in "source <> relation <> target" format.
+            predicts (list): Predicted relations, such as "source <> relation <> target" strings. Items are
+                compared as a set, so include the document index to score several documents.
+            true_labels (list): True relations in the same format as `predicts`.
 
         Returns:
             tuple: A tuple containing:
@@ -339,6 +366,10 @@ class GLiNERDocREDEvaluator(GLiNERRelationExtractor):
             dataset = dataset.shuffle().select(range(min(len(dataset), max_examples)))
 
         test_texts, labels, true_labels = self.prepare_dataset(dataset)
-        predictions = self(test_texts, relation_labels=labels)
-        preds = self.process_results(predictions)
-        return self.compute_f_score(preds, true_labels)
+        predictions = self(test_texts, relation_labels=labels, rel_threshold=threshold)
+
+        # A triple counts once per document. `labels` holds one entry per true label of each document.
+        label_docs = [doc for doc, doc_labels in enumerate(labels) for _ in doc_labels]
+        true_triples = list(zip(label_docs, true_labels, strict=True))
+        preds = [(doc, triple) for doc, pred in enumerate(predictions) for triple in self.process_results([pred])]
+        return self.compute_f_score(preds, true_triples)

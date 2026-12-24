@@ -1,6 +1,6 @@
 """Rebuild a snapshotted working tree, or say exactly what is missing.
 
-The inverse of ``capture_manifest`` + the per-file (or ``code-bytes``) upload.
+For runs captured before commit + diff snapshots: a manifest, and one row per file (or one ``code-bytes`` archive).
 Each manifest entry names one of two sources, and this resolves both:
 
     source="git"   -> `git cat-file blob <blob>` from the recorded remote
@@ -19,16 +19,19 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import ntpath
 import os
+import re
 import subprocess
 import tarfile
 import tempfile
+import unicodedata
 from collections.abc import Callable
 from typing import Any
 
 from ...errors import RosError
-from ...capture.code.git import _NONINTERACTIVE_ENV
-from ...capture.code.archive import _file_sha256
+from ...capture.code.git_remote import build_fetch_env, get_fetchable_remote, is_commit_id
+from ...capture.code.verified_file import hash_file
 from ...capture.code.code import is_inside_tree, tree_digest, wire_name
 
 #: A depth-1 fetch of one commit. Bounded for the same reason every other remote
@@ -42,27 +45,44 @@ class RestoreError(RosError):
     """The snapshot cannot be rebuilt from what was recorded."""
 
 
-def _fetch_base(remote: str, commit: str, workdir: str) -> bool:
+def _fetch_base(recorded_remote: str, commit: str, workdir: str) -> bool:
     """Materialise ``commit`` in a throwaway repo. False if it cannot be had.
 
     A depth-1 fetch of the commit brings its whole tree, so every ``source="git"``
     blob becomes readable from one network call rather than one per file.
     """
-    subprocess.run(
-        ["git", "init", "-q", "."], cwd=workdir, capture_output=True, text=True
-    )
+    remote = get_fetchable_remote(recorded_remote)
+    if remote is None or not is_commit_id(commit):
+        return False
+    env = build_fetch_env(should_accept_new_host=True)
+    subprocess.run(["git", "init", "-q", "."], cwd=workdir, capture_output=True, text=True, env=env)
     try:
         proc = subprocess.run(
-            ["git", "fetch", "--depth", "1", "--quiet", remote, commit],
+            ["git", "fetch", "--depth", "1", "--quiet", "--", remote, commit],
             cwd=workdir,
             capture_output=True,
             text=True,
-            env=_NONINTERACTIVE_ENV(),
+            env=env,
             timeout=FETCH_TIMEOUT,
         )
     except (subprocess.TimeoutExpired, OSError):
         return False
     return proc.returncode == 0
+
+
+_IS_WINDOWS = os.name == "nt"
+
+
+def has_drive(path: str) -> bool:
+    """`C:evil` leaves the folder it is joined to on Windows; anywhere else it is a plain file name."""
+    return _IS_WINDOWS and bool(ntpath.splitdrive(path)[0])
+
+
+def is_git_folder_path(path: str) -> bool:
+    """Whether ``path`` leads into a `.git`, by any name a file system takes for it (`.GIT`, `.git.`, `git~1`, an
+    invisible character in it): git runs programs that a config in there names."""
+    parts = re.split(r"[\\/]", "".join(char for char in path if unicodedata.category(char) != "Cf"))
+    return any(part.lower().partition(":")[0].rstrip(". ") in (".git", "git~1") for part in parts)
 
 
 def _write(dest_root: str, entry: dict, data: bytes | None, link: str | None) -> None:
@@ -75,6 +95,10 @@ def _write(dest_root: str, entry: dict, data: bytes | None, link: str | None) ->
     real path must sit inside the destination's real path, checked right before
     the write. A symlink AT the target is unlinked, never followed.
     """
+    if has_drive(entry["path"]):
+        raise RestoreError(f"refusing to write {entry['path']!r}: it names a drive")
+    if is_git_folder_path(entry["path"]):
+        raise RestoreError(f"refusing to write {entry['path']!r}: it is in a git folder")
     root = os.path.realpath(dest_root)
     target = os.path.join(dest_root, entry["path"])
     parent = os.path.dirname(target) or dest_root
@@ -215,7 +239,7 @@ def restore_snapshot(
     try:
         for entry in sorted([*entries, *name_holds], key=lambda e: str(e.get("path"))):
             path, source = entry.get("path"), entry.get("source")
-            if not isinstance(path, str) or not is_inside_tree(path):
+            if not isinstance(path, str) or not is_inside_tree(path) or is_git_folder_path(path):
                 # A manifest is data from the server; a path that would land
                 # outside `dest` is refused before any branch touches disk.
                 results.append(
@@ -223,7 +247,7 @@ def restore_snapshot(
                         "path": str(path),
                         "source": source,
                         "status": "unavailable",
-                        "reason": "path is not a relative path inside the tree",
+                        "reason": "path is not a relative path inside the tree, or is in a git folder",
                     }
                 )
                 continue
@@ -238,21 +262,24 @@ def restore_snapshot(
                 if link is None:
                     reason = "symlink target not recorded"
             elif source == "git":
-                if not have_git:
+                blob = entry.get("blob")
+                if have_git and not is_commit_id(blob):
+                    reason = "its git object is not recorded"
+                elif not have_git:
                     reason = (
                         f"cannot fetch {str(base)[:12] if base else 'base'} from "
                         f"{remote or 'no recorded remote'}"
                     )
                 else:
                     proc = subprocess.run(
-                        ["git", "cat-file", "blob", entry.get("blob", "")],
+                        ["git", "cat-file", "blob", blob],
                         cwd=tmp_repo,
                         capture_output=True,
                     )
                     if proc.returncode == 0:
                         data = proc.stdout
                     else:
-                        reason = f"blob {entry.get('blob', '')[:12]} not in the fetched commit"
+                        reason = f"blob {blob[:12]} not in the fetched commit"
             elif source == "reference":
                 # Deliberately off-platform: too large to copy per run, so the
                 # record identifies it rather than storing it. Not a failure and
@@ -278,7 +305,7 @@ def restore_snapshot(
                 continue  # held by its name and never let through: not part of the tree, as before
             elif source == "withheld":
                 # Left out at capture because its content held a credential
-                # (snapshot._ContentGate): never uploaded, so nothing to fetch.
+                # (a possible key): never uploaded, so nothing to fetch.
                 # Its own outcome, like a reference: not a failure of restore.
                 results.append(
                     {
@@ -422,7 +449,7 @@ def verify_restored_tree(manifest: dict[str, Any], root: str) -> list[str]:
         if not os.path.isfile(target):
             bad.append(entry["path"])
             continue
-        if _file_sha256(target)[0] != entry.get("sha256"):
+        if hash_file(target)[0] != entry.get("sha256"):
             bad.append(entry["path"])
     return bad
 
@@ -436,20 +463,6 @@ CAPTURE_DOWNLOAD_BATCH = 1000
 #: costs one batch of bytes at a time, not the whole tree.
 CAPTURE_FETCH_BATCH = 256
 CAPTURE_GET_WORKERS = 16
-
-
-def capture_rows(client: Any, run_id: str) -> list[dict[str, Any]]:
-    """The run's COMPLETE per-file capture rows: ``kind='code'`` artifacts
-    carrying ``meta.capture == 'code-snapshot'`` whose bytes landed. A pending
-    or failed row holds nothing restorable and is left out on purpose. Empty
-    for a run captured as an archive."""
-    rows = client.list_run_artifacts(run_id, kind="code") or []
-    return [
-        r
-        for r in rows
-        if (r.get("meta") or {}).get("capture") == "code-snapshot"
-        and r.get("status") == "complete"
-    ]
 
 
 class _Unavailable(dict):
@@ -501,11 +514,11 @@ class _LazyBlobs(dict):
         return super().__getitem__(path)
 
 
-def capture_blob_fetch(client: Any, rows: list[dict[str, Any]], *, warn=None):
-    """A ``restore_snapshot`` blob_fetch over a run's capture rows.
+def capture_blob_fetch(client: Any, files: list[dict[str, Any]], *, warn=None):
+    """A ``restore_snapshot`` blob_fetch over a run's old copy (`old_copy.OldCopy.files`).
 
-    Each manifest entry is matched to its row by ``(name, sha256)`` -- the
-    identity the server keys on, with the name NFC-normalised the way the server
+    Each manifest entry is matched to its file by ``(path, sha256)`` -- the
+    identity the server keys on, with the path NFC-normalised the way the server
     stores it -- never by env_ref: a run can hold several snapshots and the same
     bytes under the same path serve all of them. Downloads are presigned in
     chunks of ``CAPTURE_DOWNLOAD_BATCH`` and fetched lazily, ``CAPTURE_FETCH_BATCH``
@@ -515,19 +528,19 @@ def capture_blob_fetch(client: Any, rows: list[dict[str, Any]], *, warn=None):
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     by_identity: dict[tuple[str, str], str] = {}
-    by_name: dict[str, list[dict[str, Any]]] = {}  # name -> its rows, oldest first
-    for row in sorted(rows, key=lambda r: str(r.get("created_at") or "")):
-        by_identity.setdefault((row.get("name"), row.get("content_hash")), row["id"])
-        by_name.setdefault(row.get("name"), []).append(row)
+    by_name: dict[str, list[dict[str, Any]]] = {}  # path -> its files, oldest first
+    for file in sorted(files, key=lambda f: str(f.get("created_at") or "")):
+        by_identity.setdefault((file["path"], file.get("content_hash")), file["artifact_id"])
+        by_name.setdefault(file["path"], []).append(file)
 
     def _find_released(name: str, entry: dict[str, Any]) -> str | None:
         """The newest row at ``name`` with the entry's recorded size: a withheld entry under 1 MiB has no sha256
         (D14 c rev), and an earlier snapshot's row there may hold other bytes. A name hold records no size: any."""
-        for row in reversed(by_name.get(name, ())):
+        for file in reversed(by_name.get(name, ())):
             if entry.get("is_name_hold") or (
-                isinstance(entry.get("size"), int) and row.get("size_bytes") == entry["size"]
+                isinstance(entry.get("size"), int) and file.get("size_bytes") == entry["size"]
             ):
-                return row["id"]
+                return file["artifact_id"]
         return None
 
     def _say(message: str) -> None:

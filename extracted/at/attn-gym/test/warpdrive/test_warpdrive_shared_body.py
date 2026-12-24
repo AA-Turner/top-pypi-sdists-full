@@ -33,6 +33,7 @@ from attn_gym.warpdrive import (
     RoleConfig,
     Sharing,
     Slots,
+    SmemPlan,
     Threads,
     Tmem,
     TmemPlan,
@@ -75,10 +76,11 @@ class SharedToy(WarpSpecialized):
             "cons": RoleConfig(warps=cons, shared_body=shared),
             "prod": RoleConfig(warps=prod),
         }
-        self.ring = Ring(STAGES, Threads, Threads, consumer_sharing=RR, payload=(Int32, (32,)))
-        self.named = Ring(
-            STAGES, Threads, Threads, consumer_sharing=RR, sync="named", payload=(Int32, (32,))
-        )
+        self.smem_plan = SmemPlan()
+        ring_buf = self.smem_plan.buffer("ring", Int32)
+        named_buf = self.smem_plan.buffer("named", Int32)
+        self.ring = Ring(STAGES, Threads, Threads, consumer_sharing=RR, buffer=ring_buf)
+        self.named = Ring(STAGES, Threads, Threads, consumer_sharing=RR, sync="named", buffer=named_buf)
         self.ex = NamedBarriers(barriers, threads=THREADS)
         self.tmem_plan = TmemPlan().region("acc", 32)
 
@@ -94,9 +96,7 @@ class SharedToy(WarpSpecialized):
 
     @role(warps=[range(4)])  # placed by self.roles
     @cute.jit
-    def cons(
-        self, ctx, *, stage: Instance, ring: Consumer, named: Consumer, tmem: Tmem, me: Local
-    ):
+    def cons(self, ctx, *, stage: Instance, ring: Consumer, named: Consumer, tmem: Tmem, me: Local):
         tid = me.tid
         for r in cutlass.range(REPS, unroll=1):
             e = stage + r * K
@@ -119,11 +119,11 @@ class SharedToy(WarpSpecialized):
 
     @cute.kernel
     def kernel(self, out_ring, out_named, out_local, trace):
-        smem = self.begin_roles()
-        scratch = smem.allocate_tensor(Int32, cute.make_layout(K * THREADS), 16)
-        ctx = SimpleNamespace(
-            out_ring=out_ring, out_named=out_named, out_local=out_local, scratch=scratch
+        smem = self.begin_roles(
+            layouts={"ring": cute.make_layout((32, self.ring.n)), "named": cute.make_layout((32, self.named.n))}
         )
+        scratch = smem.allocate_tensor(Int32, cute.make_layout(K * THREADS), 16)
+        ctx = SimpleNamespace(out_ring=out_ring, out_named=out_named, out_local=out_local, scratch=scratch)
         self.run_roles(ctx, trace_buffer=trace)
 
     @cute.jit
@@ -191,17 +191,13 @@ def test_shared_body_compiles_one_body(requires_blackwell, tmp_path):
         compile_toy(op)
         text = op.describe()
         assert all(f"cons[{j}]" in text for j in range(K))
-        users = op._ws_named_users
+        users = op._ws_results.named_users
         assert [users[f"ex[{j}]"]["sync"] for j in range(K)] == [[f"cons[{j}]"] for j in range(K)]
         ring = make_fake_compact_tensor(Int32, (EPOCHS,), assumed_align=4)
         local = make_fake_compact_tensor(Int32, (K * THREADS, 4), assumed_align=4)
         trace = make_fake_compact_tensor(cutlass.Int64, (cute.sym_int(),))
         compiled = cute.compile(SharedToy(shared), ring, ring, local, trace, cuda.CUstream(0))
-        obj = bytes(
-            _aot_support.export_module_to_bytes(
-                compiled.ir_module, format="o", opt_level=3, enable_pic=True
-            )
-        )
+        obj = bytes(_aot_support.export_module_to_bytes(compiled.ir_module, format="o", opt_level=3, enable_pic=True))
         cubin = tmp_path / f"toy{int(shared)}.cubin"
         cubin.write_bytes(obj[[m.start() for m in re.finditer(b"\x7fELF", obj)][1] :])
         sass = subprocess.check_output([disassembler, str(cubin)], text=True)
@@ -295,9 +291,7 @@ class _BadBudget(_Bad):
     """cons[0] and cons[1] sit in warpgroups 0 and 2; prod's budget splits them."""
 
     def __init__(self):
-        self.roles = {
-            "cons": RoleConfig(warps=[range(4), range(8, 12)], regs=160, shared_body=True)
-        }
+        self.roles = {"cons": RoleConfig(warps=[range(4), range(8, 12)], regs=160, shared_body=True)}
         self.ring = Ring(2, Threads, Threads, consumer_sharing=RR)
 
     @role(warps=range(4, 8), regs=56)

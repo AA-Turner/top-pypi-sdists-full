@@ -22,7 +22,6 @@ from ctypes.wintypes import (
     DWORD,
     HMODULE,
     INT,
-    LONG,
     LPWSTR,
     SHORT,
     UINT,
@@ -31,9 +30,9 @@ from ctypes.wintypes import (
     WCHAR,
     WORD,
 )
-from typing import TYPE_CHECKING, Any, Literal, Optional, TypeVar, overload
-from typing import Union as _UnionT
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
+# isort: off
 from comtypes import BSTR, COMMETHOD, GUID, IID, STDMETHOD, IUnknown, _CData
 from comtypes._memberspec import PARAMFLAG_FHASCUSTDATA as PARAMFLAG_FHASCUSTDATA
 from comtypes._memberspec import PARAMFLAG_FHASDEFAULT as PARAMFLAG_FHASDEFAULT
@@ -43,7 +42,7 @@ from comtypes._memberspec import PARAMFLAG_FOPT as PARAMFLAG_FOPT
 from comtypes._memberspec import PARAMFLAG_FOUT as PARAMFLAG_FOUT
 from comtypes._memberspec import PARAMFLAG_FRETVAL as PARAMFLAG_FRETVAL
 from comtypes._memberspec import PARAMFLAG_NONE as PARAMFLAG_NONE
-from comtypes.automation import (
+from comtypes._automation import (
     DISPID,
     DISPPARAMS,
     EXCEPINFO,
@@ -53,11 +52,10 @@ from comtypes.automation import (
     VARIANTARG,
     VARTYPE,
 )
+# isort: on
 
 if TYPE_CHECKING:
     from ctypes import _Pointer
-
-    from comtypes import hints  # type: ignore
 
 
 _CT = TypeVar("_CT", bound=_CData)
@@ -227,7 +225,7 @@ class ITypeLib(IUnknown):
     if TYPE_CHECKING:
 
         def GetTypeInfoCount(self) -> int:
-            """Return the number of type informations"""
+            """Return the number of type information"""
             ...
 
         def GetTypeInfo(self, index: int) -> "ITypeInfo":
@@ -248,7 +246,7 @@ class ITypeLib(IUnknown):
 
         def GetDocumentation(
             self, index: int
-        ) -> tuple[str, Optional[str], int, Optional[str]]:
+        ) -> tuple[str, str | None, int, str | None]:
             """Return documentation for a type description."""
             ...
 
@@ -263,7 +261,7 @@ class ITypeLib(IUnknown):
             self.ReleaseTLibAttr,
         )
 
-    def IsName(self, name: str, lHashVal: int = 0) -> Optional[str]:
+    def IsName(self, name: str, lHashVal: int = 0) -> str | None:
         """Check if there is type information for this name.
 
         Returns the name with capitalization found in the type
@@ -276,9 +274,7 @@ class ITypeLib(IUnknown):
             return namebuf[:].split("\0", 1)[0]  # type: ignore
         return None
 
-    def FindName(
-        self, name: str, lHashVal: int = 0
-    ) -> Optional[tuple[int, "ITypeInfo"]]:
+    def FindName(self, name: str, lHashVal: int = 0) -> tuple[int, "ITypeInfo"] | None:
         # Hm...
         # Could search for more than one name - should we support this?
         found = ctypes.c_ushort(1)
@@ -333,7 +329,7 @@ class ITypeInfo(IUnknown):
         # ),
         def GetDllEntry(
             self, memid: int, invkind: int
-        ) -> tuple[Optional[str], Optional[str], int]:
+        ) -> tuple[str | None, str | None, int]:
             """Return the dll name, function name, and ordinal for a function
             and invkind.
             """
@@ -343,7 +339,7 @@ class ITypeInfo(IUnknown):
             """Get type info for reftype"""
             ...
 
-        def GetMops(self, index: int) -> Optional[str]:
+        def GetMops(self, index: int) -> str | None:
             """Get marshalling opcodes (whatever that is...)"""
             ...
 
@@ -370,9 +366,7 @@ class ITypeInfo(IUnknown):
             self.ReleaseTypeAttr,
         )
 
-    def GetDocumentation(
-        self, memid: int
-    ) -> tuple[str, Optional[str], int, Optional[str]]:
+    def GetDocumentation(self, memid: int) -> tuple[str, str | None, int, str | None]:
         """Return name, docstring, helpcontext, and helpfile for 'memid'."""
         name, doc, helpctx, helpfile = self._GetDocumentation(memid)  # type: ignore
         return fix_name(name), fix_name(doc), helpctx, fix_name(helpfile)
@@ -413,9 +407,9 @@ class ITypeInfo(IUnknown):
 
     def CreateInstance(
         self,
-        punkouter: Optional[type["_Pointer[IUnknown]"]] = None,
+        punkouter: type["_Pointer[IUnknown]"] | None = None,
         interface: type[_T_IUnknown] = IUnknown,
-        iid: Optional[GUID] = None,
+        iid: GUID | None = None,
     ) -> _T_IUnknown:
         if iid is None:
             iid = interface._iid_
@@ -430,12 +424,12 @@ class ITypeComp(IUnknown):
 
     def Bind(
         self, name: str, flags: int = 0, lHashVal: int = 0
-    ) -> _UnionT[
-        tuple[Literal["function"], "FUNCDESC"],
-        tuple[Literal["variable"], "VARDESC"],
-        tuple[Literal["type"], "ITypeComp"],
-        None,
-    ]:
+    ) -> (
+        tuple[Literal["function"], "FUNCDESC"]
+        | tuple[Literal["variable"], "VARDESC"]
+        | tuple[Literal["type"], "ITypeComp"]
+        | None
+    ):
         """Bind to a name"""
         bindptr = BINDPTR()
         desckind = DESCKIND()
@@ -451,7 +445,35 @@ class ITypeComp(IUnknown):
             vd = _deref_with_release(bindptr.lpvardesc, ti.ReleaseVarDesc)
             return "variable", vd
         elif kind == DESCKIND_TYPECOMP:
-            return "type", bindptr.lptcomp
+            # `ITypeComp::Bind` transfers a reference to the `ITypeComp`
+            # stored in `bindptr.lptcomp`.  We must release it exactly once
+            # and must NOT `AddRef` it.
+            #
+            # The intuitive implementation would be:
+            # ```python
+            # return "type", bindptr.lptcomp
+            # ```
+            #
+            # However, `bindptr.lptcomp` is a `ctypes` view into the local
+            # `bindptr` buffer, NOT a detached owning pointer, so releasing
+            # the transferred reference would depend on the view's
+            # destructor behavior.  That is fragile:
+            # - If the view does NOT release the reference, the transferred
+            #   reference leaks.
+            # - If the view DOES release it, and we also build a detached
+            #   owning pointer, the reference is released twice and the
+            #   object is left dangling.
+            #
+            # This implementation instead reads the raw pointer directly
+            # from the `bindptr` buffer and builds a detached owning pointer
+            # from it, without creating a `POINTER(ITypeComp)` view.  When
+            # that pointer is dropped, its `__del__` calls the interface's
+            # `Release`, releasing the transferred reference exactly once,
+            # independent of how pointer views behave.
+            return "type", ctypes.cast(
+                ctypes.c_void_p.from_buffer(bindptr, tagBINDPTR.lptcomp.offset),
+                POINTER(ITypeComp),
+            )
         elif kind == DESCKIND_IMPLICITAPPOBJ:
             # `DESCKIND_IMPLICITAPPOBJ` is rare; mainly for Office Application.
             # It indicates a global application object (`TYPEFLAG_FAPPOBJECT`).
@@ -495,131 +517,11 @@ class ICreateTypeInfo(IUnknown):
         return self._SetFuncAndParamNames(index, rgszNames, len(names))  # type: ignore
 
 
-class IRecordInfo(IUnknown):
-    # C:/vc98/include/OAIDL.H 5974
-    _iid_ = GUID("{0000002F-0000-0000-C000-000000000046}")
-
-    def GetFieldNames(self, *args: Any) -> list[Optional[str]]:
-        count = ctypes.c_ulong()
-        self.__com_GetFieldNames(count, None)  # type: ignore
-        array = (BSTR * count.value)()
-        self.__com_GetFieldNames(count, array)  # type: ignore
-        result = array[:]
-        # XXX Should SysFreeString the array contents. How to?
-        return result
-
-    if TYPE_CHECKING:
-        # def RecordInit
-        # def RecordClear
-        def RecordCopy(
-            self, pvExisting: hints.Incomplete, pvNew: hints.Incomplete
-        ) -> hints.Hresult: ...
-        def GetGuid(self) -> GUID: ...
-        def GetName(self) -> str: ...
-        def GetSize(self) -> int: ...
-        def GetTypeInfo(self) -> ITypeInfo: ...
-        # def GetField
-        # def GetFieldNoCopy
-        # def PutField
-        # def PutFieldNoCopy
-        def IsMatchingType(self, value: "IRecordInfo") -> bool: ...
-        # def RecordCreate
-        def RecordCreateCopy(self, pvSource: hints.Incomplete) -> int: ...
-        def RecordDestroy(self, pvRecord: hints.Incomplete) -> hints.Hresult: ...
-
-
-IRecordInfo._methods_ = [
-    COMMETHOD([], HRESULT, "RecordInit", (["in"], c_void_p, "pvNew")),
-    COMMETHOD([], HRESULT, "RecordClear", (["in"], c_void_p, "pvExisting")),
-    COMMETHOD(
-        [],
-        HRESULT,
-        "RecordCopy",
-        (["in"], c_void_p, "pvExisting"),
-        (["in"], c_void_p, "pvNew"),
-    ),
-    COMMETHOD([], HRESULT, "GetGuid", (["out"], POINTER(GUID), "pguid")),
-    COMMETHOD([], HRESULT, "GetName", (["out"], POINTER(BSTR), "pbstrName")),
-    COMMETHOD([], HRESULT, "GetSize", (["out"], POINTER(ctypes.c_ulong), "pcbSize")),
-    COMMETHOD(
-        [], HRESULT, "GetTypeInfo", (["out"], POINTER(POINTER(ITypeInfo)), "ppTypeInfo")
-    ),
-    COMMETHOD(
-        [],
-        HRESULT,
-        "GetField",
-        (["in"], c_void_p, "pvData"),
-        (["in"], c_wchar_p, "szFieldName"),
-        (["out"], POINTER(VARIANT), "pvarField"),
-    ),
-    COMMETHOD(
-        [],
-        HRESULT,
-        "GetFieldNoCopy",
-        (["in"], c_void_p, "pvData"),
-        (["in"], c_wchar_p, "szFieldName"),
-        (["out"], POINTER(VARIANT), "pvarField"),
-        (["out"], POINTER(c_void_p), "ppvDataCArray"),
-    ),
-    COMMETHOD(
-        [],
-        HRESULT,
-        "PutField",
-        (["in"], ctypes.c_ulong, "wFlags"),
-        (["in"], c_void_p, "pvData"),
-        (["in"], c_wchar_p, "szFieldName"),
-        (["in"], POINTER(VARIANT), "pvarField"),
-    ),
-    COMMETHOD(
-        [],
-        HRESULT,
-        "PutFieldNoCopy",
-        (["in"], ctypes.c_ulong, "wFlags"),
-        (["in"], c_void_p, "pvData"),
-        (["in"], c_wchar_p, "szFieldName"),
-        (["in"], POINTER(VARIANT), "pvarField"),
-    ),
-    COMMETHOD(
-        [],
-        HRESULT,
-        "GetFieldNames",
-        (["in", "out"], POINTER(ctypes.c_ulong), "pcNames"),
-        (["in"], POINTER(BSTR), "rgBstrNames"),
-    ),
-    COMMETHOD([], BOOL, "IsMatchingType", (["in"], POINTER(IRecordInfo))),
-    COMMETHOD([], HRESULT, "RecordCreate"),
-    COMMETHOD(
-        [],
-        HRESULT,
-        "RecordCreateCopy",
-        (["in"], c_void_p, "pvSource"),
-        (["out"], POINTER(c_void_p), "ppvDest"),
-    ),
-    COMMETHOD([], HRESULT, "RecordDestroy", (["in"], c_void_p, "pvRecord")),
-]
-
+from comtypes.recordinfo import IRecordInfo as IRecordInfo
 
 ################################################################
 # functions
 _oleaut32 = OleDLL("oleaut32")
-
-_GetRecordInfoFromTypeInfo = _oleaut32.GetRecordInfoFromTypeInfo
-_GetRecordInfoFromTypeInfo.argtypes = [
-    POINTER(ITypeInfo),
-    POINTER(POINTER(IRecordInfo)),
-]
-_GetRecordInfoFromTypeInfo.restype = HRESULT
-
-_GetRecordInfoFromGuids = _oleaut32.GetRecordInfoFromGuids
-_GetRecordInfoFromGuids.argtypes = [
-    POINTER(GUID),
-    ULONG,
-    ULONG,
-    LCID,
-    POINTER(GUID),
-    POINTER(POINTER(IRecordInfo)),
-]
-_GetRecordInfoFromGuids.restype = HRESULT
 
 _LoadRegTypeLib = _oleaut32.LoadRegTypeLib
 _LoadRegTypeLib.argtypes = [POINTER(GUID), WORD, WORD, LCID, POINTER(POINTER(ITypeLib))]
@@ -656,30 +558,14 @@ _GetModuleFileNameW.argtypes = [HMODULE, LPWSTR, DWORD]
 _GetModuleFileNameW.restype = DWORD
 
 
-def GetRecordInfoFromTypeInfo(tinfo: ITypeInfo) -> IRecordInfo:
-    """Return an IRecordInfo pointer to the UDT described in tinfo"""
-    ri = POINTER(IRecordInfo)()
-    _GetRecordInfoFromTypeInfo(tinfo, byref(ri))
-    return ri  # type: ignore
-
-
-def GetRecordInfoFromGuids(
-    rGuidTypeLib: str, verMajor: int, verMinor: int, lcid: int, rGuidTypeInfo: str
-) -> IRecordInfo:
-    ri = POINTER(IRecordInfo)()
-    _GetRecordInfoFromGuids(
-        byref(GUID(rGuidTypeLib)),
-        verMajor,
-        verMinor,
-        lcid,
-        byref(GUID(rGuidTypeInfo)),
-        byref(ri),
-    )
-    return ri  # type: ignore
+# isort: off
+from comtypes.recordinfo import GetRecordInfoFromTypeInfo as GetRecordInfoFromTypeInfo
+from comtypes.recordinfo import GetRecordInfoFromGuids as GetRecordInfoFromGuids
+# isort: on
 
 
 def LoadRegTypeLib(
-    guid: _UnionT[str, GUID], wMajorVerNum: int, wMinorVerNum: int, lcid: int = 0
+    guid: str | GUID, wMajorVerNum: int, wMinorVerNum: int, lcid: int = 0
 ) -> ITypeLib:
     """Load a registered type library"""
     tlib = POINTER(ITypeLib)()
@@ -712,9 +598,7 @@ def UnRegisterTypeLib(
     return _UnRegisterTypeLib(byref(GUID(libID)), wVerMajor, wVerMinor, lcid, syskind)
 
 
-def RegisterTypeLib(
-    tlib: ITypeLib, fullpath: str, helpdir: Optional[str] = None
-) -> int:
+def RegisterTypeLib(tlib: ITypeLib, fullpath: str, helpdir: str | None = None) -> int:
     """Register a type library in the registry"""
     return _RegisterTypeLib(tlib, c_wchar_p(fullpath), c_wchar_p(helpdir))
 
@@ -755,7 +639,7 @@ def QueryPathOfRegTypeLib(
     return pathname.value.split("\0")[0]
 
 
-def GetModuleFileName(handle: Optional[int], maxsize: int) -> str:
+def GetModuleFileName(handle: int | None, maxsize: int) -> str:
     """Returns the fullpath of the loaded module specified by the handle.
     If the handle is NULL, returns the executable file path of the current process.
 
@@ -1370,18 +1254,11 @@ tagPARAMDESCEX._fields_ = [
 ]
 
 
-class tagSAFEARRAYBOUND(ctypes.Structure):
-    # C:/Programme/gccxml/bin/Vc71/PlatformSDK/oaidl.h 226
-    if TYPE_CHECKING:
-        cElements: int
-        lLbound: int
-    _fields_ = [
-        ("cElements", DWORD),
-        ("lLbound", LONG),
-    ]
+# isort: off
+from comtypes._safearray import tagSAFEARRAYBOUND as tagSAFEARRAYBOUND
+from comtypes._safearray import SAFEARRAYBOUND
+# isort: on
 
-
-SAFEARRAYBOUND = tagSAFEARRAYBOUND
 
 tagARRAYDESC._fields_ = [
     # C:/Programme/gccxml/bin/Vc71/PlatformSDK/oaidl.h 594

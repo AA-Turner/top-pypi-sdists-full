@@ -127,13 +127,12 @@ def test_document_bits_ignore_the_pack(family: str, doc: str, dtype, stateful: b
     even on shapes where chaining or KDA's shared prep changes the unpinned result."""
     packs = _packs(family, DOCS[doc], dtype, stateful)
     alone, packed = (_default_plans(family, packs[name][1]) for name in ("alone", "first"))
-    flipped = alone[0].pieces if doc == "chain" else alone[0].tiles_per_head > 1
+    flipped = alone[0].chain if doc == "chain" else alone[0].tiles_per_head > 1
     assert flipped and packed[0] == _default_plans(family, packs["last"][1])[0]
     assert alone[0] != packed[0], (alone, packed)
     results = {
         invariant: {
-            name: _run(family, *pack, stateful, {"backend": "warpdrive", **options})
-            for name, pack in packs.items()
+            name: _run(family, *pack, stateful, {"backend": "warpdrive", **options}) for name, pack in packs.items()
         }
         for invariant, options in ((True, INVARIANT), (False, {}))
     }
@@ -142,8 +141,7 @@ def test_document_bits_ignore_the_pack(family: str, doc: str, dtype, stateful: b
         for result, tensor in results[True][name].items():
             assert _same_bits(tensor, results[True]["alone"][result]), (name, result)
         changed = any(
-            not _same_bits(tensor, results[False]["alone"][result])
-            for result, tensor in results[False][name].items()
+            not _same_bits(tensor, results[False]["alone"][result]) for result, tensor in results[False][name].items()
         )
         assert changed == default_changes, name
 
@@ -188,43 +186,39 @@ def test_paged_calls_ignore_the_pack(family: str) -> None:
         assert changed == (family == "kda"), name
 
 
-def test_replay_calls_ignore_the_batch() -> None:
+@pytest.mark.parametrize("family", ["kda", "gdn"])
+def test_replay_calls_ignore_the_batch(family: str) -> None:
     """A request gets the same output alone or with neighbors during both prefill and replay."""
     tokens, prefill, batch = 100, 70, 40
-    inputs = _inputs("kda", tokens, torch.bfloat16, seed=5, batch=batch)
+    inputs = _inputs(family, tokens, torch.bfloat16, seed=5, batch=batch)
+    paged = paged_chunk_kda if family == "kda" else paged_chunk_gdn
+    layout = ReplayState.slot_layout(HEADS, DIM, scalar_gate=family == "gdn")
 
     def serve(requests: int, options) -> torch.Tensor:
         state_cache = torch.zeros(requests + 1, HEADS, DIM, DIM, device="cuda")
         replay = ReplayState(
-            *(
-                torch.zeros((requests + 1, *shape), device="cuda", dtype=dtype)
-                for shape, dtype in ReplayState.slot_layout(HEADS, DIM)
-            )
+            *(torch.zeros((requests + 1, *shape), device="cuda", dtype=dtype) for shape, dtype in layout)
         )
         slots = torch.arange(1, requests + 1, dtype=torch.int32, device="cuda")
         outputs = []
         with torch.no_grad():
             for start, stop in ((0, prefill), *((t, t + 1) for t in range(prefill, tokens))):
-                window = (
-                    inputs[name][:requests, start:stop] for name in ("q", "k", "v", "gate", "beta")
-                )
-                outputs.append(
-                    paged_chunk_kda(
-                        *window, state_cache, slots, kernel_options=options, replay_state=replay
-                    )
-                )
+                window = (inputs[name][:requests, start:stop] for name in ("q", "k", "v", "gate", "beta"))
+                outputs.append(paged(*window, state_cache, slots, kernel_options=options, replay_state=replay))
         return torch.cat(outputs, dim=1)[0]
 
     assert _same_bits(serve(1, INVARIANT), serve(batch, INVARIANT))
-    default = {"backend": "warpdrive"}
-    assert not _same_bits(serve(1, default), serve(batch, default))
+    if family == "kda":
+        default = {"backend": "warpdrive"}
+        assert not _same_bits(serve(1, default), serve(batch, default))
 
 
 def test_option_validation() -> None:
     inputs = _inputs("kda", 64, torch.bfloat16, seed=0)
     q, k, v, gate, beta = (inputs[name] for name in ("q", "k", "v", "gate", "beta"))
-    with pytest.raises(ValueError, match="requires kernel_options\\['backend'\\]='warpdrive'"):
-        chunk_kda(q, k, v, gate, beta, kernel_options={"batch_invariant": True})
+    auto, _ = chunk_kda(q, k, v, gate, beta, kernel_options={"batch_invariant": True})
+    explicit, _ = chunk_kda(q, k, v, gate, beta, kernel_options=INVARIANT)
+    assert _same_bits(auto, explicit)
     for split in ("split_forward", "split_backward"):
         with pytest.raises(ValueError, match="batch_invariant excludes the split schedules"):
             chunk_kda(q, k, v, gate, beta, kernel_options={**INVARIANT, split: True})
@@ -274,31 +268,28 @@ def _op_args(family: str, name: str, dtype) -> tuple:
     do, cu, scale = x["do"], cumulative_sequence_offsets([1000]), DIM**-0.5
     state, d_state = _states(1, seed=7)
     pool, slots = _states(2, seed=8)[0], torch.ones(1, dtype=torch.int32, device="cuda")
+    out = torch.empty_like(x["v"])
     if family == "gdn":
         return {
-            "fwd": (*operands, cu, False, scale),
-            "fwd_with_initial_state": (*operands, state, cu, scale),
-            "fwd_with_state": (*operands, state, cu, scale),
-            "fwd_paged": (*operands, pool, slots, None, cu, scale),
+            "fwd_paged_v2": (*operands, pool, slots, None, cu, scale, out),
             "bwd": (*operands, do, cu, False, scale),
             "bwd_with_state": (*operands, do, state, d_state, cu, scale),
         }[name]
     dtypes = "tf32+fp16" if dtype == torch.float16 else "tf32+bf16"
     return {
-        "fwd": (*operands, cu, False, scale, True, dtypes),
-        "fwd_with_initial_state": (*operands, state, cu, scale, True, dtypes),
-        "fwd_with_state": (*operands, state, cu, scale, True, False, dtypes),
-        "fwd_paged": (*operands, pool, slots, None, cu, scale, dtypes),
+        "fwd_paged_v2": (*operands, pool, slots, None, cu, scale, out, dtypes),
         "local_bwd": (*operands, do, cu, False, scale, True, dtypes),
         "bwd_with_state": (*operands, do, cu, state, d_state, scale, True, dtypes),
         "bwd_with_exit_cotangent": (*operands, do, cu, d_state, scale, True, dtypes),
     }[name]
 
 
+# The one non-paged forward op of each family takes batch_invariant explicitly (no pre-option
+# form).
 OPS = [
-    *(("kda", name) for name in ("fwd", "fwd_with_initial_state", "fwd_with_state", "fwd_paged")),
+    ("kda", "fwd_paged_v2"),
     *(("kda", name) for name in ("local_bwd", "bwd_with_state", "bwd_with_exit_cotangent")),
-    *(("gdn", name) for name in ("fwd", "fwd_with_initial_state", "fwd_with_state", "fwd_paged")),
+    ("gdn", "fwd_paged_v2"),
     *(("gdn", name) for name in ("bwd", "bwd_with_state")),
 ]
 
@@ -306,14 +297,15 @@ OPS = [
 @pytest.mark.parametrize(("family", "name"), [pytest.param(*op, id="-".join(op)) for op in OPS])
 def test_pre_option_op_calls_bind_as_before(family: str, name: str) -> None:
     """An old positional call matches an explicit False. Both flag values pass opcheck."""
-    op = getattr(torch.ops.attn_gym, f"{family}_chunk_cudnn_packed_{name}").default
+    op = getattr(torch.ops.attn_gym, f"{family}_chunk_warpdrive_packed_{name}").default
 
     def results(*extra):
         args = _op_args(family, name, torch.bfloat16)
+        if name == "fwd_paged_v2":  # writes its output rows and the pool
+            op(*args, *extra)
+            return args[10], args[5]
         out = op(*args, *extra)
-        return (out if isinstance(out, tuple) else (out,)) + (
-            (args[5],) if name == "fwd_paged" else ()
-        )
+        return out if isinstance(out, tuple) else (out,)
 
     for got, want in zip(results(), results(False), strict=True):
         assert _same_bits(got, want)
@@ -323,19 +315,30 @@ def test_pre_option_op_calls_bind_as_before(family: str, name: str) -> None:
 
 
 # Position of ``bool split`` in each no-state op's ``_op_args``.
-SPLIT_ARGS = {("kda", "fwd"): 6, ("kda", "local_bwd"): 7, ("gdn", "fwd"): 6, ("gdn", "bwd"): 7}
+SPLIT_ARGS = {("kda", "local_bwd"): 7, ("gdn", "bwd"): 7}
 
 
-@pytest.mark.parametrize(
-    ("family", "name"), [pytest.param(*op, id="-".join(op)) for op in SPLIT_ARGS]
-)
+@pytest.mark.parametrize(("family", "name"), [pytest.param(*op, id="-".join(op)) for op in SPLIT_ARGS])
 def test_ops_reject_split_with_batch_invariant(family: str, name: str) -> None:
     """Reject split and batch-invariant together, even when bypassing public option validation."""
-    op = getattr(torch.ops.attn_gym, f"{family}_chunk_cudnn_packed_{name}").default
+    op = getattr(torch.ops.attn_gym, f"{family}_chunk_warpdrive_packed_{name}").default
     args = list(_op_args(family, name, torch.bfloat16))
     args[SPLIT_ARGS[family, name]] = True
     with pytest.raises(ValueError, match="batch_invariant excludes the split schedules"):
         op(*args, True)
+
+
+@pytest.mark.parametrize("family", ["kda", "gdn"])
+def test_forward_ops_reject_split_with_batch_invariant(family: str) -> None:
+    """Each family's forward op takes ``split`` and ``batch_invariant`` explicitly."""
+    x = _inputs(family, 1000, torch.bfloat16, seed=6)
+    operands = tuple(x[n] for n in ("q", "k", "v", "gate", "beta"))
+    cu = cumulative_sequence_offsets([1000])
+    # (..., split, batch_invariant, output_final_state, [KDA precision and plan], entry_rows)
+    kda_options = (True, False, "tf32+bf16", False) if family == "kda" else ()
+    op = getattr(torch.ops.attn_gym, f"{family}_chunk_warpdrive_packed_fwd")
+    with pytest.raises(ValueError, match="batch_invariant excludes the split schedules"):
+        op(*operands, None, cu, DIM**-0.5, True, True, False, *kda_options, 0)
 
 
 @pytest.mark.parametrize("family", ["kda", "gdn"])
@@ -362,13 +365,7 @@ def test_flag_compiles_no_kernels_of_its_own(family: str) -> None:
         )
     else:
         uncut = (gdn_warmup_forward._compile_warmup_forward,)
-        # GDN launches its gradient kernel outside the warmup bundle.
-        from attn_gym.linear._delta_rule.warpdrive import gdn_bprop
-
-        uncut_backward = (
-            gdn_warmup_backward._compile_warmup_backward,
-            gdn_bprop.compile_gdn_bprop,
-        )
+        uncut_backward = (gdn_warmup_backward._compile_warmup_backward,)
         chains = (
             gdn_chain_forward._compile_chain_forward,
             gdn_chain_backward._compile_chain_backward_head,
@@ -381,9 +378,7 @@ def test_flag_compiles_no_kernels_of_its_own(family: str) -> None:
     def run(lengths, options):
         x = _inputs(family, sum(lengths), torch.bfloat16, seed=0)
         leaves = [x[n].requires_grad_() for n in ("q", "k", "v", "gate", "beta")]
-        output, _ = chunk(
-            *leaves, cu_seqlens=cumulative_sequence_offsets(lengths), kernel_options=options
-        )
+        output, _ = chunk(*leaves, cu_seqlens=cumulative_sequence_offsets(lengths), kernel_options=options)
         torch.autograd.grad(output, leaves, x["do"])
 
     # Sequence counts on both sides of the d_v split; token counts 1, a multiple of 16 and not.
@@ -455,9 +450,7 @@ def test_staged_backward_pins_exactly_when_its_forward_did(family: str, monkeypa
         assert prepared.pieces is None
         # Rebuilt from its tensors, as the context-parallel op's save_for_backward round trip does.
         saved = type(prepared.saved)._make(tuple(prepared.saved))
-        backward = prepare_backward(
-            saved, x["do"], initial, scale=prepared.scale, kernel_options=default
-        )
+        backward = prepare_backward(saved, x["do"], initial, scale=prepared.scale, kernel_options=default)
         *grads, d_initial = backward.run(d_final)
         results[name] = (*grads, d_initial[0])
         unstaged = _run(family, (x,), lengths, 0, True, options)
@@ -468,6 +461,4 @@ def test_staged_backward_pins_exactly_when_its_forward_did(family: str, monkeypa
     assert any(not _same_bits(a, b) for a, b in pairs)
     prepared = prepare(*(x[n] for n in names), kernel_options=default)
     with pytest.raises(ValueError, match="batch_invariant"):
-        prepare_backward(
-            prepared.saved, x["do"], initial, scale=prepared.scale, kernel_options=INVARIANT
-        )
+        prepare_backward(prepared.saved, x["do"], initial, scale=prepared.scale, kernel_options=INVARIANT)

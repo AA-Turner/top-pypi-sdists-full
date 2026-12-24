@@ -33,29 +33,42 @@ broken hook never wedges a turn.
 
 Decisions:
 
-- After a command inside a checkout, only a doc that differs from the last commit, or is untracked,
-  is a candidate.
-  Why: git stamps every doc it checks out with the current time, so a fresh mtime does not mean
-  somebody wrote the doc. The record of git writes is kept per working directory and cannot see
-  `git worktree add` or `git -C` run from another one, so the first command in a new worktree
-  re-padded the tables of its committed docs.
-  Evidence: measured 2026-12-23, reproduced with `git worktree add` run from another repo and from
-  the main checkout; the project's own `make test` changed no doc's bytes or mtime.
-  Reopen if: docs committed unaligned by the command that wrote them become a nuisance.
-  Test: test_a_doc_git_checked_out_into_a_new_worktree_is_left_alone
-  - Rejected: record the git write against the target directory too. It needs every way of naming a
-    target parsed, and misses git run by a script or by the harness.
-- Whether a doc differs is decided here, from its bytes and the blob ids `git ls-tree` prints.
-  Why: this runs after every command in whatever checkout the session sits in, and a git command
-  that compares content (`status`, `diff`) runs the clean filter that checkout's own config names;
-  `diff` also rewrites the index.
-  Test: test_a_checkout_s_clean_filter_is_never_run_by_the_scan
-  - Rejected: `git status` with GIT_OPTIONAL_LOCKS=0 and core.fsmonitor=false. It still runs the
-    filter.
-- The scan never fetches. Why: in a partial clone `ls-tree` asks the remote for a tree it lacks, so
-  every command would wait on the network, and a checkout's own config names the program that
-  serves the fetch. A last commit git cannot list restyles nothing.
-  Test: test_a_partial_clone_is_never_fetched_into_by_the_scan
+- After a command, a file whose content equals the last commit is not realigned. Why: mtime says a
+  file was written, never that it changed, so a `touch`, a copy or a formatter that rewrote a file
+  with the same bytes left a table diff in a document the session never edited. git also stamps
+  every file it checks out with the current time, and the record of git writes is kept per working
+  directory, so it cannot see `git worktree add` or `git -C` run from another one. Evidence:
+  reproduced with one committed document and a `touch`, and (2026-12-23) with `git worktree add` run
+  from another repo and from the main checkout. Consequence: a table written AND committed by the same
+  command is not realigned either. Write and Edit name their file, so they realign it as before.
+  Reopen if: misaligned tables reach commits by that route often enough to matter. Pinned by
+  `test_a_committed_file_only_restamped_by_a_command_is_left_alone`,
+  `test_a_doc_git_checked_out_into_a_new_worktree_is_left_alone` and
+  `test_the_edit_tools_still_realign_a_file_equal_to_its_commit`.
+- Rejected: recording the git write against the target directory too. It needs every way of naming a
+  target parsed, and misses git run by a script or by the harness.
+- Rejected: asking `git diff` or `git status` which files changed. Both run the clean filters the
+  checkout's config names, and `status` may write the index, after every shell command. Pinned by
+  `test_a_checkout_s_clean_filter_is_never_run_by_the_scan`.
+- No git call here fetches a missing object. Why: in a partial clone git gets one on demand, and
+  that starts the transport program the checkout's own config names (core.sshCommand, a remote
+  helper), here after every shell command. Evidence: with git 2.53 a marker program ran for
+  `ls-tree` on a missing tree and for `ls-files` on a missing .gitignore of a directory outside a
+  sparse checkout; GIT_NO_LAZY_FETCH=1 alone and an empty GIT_ALLOW_PROTOCOL alone each stopped
+  both. The second is for a git that does not know the first. The config read opens no object and
+  carries both all the same, so no later call has to be judged. Pinned by
+  `test_every_git_call_of_the_hook_carries_both_guards`,
+  `test_a_commit_with_missing_trees_is_not_fetched_and_nothing_is_restyled` and
+  `test_a_missing_gitignore_is_not_fetched_by_the_file_listing`.
+- A commit git cannot list is unknown, so nothing is realigned; only a branch that git says does not
+  exist yet counts as "nothing is committed". Why: the second answer realigns every file just
+  written, committed ones included, and ls-tree exits 128 for both. Consequence: in a clone that
+  lacks its trees a new table stays as written, and so does one written before the first commit
+  under a git without `show-ref --exists`. Reopen if: git can say which paths a missing tree holds.
+  Pinned by `test_a_commit_with_missing_trees_is_not_fetched_and_nothing_is_restyled`,
+  `test_a_damaged_commit_is_unknown_and_nothing_is_restyled`,
+  `test_a_git_that_cannot_say_whether_the_branch_exists_restyles_nothing` and
+  `test_before_the_first_commit_every_file_is_new`.
 """
 import hashlib
 import importlib.util
@@ -66,7 +79,6 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import NamedTuple
 
 from hook_event import PostToolUseEvent, parse_post_tool_use
 import self_improve_signals as sig
@@ -113,7 +125,6 @@ _GIT_EXCLUDES = (
     *(f"--exclude=*{suffix}/" for suffix in _SKIP_SUFFIXES),
 )
 _GIT_MD_PATHSPECS = tuple(f":(icase)*{suffix}" for suffix in _MD_SUFFIXES)
-_GIT_SYMLINK_MODE = "120000"
 
 
 def _skipped_name(name: str) -> bool:
@@ -150,6 +161,16 @@ OPT_OUT_KEY = "bitranox.reformatMdTables"
 _GIT_SCOPE_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
 
 
+def _git_env() -> dict[str, str]:
+    """The environment of every git call here: the checkout `-C` names, and never a fetch.
+
+    A partial clone fetches a missing object on demand, through whatever transport program its own
+    config names. The empty protocol list refuses every transport for a git too old to know
+    GIT_NO_LAZY_FETCH."""
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_SCOPE_VARS}
+    return {**env, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+
+
 def opted_out(directory) -> bool:
     """True when the checkout holding `directory` set `bitranox.reformatMdTables` to false.
 
@@ -157,12 +178,11 @@ def opted_out(directory) -> bool:
     an include and a global setting all count the way git counts them. Any failure - no git, not a
     checkout, a timeout - answers False: the formatter stays on unless the owner said otherwise.
     """
-    env = {k: v for k, v in os.environ.items() if k not in _GIT_SCOPE_VARS}
     try:
         done = subprocess.run(
             ["git", "-C", str(directory), "config", "--bool", "--get", OPT_OUT_KEY],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=5, env=env, check=False,
+            timeout=5, env=_git_env(), check=False,
         )
     except (OSError, subprocess.SubprocessError, ValueError):
         return False
@@ -253,13 +273,14 @@ def _markdown_paths_from_a_command(event: PostToolUseEvent) -> list[str]:
 
     Rather than parse the command, which cannot see a path built at runtime, look
     at what actually changed: markdown under the working directory whose mtime
-    falls inside the window this command ran in. Reformatting is idempotent, so
-    catching a neighbouring file costs nothing.
+    falls inside the window this command ran in. mtime says a file was written, not
+    that anything in it changed, so inside a checkout a file whose content equals the
+    last commit is dropped (`_Committed`): nobody edited it, and realigning it would
+    leave a diff the session did not make.
 
     Which files are candidates: inside a git checkout, the ones git lists (tracked,
     plus untracked that no .gitignore, info/exclude or global excludes file
-    ignores), read from the index in milliseconds instead of a directory walk, minus
-    those that equal the last commit: a doc git itself checked out is nobody's edit.
+    ignores), read from the index in milliseconds instead of a directory walk.
     Outside a checkout, a walk bounded by `_BASH_SCAN_BUDGET_SECONDS`. Both skip
     the cache, dependency and temp trees in `_SKIP_DIRS` even where nothing ignores
     them, and the walk also skips a directory holding a CACHEDIR.TAG.
@@ -289,18 +310,16 @@ def _markdown_paths_from_a_command(event: PostToolUseEvent) -> list[str]:
     git_rewrite = _last_git_rewrite(raw_cwd)
     listed = _git_listed_markdown(cwd)
     candidates = listed if listed is not None else _walked_markdown(cwd)
-    committed: dict[Path, _Committed] | None = None if listed is not None else {}
+    committed = _Committed(cwd) if listed is not None else None
     found: list[str] = []
     for path in candidates:
+        # Dropping untouched files BEFORE the cap counts, or a copy that restamps a whole docs tree
+        # uses the cap up and the one edited file is never reached.
         if len(found) >= _BASH_FILE_CAP:
             break
         if not _just_written(path, cutoff=cutoff, git_rewrite=git_rewrite):
             continue
-        if committed is None:  # asked once, and only when some file is fresh
-            committed = _committed_markdown(cwd)
-            if committed is None:
-                return []
-        if path not in committed or not _equals_commit(path, committed[path]):
+        if committed is None or not committed.holds(path):
             found.append(str(path))
     return found
 
@@ -316,10 +335,96 @@ def _just_written(path: Path, *, cutoff: float, git_rewrite: float | None) -> bo
     return git_rewrite is None or mtime > git_rewrite
 
 
+class _Committed:
+    """What the last commit holds below a directory, asked of git once and only when needed.
+
+    Compared by blob id instead of `git diff` or `git status`: those run the clean filters a
+    checkout's own config names, and `status` may rewrite the index, after every shell command.
+    """
+
+    def __init__(self, cwd: Path, *, budget: float = _BASH_SCAN_BUDGET_SECONDS) -> None:
+        self._cwd = cwd
+        self._budget = budget
+        self._deadline: float | None = None
+        self._blobs: dict[str, str] | None = None
+
+    def holds(self, path: Path) -> bool:
+        """True when `path` needs no realigning: its content is the committed one, or that could
+        not be told (git did not answer, or a mass restamp used up the time for reading files).
+        A link is judged by the file it leads to, since that is the file a rewrite changes."""
+        if self._deadline is None:
+            self._blobs = self._read_blobs()
+            self._deadline = time.monotonic() + self._budget
+        if self._blobs is None or time.monotonic() >= self._deadline:
+            return True
+        blob = self._blobs.get(self._name(path))
+        if blob is None:
+            return False
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return False
+        # The second form is a checkout that converts line endings: LF in the commit, CRLF on disk.
+        return blob in (_blob_id(data, blob), _blob_id(data.replace(b"\r\n", b"\n"), blob))
+
+    def _name(self, path: Path) -> str:
+        """`path` as git names it below the directory; an unusable link is a name git lacks."""
+        try:
+            if path.is_symlink():
+                return path.resolve(strict=True).relative_to(self._cwd.resolve()).as_posix()
+            return path.relative_to(self._cwd).as_posix()
+        except (OSError, RuntimeError, ValueError):
+            return ""
+
+    def _read_blobs(self) -> dict[str, str] | None:
+        """Blob id by name for every markdown file in HEAD; {} before the first commit, None when
+        git could not list it (no answer, or a tree this clone does not have)."""
+        done = _git_answer(self._cwd, "ls-tree", "-r", "-z", "HEAD")
+        if done is None:
+            return None
+        if done.returncode != 0:
+            return {} if _has_no_commit_yet(self._cwd) else None
+        blobs: dict[str, str] = {}
+        for entry in done.stdout.split(b"\0"):
+            head, _, raw = entry.partition(b"\t")
+            name = os.fsdecode(raw)
+            if name.lower().endswith(_MD_SUFFIXES):
+                blobs[name] = head.split()[-1].decode("ascii")
+        return blobs
+
+
+def _git_answer(cwd: Path, *arguments: str) -> subprocess.CompletedProcess[bytes] | None:
+    """What git says about the checkout at `cwd`, or None when it did not answer in time."""
+    try:
+        return subprocess.run(["git", "-C", str(cwd), *arguments], capture_output=True,
+                              timeout=_GIT_LIST_TIMEOUT_SECONDS, env=_git_env(), check=False)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def _has_no_commit_yet(cwd: Path) -> bool:
+    """True only when git says HEAD is on a branch that does not exist yet.
+
+    `ls-tree` exits 128 for that and for every failure alike, and `rev-parse --verify` exits 1 for a
+    damaged branch too. `show-ref --exists` keeps them apart: 2 is missing, 1 is a failed lookup. A
+    git without that option exits 129, which counts as "cannot tell"."""
+    head = _git_answer(cwd, "symbolic-ref", "--quiet", "HEAD")
+    if head is None or head.returncode != 0:
+        return False
+    branch = _git_answer(cwd, "show-ref", "--exists", os.fsdecode(head.stdout.rstrip(b"\r\n")))
+    return branch is not None and branch.returncode == 2
+
+
+def _blob_id(data: bytes, like: str) -> str:
+    """The id git gives `data` as a blob, in the hash the repository uses (seen from `like`)."""
+    digest = hashlib.sha256 if len(like) == 64 else hashlib.sha1
+    return digest(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+
+
 def _git_listed_markdown(cwd: Path) -> list[Path] | None:
     """Markdown under `cwd` that git lists: tracked, plus untracked and not ignored.
 
-    None when `cwd` is not inside a git checkout (git exits 128, or there is no git), which sends
+    None when `cwd` is not inside a git checkout (git says so, or there is no git), which sends
     the caller to the bounded walk. Any other failure, a timeout included, is [] rather than None:
     a checkout git cannot list is not one to walk by hand after every command.
 
@@ -327,15 +432,21 @@ def _git_listed_markdown(cwd: Path) -> list[Path] | None:
     longer lists. A tracked file inside a skipped directory is dropped here, because `--exclude`
     only shapes the untracked listing.
     """
+    # core.fsmonitor may name a program in the checkout's own config, and listing untracked files
+    # would run it after every shell command in whatever checkout the session sits in.
+    command = ["git", "-c", "core.fsmonitor=false", "-C", str(cwd), "ls-files", "-z", "--cached",
+               "--others", "--exclude-standard", *_GIT_EXCLUDES, "--", *_GIT_MD_PATHSPECS]
     try:
-        done = _run_git(cwd, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-                        *_GIT_EXCLUDES, "--", *_GIT_MD_PATHSPECS)
+        done = subprocess.run(command, capture_output=True, timeout=_GIT_LIST_TIMEOUT_SECONDS,
+                              env=_git_env(), check=False)
     except FileNotFoundError:
         return None
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
     if done.returncode == 128:
-        return None
+        # 128 is also a checkout git failed to list, such as a refused fetch in an older git.
+        inside = _git_answer(cwd, "rev-parse", "--is-inside-work-tree")
+        return [] if inside is not None and inside.stdout.strip() == b"true" else None
     if done.returncode != 0:
         return []
     listed: list[Path] = []
@@ -347,69 +458,6 @@ def _git_listed_markdown(cwd: Path) -> list[Path] | None:
             continue
         listed.append(cwd / relative)
     return listed
-
-
-def _run_git(cwd: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
-    """Run a git command that lists, and only lists: see the module's Decisions on content."""
-    env = {k: v for k, v in os.environ.items() if k not in _GIT_SCOPE_VARS}
-    env["GIT_NO_LAZY_FETCH"] = "1"
-    env["GIT_ALLOW_PROTOCOL"] = ""  # a git too old for the line above may still use no transport
-    # core.fsmonitor may name a program in the checkout's own config, and listing untracked files
-    # would run it after every shell command in whatever checkout the session sits in.
-    return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(cwd), *arguments],
-                          capture_output=True, timeout=_GIT_LIST_TIMEOUT_SECONDS, env=env, check=False)
-
-
-class _Committed(NamedTuple):
-    """One entry of the last commit."""
-
-    mode: str
-    blob: str
-
-
-def _committed_markdown(cwd: Path) -> dict[Path, _Committed] | None:
-    """What the last commit holds for each markdown file under `cwd`; None when git cannot say.
-
-    Empty before the first commit. git exits 128 there and for a commit whose trees are missing
-    alike, so whether HEAD names a commit decides which of the two it is.
-    """
-    try:
-        done = _run_git(cwd, "ls-tree", "-r", "-z", "HEAD")
-        if done.returncode == 128 and _run_git(cwd, "rev-parse", "--verify", "-q", "HEAD").returncode == 0:
-            return None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    if done.returncode not in (0, 128):
-        return None
-    entries: dict[Path, _Committed] = {}
-    for raw in done.stdout.split(b"\0"):
-        head, _, name = raw.partition(b"\t")
-        if name.lower().endswith(tuple(s.encode() for s in _MD_SUFFIXES)):
-            mode, _, blob = head.decode("ascii").split(" ")
-            entries[cwd / os.fsdecode(name)] = _Committed(mode, blob)
-    return entries
-
-
-def _equals_commit(path: Path, committed: _Committed) -> bool:
-    """True when the file holds what the last commit holds, so no command wrote anything new.
-
-    A checkout with core.autocrlf holds CRLF where the commit holds LF, so that form counts too. A
-    tracked symlink is never a target of its own: the file it names is listed itself.
-    """
-    if committed.mode == _GIT_SYMLINK_MODE:
-        return True
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return False  # the caller's own read reports it
-    return committed.blob in (_blob_id(data, len(committed.blob)),
-                              _blob_id(data.replace(b"\r\n", b"\n"), len(committed.blob)))
-
-
-def _blob_id(data: bytes, digits: int) -> str:
-    """git's id for a file holding `data`; `digits` tells a SHA-1 repository from a SHA-256 one."""
-    algorithm = "sha1" if digits == 40 else "sha256"
-    return hashlib.new(algorithm, b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
 def _walked_markdown(cwd: Path, *, budget: float = _BASH_SCAN_BUDGET_SECONDS) -> Iterator[Path]:

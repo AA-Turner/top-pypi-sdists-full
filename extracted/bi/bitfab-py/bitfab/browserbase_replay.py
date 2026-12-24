@@ -2,17 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 from typing import Any
 from urllib.parse import urlsplit
 
 from bitfab.browserbase_cdp import (
+    EXTENSION_URL,
     BrowserTarget,
     BrowserTargets,
     CdpConnection,
     CdpError,
     Commands,
 )
-from bitfab.browserbase_recorder import read_page, run_beside_page
+from bitfab.browserbase_recorder import WORLD_NAME, read_page, run_beside_page
 from bitfab.browserbase_web_data import (
     MAX_LISTED_REQUESTS,
     RECORDED_TYPES,
@@ -73,6 +75,9 @@ class ReplayBrowser:
         self.unrecorded: list[dict[str, Any]] = []
         self.unrecorded_count = 0
         self.started_from = "blank"
+        self._reached = False
+        self._worlds: list[dict[str, Any]] = []
+        self._globals_before: dict[str, set[str]] = {}
 
     def _commands(self, target: BrowserTarget) -> Commands:
         commands: Commands = [
@@ -109,6 +114,60 @@ class ReplayBrowser:
         self._responses.step_running = True
         self.unrecorded.clear()
         self.unrecorded_count = 0
+        for target in self._targets.pages():
+            with contextlib.suppress(CdpError):
+                self._globals_before[target.session] = await self._globals(target)
+        self._reached = False
+
+    async def mark_pages(self, marker: str) -> None:
+        assert self._connection is not None
+        await self._connection.send("Target.getTargets")
+        await self._targets.prepared()
+        await self._on_pages(
+            f"Object.defineProperty(globalThis, '{marker}', "
+            "{ value: true, configurable: true }) && true"
+        )
+
+    async def unmark_pages(self, marker: str) -> None:
+        await self._on_pages(f"delete globalThis['{marker}']")
+
+    async def _on_pages(self, expression: str) -> None:
+        assert self._connection is not None
+        for target in self._targets.pages():
+            await self._connection.send(
+                "Runtime.evaluate", {"expression": expression}, target.session
+            )
+
+    async def was_reached(self) -> bool:
+        try:
+            for target in self._targets.pages():
+                if self._reached or await self._was_touched(target):
+                    return True
+        except CdpError:
+            return True
+        return self._reached
+
+    async def _was_touched(self, target: BrowserTarget) -> bool:
+        assert self._connection is not None
+        before = self._globals_before.get(target.session)
+        if before is None or await self._globals(target) - before:
+            return True
+        self._worlds.clear()
+        await self._connection.send("Runtime.enable", session=target.session)
+        await self._connection.send("Runtime.disable", session=target.session)
+        return any(_made_by_another_client(world) for world in self._worlds)
+
+    async def _globals(self, target: BrowserTarget) -> set[str]:
+        assert self._connection is not None
+        answer = await self._connection.send(
+            "Runtime.evaluate",
+            {
+                "expression": "Object.getOwnPropertyNames(globalThis)",
+                "returnByValue": True,
+            },
+            target.session,
+        )
+        return set(answer["result"].get("value") or [])
 
     async def close(self) -> None:
         if self._connection is not None:
@@ -207,11 +266,15 @@ class ReplayBrowser:
     def _on_event(
         self, method: str, params: dict[str, Any], session: str | None
     ) -> None:
-        if method.startswith("Target."):
+        if method == "Runtime.executionContextCreated":
+            self._worlds.append(params["context"])
+        elif method.startswith("Target."):
+            self._reached = True
             self._targets.on_event(method, params)
         elif method == "Page.loadEventFired":
             self._loaded.set()
         elif method == "Fetch.requestPaused" and self._connection is not None:
+            self._reached = True
             self._last_request = asyncio.get_running_loop().time()
             self._connection.spawn(self._answer(params, session))
 
@@ -265,6 +328,14 @@ class ReplayBrowser:
                     listed["bodySkipped"] = True
                 self.unrecorded.append(listed)
         return "Fetch.failRequest", {"errorReason": "BlockedByClient"}
+
+
+def _made_by_another_client(world: dict[str, Any]) -> bool:
+    return (
+        not (world.get("auxData") or {}).get("isDefault")
+        and world.get("name") != WORLD_NAME
+        and not str(world.get("origin")).startswith(EXTENSION_URL)
+    )
 
 
 def _fulfilled(

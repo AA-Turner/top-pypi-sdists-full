@@ -29,6 +29,8 @@ class ZhihuAnswerInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    requireFields: NotRequired[list[Literal["updatedUtc"] | str]]
+    """Optional; omit it and routing is unchanged. Name the output fields this request must be able to return, for example `updatedUtc`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. A named field can still be absent on an answer that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
 
@@ -44,6 +46,10 @@ class ZhihuProfileInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    requireFields: NotRequired[
+        list[Literal["gender", "ipLocation", "organization"] | str]
+    ]
+    """Optional; omit it and routing is unchanged. Name the output fields this request must be able to return, for example `ipLocation`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. A named field can still be absent on a user that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     userToken: Required[str]
@@ -75,7 +81,7 @@ class ZhihuQuestionAnswersInput(TypedDict, total=False):
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     limit: NotRequired[int]
-    """Number of answers requested on the first page. Pagination is not supported. Default: 5."""
+    """Number of answers requested on the first page. Fewer can come back, even when the question has more. Pagination is not supported. Default: 5."""
     order: NotRequired[Literal["default", "updated"]]
     """Answer ordering: default ranking or recently updated. Default: default."""
     preferLatencyUnderMs: NotRequired[int]
@@ -105,6 +111,8 @@ class ZhihuSearchArticlesInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     query: Required[str]
     """Search keyword."""
+    requireFields: NotRequired[list[Literal["text", "updatedUtc"] | str]]
+    """Optional; omit it and routing is unchanged. Name the output fields this request must be able to return, for example `text`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. A named field can still be absent on an article that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     searchHashId: NotRequired[str]
     """Search hash identifier returned in the previous response. Default: ."""
     showAllTopics: NotRequired[int]
@@ -177,7 +185,7 @@ class ZhihuAnswerData(BaseModel):
     updated_utc: float | None = Field(
         default=None,
         alias="updatedUtc",
-        description="Last update UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="Last update UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Null when the serving source does not report it.",
     )
     url: str = Field(
         description="Canonical answer URL. Populated whenever the provider has data for the entity."
@@ -191,7 +199,8 @@ class ZhihuProfileData(BaseModel):
     articles: int | None = Field(default=None, description="Published article count.")
     followers: int | None = Field(default=None, description="Follower count.")
     gender: int | None = Field(
-        default=None, description="Gender code reported by Zhihu."
+        default=None,
+        description="Gender code reported by Zhihu. Null when the serving source does not report it.",
     )
     headline: str | None = Field(
         default=None,
@@ -207,14 +216,15 @@ class ZhihuProfileData(BaseModel):
     ip_location: str | None = Field(
         default=None,
         alias="ipLocation",
-        description="IP location label reported by Zhihu.",
+        description="IP location label reported by Zhihu. Null when the serving source does not report it.",
     )
     name: str | None = Field(
         default=None,
         description="Display name. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     organization: bool | None = Field(
-        default=None, description="Whether this is an organization profile."
+        default=None,
+        description="Whether this is an organization profile. Null when the serving source does not report it.",
     )
     url: str = Field(
         description="Canonical profile URL. Populated whenever the provider has data for the entity."
@@ -396,7 +406,7 @@ class ZhihuSearchArticlesArticle(BaseModel):
     )
     text: str | None = Field(
         default=None,
-        description="Full body text of the article, with HTML markup stripped.",
+        description="Full body text of the article, with HTML markup stripped. Null when the serving source returns only the excerpt; name `text` in `requireFields` to reach one that returns it.",
     )
     title: str | None = Field(
         default=None,
@@ -405,7 +415,7 @@ class ZhihuSearchArticlesArticle(BaseModel):
     updated_utc: float | None = Field(
         default=None,
         alias="updatedUtc",
-        description="Last update UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="Last update UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Null when the serving source does not report it.",
     )
     url: str = Field(
         description="Canonical article URL. Populated whenever the provider has data for the entity."
@@ -483,7 +493,8 @@ class ZhihuNamespace:
         """Zhihu Question Answers
 
         List the first page of public answers to a Zhihu question with normalized
-        authors and engagement data. Pagination is not supported.
+        authors and engagement data. It can return fewer answers than requested,
+        even when the question has more. Pagination is not supported.
 
         Example:
             res = client.zhihu.question_answers(limit=5, order="default", questionId="37811449")
@@ -502,7 +513,8 @@ class ZhihuNamespace:
         """Zhihu Article Search
 
         Search public Zhihu articles by keyword with normalized author and
-        engagement data.
+        engagement data. Each article comes with its full text or, when that is not
+        available, with an excerpt only.
 
         Example:
             res = client.zhihu.search_articles(limit="20", query="deepseek", showAllTopics=0)
@@ -583,7 +595,8 @@ class AsyncZhihuNamespace:
         """Zhihu Question Answers
 
         List the first page of public answers to a Zhihu question with normalized
-        authors and engagement data. Pagination is not supported.
+        authors and engagement data. It can return fewer answers than requested,
+        even when the question has more. Pagination is not supported.
 
         Example:
             res = client.zhihu.question_answers(limit=5, order="default", questionId="37811449")
@@ -602,7 +615,8 @@ class AsyncZhihuNamespace:
         """Zhihu Article Search
 
         Search public Zhihu articles by keyword with normalized author and
-        engagement data.
+        engagement data. Each article comes with its full text or, when that is not
+        available, with an excerpt only.
 
         Example:
             res = client.zhihu.search_articles(limit="20", query="deepseek", showAllTopics=0)

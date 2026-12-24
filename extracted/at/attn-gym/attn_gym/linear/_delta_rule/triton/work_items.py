@@ -45,6 +45,8 @@ import torch
 import triton
 import triton.language as tl
 
+from attn_gym.utils import next_power_of_2
+
 CHUNK_SIZE = 64
 
 
@@ -109,13 +111,15 @@ def plan_work_items_kernel(
     not fit.
     """
     total = tl.zeros((), dtype=tl.int64)
-    for r_id in range(R):
-        total += (tl.load(bounds + 2 * r_id + 1) - tl.load(bounds + 2 * r_id) + BT - 1) // BT
-    row = 0
+    for r_id in range(tl.full((), 0, tl.int64), R):
+        start = tl.load(bounds + 2 * r_id).to(tl.int64)
+        stop = tl.load(bounds + 2 * r_id + 1).to(tl.int64)
+        total += (stop - start + BT - 1) // BT
+    row = tl.zeros((), dtype=tl.int64)
     offset = tl.zeros((), dtype=tl.int64)
-    for r_id in range(R):
-        start = tl.load(bounds + 2 * r_id)
-        length = tl.load(bounds + 2 * r_id + 1) - start
+    for r_id in range(tl.full((), 0, tl.int64), R):
+        start = tl.load(bounds + 2 * r_id).to(tl.int64)
+        length = tl.load(bounds + 2 * r_id + 1).to(tl.int64) - start
         chunks = (length + BT - 1) // BT
         for share in range(BUDGET):
             lo = tl.maximum(share * total // BUDGET, offset) - offset
@@ -147,9 +151,7 @@ def plan_work_items(bounds: torch.Tensor, budget: int) -> tuple[torch.Tensor, to
     width = budget + ranges
     work = torch.empty(width, 4, dtype=torch.int32, device=bounds.device)
     range_ids = torch.empty(width, dtype=torch.int32, device=bounds.device)
-    plan_work_items_kernel[(1,)](
-        bounds, work, range_ids, ranges, budget, width, BT=CHUNK_SIZE, num_warps=1
-    )
+    plan_work_items_kernel[(1,)](bounds, work, range_ids, ranges, budget, width, BT=CHUNK_SIZE, num_warps=1)
     return work, range_ids
 
 
@@ -244,7 +246,7 @@ def compose_work_items(
         range_ids,
         out,
         W=width,
-        W_PADDED=triton.next_power_of_2(width),
+        W_PADDED=next_power_of_2(width),
         REVERSE=reverse,
         H=heads,
         V=value_dim,

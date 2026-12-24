@@ -17,6 +17,7 @@ PLACEHOLDER_TOOL_RESULT = json.dumps(
 )
 
 MAX_ARGUMENTS_SHOWN = 1000
+MAX_RECORDED_CALLS_SHOWN = 10
 
 UNRECORDED_TOOLS_KEY = "bitfab.unrecorded_tools"
 
@@ -38,20 +39,40 @@ def placeholder_when_unrecorded(
 
 
 def shown_arguments(arguments: Any) -> str:
-    text = json.dumps(to_json_safe(arguments), ensure_ascii=False, default=str)
+    return _shortened(
+        json.dumps(to_json_safe(arguments), ensure_ascii=False, default=str)
+    )
+
+
+def _shortened(text: str) -> str:
     if len(text) <= MAX_ARGUMENTS_SHOWN:
         return text
     return f"{text[:MAX_ARGUMENTS_SHOWN]}..."
 
 
+def recorded_calls_description(recorded: list[str] | None) -> str:
+    if recorded is None:
+        return "No recorded call of this tool is left to answer it."
+    if not recorded:
+        return "The recording has no call of this tool to match."
+    distinct = list(dict.fromkeys(recorded))
+    shown = ", ".join(_shortened(text) for text in distinct[:MAX_RECORDED_CALLS_SHOWN])
+    hidden = len(distinct) - MAX_RECORDED_CALLS_SHOWN
+    more = f", and {hidden} more" if hidden > 0 else ""
+    return f"The recorded calls of this tool had the arguments {shown}{more}."
+
+
 def no_recorded_result(
-    framework: str, tool_name: str, call_number: int, arguments: Any
+    framework: str,
+    tool_name: str,
+    call_number: int,
+    arguments: Any,
+    recorded: list[str] | None,
 ) -> str:
     return (
         f'No recorded {framework} tool result for "{tool_name}" at call '
-        f"{call_number} with the arguments {shown_arguments(arguments)}: they were "
-        "never recorded, and no other recorded answer is left. The live tool was "
-        "not run."
+        f"{call_number} with the arguments {shown_arguments(arguments)}. "
+        f"{recorded_calls_description(recorded)} The live tool was not run."
     )
 
 

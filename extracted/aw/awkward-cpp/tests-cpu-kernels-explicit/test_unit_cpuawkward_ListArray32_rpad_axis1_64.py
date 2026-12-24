@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -15,6 +15,52 @@ import pytest
 from awkward_cpp.cpu_kernels import lib
 
 def test_unit_cpuawkward_ListArray32_rpad_axis1_64_1():
+    toindex = [123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    tostarts = [123]
+    tostarts = (ctypes.c_int32*len(tostarts))(*tostarts)
+    tostops = [123]
+    tostops = (ctypes.c_int32*len(tostops))(*tostops)
+    fromstarts = [5]
+    fromstarts = (ctypes.c_int32*len(fromstarts))(*fromstarts)
+    fromstops = [2]
+    fromstops = (ctypes.c_int32*len(fromstops))(*fromstops)
+    length = 1
+    target = 2
+    funcC = getattr(lib, 'awkward_ListArray32_rpad_axis1_64')
+    ret_pass = funcC(toindex, fromstarts, fromstops, tostarts, tostops, target, length)
+    pytest_toindex = [-1, -1]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    pytest_tostarts = [0]
+    assert tostarts[:len(pytest_tostarts)] == pytest.approx(pytest_tostarts)
+    pytest_tostops = [2]
+    assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_2():
+    toindex = [123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    tostarts = [123]
+    tostarts = (ctypes.c_int32*len(tostarts))(*tostarts)
+    tostops = [123]
+    tostops = (ctypes.c_int32*len(tostops))(*tostops)
+    fromstarts = [2147483647]
+    fromstarts = (ctypes.c_int32*len(fromstarts))(*fromstarts)
+    fromstops = [-2147483648]
+    fromstops = (ctypes.c_int32*len(fromstops))(*fromstops)
+    length = 1
+    target = 2
+    funcC = getattr(lib, 'awkward_ListArray32_rpad_axis1_64')
+    ret_pass = funcC(toindex, fromstarts, fromstops, tostarts, tostops, target, length)
+    pytest_toindex = [-1, -1]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    pytest_tostarts = [0]
+    assert tostarts[:len(pytest_tostarts)] == pytest.approx(pytest_tostarts)
+    pytest_tostops = [2]
+    assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_3():
     toindex = []
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = []
@@ -37,7 +83,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_1():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_2():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_4():
     toindex = []
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = []
@@ -60,7 +106,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_2():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_3():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_5():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123, 123]
@@ -83,7 +129,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_3():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_4():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_6():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123, 123]
@@ -106,7 +152,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_4():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_5():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_7():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123, 123]
@@ -129,7 +175,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_5():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_6():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_8():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123]
@@ -152,7 +198,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_6():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_7():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_9():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123, 123]
@@ -175,7 +221,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_7():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_8():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_10():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123, 123]
@@ -198,7 +244,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_8():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_9():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_11():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123]
@@ -221,7 +267,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_9():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_10():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_12():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123, 123]
@@ -244,7 +290,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_10():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_11():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_13():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123]
@@ -267,7 +313,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_11():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_12():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_14():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123, 123]
@@ -290,7 +336,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_12():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_13():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_15():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123, 123]
@@ -313,7 +359,7 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_13():
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 
-def test_unit_cpuawkward_ListArray32_rpad_axis1_64_14():
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_16():
     toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
     toindex = (ctypes.c_int64*len(toindex))(*toindex)
     tostarts = [123, 123, 123, 123]
@@ -333,6 +379,29 @@ def test_unit_cpuawkward_ListArray32_rpad_axis1_64_14():
     pytest_tostarts = [0, 4, 5, 7]
     assert tostarts[:len(pytest_tostarts)] == pytest.approx(pytest_tostarts)
     pytest_tostops = [4, 5, 7, 10]
+    assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray32_rpad_axis1_64_17():
+    toindex = [123, 123, 123, 123, 123, 123, 123, 123, 123]
+    toindex = (ctypes.c_int64*len(toindex))(*toindex)
+    tostarts = [123, 123, 123]
+    tostarts = (ctypes.c_int32*len(tostarts))(*tostarts)
+    tostops = [123, 123, 123]
+    tostops = (ctypes.c_int32*len(tostops))(*tostops)
+    fromstarts = [2, 0, 4]
+    fromstarts = (ctypes.c_int32*len(fromstarts))(*fromstarts)
+    fromstops = [5, 0, 6]
+    fromstops = (ctypes.c_int32*len(fromstops))(*fromstops)
+    target = 3
+    length = 3
+    funcC = getattr(lib, 'awkward_ListArray32_rpad_axis1_64')
+    ret_pass = funcC(toindex, fromstarts, fromstops, tostarts, tostops, target, length)
+    pytest_toindex = [2, 3, 4, -1, -1, -1, 4, 5, -1]
+    assert toindex[:len(pytest_toindex)] == pytest.approx(pytest_toindex)
+    pytest_tostarts = [0, 3, 6]
+    assert tostarts[:len(pytest_tostarts)] == pytest.approx(pytest_tostarts)
+    pytest_tostops = [3, 6, 9]
     assert tostops[:len(pytest_tostops)] == pytest.approx(pytest_tostops)
     assert not ret_pass.str
 

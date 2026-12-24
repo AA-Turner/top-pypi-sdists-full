@@ -172,7 +172,7 @@ def data_from_idata(idata: DataTree, group: str) -> pd.DataFrame:
     if isinstance(data.index, pd.DatetimeIndex) and data.index.freq is None:
         # A round-trip through the inference data drops the frequency, which the data
         # preprocessor warns about and the forecast index needs.
-        data.index.freq = pd.DatetimeIndex(data.index, freq="infer").freq
+        data.index = pd.DatetimeIndex(data.index, freq="infer")
 
     return data
 
@@ -195,12 +195,10 @@ def exog_from_idata(ss_mod: "PyMCStateSpace", idata: DataTree, group: str) -> di
     exog : dict mapping str to dict
         One ``pm.Data`` keyword mapping per exogenous variable, omitting any the group does not
         hold.
-
-    Raises
-    ------
-    ValueError
-        If ``idata`` has no group named ``group``.
     """
+    if not ss_mod.data_names:
+        return {}
+
     variables = _require_group(idata, group).data_vars
 
     recovered: dict[str, dict] = {}

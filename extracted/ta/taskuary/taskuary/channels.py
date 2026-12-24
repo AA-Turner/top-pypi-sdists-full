@@ -1666,7 +1666,7 @@ def _teams_text(content):
     content = content or ''
     if not re.search(r'<li\b', content, re.I):
         return _clean(content)
-    tags = re.compile(r'<(/?)(ul|ol|li)\b[^>]*>\s*', re.I)
+    tags = re.compile(r'''<(/?)(ul|ol|li)\b(?:[^>"']|"[^"]*"|'[^']*')*>\s*''', re.I)
     counts = {}
     # Without a start, a reversed list begins at its direct child count.
     if 'reversed' in content.lower():
@@ -1681,8 +1681,14 @@ def _teams_text(content):
                 counts[m.start()] = 0
 
     stack = []
-    def ordinal(tag, key, default):
-        value = _attr(tag, key)
+    # Consume quoted values whole so a title cannot supply list attributes.
+    attrs = re.compile(r'''(?i)"[^"]*"|'[^']*'|\s(start|value|reversed)(?=[\s=>])''')
+    def list_attrs(tag):
+        return {m[1].lower(): m.start() for m in attrs.finditer(tag) if m[1]}
+
+    def ordinal(tag, positions, key, default):
+        if key not in positions: return default
+        value = _attr(tag[positions[key]:], key)
         return int(value) if re.fullmatch(r'[+-]?[0-9]{1,10}', value) else default
 
     def marker(match):
@@ -1693,15 +1699,15 @@ def _teams_text(content):
             elif tag == 'ul':
                 stack.append(None)
             else:
-                # Skip quoted values when looking for the boolean attribute.
-                reverse = counts and any(m[1] for m in re.finditer(r'''(?i)"[^"]*"|'[^']*'|(\sreversed(?=[\s=>]))''', match[0]))
-                start = ordinal(match[0], 'start', counts[match.start()] if reverse else 1)
+                positions = list_attrs(match[0])
+                reverse = 'reversed' in positions
+                start = ordinal(match[0], positions, 'start', counts[match.start()] if reverse else 1)
                 stack.append((start, -1 if reverse else 1))
             return '\n'
         if closing: return ''
         if not stack or stack[-1] is None: return '\n- '
         number, step = stack[-1]
-        number = ordinal(match[0], 'value', number)
+        number = ordinal(match[0], list_attrs(match[0]), 'value', number)
         stack[-1] = (number + step, step)
         return f'\n{number}. '
     return _clean(tags.sub(marker, content))
@@ -1733,7 +1739,11 @@ def ingest_teams_chats(store, upn: str, tok: str, since, llm=None, file_only=Fal
     for m in sorted(reversed(feed), key=lambda m: m.get('createdDateTime') or ''):
         if state is not None and m.get('chatId'): seen[m['chatId']] = max(seen.get(m['chatId']) or '', m.get('createdDateTime') or '')
         user = (m.get('from') or {}).get('user') or {}
-        body = _teams_text((m.get('body') or {}).get('content'))
+        source = m.get('body') or {}
+        content = source.get('content') or ''
+        plain = (source.get('contentType') or '').lower() == 'text'
+        raw_html = '' if plain else content
+        body = content.strip() if plain else _teams_text(raw_html)
         # Deleted at the source. Teams' delta reports it (mail's plain $top list does not, so
         # the mailbox side of this needs a delta migration before it can say the same). If we
         # already carry the row, say so on it rather than leaving a message on the Timeline that
@@ -1748,8 +1758,7 @@ def ingest_teams_chats(store, upn: str, tok: str, since, llm=None, file_only=Fal
         from . import agentchannels
         if cid and agentchannels.bound(store, 'teams', cid):
             addr_ = _graph_user(tok, user['id'], users)[1]
-            raw_ = (m.get('body') or {}).get('content') or ''
-            def media(raw_=raw_):
+            def media(raw_=raw_html):
                 from .messengers import _files
                 got = hosted_images(tok, raw_)
                 return _files(got, ['picture'] * (len(set(_HOSTED.findall(raw_))) - len(got)))
@@ -1761,7 +1770,6 @@ def ingest_teams_chats(store, upn: str, tok: str, since, llm=None, file_only=Fal
         name = user.get('displayName') or name
         # fetched BEFORE triage, like the mail path: the classifier has to see the screenshot
         # to judge it, and afterwards is too late
-        raw_html = (m.get('body') or {}).get('content') or ''
         atts = hosted_images(tok, raw_html, where=topic or f'chat with {name}')
         # a picture we could not FETCH must not vanish silently the way it used to. Graph
         # refuses hostedContents unless the app registration carries ChatMessage.Read.All, and
@@ -1795,7 +1803,7 @@ def ingest_teams_chats(store, upn: str, tok: str, since, llm=None, file_only=Fal
                 # ...and which organisation they are in, whenever Graph says: what "Trust their organisation" is matched on
                 **({'tenant': str(user['tenantId']).lower()} if user.get('tenantId') else {}),
                 # ...and the addresses a chat line puts behind words ("the form is here"), as a mail's are: _clean keeps only the words
-                **links_meta((m.get('body') or {}).get('content'))}
+                **links_meta(raw_html)}
         if meta: common['mail_meta'] = meta
         if org and user['id'] != me: store.remember_trust('teams', (addr or f"teams:{user['id']}").lower(), ORG_REASON)
         if user['id'] == me:                       # your own chat lines are context, never work

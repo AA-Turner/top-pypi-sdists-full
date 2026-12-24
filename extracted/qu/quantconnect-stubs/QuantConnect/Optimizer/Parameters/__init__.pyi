@@ -242,11 +242,11 @@ class OptimizationParameterJsonConverter:
         ...
 
     def read_json(self, reader: typing.Any, object_type: typing.Type, existing_value: typing.Any, serializer: typing.Any) -> System.Object:
-        """Creates a Optimization Parameter object from a JSON object"""
+        """Creates an Optimization Parameter object from a JSON object"""
         ...
 
     def write_json(self, writer: typing.Any, value: typing.Any, serializer: typing.Any) -> None:
-        """Writes a JSON object from a OptimizationParameter object"""
+        """Writes a JSON object from an OptimizationParameter object"""
         ...
 
 

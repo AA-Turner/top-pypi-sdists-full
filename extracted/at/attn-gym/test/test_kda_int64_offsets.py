@@ -70,10 +70,7 @@ def test_chunk_kda_oversized_singleton_stride_matches_compact():
         qkv = torch.randn(1, tokens, 3, heads, 128, device="cuda", dtype=torch.bfloat16) / 8
         q, k, v = (qkv[:, :, index] for index in range(3))
         if oversized_batch_stride:
-            q, k, v = (
-                tensor.as_strided(tensor.shape, (2**31, *tensor.stride()[1:]))
-                for tensor in (q, k, v)
-            )
+            q, k, v = (tensor.as_strided(tensor.shape, (2**31, *tensor.stride()[1:])) for tensor in (q, k, v))
         q, k, v = (tensor.requires_grad_() for tensor in (q, k, v))
         gate = (-torch.rand(1, tokens, heads, 128, device="cuda")).requires_grad_()
         beta = torch.rand(1, tokens, heads, device="cuda").requires_grad_()
@@ -84,9 +81,7 @@ def test_chunk_kda_oversized_singleton_stride_matches_compact():
 
     compact = run(False)
     oversized = run(True)
-    for name, expected, actual in zip(
-        ("output", "dq", "dk", "dv", "dgate", "dbeta"), compact, oversized, strict=True
-    ):
+    for name, expected, actual in zip(("output", "dq", "dk", "dv", "dgate", "dbeta"), compact, oversized, strict=True):
         torch.testing.assert_close(actual, expected, rtol=0, atol=0, msg=lambda m, n=name: n)
 
 
@@ -94,7 +89,7 @@ def test_chunk_kda_oversized_singleton_stride_matches_compact():
     not FUSED_CAPABLE or torch.cuda.get_device_properties(0).total_memory < 16 * 1024**3,
     reason="the executed-overflow regression peaks near 5.5 GiB",
 )
-def test_chunk_kda_executes_offsets_past_int32():
+def test_chunk_kda_executes_offsets_past_int32(monkeypatch):
     """Actually execute element offsets beyond INT32_MAX, not just select the wide kernels.
 
     A fully active run whose Q/K/V share a padded projection buffer reaches token offsets near
@@ -105,6 +100,8 @@ def test_chunk_kda_executes_offsets_past_int32():
     """
     from attn_gym.linear import chunk_kda
 
+    # This test verifies automatic routing at the real boundary, even in a forced-wide session.
+    monkeypatch.setattr("attn_gym._backends.triton.utils.force_int64_offsets", False)
     heads, dim, tokens, pitch = 32, 128, 8192, 72
     torch.manual_seed(17)
     qkv = torch.empty(1, tokens, pitch, heads, dim, device="cuda", dtype=torch.bfloat16)

@@ -51,7 +51,7 @@ class Toy(WarpSpecialized):
 
     @cute.kernel
     def kernel(self, out: cute.Tensor, n: cutlass.Int32, delay: cutlass.Int64):
-        self.begin_roles()
+        self.begin_roles(layouts={"words": cute.make_layout((N, self.ch.n))})
         self.run_roles(SimpleNamespace(out=out, n=n, delay=delay))
 
     @cute.jit
@@ -79,7 +79,9 @@ class Misuse(Toy):
 
     def __init__(self, mode: str):
         self.mode = mode
-        self.ch = Ring(2, Threads, Threads, payload=(cutlass.Int32, (N,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.ch = Ring(2, Threads, Threads, buffer=words_buf)
         self.other = Ring(2, Threads, Threads)
         self.back = Ring(2, Threads, Threads)
         self.slots = Slots(2, Threads, Threads)
@@ -153,11 +155,11 @@ class Misuse(Toy):
                 ch.wait().release()
         else:
             if cutlass.const_expr(mode == "boolean"):
-                ch.wait(token=cutlass.Boolean(True)).release()
+                ch.wait(0, token=cutlass.Boolean(True)).release()
             elif cutlass.const_expr(mode == "forged"):
                 ch.wait(token=Token(ch, None, cutlass.Boolean(True))).release()
             elif cutlass.const_expr(mode == "other_end"):
-                ch.wait(token=other.try_wait()).release()
+                ch.wait(0, token=other.try_wait()).release()
             elif cutlass.const_expr(mode == "other_side"):
                 ch.wait(token=back.try_acquire()).release()
             elif cutlass.const_expr(mode == "stale"):
@@ -187,6 +189,8 @@ class Misuse(Toy):
                 ch.wait().release()
             elif cutlass.const_expr(mode == "slot"):
                 slots.wait(1, token=slots.try_wait(0)).release()
+            elif cutlass.const_expr(mode == "slot_out_of_bounds"):
+                slots.wait(2, token=slots.try_wait(0)).release()
             elif cutlass.const_expr(mode == "named_try_wait"):
                 named.try_wait()
             elif cutlass.const_expr(mode == "named_peek"):
@@ -241,12 +245,16 @@ class Misuse(Toy):
         ("branch_merged", r"carried through a loop or branch, and a branch merged it"),
         ("carry_branch", r"passes to the next \(probed at .*\) is stale: a branch merged it"),
         ("slot", r"the token probed slot 0 .*, not 1"),
+        ("slot_out_of_bounds", r"slots has 2 slots, got 2"),
         ("named_try_wait", r"named\.try_wait\(\) at .*cannot be probed or previewed"),
         ("named_try_acquire", r"named\.try_acquire\(\) at .*cannot be probed or previewed"),
         ("named_peek", r"named\.peek\(\) at .*cannot be probed or previewed"),
         ("preview_write", r"view\(\.\.\., write=True\) on ch\[i\] peek .*read-only borrow"),
         ("preview_release", r"release\(\) on ch\[i\] peek .*read-only borrow"),
-        ("preview_stale", r"after its epoch was handed back \(release at .*\): a stale preview"),
+        (
+            "preview_stale",
+            r"ch\[i\] peek taken at .* after its handle closed \(release at .*Use a preview only before",
+        ),
         ("preview_region", r"ch\[i\] peek taken at .* in a different dynamic region"),
         ("preview_unconsumed", r"previews no later wait consumes: ch\[i\] peek at"),
         ("preview_state", r"ch\[i\] peek taken at .*: end\.state was read or assigned before"),
@@ -261,7 +269,9 @@ class Accepted(Toy):
 
     def __init__(self, mode: str):
         self.mode = mode
-        self.ch = Ring(2, Threads, Threads, payload=(cutlass.Int32, (N,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.ch = Ring(2, Threads, Threads, buffer=words_buf)
         self.slots = Slots(2, Threads, Threads)
         self.rr = Ring(2, Threads, Threads, consumer_sharing=Sharing.ROUND_ROBIN)
 
@@ -354,14 +364,16 @@ def test_valid_uses_compile(mode):
 
 class PreviewOverlap(Toy):
     """The producer writes Q, the consumer previews P (Q overlaps P) and then owns the epoch
-    with a wait. ``consumer``: the release mechanism that must publish the preview's read."""
+    with a wait. ``consumer``: the release mechanism that must publish the preview's read.
+    ``p_first``: P is declared first and Q overlaps it; otherwise the reverse."""
 
-    def __init__(self, consumer):
-        self.label = f"overlap_{consumer.__name__.lower()}"
+    def __init__(self, consumer, p_first: bool = True):
+        self.label = f"overlap_{consumer.__name__.lower()}{'' if p_first else '_q_first'}"
         self.smem_plan = SmemPlan()
-        p = self.smem_plan.buffer("P", cutlass.Int32)
-        q = self.smem_plan.buffer("Q", cutlass.Int32, overlaps=p)
-        self.c = Ring(2, Threads, consumer, buffer={"P": p, "Q": q})
+        first, second = ("P", "Q") if p_first else ("Q", "P")
+        buffers = {first: self.smem_plan.buffer(first, cutlass.Int32)}
+        buffers[second] = self.smem_plan.buffer(second, cutlass.Int32, overlaps=buffers[first])
+        self.c = Ring(2, Threads, consumer, buffer=buffers)
 
     @cute.kernel
     def kernel(self, out: cute.Tensor, n: cutlass.Int32, delay: cutlass.Int64):
@@ -386,9 +398,7 @@ class PreviewOverlap(Toy):
         return c
 
 
-@pytest.mark.parametrize(
-    "consumer, expected", [(Threads, "no hazard found"), (Umma, "potential hazard")]
-)
+@pytest.mark.parametrize("consumer, expected", [(Threads, "no hazard found"), (Umma, "unverified")])
 def test_preview_reads_are_checked_against_the_owning_release(consumer, expected):
     op = PreviewOverlap(consumer)
     with warnings.catch_warnings():
@@ -396,11 +406,11 @@ def test_preview_reads_are_checked_against_the_owning_release(consumer, expected
         compile_toy(op, op.label)
     text = alias_section(op)
     assert re.search(rf"(P ~ Q|Q ~ P) \(smem\)  {expected}", text), text
-    if consumer is Umma:  # the Umma release does not publish the preview's thread read
+    if consumer is Umma:  # the Umma release publishes the preview's thread read only after an unseen warp sync
         assert "cons read P by threads" in text and "[commit]" in text, text
 
 
-# Runtime: both consumer probe outcomes on a payload ring
+# Runtime: both consumer probe outcomes on a buffered ring
 
 
 class CarriedToy(Toy):
@@ -413,7 +423,9 @@ class CarriedToy(Toy):
     def __init__(self, late: str):
         self.late = late
         self.label = f"carried_token_{late}"
-        self.ch = Ring(2, Threads, Threads, payload=(cutlass.Int32, (N,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.ch = Ring(2, Threads, Threads, buffer=words_buf)
 
     @role(warps=0)
     @cute.jit
@@ -477,11 +489,12 @@ class PeekToy(Toy):
     def __init__(self, pattern: str):
         self.pattern = pattern
         self.label = f"peek_{pattern}"
-        payload = (cutlass.Int32, (N,))
+        self.smem_plan = SmemPlan()
+        words = self.smem_plan.buffer("words", cutlass.Int32)
         if pattern == "slots":
-            self.ch = Slots(2, Threads, Threads, payload=payload)
+            self.ch = Slots(2, Threads, Threads, buffer=words)
         else:
-            self.ch = Ring(2, Threads, Threads, payload=payload)
+            self.ch = Ring(2, Threads, Threads, buffer=words)
 
     @role(warps=0)
     @cute.jit

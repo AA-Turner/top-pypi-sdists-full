@@ -85,9 +85,10 @@ def _identity_derivative(value):
 class Activation:
     """One registered activation.
 
-    Instances flow into the ``jit_cache``-keyed compile functions, whose cache
-    canonicalizer encodes the two callables by content (source text plus
-    current closure and global values), re-read on every key computation.
+    A constructor argument of the kernels: ``Kernel.get_or_build`` keys each call by the
+    callables' content (source text plus current closure and global values), re-read on every
+    launch, while a kernel already constructed keeps the content it was built with. The two
+    built-ins are fixed, so they key by name instead.
     """
 
     name: str | None
@@ -98,6 +99,9 @@ class Activation:
 
     derivative: Callable
     """Trace-time derivative, evaluated from the same preactivation fragment."""
+
+    def __cute_runtime_key__(self) -> tuple[str | None] | None:
+        return (self.name,) if self is _SILU or self is _IDENTITY else None
 
     @property
     def crosses_process_boundary(self) -> bool:
@@ -110,7 +114,9 @@ class Activation:
         )
 
 
-_ACTIVATIONS: dict[str | None, Activation] = {}
+_SILU = Activation("silu", _silu, _silu_derivative)
+_IDENTITY = Activation(None, _identity, _identity_derivative)
+_ACTIVATIONS: dict[str | None, Activation] = {"silu": _SILU, None: _IDENTITY}
 
 
 def _activation_identity(name: str | None, activation: Activation) -> tuple:
@@ -124,9 +130,7 @@ def _activation_identity(name: str | None, activation: Activation) -> tuple:
             function_cache_key(activation.derivative),
         )
     except TypeError as error:
-        raise ValueError(
-            f"activation {name!r} functions have no stable cache identity: {error}"
-        ) from error
+        raise ValueError(f"activation {name!r} functions have no stable cache identity: {error}") from error
 
 
 def register_activation(name: str, forward: Callable, derivative: Callable) -> None:
@@ -160,8 +164,5 @@ def resolve_activation(activation: str | None) -> Activation:
         raise ValueError(f"unknown activation {activation!r}; expected None or one of {names}")
     return registered
 
-
-register_activation("silu", _silu, _silu_derivative)
-_ACTIVATIONS[None] = Activation(None, _identity, _identity_derivative)
 
 __all__ = ["Activation", "register_activation", "resolve_activation"]

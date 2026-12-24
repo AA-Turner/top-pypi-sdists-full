@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: casparser
-Version: 1.5.0
+Version: 1.5.1
 Summary: (CAMS/KFintech/NSDL/CDSL) Consolidated Account Statement (CAS) PDF parser
 Project-URL: Homepage, https://github.com/codereverser/casparser
 Author-email: Sandeep Somasekharan <codereverser@gmail.com>

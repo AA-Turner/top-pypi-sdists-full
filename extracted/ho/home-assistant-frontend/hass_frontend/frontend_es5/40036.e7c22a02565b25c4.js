@@ -1,0 +1,1 @@
+"use strict";(self.rspackChunkhome_assistant_frontend=self.rspackChunkhome_assistant_frontend||[]).push([[40036],{22383(s,n,t){t.r(n);t(63212),t(18296)}}]);

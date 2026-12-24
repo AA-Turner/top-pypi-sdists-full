@@ -37,7 +37,7 @@ call = paged_chunk_kda if family == "kda" else paged_chunk_gdn
 options = {{"backend": "warpdrive"}}
 extra = {{}}
 if replay:
-    layout = ReplayState.slot_layout(H, 128)
+    layout = ReplayState.slot_layout(H, 128, scalar_gate=family == "gdn")
     extra["replay_state"] = ReplayState(
         *(torch.zeros(4, *shape, dtype=dtype, device="cuda") for shape, dtype in layout)
     )
@@ -51,19 +51,27 @@ with torch.no_grad():
 """
 
 
+# GDN and KDA without replay check in the warpdrive work table, with replay in the shared Triton planner.
+# The invalid-offset classes are spread across the entries; the work-table check is shared code that
+# test_wd_invalid_offsets.py drives through every class. The Triton decreasing class is only here.
 @pytest.mark.parametrize(
-    ("family", "replay"),
-    [("gdn", False), ("kda", False), ("kda", True)],
-    ids=["gdn", "kda", "kda-replay"],
-)
-@pytest.mark.parametrize(
-    "offsets",
-    [[1, 50, 100], [0, 100, 50], [0, 100, 260], [0, 100, 2**31 - 1]],
-    ids=["nonzero-start", "decreasing", "past-end", "int32-max"],
+    ("family", "replay", "offsets"),
+    [
+        pytest.param("gdn", False, [1, 50, 100], id="nonzero-start-gdn"),
+        pytest.param("kda", False, [0, 100, 2**31 - 1], id="int32-max-kda"),
+        # Its first sequence ends within the tokens, so only the decreasing check rejects it.
+        pytest.param("kda", True, [0, 100, 50], id="decreasing-kda-replay"),
+        # Past the 200 output tokens but within the replay pack capacity, so it
+        # checks that the planner bounds the offsets by the output tokens.
+        pytest.param("kda", True, [0, 100, 260], id="past-end-kda-replay"),
+        # GDN replay shares the delta-rule planner; this case checks that its entry reaches it and
+        # covers the planner's zero-start check.
+        pytest.param("gdn", True, [1, 50, 100], id="nonzero-start-gdn-replay"),
+    ],
 )
 def test_paged_warpdrive_rejects_invalid_packed_offsets(family, replay, offsets):
     """Without the check these read and write past the tensors or fault (illegal address). The
-    replay planner reads the caller's offsets before warpdrive sees the derived prefix offsets,
+    replay planner reads the caller's offsets before warpdrive sees the derived packed offsets,
     so it checks them itself."""
     result = subprocess.run(
         [sys.executable, "-c", _CODE.format(family=family, offsets=offsets, replay=replay)],

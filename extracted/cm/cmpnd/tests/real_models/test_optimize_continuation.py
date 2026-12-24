@@ -29,6 +29,7 @@ import httpx
 import pytest
 
 import cmpnd
+from cmpnd_ingest.endpoints import Endpoints
 from tests.e2e import committee_task, continuation_task
 from tests.real_models import _provider
 from tests.real_models._reliability import tolerate_external_outage
@@ -67,7 +68,7 @@ def _client() -> cmpnd.Client:
 
 def _read(path: str) -> dict[str, Any]:
     resp = httpx.get(
-        f"{PLATFORM_ENDPOINT}/api/v1/{path}",
+        Endpoints(PLATFORM_ENDPOINT, PLATFORM_API_KEY).url("GET", f"/api/v1/{path}"),
         headers={"X-API-Key": PLATFORM_API_KEY or ""},
         timeout=60.0,
     )

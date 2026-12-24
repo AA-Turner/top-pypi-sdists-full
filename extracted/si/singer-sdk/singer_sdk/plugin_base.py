@@ -2,7 +2,30 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "copy",
+    "importlib",
+    "jsonschema",
+    "logging",
+    "pathlib",
+    "signal",
+    "singer_sdk",
+    "singer_sdk._logging",
+    "singer_sdk.configuration._dict_config",
+    "singer_sdk.exceptions",
+    "singer_sdk.helpers._compat",
+    "singer_sdk.helpers._packaging",
+    "singer_sdk.helpers._util",
+    "singer_sdk.helpers.types",
+    "singer_sdk.mapper",
+    "singer_sdk.singerlib.encoding.base",
+    "threading",
+    "types",
+    "warnings",
+}
+
 import abc
+import copy
 import dataclasses
 import logging
 import os
@@ -19,7 +42,7 @@ from types import MappingProxyType
 import click
 
 from singer_sdk import about, metrics
-from singer_sdk._logging import _setup_console_logging
+from singer_sdk._logging import _setup_console_logging, _setup_warning_logging
 from singer_sdk.cli import plugin_cli
 from singer_sdk.configuration._dict_config import (
     merge_missing_config_jsonschema,
@@ -31,9 +54,8 @@ from singer_sdk.helpers._compat import SingerSDKDeprecationWarning, warn_python_
 from singer_sdk.helpers._packaging import SDK_PACKAGE_NAME, get_package_version
 from singer_sdk.helpers._util import read_json_file
 from singer_sdk.helpers.capabilities import (
-    FLATTENING_CONFIG,
-    STREAM_MAPS_CONFIG,
     PluginCapabilities,
+    config_for_capabilities,
 )
 from singer_sdk.io_base import SingerMessageType, SingerReader, SingerWriter
 from singer_sdk.mapper import PluginMapper
@@ -41,6 +63,11 @@ from singer_sdk.typing import (
     DEFAULT_JSONSCHEMA_VALIDATOR,
     extend_validator_with_defaults,
 )
+
+if sys.version_info >= (3, 12):
+    from typing import override  # noqa: ICN003
+else:
+    from typing_extensions import override
 
 if t.TYPE_CHECKING:
     from types import FrameType, TracebackType
@@ -126,7 +153,8 @@ class SingerCommand(click.Command):
             exc_info=(exc_type, exc_value, exc_traceback),
         )
 
-    def invoke(self, ctx: click.Context) -> t.Any:  # noqa: ANN401
+    @override
+    def invoke(self, ctx: click.Context) -> t.Any:
         """Invoke the command, capturing warnings and logging them.
 
         Args:
@@ -135,7 +163,7 @@ class SingerCommand(click.Command):
         Returns:
             The result of the command invocation.
         """
-        logging.captureWarnings(capture=True)
+        restore_warnings = _setup_warning_logging()
         warnings.filterwarnings("once", category=DeprecationWarning)
         sys.excepthook = self.excepthook
         try:
@@ -148,6 +176,8 @@ class SingerCommand(click.Command):
                 extra={"schema": exc.schema},
             )
             ctx.exit(1)
+        finally:
+            restore_warnings()
 
 
 def _format_validation_error(error: ValidationError) -> str:
@@ -181,7 +211,7 @@ def _plugin_log_level(*, plugin_name: str) -> str:
     return level.upper() if level is not None else DEFAULT_LOG_LEVEL
 
 
-class PluginBase(abc.ABC):
+class PluginBase(abc.ABC):  # noqa: PLR0904
     """Abstract base class for taps."""
 
     #: The executable name of the tap or target plugin. e.g. tap-foo
@@ -213,6 +243,18 @@ class PluginBase(abc.ABC):
             Plugin logger.
         """
         return logging.getLogger(cls.name)
+
+    @classproperty
+    def namespace(cls) -> str:  # noqa: N805
+        """The plugin namespace, such as ``tap_foo``.
+
+        Defaults to the plugin name, with ``_`` in place of ``-``. Override it to
+        match a different plugin namespace in Meltano.
+
+        Returns:
+            The plugin namespace.
+        """
+        return cls.name.replace("-", "_")
 
     # Constructor
 
@@ -277,6 +319,7 @@ class PluginBase(abc.ABC):
         self.__initialized_at = int(time.time() * 1000)
 
         # Signal handling
+        self._is_terminating = False
         self._setup_signal_handlers()
 
     def _setup_signal_handlers(self) -> None:  # pragma: no cover
@@ -339,8 +382,7 @@ class PluginBase(abc.ABC):
         Returns:
             Dictionary of configuration parsed from the environment.
         """
-        config_jsonschema = cls.config_jsonschema
-        cls.append_builtin_config(config_jsonschema)
+        config_jsonschema = cls._get_config_jsonschema()
 
         return parse_environment_config(config_jsonschema, cls._env_var_prefix)
 
@@ -426,23 +468,15 @@ class PluginBase(abc.ABC):
 
     @property
     def state(self) -> t.Mapping[str, t.Any]:
-        """Get state.
-
-        Raises:
-            NotImplementedError: If the derived plugin doesn't override this method.
-        """
+        """State."""
         raise NotImplementedError
 
     # Core plugin config:
 
     @property
     def config(self) -> t.Mapping[str, t.Any]:
-        """Get config.
-
-        Returns:
-            A frozen (read-only) config dictionary map.
-        """
-        return t.cast("dict", MappingProxyType(self._config))
+        """Configuration dictionary."""
+        return MappingProxyType(self._config)
 
     def _validate_config(self, *, raise_errors: bool = True) -> list[str]:
         """Validate configuration input against the plugin configuration JSON schema.
@@ -457,8 +491,7 @@ class PluginBase(abc.ABC):
             ConfigValidationError: If raise_errors is True and validation fails.
         """
         errors: list[str] = []
-        config_jsonschema = self.config_jsonschema
-        self.append_builtin_config(config_jsonschema)
+        config_jsonschema = self._get_config_jsonschema()
 
         if config_jsonschema:  # pragma: no branch
             self.logger.debug(
@@ -485,7 +518,7 @@ class PluginBase(abc.ABC):
 
     def _handle_termination(  # pragma: no cover
         self,
-        signum: int,  # noqa: ARG002
+        signum: int,
         frame: FrameType | None,  # noqa: ARG002
     ) -> None:
         """Handle termination signal.
@@ -494,6 +527,20 @@ class PluginBase(abc.ABC):
             signum: Signal number.
             frame: Frame.
         """
+        if self._is_terminating:
+            # Duplicate signal, e.g. delivered both directly by the OS and
+            # forwarded by an orchestrator such as Meltano. Let the in-flight
+            # shutdown finish.
+            self.logger.debug(
+                "Termination signal %s received while shutdown already in progress",
+                signum,
+            )
+            return
+        self._is_terminating = True
+        self._terminate()
+
+    def _terminate(self) -> t.NoReturn:
+        """Exit after a graceful shutdown."""
         self.logger.info("Gracefully shutting down...")
         sys.exit(0)
 
@@ -517,8 +564,7 @@ class PluginBase(abc.ABC):
         Returns:
             A dictionary containing the relevant 'about' information.
         """
-        config_jsonschema = cls.config_jsonschema
-        cls.append_builtin_config(config_jsonschema)
+        config_jsonschema = cls._get_config_jsonschema()
 
         return about.AboutInfo(
             name=cls.name,
@@ -530,6 +576,20 @@ class PluginBase(abc.ABC):
             settings=config_jsonschema,
             env_var_prefix=cls._env_var_prefix,
         )
+
+    @classmethod
+    def _get_config_jsonschema(cls) -> dict:
+        """Get a copy of the config JSON schema, including built-in settings.
+
+        A copy is used so that the built-in settings are not added to a schema
+        shared by other plugin classes (e.g. the default ``config_jsonschema``).
+
+        Returns:
+            The plugin config JSON schema with the built-in settings appended.
+        """
+        config_jsonschema = copy.deepcopy(cls.config_jsonschema)
+        cls.append_builtin_config(config_jsonschema)
+        return config_jsonschema
 
     @classmethod
     def append_builtin_config(cls, config_jsonschema: dict) -> None:
@@ -547,12 +607,10 @@ class PluginBase(abc.ABC):
         Args:
             config_jsonschema: [description]
         """
-        capabilities = cls.capabilities
-        if PluginCapabilities.STREAM_MAPS in capabilities:
-            merge_missing_config_jsonschema(STREAM_MAPS_CONFIG, config_jsonschema)
-
-        if PluginCapabilities.FLATTENING in capabilities:
-            merge_missing_config_jsonschema(FLATTENING_CONFIG, config_jsonschema)
+        merge_missing_config_jsonschema(
+            config_for_capabilities(cls.capabilities),
+            config_jsonschema,
+        )
 
     @classmethod
     def print_about(

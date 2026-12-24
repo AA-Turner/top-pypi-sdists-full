@@ -1263,7 +1263,7 @@ class MarketOnCloseOrderTooLateOrderResponseErrorAnalysis(QuantConnect.Lean.Engi
     @property
     def expected_message_text(self) -> typing.List[str]:
         """
-        Gets the message fragments that identify a MOC order timing error.
+        Gets the message fragments that identify an MOC order timing error.
         
         
         This Property is protected.

@@ -1,12 +1,13 @@
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 
 import grpc
 import grpc.aio as grpc_aio
 import simplejson as json
 from google.protobuf.timestamp_pb2 import Timestamp
 
+from pkgs.argument_parser import CachedParser
 from pkgs.serialization_util import serialize_for_api
 from uncountable.integration.queue_runner.command_server.protocol.command_server_pb2 import (
     CancelJobRequest,
@@ -16,6 +17,8 @@ from uncountable.integration.queue_runner.command_server.protocol.command_server
     CheckHealthResult,
     EnqueueJobRequest,
     EnqueueJobResult,
+    GetQueuedJobRequest,
+    GetQueuedJobResult,
     ListQueuedJobsRequest,
     ListQueuedJobsResult,
     ProvisionWebhookRequest,
@@ -37,6 +40,8 @@ from .protocol.command_server_pb2_grpc import CommandServerStub
 _LOCAL_RPC_HOST = "localhost"
 _DEFAULT_MESSAGE_TIMEOUT_SECS = 2
 _PROVISION_WEBHOOK_TIMEOUT_SECS = 30
+
+queued_job_payload_parser = CachedParser(queued_job_t.QueuedJobPayload)
 
 
 @contextmanager
@@ -150,6 +155,34 @@ def send_retry_job_message(
             raise ValueError(e.details()) from e
         else:
             return response.queued_job_uuid
+
+
+def send_get_queued_job_message(
+    *, queued_job_uuid: str, host: str = _LOCAL_RPC_HOST, port: int
+) -> queued_job_t.QueuedJob | None:
+    with command_server_connection(host=host, port=port) as stub:
+        request = GetQueuedJobRequest(uuid=queued_job_uuid)
+
+        try:
+            response = stub.GetQueuedJob(request, timeout=_DEFAULT_MESSAGE_TIMEOUT_SECS)
+        except grpc.RpcError as e:
+            raise ValueError(e.details()) from e
+
+        assert isinstance(response, GetQueuedJobResult)
+        if not response.HasField("queued_job"):
+            return None
+        return queued_job_t.QueuedJob(
+            queued_job_uuid=response.queued_job.uuid,
+            job_ref_name=response.queued_job.job_ref_name,
+            status=queued_job_t.JobStatus(response.queued_job.status),
+            num_attempts=response.queued_job.num_attempts,
+            submitted_at=response.queued_job.submitted_at.ToDatetime(
+                tzinfo=timezone.utc
+            ),
+            payload=queued_job_payload_parser.parse_api(
+                json.loads(response.queued_job.serialized_payload)
+            ),
+        )
 
 
 def check_health(*, host: str = _LOCAL_RPC_HOST, port: int) -> bool:

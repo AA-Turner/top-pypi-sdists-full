@@ -42,6 +42,11 @@ class WorkspaceUsageSessionRowOut(UniversalBaseModel):
     Earliest model call in the row
     """
 
+    gateway_attributed: typing.Optional[bool] = pydantic.Field(default=None)
+    """
+    Present only with `gateway_attribution=true`: whether the row is a Computer's LLM gateway usage shown under the session its app attributed it to
+    """
+
     input_tokens: typing.Optional[int] = pydantic.Field(default=None)
     """
     Null for an `untracked` row
@@ -50,6 +55,11 @@ class WorkspaceUsageSessionRowOut(UniversalBaseModel):
     last_event_at: typing.Optional[dt.datetime] = pydantic.Field(default=None)
     """
     Latest model call in the row
+    """
+
+    ledger_session_id: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Present only with `gateway_attribution=true`: the session the row's usage is recorded on. It equals `session_id` except on an attributed row, where it is the Computer usage session the calls were made on
     """
 
     origin_kind: typing.Optional[str] = pydantic.Field(default=None)
@@ -99,7 +109,7 @@ class WorkspaceUsageSessionRowOut(UniversalBaseModel):
 
     row_total_cost_usd: float = pydantic.Field()
     """
-    Billed cost of this row in USD; safe to sum across rows
+    Billed cost of this row in USD; safe to sum across rows. Already includes the workspace's LLM cost multiplier, applied once to the provider's rate; never apply it again. See docs/SESSION_TOKEN_USAGE_AND_TOKEN_COST_GUIDE.md#which-cost-field-do-i-sum.
     """
 
     run_count: int = pydantic.Field()
@@ -119,7 +129,7 @@ class WorkspaceUsageSessionRowOut(UniversalBaseModel):
 
     session_total_cost_usd: typing.Optional[float] = pydantic.Field(default=None)
     """
-    Billed cost of the whole session in USD, carried by the session's first row only and null on its other rows, so summing the column never double-counts (same convention as the CSV export)
+    Billed cost of the whole session in USD, carried by the session's first row only and null on its other rows, so summing the column never double-counts (same convention as the CSV export). With `gateway_attribution=true`, the first row of each group of rows attributed to the session from one Computer usage session carries that group's cost, and the Computer usage session's own first row carries the rest of its total. Already includes the workspace's LLM cost multiplier, applied once to the provider's rate; never apply it again. Sessions priced before the in-house token ledger carry their legacy figure, without it. See docs/SESSION_TOKEN_USAGE_AND_TOKEN_COST_GUIDE.md#which-cost-field-do-i-sum.
     """
 
     status: str = pydantic.Field()

@@ -110,7 +110,7 @@ jobs:
         # failure while running no test at all. `uvx` reads no project config, so
         # the bypass has to ride on the command line. See AGENTS.md.
         run: >
-          uvx --no-progress --exclude-newer-package repomatic=P0D 'repomatic==8.6.0' show-metadata
+          uvx --no-progress --exclude-newer-package repomatic=P0D 'repomatic==9.0.0' show-metadata
           --output-format github-json --output "$GITHUB_OUTPUT"
           test_matrix test_matrix_pr latest_stable_python npm_min_release_age_days
 
@@ -191,6 +191,7 @@ jobs:
       # inherits `permissions: {}`, takes no secrets, and only runs `--version`
       # on a throwaway runner. See AGENTS.md.
       UV_EXCLUDE_NEWER: P0D
+    cache-mode: none
     steps:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -232,7 +233,7 @@ jobs:
           # pipx is a tool of this job, not its subject, so its install keeps the cooldown that the job lifts.
           COOLDOWN_DAYS: ${{ fromJSON(needs.metadata.outputs.metadata).npm_min_release_age_days }}
         run: |
-          uv --no-progress tool install --exclude-newer "P${COOLDOWN_DAYS}D" 'pipx==1.21.3'
+          uv --no-progress tool install --exclude-newer "P${COOLDOWN_DAYS}D" 'pipx==1.21.5'
           pipx run                                                      click-extra --version
           pipx run --spec click-extra                                   click-extra --version
           pipx run --spec git+https://github.com/kdeldycke/click-extra  click-extra --version
@@ -387,5 +388,5 @@ jobs:
         if: matrix.source != 'sdist'
         shell: bash
         run: >
-          uvx --no-progress --exclude-newer-package repomatic=P0D 'repomatic==8.6.0' lint-coverage
+          uvx --no-progress --exclude-newer-package repomatic=P0D 'repomatic==9.0.0' lint-coverage
           --report "${RUNNER_TEMP}/coverage.json" --no-fatal

@@ -11,6 +11,7 @@ import pytest
 import torch
 
 from attn_gym._backends.arch import cuda_runs_sm100_kernels
+from attn_gym.testing.compile_cache import assert_runtime_keys_consistent, forbid_canonical_keys
 from attn_gym.testing.kda import assert_matches_low_precision_reference
 
 pytestmark = pytest.mark.skipif(
@@ -145,13 +146,9 @@ def test_kda_prep_matches_reference(case, intra_chunk_dtypes):
     rows, rec = _decode(out, a_dtype)
     hi = _reference(q, k, gate, beta, rows)
     tf32_decay = intra_chunk_dtypes.startswith("tf32")
-    lo = _reference(
-        q, k, gate, beta, rows, round_dtype=dtype, a_dtype=a_dtype, tf32_decay=tf32_decay
-    )
+    lo = _reference(q, k, gate, beta, rows, round_dtype=dtype, a_dtype=a_dtype, tf32_decay=tf32_decay)
     for name in ("k_decay", "q_decay", "t", "a", "diag"):
-        assert_matches_low_precision_reference(
-            rec[name], hi[name], lo[name], name, source_dtype=dtype
-        )
+        assert_matches_low_precision_reference(rec[name], hi[name], lo[name], name, source_dtype=dtype)
 
 
 def test_kda_prep_fp16_matches_reference_where_the_inverse_decay_overflows_fp16():
@@ -166,17 +163,13 @@ def test_kda_prep_fp16_matches_reference_where_the_inverse_decay_overflows_fp16(
     lo = _reference(q, k, gate, beta, rows, round_dtype=torch.float16, tf32_decay=True)
     for name in ("t", "a"):
         assert torch.isfinite(lo[name]).all(), name
-        assert_matches_low_precision_reference(
-            rec[name], hi[name], lo[name], name, source_dtype=torch.float16
-        )
+        assert_matches_low_precision_reference(rec[name], hi[name], lo[name], name, source_dtype=torch.float16)
 
 
 def test_kda_prep_ignores_the_next_sequence_past_a_ragged_tail():
     """Non-finite values in the next sequence must not reach a ragged sequence's records: its
     loads stop at its end."""
-    q, k, gate, beta, cu = _inputs(
-        (37, 100), 4, 4, 4, 128, torch.bfloat16, torch.float32, torch.float32
-    )
+    q, k, gate, beta, cu = _inputs((37, 100), 4, 4, 4, 128, torch.bfloat16, torch.float32, torch.float32)
     clean = _run(q, k, gate, beta, cu)
     for t in (q, k, gate, beta):
         t[37:] = float("nan")
@@ -184,6 +177,19 @@ def test_kda_prep_ignores_the_next_sequence_past_a_ragged_tail():
     rows = 37 // B_T + 1  # the first sequence's record rows
     for name in ("k_decay", "q_decay", "t", "a", "diag"):
         assert torch.equal(poisoned[name][:rows], clean[name][:rows]), name
+
+
+def test_operand_dtypes_take_typed_keys():
+    from attn_gym.linear._delta_rule.warpdrive import kda_common
+
+    assert_runtime_keys_consistent([*kda_common.INTRA_CHUNK_DTYPES.values(), kda_common.FP16_OPERAND_DTYPES])
+
+
+def test_warm_kda_prep_skips_canonical_keys(monkeypatch):
+    inputs = _inputs((64,), 2, 2, 2, 128, torch.bfloat16, torch.float32, torch.float32)
+    _run(*inputs)
+    forbid_canonical_keys(monkeypatch)
+    _run(*inputs)
 
 
 def test_kda_prep_reuses_one_compile_across_runtime_shapes():

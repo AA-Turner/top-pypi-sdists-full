@@ -26,6 +26,7 @@ import pytest
 
 import cmpnd
 from cmpnd.exporter import BatchExporter, ensure_exporter_started, get_exporter, shutdown_exporter
+from tests._platform_http import PlatformHTTP
 from tests.e2e import fake_lm
 
 # ---------------------------------------------------------------------------
@@ -190,14 +191,7 @@ class ServerClient:
     """HTTP client for querying the serve API during tests."""
 
     def __init__(self, endpoint: str, api_key: str) -> None:
-        self._client = httpx.Client(
-            base_url=endpoint,
-            headers={
-                "X-API-Key": api_key,
-                "Content-Type": "application/json",
-            },
-            timeout=30.0,
-        )
+        self._client = PlatformHTTP(endpoint, api_key)
 
     def close(self) -> None:
         self._client.close()

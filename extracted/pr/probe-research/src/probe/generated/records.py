@@ -513,6 +513,7 @@ class Artifact(BaseModel):
     redacted_at: datetime | None = None
     created_at: datetime
     source_level: str | None = None
+    kept_by: str | None = None
 
 
 class MetricPoint(BaseModel):

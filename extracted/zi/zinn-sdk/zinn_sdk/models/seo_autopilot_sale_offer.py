@@ -65,6 +65,11 @@ class SeoAutopilotSaleOffer:
             customer's site a month (guest posts, niche edits, homepage links, robot web 2.0 articles and new listings;
             `plan_includes.links_a_month`). Read as "about {ramp} links to your site a month, then about {then} after month
             {months}". Null for a row that is not a managed bundle.
+        local_listings_included (int | Unset): Local directory listings (BrightLocal citations: same name, address and
+            phone on local business directories) the plan includes ONCE per site, read from
+            `engine/seo_autopilot/local_listings.py` `included_directories` (10/25/50 for the Growth/Pro/Authority managed
+            bundles in every niche and term; 0 for every other row). Read as "{n} local directory listings, set up once".
+            More are sold as the one-off add-ons `seo_addon_local_25` / `seo_addon_local_50`.
     """
 
     code: str
@@ -82,6 +87,7 @@ class SeoAutopilotSaleOffer:
     featured: bool | Unset = UNSET
     guest_post_schedule: None | SeoAutopilotSaleOfferGuestPostScheduleType0 | Unset = UNSET
     links_a_month: None | SeoAutopilotSaleOfferLinksAMonthType0 | Unset = UNSET
+    local_listings_included: int | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -139,6 +145,8 @@ class SeoAutopilotSaleOffer:
         else:
             links_a_month = self.links_a_month
 
+        local_listings_included = self.local_listings_included
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -164,6 +172,8 @@ class SeoAutopilotSaleOffer:
             field_dict["guest_post_schedule"] = guest_post_schedule
         if links_a_month is not UNSET:
             field_dict["links_a_month"] = links_a_month
+        if local_listings_included is not UNSET:
+            field_dict["local_listings_included"] = local_listings_included
 
         return field_dict
 
@@ -251,6 +261,8 @@ class SeoAutopilotSaleOffer:
 
         links_a_month = _parse_links_a_month(d.pop("links_a_month", UNSET))
 
+        local_listings_included = d.pop("local_listings_included", UNSET)
+
         seo_autopilot_sale_offer = cls(
             code=code,
             name=name,
@@ -267,6 +279,7 @@ class SeoAutopilotSaleOffer:
             featured=featured,
             guest_post_schedule=guest_post_schedule,
             links_a_month=links_a_month,
+            local_listings_included=local_listings_included,
         )
 
         seo_autopilot_sale_offer.additional_properties = d

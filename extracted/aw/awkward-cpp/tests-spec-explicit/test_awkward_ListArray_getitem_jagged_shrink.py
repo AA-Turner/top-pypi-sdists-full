@@ -146,3 +146,21 @@ def test_awkward_ListArray_getitem_jagged_shrink_8():
 	assert tosmalloffsets == pytest_tosmalloffsets
 
 
+def test_awkward_ListArray_getitem_jagged_shrink_9():
+	tocarry = [123, 123, 123]
+	tosmalloffsets = [123, 123, 123, 123]
+	tolargeoffsets = [123, 123, 123, 123]
+	slicestarts = [2, 2, 5]
+	slicestops = [2, 5, 7]
+	length = 3
+	missing = [-1, 0, 1, -1, 2, -1, 4]
+	funcPy = getattr(kernels, 'awkward_ListArray_getitem_jagged_shrink')
+	funcPy(tocarry = tocarry,tosmalloffsets = tosmalloffsets,tolargeoffsets = tolargeoffsets,slicestarts = slicestarts,slicestops = slicestops,length = length,missing = missing)
+	pytest_tocarry = [2, 4, 6]
+	pytest_tosmalloffsets = [2, 2, 4, 5]
+	pytest_tolargeoffsets = [2, 2, 5, 7]
+	assert tocarry == pytest_tocarry
+	assert tosmalloffsets == pytest_tosmalloffsets
+	assert tolargeoffsets == pytest_tolargeoffsets
+
+

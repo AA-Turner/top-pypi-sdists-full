@@ -2,15 +2,18 @@
 //!
 //! This module attempts to parse link content from otherwise unmarked content.
 
-use url::Url;
+use std::sync::LazyLock;
+
+use memchr::memchr2;
 
 use crate::{
 	Input,
+	bytes::ByteSet,
 	context::Context,
 	error::{Fail, PResult},
+	href::Href,
 	node::inline::link::scheme,
 	span::{Span, Trace},
-	util::ByteSet,
 };
 
 use super::{
@@ -157,6 +160,118 @@ pub fn insert_first_bytes(bytes: &mut ByteSet) {
 	}
 }
 
+/// The byte that ends a scheme's name, which a link written with one cannot do without.
+const SCHEME_END: u8 = b':';
+
+/// The byte that ends a host's first label, which a link written without a scheme cannot do
+/// without.
+const LABEL_END: u8 = b'.';
+
+/// What a link that begins by [`starts_at`] is written with up to its first [`SCHEME_END`] or
+/// [`LABEL_END`].
+struct Leads {
+	/// The name of each detected scheme, which its [`SCHEME_END`] follows.
+	schemes: Vec<&'static str>,
+	/// The first label of each schemaless host, which its [`LABEL_END`] follows.
+	labels: Vec<&'static str>,
+	/// Whether every schemaless host has a [`LABEL_END`], so that one of the two bytes follows
+	/// the start of every link.
+	anchored: bool,
+}
+
+static LEADS: LazyLock<Leads> = LazyLock::new(|| {
+	let mut leads = Leads {
+		schemes: scheme::DETECTED
+			.iter()
+			.map(|scheme| scheme.name())
+			.collect(),
+		labels: Vec::new(),
+		anchored: true,
+	};
+	for domain in &SCHEMALESS_DOMAINS {
+		for host in std::iter::once(domain.domain).chain(domain.subdomains.iter().copied()) {
+			let Some((label, _)) = host.split_once(char::from(LABEL_END)) else {
+				leads.anchored = false;
+				continue;
+			};
+			if !leads.labels.contains(&label) {
+				leads.labels.push(label);
+			}
+		}
+	}
+	leads
+});
+
+/// Whether `byte` is one that [`started_in`] reads back from.
+#[must_use]
+pub const fn is_anchor_byte(byte: u8) -> bool {
+	matches!(byte, SCHEME_END | LABEL_END)
+}
+
+/// Whether every link has one of the bytes [`is_anchor_byte`] accepts after where it begins, so
+/// that text without them holds no link; see [`may_start_in`].
+#[must_use]
+pub fn needs_anchor() -> bool {
+	LEADS.anchored
+}
+
+/// Add the bytes that [`started_in`] reads back from to `bytes`: a run of text has to stop at
+/// them for a link that began inside it to be found.
+pub fn insert_anchor_bytes(bytes: &mut ByteSet) {
+	bytes.insert(SCHEME_END);
+	bytes.insert(LABEL_END);
+}
+
+/// Whether [`started_in`] finds every link that begins in a run of bytes outside `bytes`: each
+/// is written with one of the bytes it reads back from, and with nothing in `bytes` before that.
+#[must_use]
+pub fn leads_avoid(bytes: &ByteSet) -> bool {
+	let leads = &*LEADS;
+	leads.anchored
+		&& leads
+			.schemes
+			.iter()
+			.chain(&leads.labels)
+			.all(|lead| !lead.bytes().any(|byte| bytes.contains(byte)))
+}
+
+/// Whether a link could begin, by [`starts_at`], anywhere in `text`: none does without one of
+/// the bytes that [`started_in`] reads back from somewhere after it.
+#[must_use]
+pub fn may_start_in(text: &str) -> bool {
+	!needs_anchor() || memchr2(SCHEME_END, LABEL_END, text.as_bytes()).is_some()
+}
+
+/// The offset of the first link that begins, by [`starts_at`], within the first `end` bytes of
+/// `input`, none of which [`insert_anchor_bytes`] adds, going by the byte after them.
+///
+/// Most words begin with a letter that could begin a link, so asking [`starts_at`] of each one
+/// would stop a run of text every few characters to find almost nothing. What a link cannot be
+/// written without is far rarer: the `://` after its scheme, or the `.` after its host's first
+/// label, and only a scheme's name or such a label can come between there and where the link
+/// begins. So a run can be read straight through to one of those, and the few places a link
+/// could have begun are then known from what it ends with.
+#[must_use]
+pub fn started_in(input: &Input, end: usize) -> Option<usize> {
+	let (run, rest) = input.as_bytes().split_at(end);
+	let leads = match rest.first() {
+		Some(&SCHEME_END) if rest.starts_with(b"://") => &LEADS.schemes,
+		Some(&LABEL_END) => &LEADS.labels,
+		_ => return None,
+	};
+
+	leads
+		.iter()
+		.filter(|lead| run.ends_with(lead.as_bytes()))
+		.map(|lead| end - lead.len())
+		.filter(|&offset| {
+			let mut start = *input;
+			start.advance(offset);
+			starts_at(&start)
+		})
+		.min()
+}
+
 /// Whether the preceding character cannot continue a token.
 ///
 /// That means the start of the parse or a whitespace character. A zero-width space is deliberately
@@ -192,7 +307,7 @@ fn admit(input: &Input, context: &Context) -> PResult<()> {
 ///
 /// # Errors
 /// If the content does not begin with a URL.
-pub fn url(input: &mut Input, context: &Context) -> PResult<Url> {
+pub fn url(input: &mut Input, context: &Context) -> PResult<Href> {
 	admit(input, context)?;
 	verify_url(input, context)
 }
@@ -255,7 +370,7 @@ mod test {
 			kind: LinkKind::Detected,
 			bracketed: false,
 			text: None,
-			url: Url::parse(s).unwrap(),
+			url: Url::parse(s).unwrap().into(),
 			title: None,
 		}
 	}
@@ -266,7 +381,7 @@ mod test {
 			kind: LinkKind::Detected,
 			bracketed: false,
 			text: Some(spanned_vec![Element::Text(s.into())]),
-			url: Url::parse(&format!("https://{s}")).unwrap(),
+			url: Url::parse(&format!("https://{s}")).unwrap().into(),
 			title: None,
 		}
 	}
@@ -492,7 +607,9 @@ mod test {
 			Link {
 				kind: LinkKind::Detected,
 				bracketed: false,
-				url: Url::parse("https://en.wikipedia.org/wiki/Endemic_(epidemiology)").unwrap(),
+				url: Url::parse("https://en.wikipedia.org/wiki/Endemic_(epidemiology)")
+					.unwrap()
+					.into(),
 				text: None,
 				title: None,
 			}
@@ -509,7 +626,7 @@ mod test {
 			Link {
 				kind: LinkKind::Detected,
 				bracketed: false,
-				url: Url::parse("https://wnelson.dev").unwrap(),
+				url: Url::parse("https://wnelson.dev").unwrap().into(),
 				text: None,
 				title: None,
 			}
@@ -597,7 +714,7 @@ mod test {
 			Link {
 				kind: LinkKind::Detected,
 				bracketed: false,
-				url: Url::parse("https://google.com").unwrap(),
+				url: Url::parse("https://google.com").unwrap().into(),
 				text: None,
 				title: None,
 			}
@@ -614,7 +731,9 @@ mod test {
 			Link {
 				kind: LinkKind::Detected,
 				bracketed: false,
-				url: Url::parse("https://google.com/search?q=cat(s)").unwrap(),
+				url: Url::parse("https://google.com/search?q=cat(s)")
+					.unwrap()
+					.into(),
 				text: None,
 				title: None,
 			}
@@ -698,7 +817,7 @@ mod test {
 			Link {
 				kind: LinkKind::Detected,
 				bracketed: false,
-				url: Url::parse(s).unwrap(),
+				url: Url::parse(s).unwrap().into(),
 				text: None,
 				title: None
 			}

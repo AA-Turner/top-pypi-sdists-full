@@ -7,7 +7,9 @@ from typing import Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.container_abuse_state_kind import ContainerAbuseStateKind
 from ..models.container_abuse_state_state import ContainerAbuseStateState
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="ContainerAbuseState")
 
@@ -20,12 +22,16 @@ class ContainerAbuseState:
         held (bool):
         appealed_at (datetime.datetime | None):
         appeal_text (str):
+        kind (ContainerAbuseStateKind | Unset): The class of hold only, so the notice can name the kind of use that is
+            not allowed (an open proxy or VPN tunnel on the free plan, or phishing/fraud). Never the reasons or the
+            evidence, which stay staff-only.
     """
 
     state: ContainerAbuseStateState
     held: bool
     appealed_at: datetime.datetime | None
     appeal_text: str
+    kind: ContainerAbuseStateKind | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,6 +47,10 @@ class ContainerAbuseState:
 
         appeal_text = self.appeal_text
 
+        kind: str | Unset = UNSET
+        if not isinstance(self.kind, Unset):
+            kind = self.kind.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -51,6 +61,8 @@ class ContainerAbuseState:
                 "appeal_text": appeal_text,
             }
         )
+        if kind is not UNSET:
+            field_dict["kind"] = kind
 
         return field_dict
 
@@ -78,11 +90,19 @@ class ContainerAbuseState:
 
         appeal_text = d.pop("appeal_text")
 
+        _kind = d.pop("kind", UNSET)
+        kind: ContainerAbuseStateKind | Unset
+        if isinstance(_kind, Unset):
+            kind = UNSET
+        else:
+            kind = ContainerAbuseStateKind(_kind)
+
         container_abuse_state = cls(
             state=state,
             held=held,
             appealed_at=appealed_at,
             appeal_text=appeal_text,
+            kind=kind,
         )
 
         container_abuse_state.additional_properties = d

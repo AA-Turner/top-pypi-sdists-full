@@ -12,131 +12,22 @@ use ``chunk_kda`` for training.
 
 from __future__ import annotations
 
+from functools import partial
+
 import torch
 
 from attn_gym.linear._delta_rule.decode import GateTransform, launch_recurrent_delta_rule_decode
-from attn_gym.linear._delta_rule.recurrent import GateKind, launch_recurrent_delta_rule_fwd
+from attn_gym.linear._delta_rule.recurrent import (
+    GateKind,
+    recurrent_fwd_cuda,
+    recurrent_fwd_no_state_cuda,
+    recurrent_fwd_paged_cuda,
+)
 
-
-def _launch_kda_recurrent_fwd(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    gate: torch.Tensor,
-    beta: torch.Tensor,
-    initial_state: torch.Tensor | None,
-    cu_seqlens: torch.Tensor | None,
-    *,
-    scale: float,
-    store_final_state: bool,
-    state_indices: torch.Tensor | None = None,
-    has_initial_state: torch.Tensor | None = None,
-    autotune: bool,
-    batch_invariant: bool,
-) -> tuple[torch.Tensor, torch.Tensor | None]:
-    """Launch the vector-gate specialization used by recurrent KDA."""
-    return launch_recurrent_delta_rule_fwd(
-        q,
-        k,
-        v,
-        gate,
-        beta,
-        initial_state,
-        cu_seqlens,
-        scale=scale,
-        gate_kind=GateKind.VECTOR,
-        store_final_state=store_final_state,
-        state_indices=state_indices,
-        has_initial_state=has_initial_state,
-        autotune=autotune,
-        batch_invariant=batch_invariant,
-    )
-
-
-def _kda_recurrent_fwd_cuda(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    gate: torch.Tensor,
-    beta: torch.Tensor,
-    initial_state: torch.Tensor | None,
-    cu_seqlens: torch.Tensor | None,
-    scale: float,
-    autotune: bool,
-    batch_invariant: bool,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    output, final_state = _launch_kda_recurrent_fwd(
-        q,
-        k,
-        v,
-        gate,
-        beta,
-        initial_state,
-        cu_seqlens,
-        scale=scale,
-        store_final_state=True,
-        autotune=autotune,
-        batch_invariant=batch_invariant,
-    )
-    assert final_state is not None
-    return output, final_state
-
-
-def _kda_recurrent_fwd_no_state_cuda(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    gate: torch.Tensor,
-    beta: torch.Tensor,
-    initial_state: torch.Tensor | None,
-    cu_seqlens: torch.Tensor | None,
-    scale: float,
-    autotune: bool,
-    batch_invariant: bool,
-) -> torch.Tensor:
-    return _launch_kda_recurrent_fwd(
-        q,
-        k,
-        v,
-        gate,
-        beta,
-        initial_state,
-        cu_seqlens,
-        scale=scale,
-        store_final_state=False,
-        autotune=autotune,
-        batch_invariant=batch_invariant,
-    )[0]
-
-
-def _kda_recurrent_fwd_paged_cuda(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    gate: torch.Tensor,
-    beta: torch.Tensor,
-    state_cache: torch.Tensor,
-    state_indices: torch.Tensor,
-    has_initial_state: torch.Tensor | None,
-    cu_seqlens: torch.Tensor | None,
-    scale: float,
-    batch_invariant: bool,
-) -> torch.Tensor:
-    return _launch_kda_recurrent_fwd(
-        q,
-        k,
-        v,
-        gate,
-        beta,
-        state_cache,
-        cu_seqlens,
-        scale=scale,
-        store_final_state=True,
-        state_indices=state_indices,
-        has_initial_state=has_initial_state,
-        autotune=False,
-        batch_invariant=batch_invariant,
-    )[0]
+# Recurrent KDA is the vector-gate specialization of the shared scan.
+_kda_recurrent_fwd_cuda = partial(recurrent_fwd_cuda, gate_kind=GateKind.VECTOR)
+_kda_recurrent_fwd_no_state_cuda = partial(recurrent_fwd_no_state_cuda, gate_kind=GateKind.VECTOR)
+_kda_recurrent_fwd_paged_cuda = partial(recurrent_fwd_paged_cuda, gate_kind=GateKind.VECTOR)
 
 
 def _kda_recurrent_decode_cuda(
@@ -152,12 +43,13 @@ def _kda_recurrent_decode_cuda(
     lower_bound: float,
     use_lower_bound: bool,
     scale: float,
+    batch_invariant: bool = False,
 ) -> None:
     launch_recurrent_delta_rule_decode(
         packed_qkv,
         # The shared boundary takes token-major gates; drop KDA's leading unit token dim.
-        raw_gate[0],
-        raw_beta[0],
+        raw_gate.select(0, 0),
+        raw_beta.select(0, 0),
         A_log,
         dt_bias,
         state_cache,
@@ -168,6 +60,7 @@ def _kda_recurrent_decode_cuda(
         key_heads=state_cache.shape[1],
         lower_bound=lower_bound,
         scale=scale,
+        batch_invariant=batch_invariant,
         has_initial_state=has_initial_state,
         op_name="recurrent_kda_decode",
     )

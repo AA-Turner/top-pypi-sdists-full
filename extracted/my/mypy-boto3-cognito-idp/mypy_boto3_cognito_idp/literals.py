@@ -26,6 +26,7 @@ __all__ = (
     "AccountTakeoverEventActionTypeType",
     "AdminListGroupsForUserPaginatorName",
     "AdminListUserAuthEventsPaginatorName",
+    "AdminResetUserPasswordMessageActionTypeType",
     "AdvancedSecurityEnabledModeTypeType",
     "AdvancedSecurityModeTypeType",
     "AliasAttributeTypeType",
@@ -117,6 +118,7 @@ AccountTakeoverEventActionTypeType = Literal[
 ]
 AdminListGroupsForUserPaginatorName = Literal["admin_list_groups_for_user"]
 AdminListUserAuthEventsPaginatorName = Literal["admin_list_user_auth_events"]
+AdminResetUserPasswordMessageActionTypeType = Literal["SEND", "SUPPRESS"]
 AdvancedSecurityEnabledModeTypeType = Literal["AUDIT", "ENFORCED"]
 AdvancedSecurityModeTypeType = Literal["AUDIT", "ENFORCED", "OFF"]
 AliasAttributeTypeType = Literal["email", "phone_number", "preferred_username"]
@@ -366,6 +368,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

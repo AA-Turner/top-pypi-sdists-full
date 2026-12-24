@@ -33,7 +33,7 @@ class Images(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> BenchmarkImagesPage:
-    """List the bench's task images with build status in ascending task-ID order, refreshing
+    """List the spec's task images with build status in ascending task-ID order, refreshing
     in-flight provider builds on the returned page (building -> ready/failed) as a side
     effect.
 
@@ -80,9 +80,12 @@ class Images(APIResource):
     extra_body: dict[str, Any] | None = None,
     timeout: float | httpx2.Timeout | None | NotGiven = not_given,
   ) -> BenchmarkImageBuildResponse:
-    """Trigger provider image builds for every unbuilt task image of the bench and acknowledge
-    the request. Build completion is asynchronous; poll listBenchmarkImages, reading every
-    page through next_cursor, until no image reports build_status=building.
+    """Trigger provider image builds for every unbuilt task image of the spec and acknowledge
+    the request. Build completion is asynchronous; poll listSpecImages, reading every page
+    through next_cursor, until no image reports build_status=building. If the organization's
+    image-build limit fills partway, the request is still acknowledged and the images it
+    could not admit keep their build_status (pending or failed) until it is requested again;
+    a 429 means none were admitted.
 
     Args:
       extra_headers: Send extra headers

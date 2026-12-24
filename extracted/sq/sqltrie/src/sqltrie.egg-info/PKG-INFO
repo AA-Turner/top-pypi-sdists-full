@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sqltrie
-Version: 0.12.0
+Version: 0.13.0
 Summary: SQL-based prefix tree inspired by pygtrie and python-diskcache
 Author-email: Ruslan Kuprieiev <ruslan@iterative.ai>
 License-Expression: Apache-2.0
@@ -18,7 +18,7 @@ Requires-Python: >=3.9
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: attrs>=22.2.0
-Requires-Dist: orjson; implementation_name == "cpython"
+Requires-Dist: meteorjson; implementation_name == "cpython" and python_version >= "3.10"
 Requires-Dist: pygtrie<2.6.0; python_version <= "3.10"
 Requires-Dist: pygtrie; python_version > "3.10"
 Provides-Extra: tests

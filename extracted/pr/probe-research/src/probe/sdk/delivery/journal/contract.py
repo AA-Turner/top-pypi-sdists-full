@@ -42,9 +42,9 @@ V1_QUEUE_FOLDERS = (
 #: review of #6879 S1). Left out on purpose, so never packed: `paused` (a person's pause: the import would never send),
 #: `discarded/` (set aside on purpose; a discarded receipt request's intent is left out with it), `deferred/` (a live
 #: handle's manifest, never read by a drain), and what a drain or poller rewrites for this machine's own reports:
-#: `dead_letters.json`, `ignored_points.json`, `kept_coordinates.json`, `progress.json`, `team_slowed_at`, `sender_id`,
+#: `dead_letters.json`, `ignored_points.json`, `kept_coordinates.json`, `hidden_secrets.json`, `progress.json`, `team_slowed_at`, `sender_id`,
 #: `drainer.log`;
-#: `correlations/` and `correlation-stripes/` (locks); `.ignored_points.json.lock` and `.kept_coordinates.json.lock`;
+#: `correlations/` and `correlation-stripes/` (locks); `.ignored_points.json.lock` and `.kept_coordinates.json.lock`, `.hidden_secrets.json.lock`;
 #: every dot name but a hosted dataset's copy (`_HOST_COPY`), so
 #: `.registrations.json` too (`awaited.REGISTRATIONS_INDEX_NAME`, T9.22): read only when a write is appended, to stamp a
 #: use with the registrations it waits for, and the import appends nothing; each queued use already carries its

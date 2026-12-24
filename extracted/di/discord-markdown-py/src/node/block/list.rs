@@ -7,8 +7,8 @@ use crate::Input;
 use crate::context::Context;
 use crate::error::{Fail, PResult};
 use crate::lossless::TokenKind;
-use crate::node::Element;
-use crate::span::{Span, Spanned, Syntax};
+use crate::node::{Container, Events};
+use crate::span::{InputExt, Span, Spanned, Syntax};
 
 /// List item parsing.
 pub mod item;
@@ -162,7 +162,8 @@ pub fn indent(input: &mut Input, min_indent: usize) -> PResult<usize> {
 	Ok(amount)
 }
 
-/// Parse a list with a specified amount of indentation, parsed by [`indent`].
+/// Parse a list with a specified amount of indentation, parsed by [`indent`], writing it to
+/// `events`.
 ///
 /// # Errors
 /// If the content does not begin with a list at that indentation, or the list would be nested
@@ -171,7 +172,8 @@ pub fn indented<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
 	amount: usize,
-) -> PResult<List<S, Element<'data, S>>> {
+	events: &mut Events<'data, S>,
+) -> PResult<()> {
 	// descend into the list we're about to parse before checking, so that the depth being
 	// compared is this list's own depth rather than its parent's
 	let context = context.with_deeper_list();
@@ -179,30 +181,35 @@ pub fn indented<'data, S: Span>(
 		return Err(Fail::NoMatch);
 	}
 
-	let (kind, first_item) = item::item(input, &context, amount, start_type)?;
+	let start = input.start;
+	// its first item says which kind it is
+	let list = events.open(Container::List(Type::Unordered));
+	let kind = item::item(input, &context, amount, start_type, events)?;
+	events.retype(list, Container::List(kind));
 	let parse_type: fn(&mut Input) -> PResult<Type> = match kind {
 		Type::Unordered => unordered_type,
 		Type::Ordered(_) => ordered_type,
 	};
 
-	let items = input.spanned_with_syntax(|input| {
-		let mut items = vec![first_item];
-		let mut syntax = S::Syntax::default();
-		while let Some((prefix, (_, item))) = input.attempt(|input| {
-			let prefix =
-				input.token::<S, _>(TokenKind::QuotePrefix, |input| context.line_prefix(input))?;
-			Ok((prefix, item::item(input, &context, amount, parse_type)?))
-		})? {
-			items.push(item);
-			syntax.append(prefix);
-		}
-		Ok((items, syntax))
-	})?;
+	// the items span what follows the first of them
+	let rest = input.start;
+	let mut syntax = S::Syntax::default();
+	while let Some(prefix) = events.attempt(input, |input, events| {
+		let prefix =
+			input.token::<S, _>(TokenKind::QuotePrefix, |input| context.line_prefix(input))?;
+		item::item(input, &context, amount, parse_type, events)?;
+		Ok(prefix)
+	})? {
+		syntax.append(prefix);
+	}
+	let mut items: S = input.span(rest);
+	items.attach(syntax);
 
-	Ok(List { kind, items })
+	events.close(list, input.span(start), items);
+	Ok(())
 }
 
-/// Parse a list.
+/// Parse a list, writing it to `events`.
 ///
 /// Detects the appropriate amount of indentation with which to start. Use [`indented`] to parse
 /// with a specific amount of indentation.
@@ -212,9 +219,10 @@ pub fn indented<'data, S: Span>(
 pub fn list<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
-) -> PResult<List<S, Element<'data, S>>> {
+	events: &mut Events<'data, S>,
+) -> PResult<()> {
 	let indent = peek_indent(input);
-	indented(input, context, indent)
+	indented(input, context, indent, events)
 }
 
 #[cfg(test)]
@@ -224,17 +232,17 @@ mod test {
 	use crate::{
 		context::Context,
 		list, list_item, list_items,
-		node::{Block, Element},
+		node::{Block, Events},
 		paragraph,
 		span::Span,
-		test_utils::{resolved_block, run},
+		test_utils::{resolved_block, run_events},
 	};
 
 	use super::{List, MAX_DEPTH, MAX_ORDERED_START_VALUE, Type, item::INDENT_STEP, list};
 
-	/// Resolve the delimiters in a list, as a whole parse would.
-	fn resolved_list(list: List<(), Element<'_, ()>>) -> List<(), Block<'_, ()>> {
-		match resolved_block(Element::List(list)) {
+	/// Build the list that is all a parse wrote, resolving its delimiters as a whole parse would.
+	fn resolved_list(events: Events<'_, ()>) -> List<(), Block<'_, ()>> {
+		match resolved_block(events) {
 			Block::List(list) => list,
 			other => panic!("expected a list, got {other:?}"),
 		}
@@ -243,8 +251,10 @@ mod test {
 	#[test]
 	fn unordered_item() {
 		let s = "- foo";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),
@@ -258,8 +268,10 @@ mod test {
 	#[test]
 	fn multiple_unordered_items() {
 		let s = "- foo\n- bar";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),
@@ -273,8 +285,10 @@ mod test {
 	#[test]
 	fn sub_items() {
 		let s = "- foo\n  - bar";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),
@@ -288,8 +302,10 @@ mod test {
 	#[test]
 	fn sub_items_with_content() {
 		let s = "- foo\n  - bar\n  baz\n  - box";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),
@@ -308,8 +324,10 @@ mod test {
 	#[test]
 	fn two_spaces_required_for_nested_level() {
 		let s = "- foo\n - bar\n  - baz";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),
@@ -326,8 +344,10 @@ mod test {
 	#[test]
 	fn ordered_list() {
 		let s = "1. foo\n2. bar";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),
@@ -341,8 +361,10 @@ mod test {
 	#[test]
 	fn dedented() {
 		let s = "- foo\n  - bar\n- baz";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),
@@ -359,8 +381,10 @@ mod test {
 	#[test]
 	fn indent_one() {
 		let s = " - foo\n - bar\n - baz";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),
@@ -377,8 +401,10 @@ mod test {
 	#[test]
 	fn indent_one_but_not_first() {
 		let s = "- foo\n - bar\n - baz";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),
@@ -411,8 +437,10 @@ mod test {
 		// undesirable leading space ("   test") instead of an aligned leading space ("  test")
 		// that leading space will not appear in the AST. The trailing node will be "test", not " test"
 		let s = "- foo\n   test\n - bar\n   hi\n - baz\n   yo";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),
@@ -444,13 +472,13 @@ mod test {
 
 	/// The depth of the most deeply nested list, matching the 1-indexed convention of
 	/// [`MAX_DEPTH`]: `list` itself counts as one level.
-	fn nesting_depth<S: Span>(list: &List<S, Element<'_, S>>) -> u8 {
+	fn nesting_depth<S: Span>(list: &List<S, Block<'_, S>>) -> u8 {
 		let deepest_child = list
 			.items
 			.iter()
 			.flat_map(|item| item.content.iter())
 			.filter_map(|node| match &node.value {
-				Element::List(nested) => Some(nesting_depth(nested)),
+				Block::List(nested) => Some(nesting_depth(nested)),
 				_ => None,
 			})
 			.max()
@@ -463,10 +491,12 @@ mod test {
 	#[test]
 	fn max_depth_nesting() {
 		let s = nested_list(MAX_DEPTH as usize);
-		let (rem, res) =
-			run(&s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(&s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
-		assert_eq!(nesting_depth(&res), MAX_DEPTH);
+		assert_eq!(nesting_depth(&resolved_list(res)), MAX_DEPTH);
 	}
 
 	/// Lists nested beyond [`MAX_DEPTH`] stop nesting: the too-deep bullet is parsed as text
@@ -474,14 +504,16 @@ mod test {
 	#[test]
 	fn beyond_max_depth_is_not_a_list() {
 		let s = nested_list(MAX_DEPTH as usize + 1);
-		let (rem, res) =
-			run(&s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(&s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		// the extra level did not deepen the tree
+		let res = resolved_list(res);
 		assert_eq!(nesting_depth(&res), MAX_DEPTH);
 
 		// walk down to the deepest list and check its item swallowed the bullet as text
-		let res = resolved_list(res);
 		let mut deepest = &res;
 		for _ in 1..MAX_DEPTH {
 			deepest = deepest
@@ -503,8 +535,10 @@ mod test {
 	#[test]
 	fn very_large_ordered_value() {
 		let s = "9999999999999999999999999. foo\n9999999999999999999999999. bar";
-		let (rem, res) =
-			run(s, |input| list::<()>(input, &Context::default())).expect("unable to parse");
+		let (rem, res) = run_events(s, |input, events| {
+			list::<()>(input, &Context::default(), events)
+		})
+		.expect("unable to parse");
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_list(res),

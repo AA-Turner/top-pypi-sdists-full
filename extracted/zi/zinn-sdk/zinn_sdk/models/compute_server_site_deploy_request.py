@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 
@@ -34,6 +34,10 @@ class ComputeServerSiteDeployRequest:
             that takes no licence), `licence_from_us_unavailable` and `licence_from_us_sold_out` (our pool cannot hand a key
             now: buy the WHMCS licence add-on or use your own key); with a key typed, `licence_from_us_and_own_key` (field
             `application_licence_key`).
+        drupal_major (int | None | Unset): P044. Staff and test accounts only, as on `POST /v1/sites`: the Drupal major
+            version to install and keep the site on (for example `12` before it becomes the default). Omitted means the
+            current default major. A Drupal site only; anyone else, any other application or a major with no install path is
+            refused `drupal_major_not_available` (field `drupal_major`). Example: 12.
         cdn_tier (ComputeServerSiteDeployRequestCdnTier | Unset): Omit it for the hosting type's own CDN default, or
             send `off` to create the site with our CDN off: the remedy `subdomain_needs_parent_zone` names, and the only way
             to host a subdomain (`shop.example.com`) on your own server — point the name at the server's address yourself.
@@ -47,6 +51,7 @@ class ComputeServerSiteDeployRequest:
     product_line: str | Unset = UNSET
     application_licence_key: str | Unset = UNSET
     application_licence_source: ComputeServerSiteDeployRequestApplicationLicenceSource | Unset = UNSET
+    drupal_major: int | None | Unset = UNSET
     cdn_tier: ComputeServerSiteDeployRequestCdnTier | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
@@ -63,6 +68,12 @@ class ComputeServerSiteDeployRequest:
         application_licence_source: str | Unset = UNSET
         if not isinstance(self.application_licence_source, Unset):
             application_licence_source = self.application_licence_source.value
+
+        drupal_major: int | None | Unset
+        if isinstance(self.drupal_major, Unset):
+            drupal_major = UNSET
+        else:
+            drupal_major = self.drupal_major
 
         cdn_tier: str | Unset = UNSET
         if not isinstance(self.cdn_tier, Unset):
@@ -84,6 +95,8 @@ class ComputeServerSiteDeployRequest:
             field_dict["application_licence_key"] = application_licence_key
         if application_licence_source is not UNSET:
             field_dict["application_licence_source"] = application_licence_source
+        if drupal_major is not UNSET:
+            field_dict["drupal_major"] = drupal_major
         if cdn_tier is not UNSET:
             field_dict["cdn_tier"] = cdn_tier
 
@@ -111,6 +124,15 @@ class ComputeServerSiteDeployRequest:
                 _application_licence_source
             )
 
+        def _parse_drupal_major(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        drupal_major = _parse_drupal_major(d.pop("drupal_major", UNSET))
+
         _cdn_tier = d.pop("cdn_tier", UNSET)
         cdn_tier: ComputeServerSiteDeployRequestCdnTier | Unset
         if isinstance(_cdn_tier, Unset):
@@ -125,6 +147,7 @@ class ComputeServerSiteDeployRequest:
             product_line=product_line,
             application_licence_key=application_licence_key,
             application_licence_source=application_licence_source,
+            drupal_major=drupal_major,
             cdn_tier=cdn_tier,
         )
 

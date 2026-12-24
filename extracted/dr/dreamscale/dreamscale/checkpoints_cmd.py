@@ -432,7 +432,15 @@ def _describe(checkpoint: dict) -> list[str]:
     after = {
         **({"rtc": rtc} if rtc else {}),
         "region": region_line(checkpoint),
-        "status": checkpoint["status"] + ("  [default]" if checkpoint.get("default") else ""),
+        "status": checkpoint["status"]
+        + ("  [archived]" if checkpoint.get("archived") else "")
+        + ("  [default]" if checkpoint.get("default") else ""),
+        **({"revision": (
+            f"v{checkpoint['active_revision']}"
+            + (f" of {checkpoint['revision_count']}" if checkpoint.get("revision_count") else "")
+            + (f" (building v{checkpoint['building_revision']})"
+               if checkpoint.get("building_revision") else "")
+        )} if checkpoint.get("active_revision") else {}),
         "source": where,
         "size": _gb(checkpoint.get("size_bytes")),
     }
@@ -1148,6 +1156,210 @@ def parse_on_off(value: str) -> bool:
     raise ValueError(f"use on or off, got {value!r}")
 
 
+def run_region(
+    *,
+    checkpoint_id: str,
+    region: str,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+    print_fn: Callable[[str], None] = print,
+) -> dict:
+    """Move a deployment to another served region without rebuilding."""
+    chosen = parse_region(region)
+    if chosen == AUTO_REGION:
+        row = asyncio.run(_call(client_factory, "get_checkpoint", checkpoint_id))
+        model = str(row.get("base_model") or row.get("model") or "")
+        chosen = _check_region(client_factory, model, base_label(row), chosen, print_fn=print_fn)
+        if not chosen:
+            raise _invalid(
+                "could not pick a nearest region automatically",
+                "pass an explicit region id such as us-west or japan",
+            )
+    updated = asyncio.run(_call(client_factory, "set_deployment_region", checkpoint_id, chosen))
+    print_fn(
+        f"{_ref(updated)}: region set to {region_line(updated)} (applies to the next server; "
+        "no rebuild)."
+    )
+    return updated
+
+
+def run_archive(
+    *,
+    checkpoint_id: str,
+    archived: bool,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+    print_fn: Callable[[str], None] = print,
+) -> dict:
+    """Archive or unarchive a deployment (archived deployments stay hidden from default lists
+    and keep no servers warm)."""
+    updated = asyncio.run(
+        _call(client_factory, "set_deployment_archived", checkpoint_id, archived)
+    )
+    if archived:
+        print_fn(
+            f"Archived {_ref(updated)} (keep-warm turned off and servers stopped). "
+            f"Restore it anytime: dreamscale deployments unarchive {_ref(updated)}"
+        )
+    else:
+        print_fn(f"Restored {_ref(updated)} from archive.")
+    return updated
+
+
+def run_revisions(
+    *,
+    checkpoint_id: str,
+    json_output: bool = False,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+    print_fn: Callable[[str], None] = print,
+) -> dict:
+    """List a deployment's revisions, showing which is live."""
+    listed = asyncio.run(_call(client_factory, "list_deployment_revisions", checkpoint_id))
+    if json_output:
+        print_fn(json.dumps(listed, indent=2, sort_keys=True))
+        return listed
+    revisions = listed.get("revisions") or []
+    if not revisions:
+        print_fn(f"{checkpoint_id}: no revisions recorded yet.")
+        return listed
+    active = listed.get("active_revision")
+    active_num = (
+        active.get("revision_number") or active.get("number")
+        if isinstance(active, dict)
+        else active
+    )
+    print_fn(f"Revisions for {checkpoint_id} ({len(revisions)} total, live: v{active_num or '—'})")
+    for rev in revisions:
+        num = rev.get("revision_number") or rev.get("number")
+        tag = "  [live]" if rev.get("is_active") else ""
+        src = rev.get("source") or {}
+        where = src.get("repo") or src.get("kind") or "—"
+        if src.get("path"):
+            where = f"{where} · {src['path']}"
+        note = f"  — {rev['note']}" if rev.get("note") else ""
+        print_fn(f"  v{num}  {rev['status']:<8}  {where}{tag}{note}")
+    return listed
+
+
+def run_promote(
+    *,
+    checkpoint_id: str,
+    source: str | None = None,
+    revision: str | None = None,
+    source_path: str | None = None,
+    hf_token: str | None = None,
+    from_deployment: str | None = None,
+    from_run: str | None = None,
+    step: int | None = None,
+    note: str | None = None,
+    wait: bool = True,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+    print_fn: Callable[[str], None] = print,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict:
+    """Promote new weights into an existing deployment in place (zero-downtime build while the
+    current revision stays live; instant when reusing a ready deployment or qualified training
+    checkpoint)."""
+    repo = source
+    if repo and from_deployment is None and repo.startswith("ckpt_"):
+        from_deployment = repo
+        repo = None
+    if repo and repo.startswith("hf://"):
+        repo = repo.removeprefix("hf://")
+    token = hugging_face.token(hf_token) if repo else None
+    result = asyncio.run(
+        _call(
+            client_factory,
+            "promote_deployment",
+            checkpoint_id,
+            repo=repo,
+            revision=revision,
+            source_path=source_path,
+            hf_token=token,
+            from_deployment_id=from_deployment,
+            training_run_id=from_run,
+            step=step,
+            note=note,
+        )
+    )
+    rev = result.get("revision") or {}
+    deployment = result.get("deployment") or {}
+    number = rev.get("revision_number") or rev.get("number")
+    if result.get("instant") or (
+        rev.get("status") in ("ready", "active") and rev.get("is_active")
+    ):
+        print_fn(f"✓ Promoted {_ref(deployment) if deployment.get('id') else checkpoint_id} to "
+                 f"v{number} (live now).")
+        return result
+    print_fn(
+        f"Building v{number} for {_ref(deployment) if deployment.get('id') else checkpoint_id} "
+        "in the background (current revision stays live until v"
+        f"{number} is ready)."
+    )
+    if not wait:
+        return result
+    printer, live = _printer(print_fn)
+    last = None
+    try:
+        while rev.get("status") == "building":
+            phase = ((rev.get("progress") or {}).get("phase") or "building").replace("_", " ")
+            line = f"Building v{number} · {phase}"
+            if live or line != last:
+                printer(line)
+                last = line
+            sleep(POLL_S)
+            listed = asyncio.run(_call(client_factory, "list_deployment_revisions", checkpoint_id))
+            matched = next(
+                (r for r in listed.get("revisions") or []
+                 if (r.get("revision_number") or r.get("number")) == number),
+                None,
+            )
+            if matched is None:
+                break
+            rev = matched
+    finally:
+        if printer is not print_fn:
+            _close(printer)
+    if rev.get("status") in ("ready", "active"):
+        print_fn(f"✓ Promoted {checkpoint_id} to v{number} (live now).")
+    elif rev.get("status") == "failed":
+        err = rev.get("error") or {}
+        raise errors.DreamscaleError(
+            errors.ErrorInfo(
+                code=str(err.get("code") or "revision_failed"),
+                problem=str(
+                    err.get("message") or f"Revision v{number} failed"
+                ),
+                cause="the revision build failed; your previous revision remains live",
+                fix=str(err.get("fix") or "Inspect the checkpoint and try promoting again."),
+            )
+        )
+    return {"deployment": deployment, "revision": rev}
+
+
+def run_rollback(
+    *,
+    checkpoint_id: str,
+    to: str | None = None,
+    client_factory: Callable[..., Any] = ControlPlaneClient,
+    print_fn: Callable[[str], None] = print,
+) -> dict:
+    """Switch a deployment back to the previous ready revision (or an explicit revision)."""
+    if to is not None:
+        result = asyncio.run(
+            _call(client_factory, "activate_deployment_revision", checkpoint_id, str(to))
+        )
+    else:
+        result = asyncio.run(_call(client_factory, "rollback_deployment", checkpoint_id))
+    rev = result.get("revision") or {}
+    deployment = result.get("deployment") or {}
+    ref = _ref(deployment) if deployment.get("id") else checkpoint_id
+    num = rev.get("revision_number") or rev.get("number")
+    print_fn(
+        f"✓ {ref} is now serving v{num} (new connections use it; restart any running "
+        "server to switch connected robots)."
+    )
+    return result
+
+
 def run_fallback(
     *,
     checkpoint_id: str,
@@ -1222,11 +1434,19 @@ def set_prefix_rtc(row, checkpoint_id, method, prefix, client_factory, print_fn,
 def run_list(
     *,
     model: str | None = None,
+    include_archived: bool = False,
     json_output: bool = False,
     client_factory: Callable[..., Any] = ControlPlaneClient,
     print_fn: Callable[[str], None] = print,
 ) -> dict:
-    listed = asyncio.run(_call(client_factory, "list_checkpoints", model))
+    listed = asyncio.run(
+        _call(
+            client_factory,
+            "list_checkpoints",
+            model,
+            **({"include_archived": True} if include_archived else {}),
+        )
+    )
     if json_output:
         print_fn(json.dumps(listed, indent=2, sort_keys=True))
         return listed
@@ -1295,6 +1515,10 @@ def list_lines(listed: dict, *, color: bool | None = None, width: int | None = N
     rows = []
     for checkpoint in checkpoints:
         name = Text(checkpoint.get("slug") if one_account else _ref(checkpoint))
+        if checkpoint.get("active_revision") and (checkpoint.get("revision_count") or 0) > 1:
+            name.append(f" v{checkpoint['active_revision']}", style=f"not bold {tables.DIM}")
+        if checkpoint.get("archived"):
+            name.append(" [archived]", style=f"not bold {tables.DIM}")
         if checkpoint.get("default"):
             name.append(" ★", style=f"not bold {tables.BRAND}")
         warm = checkpoint.get("keep_warm") or "off"

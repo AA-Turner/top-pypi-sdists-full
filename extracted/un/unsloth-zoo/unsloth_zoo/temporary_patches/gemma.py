@@ -65,12 +65,25 @@ pass
 _STORAGE_ONLY_FLOAT_DTYPES = _storage_only_float_dtypes()
 
 
+def _packed_compute_dtype(linear):
+    """Dtype of a packed (GGUF, MXFP4) base, else None. Its `weight` decodes the whole matrix per read and, compiled, guards on the block type."""
+    base = linear
+    while base is not None:
+        if "weight_packed" in getattr(base, "_parameters", ()):
+            return getattr(base, "compute_dtype", None)
+        base = getattr(base, "_modules", {}).get("base_layer")
+    return None
+pass
+
+
 def _linear_boundary_dtype(module, *attr_names):
     """Projection dtype from the first float weight (hard-coded fp16 breaks fp32); quant_state
     weights skipped (dtype is only bnb_4bit_quant_storage); None means no cast, not fp16."""
     for name in attr_names:
         module_or_param = getattr(module, name, None)
         if module_or_param is None: continue
+        dtype = _packed_compute_dtype(module_or_param)
+        if dtype is not None: return dtype
         weight = getattr(module_or_param, "weight", module_or_param)
         # Quantized weights describe storage, not the activation dtype; test quant_state before the dtype checks, since a float quant_storage passes them.
         if getattr(weight, "quant_state", None) is not None: continue
@@ -697,6 +710,21 @@ pass
 _gemma3_rms_norm_generic = compile_with_eager_fallback(_gemma3_rms_norm_generic, "Gemma3RMSNorm.forward (generic)")
 
 
+def _match_gemma3_norm_param(norm_cls, _gemma3_rms_norm_forward):
+    """transformers 5.28 renamed Gemma3RMSNorm.forward's `x` to `hidden_states`; patch_function refuses another name."""
+    if "hidden_states" not in inspect.signature(norm_cls.forward).parameters:
+        return _gemma3_rms_norm_forward
+    # Compiled cache copies this source, so publish the closure under its name.
+    publish_to_modeling_module(
+        sys.modules[norm_cls.__module__], _gemma3_rms_norm_forward = _gemma3_rms_norm_forward
+    )
+
+    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        return _gemma3_rms_norm_forward(self, hidden_states)
+    return forward
+pass
+
+
 def patch_Gemma3RMSNorm():
     if _other_family_load(): return
     if os.environ.get("UNSLOTH_FORCE_FLOAT32", "0") == "0": return
@@ -729,7 +757,8 @@ def patch_Gemma3RMSNorm():
     pass
     # No `fullgraph`: the kernel is the compiled unit; compiling this wrapper too
     # would put `self` back into the guards.
-    patch_function(transformers.models.gemma3.modeling_gemma3.Gemma3RMSNorm, "forward", forward)
+    norm_cls = transformers.models.gemma3.modeling_gemma3.Gemma3RMSNorm
+    patch_function(norm_cls, "forward", _match_gemma3_norm_param(norm_cls, forward))
 pass
 TEMPORARY_PATCHES.append(patch_Gemma3RMSNorm)
 
@@ -1060,7 +1089,8 @@ def patch_Gemma3RMSNorm_generic():
         out = _gemma3_rms_norm_generic(x_2d, unwrap_norm_weight(self.weight), self.eps)
         return out.reshape(shape)
     pass
-    patch_function(transformers.models.gemma3.modeling_gemma3.Gemma3RMSNorm, "forward", forward)
+    norm_cls = transformers.models.gemma3.modeling_gemma3.Gemma3RMSNorm
+    patch_function(norm_cls, "forward", _match_gemma3_norm_param(norm_cls, forward))
 pass
 TEMPORARY_PATCHES.append(patch_Gemma3RMSNorm_generic)
 

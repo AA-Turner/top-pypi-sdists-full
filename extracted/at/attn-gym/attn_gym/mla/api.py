@@ -8,7 +8,9 @@ from torch import Tensor
 
 from attn_gym._backends.autotune import should_autotune
 from attn_gym.types import (
+    BATCH_INVARIANT_OPTION_SPEC,
     AuxRequest,
+    BatchInvariantOptions,
     Impl,
     KernelOptionSpec,
     TuningOptions,
@@ -16,11 +18,15 @@ from attn_gym.types import (
     validate_kernel_options,
 )
 
-from . import ops  # noqa: F401  # registers the attn_gym::paged_mla_decode ops
 from .impl import reference
+from .ops import check_bound_types, check_inputs, decode_op, decode_with_lse_op
 
-# Unlike other tuned operations, tuning is off unless requested.
-KERNEL_OPTION_SPEC: KernelOptionSpec = {"autotune": (bool, False)}
+
+class PagedMLADecodeKernelOptions(TuningOptions, BatchInvariantOptions, total=False):
+    """Paged MLA decode defaults to no tuning. Batch invariance overrides tuning on FA4."""
+
+
+KERNEL_OPTION_SPEC: KernelOptionSpec = {**BATCH_INVARIANT_OPTION_SPEC, "autotune": (bool, False)}
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,116 +39,6 @@ class PagedMLADecodeAux:
     """
 
     lse: Tensor | None = None
-
-
-def _validate_inputs(
-    q_latent: Tensor,
-    q_rope: Tensor,
-    latent_cache: Tensor,
-    rope_cache: Tensor,
-    block_table: Tensor,
-    cu_seqlens_q: Tensor,
-    seqused_k: Tensor,
-    max_seqlen_q: int,
-    max_seqlen_k: int | None,
-) -> None:
-    """Validate tensor metadata without reading values."""
-    if type(max_seqlen_q) is not int or max_seqlen_q < 1:
-        raise ValueError(f"max_seqlen_q must be a positive Python int, got {max_seqlen_q!r}.")
-    if max_seqlen_k is not None and (type(max_seqlen_k) is not int or max_seqlen_k < 1):
-        raise ValueError(
-            f"max_seqlen_k must be None or a positive Python int, got {max_seqlen_k!r}."
-        )
-    if q_latent.ndim != 3 or q_rope.ndim != 3 or q_latent.shape[:2] != q_rope.shape[:2]:
-        raise ValueError(
-            "q_latent and q_rope must have shapes [tokens, heads, latent_dim] and "
-            f"[tokens, heads, rope_dim], got {list(q_latent.shape)} and {list(q_rope.shape)}."
-        )
-    if (
-        latent_cache.ndim != 3
-        or rope_cache.ndim != 3
-        or latent_cache.shape[:2] != rope_cache.shape[:2]
-        or latent_cache.shape[2] != q_latent.shape[2]
-        or rope_cache.shape[2] != q_rope.shape[2]
-    ):
-        raise ValueError(
-            "latent_cache and rope_cache must have shapes [num_blocks, block_size, latent_dim] "
-            f"and [num_blocks, block_size, rope_dim], got {list(latent_cache.shape)} and "
-            f"{list(rope_cache.shape)}."
-        )
-    if not q_latent.is_floating_point():
-        raise TypeError(f"q_latent must have a floating-point dtype, got {q_latent.dtype}.")
-    for name, tensor in (
-        ("q_rope", q_rope),
-        ("latent_cache", latent_cache),
-        ("rope_cache", rope_cache),
-    ):
-        if tensor.dtype != q_latent.dtype:
-            raise ValueError(
-                f"{name} must have the same dtype as q_latent, got {tensor.dtype} and "
-                f"{q_latent.dtype}."
-            )
-
-    for name, tensor in (
-        ("q_latent", q_latent),
-        ("q_rope", q_rope),
-        ("latent_cache", latent_cache),
-        ("rope_cache", rope_cache),
-        ("block_table", block_table),
-    ):
-        if tensor.stride(-1) != 1:
-            raise ValueError(f"{name} must have a contiguous last dimension.")
-
-    for name, tensor in (
-        ("q_latent", q_latent),
-        ("q_rope", q_rope),
-        ("latent_cache", latent_cache),
-        ("rope_cache", rope_cache),
-    ):
-        if tensor.requires_grad:
-            raise ValueError(
-                f"{name} requires grad, but paged_mla_decode is forward-only; detach it first."
-            )
-
-    if seqused_k.ndim != 1:
-        raise ValueError(
-            f"seqused_k must have shape [num_sequences], got {list(seqused_k.shape)}."
-        )
-    num_sequences = seqused_k.shape[0]
-    if cu_seqlens_q.ndim != 1 or cu_seqlens_q.shape[0] != num_sequences + 1:
-        raise ValueError(
-            "cu_seqlens_q must have shape [num_sequences + 1] and seqused_k [num_sequences], "
-            f"got {list(cu_seqlens_q.shape)} and {list(seqused_k.shape)}."
-        )
-    if block_table.ndim != 2 or block_table.shape[0] != num_sequences:
-        raise ValueError(
-            f"block_table must have shape [{num_sequences}, max_blocks_per_sequence], "
-            f"got {list(block_table.shape)}."
-        )
-    for name, tensor in (
-        ("block_table", block_table),
-        ("cu_seqlens_q", cu_seqlens_q),
-        ("seqused_k", seqused_k),
-    ):
-        if tensor.dtype != torch.int32:
-            raise TypeError(f"{name} must be int32, got {tensor.dtype}.")
-    for name, tensor in (("cu_seqlens_q", cu_seqlens_q), ("seqused_k", seqused_k)):
-        if not tensor.is_contiguous():
-            raise ValueError(f"{name} must be contiguous.")
-
-    for name, tensor in (
-        ("q_rope", q_rope),
-        ("latent_cache", latent_cache),
-        ("rope_cache", rope_cache),
-        ("block_table", block_table),
-        ("cu_seqlens_q", cu_seqlens_q),
-        ("seqused_k", seqused_k),
-    ):
-        if tensor.device != q_latent.device:
-            raise ValueError(
-                f"{name} must be on the same device as q_latent, got {tensor.device} and "
-                f"{q_latent.device}."
-            )
 
 
 @overload
@@ -159,7 +55,7 @@ def paged_mla_decode(
     max_seqlen_k: int | None = None,
     scale: float,
     impl: Impl | str = Impl.FUSED,
-    kernel_options: TuningOptions | None = None,
+    kernel_options: PagedMLADecodeKernelOptions | None = None,
     return_aux: None = ...,
 ) -> Tensor: ...
 
@@ -178,7 +74,7 @@ def paged_mla_decode(
     max_seqlen_k: int | None = None,
     scale: float,
     impl: Impl | str = Impl.FUSED,
-    kernel_options: TuningOptions | None = None,
+    kernel_options: PagedMLADecodeKernelOptions | None = None,
     return_aux: AuxRequest,
 ) -> tuple[Tensor, PagedMLADecodeAux]: ...
 
@@ -196,7 +92,7 @@ def paged_mla_decode(
     max_seqlen_k: int | None = None,
     scale: float,
     impl: Impl | str = Impl.FUSED,
-    kernel_options: TuningOptions | None = None,
+    kernel_options: PagedMLADecodeKernelOptions | None = None,
     return_aux: AuxRequest | None = None,
 ) -> Tensor | tuple[Tensor, PagedMLADecodeAux]:
     """Attend packed queries to a paged, compressed MLA cache without expanding it.
@@ -240,10 +136,18 @@ def paged_mla_decode(
         impl: ``Impl.FUSED`` (default) runs FlashAttention's absorbed MLA kernel:
             FlashAttention-4 on SM100-family GPUs, FlashAttention-3 on SM90. Both support
             ``torch.compile``. ``Impl.REFERENCE`` runs eager PyTorch on CPU or CUDA.
-        kernel_options: Kernel options, see :class:`attn_gym.types.TuningOptions`.
-            ``"autotune"`` defaults to ``False`` for this operation. If True, benchmark
-            FlashAttention-4's MLA kernels and split counts on the first call of each workload
-            bucket and launch the fastest; winners are cached in memory and on disk. Buckets
+        kernel_options: Both options default to ``False``. On FlashAttention-4,
+            ``"batch_invariant": True`` pins the kernel and disables split-KV and tuning,
+            even with ``"autotune": True``. With fixed inputs, page size, GPU model and
+            software, a request's output and LSE bits are independent of batch size,
+            position, neighbors and length bounds. Keep unused rows in the last cache
+            page finite: a full-page load can multiply masked values by zero.
+            FlashAttention-3 does not support this mode. The reference validates and
+            ignores both options.
+
+            Otherwise, ``"autotune": True`` benchmarks FlashAttention-4's MLA kernels and
+            split counts on the first call of each workload bucket and launches the fastest;
+            winners are cached in memory and on disk. Buckets
             are the head count, block size, and power-of-two buckets of ``max_seqlen_q``, the
             sequence count, and ``max_seqlen_k``. Run each bucket once before CUDA graph
             capture; an untuned bucket raises ``RuntimeError`` there. Tuning has no effect on
@@ -256,56 +160,31 @@ def paged_mla_decode(
         the output and ``PagedMLADecodeAux``. Rows past ``cu_seqlens_q[-1]`` are undefined.
     """
     selected_impl = resolve_impl(impl)
-    autotune = validate_kernel_options(
-        kernel_options, KERNEL_OPTION_SPEC, op_name="paged_mla_decode"
-    )["autotune"]
-    _validate_inputs(
-        q_latent,
-        q_rope,
-        latent_cache,
-        rope_cache,
-        block_table,
-        cu_seqlens_q,
-        seqused_k,
-        max_seqlen_q,
-        max_seqlen_k,
-    )
-    if not scale > 0:
-        raise ValueError(f"scale must be greater than 0, got {scale}.")
-
+    options = validate_kernel_options(kernel_options, KERNEL_OPTION_SPEC, op_name="paged_mla_decode")
+    tensors = (q_latent, q_rope, latent_cache, rope_cache, block_table, cu_seqlens_q, seqused_k)
     return_lse = return_aux is not None and return_aux.lse
-    with torch.no_grad():
-        if selected_impl is Impl.REFERENCE:
-            out, lse = reference.paged_mla_decode(
-                q_latent,
-                q_rope,
-                latent_cache,
-                rope_cache,
-                block_table,
-                cu_seqlens_q,
-                seqused_k,
-                scale=scale,
-            )
+    # The schema converts bools and device scalars to SymInt, so check the types before dispatch.
+    check_bound_types(max_seqlen_q, max_seqlen_k)
+    if selected_impl is Impl.REFERENCE:
+        check_inputs(*tensors, max_seqlen_q, max_seqlen_k, scale)
+        with torch.no_grad():
+            out, lse = reference.paged_mla_decode(*tensors, scale=scale)
+    else:
+        if not q_latent.is_cuda:
+            raise ValueError("The fused paged_mla_decode requires CUDA tensors.")
+        args = (
+            *tensors,
+            max_seqlen_q,
+            max_seqlen_k,
+            scale,
+            should_autotune(options["autotune"]),
+            options["batch_invariant"],
+        )
+        # The operator checks its inputs.
+        if return_lse:
+            out, lse = decode_with_lse_op(*args)
         else:
-            if not q_latent.is_cuda:
-                raise ValueError("The fused paged_mla_decode requires CUDA tensors.")
-            args = (
-                q_latent,
-                q_rope,
-                latent_cache,
-                rope_cache,
-                block_table,
-                cu_seqlens_q,
-                seqused_k,
-                max_seqlen_q,
-                max_seqlen_k,
-                scale,
-                should_autotune(autotune),
-            )
-            if return_lse:
-                out, lse = torch.ops.attn_gym.paged_mla_decode_with_lse.default(*args)
-            else:
-                out, lse = torch.ops.attn_gym.paged_mla_decode.default(*args), None
+            out, lse = decode_op(*args), None
 
     if return_aux is None:
         return out

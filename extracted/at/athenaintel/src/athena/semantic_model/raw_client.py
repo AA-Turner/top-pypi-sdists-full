@@ -268,7 +268,7 @@ class RawSemanticModelClient:
             Optional filters
 
         limit : typing.Optional[int]
-            Maximum rows to return (default 100). When the result was cut at this limit the response sets "truncated": true.
+            Maximum rows to return (1-5000, default 100). When the result was cut at this limit the response sets "truncated": true.
 
         order : typing.Optional[typing.Sequence[SemanticModelQueryRequestInOrderItem]]
             Optional ordering as [member, direction] pairs applied before "limit", e.g. [["orders.count", "desc"]] for a server-side top-N. Direction must be "asc" or "desc". Entries may also be given as {"member": "orders.count", "direction": "desc"} objects.
@@ -650,7 +650,7 @@ class AsyncRawSemanticModelClient:
             Optional filters
 
         limit : typing.Optional[int]
-            Maximum rows to return (default 100). When the result was cut at this limit the response sets "truncated": true.
+            Maximum rows to return (1-5000, default 100). When the result was cut at this limit the response sets "truncated": true.
 
         order : typing.Optional[typing.Sequence[SemanticModelQueryRequestInOrderItem]]
             Optional ordering as [member, direction] pairs applied before "limit", e.g. [["orders.count", "desc"]] for a server-side top-N. Direction must be "asc" or "desc". Entries may also be given as {"member": "orders.count", "direction": "desc"} objects.

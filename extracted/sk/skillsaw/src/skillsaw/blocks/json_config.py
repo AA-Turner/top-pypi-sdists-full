@@ -90,10 +90,10 @@ def _as_str_list(value: Any) -> Optional[List[str]]:
 #: exactly the shape this union exists to catch.
 #:
 #: Codex and Muse Code spell the Windows variant ``commandWindows``, and both
-#: also accept ``command_windows``. This is deliberately a
+#: also accept ``command_windows``. Copilot runs ``exec`` without a shell. This is deliberately a
 #: superset of every host's own vocabulary: it drives scanning only, never
 #: validity — a shape rule reads its host's table in ``skillsaw.formats``.
-HOOK_COMMAND_FIELDS = VSCODE_HOOK_COMMAND_FIELDS + ("commandWindows", "command_windows")
+HOOK_COMMAND_FIELDS = VSCODE_HOOK_COMMAND_FIELDS + ("commandWindows", "command_windows", "exec")
 
 
 @dataclass
@@ -307,8 +307,6 @@ def _parse_json_file(
     merge_duplicate_fields: Tuple[Tuple[str, ...], ...] = (),
 ) -> Tuple[Optional[Any], Optional[str]]:
     if jsonc:
-        # JSONC is always strict about the non-finite tokens; the locations
-        # that opt into it are new surfaces with no shipped results.
         return read_jsonc(path, allow_duplicate_keys=not duplicate_keys_fatal)
     if not strict:
         return read_json(path)
@@ -472,15 +470,17 @@ class HooksBlock(JsonConfigBlock):
     list, handler types, and fields: ``claude-hooks-valid`` iterates
     :class:`ClaudeHooksBlock`, ``codex-hooks-valid`` :class:`CodexHooksBlock`,
     ``muse-hooks-valid`` :class:`MuseHooksBlock`, ``grok-hooks-valid``
-    :class:`GrokHooksBlock`, and ``cursor-hooks-valid``
-    :class:`CursorHooksBlock` — so a file is checked against the vocabulary
+    :class:`GrokHooksBlock`, ``cursor-hooks-valid``
+    :class:`CursorHooksBlock`, ``copilot-hooks-valid``
+    :class:`CopilotHooksBlock`, and ``agent-plugin-hooks-valid``
+    :class:`AgentPluginHooksBlock` — so a file is checked against the vocabulary
     of the tool that will actually load it. The tree builder picks the
     subclass from where the file lives and who claims the directory.
 
     :attr:`events` parses the nested shape Claude Code defined and Codex,
     Muse Code and Grok Build adopted: ``{hooks: {Event: [{matcher?, hooks: [{type,
     command, ...}]}]}}``. A host with a different shape overrides it
-    (Cursor).
+    (Cursor, Copilot, Agent Plugins).
     """
 
     category: str = "hooks"
@@ -495,6 +495,12 @@ class HooksBlock(JsonConfigBlock):
     #: article is chosen where the message is built.
     mapping_noun: ClassVar[str] = "object"
     sequence_noun: ClassVar[str] = "array"
+    #: Whether this host reads a file in a dialect the nested-shape readers
+    #: do not cover. Attaching such a block never stands in for another
+    #: host's reading of the same file: a shared file keeps one block per
+    #: dialect, and the hook scanners report a handler two readings share
+    #: once.
+    distinct_dialect: ClassVar[bool] = False
 
     @property
     def security_events(self) -> Dict[str, List[HookEventConfig]]:
@@ -538,6 +544,14 @@ class ClaudeHooksBlock(HooksBlock):
     Also the block a dual-manifest (Claude + Codex) plugin's hooks file
     gets: both hosts read it, and its established results are Claude's.
     """
+
+    @property
+    def module_paths(self) -> List[str]:
+        """Inventory each declared path even when another entry is malformed."""
+        modules = (self.raw_data or {}).get("modules")
+        if not isinstance(modules, list):
+            return []
+        return [path for path in modules if isinstance(path, str) and path.strip()]
 
 
 @dataclass(eq=False)
@@ -898,6 +912,9 @@ class CursorHooksBlock(HooksBlock):
 
     category: str = "hooks"
     strict_json: ClassVar[bool] = True
+    #: Duplicate keys must not hide a command from ``hooks-dangerous`` or
+    #: ``hooks-prohibited`` (matching ``CursorPluginHooksBlock``).
+    duplicate_keys_fatal: ClassVar[bool] = False
 
     def tree_label(self) -> str:
         return "hooks.json (cursor hooks)"
@@ -927,10 +944,12 @@ class CursorHooksBlock(HooksBlock):
                 # nested parser is shape-agnostic; ``cursor-hooks-valid``
                 # still judges the format on its own terms.
                 if isinstance(entry.get("hooks"), list):
-                    nested = HookEventConfig.from_dict(entry)
+                    nested = HookEventConfig.from_dict(entry, default_type="command")
+                    for handler in nested.handlers:
+                        if not handler.type:
+                            handler.type = "command"
                     if nested.handlers:
                         configs.append(nested)
-                    continue
                 # ``type`` is optional and defaults to a command hook. Set it
                 # explicitly either way: the shared security rules skip any
                 # handler whose type is not "command", so leaving it empty
@@ -1036,6 +1055,7 @@ class AntigravityHooksBlock(HooksBlock):
     """
 
     category: str = "hooks"
+    distinct_dialect: ClassVar[bool] = True
     #: Measured: a bare ``NaN``/``Infinity`` token, a comment and a
     #: trailing comma each drop the whole file — ``failed to parse
     #: hooks.json … invalid character``, and the run loads zero named
@@ -1452,7 +1472,7 @@ class VsCodeMcpBlock(McpBlock):
     non_server_keys: ClassVar[frozenset] = frozenset({"inputs", "sandbox"})
     claude_builtins_reserved: ClassVar[bool] = False
     usable_connection_fields: ClassVar[FrozenSet[str]] = ALL_CONNECTION_FIELDS
-    strict_json: ClassVar[bool] = True
+    jsonc: ClassVar[bool] = True
 
     def tree_label(self) -> str:
         return "mcp.json (VS Code MCP)"
@@ -1798,8 +1818,8 @@ class AntigravityMcpBlock(McpBlock):
     #: without any ``agy`` complaint, so "unusable connection" is not a
     #: defect this host has.
     usable_connection_fields: ClassVar[FrozenSet[str]] = frozenset()
-    #: Measured: a comment or a trailing comma is exit 1, not a warning.
-    strict_json: ClassVar[bool] = True
+    #: Measured, 1.6.3: comments and trailing commas load.
+    jsonc: ClassVar[bool] = True
     #: Go accepts duplicate keys. Server fields also match without regard
     #: to case; the host-specific reader preserves their encounter order.
     duplicate_keys_fatal: ClassVar[bool] = False

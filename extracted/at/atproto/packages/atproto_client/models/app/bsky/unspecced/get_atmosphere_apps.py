@@ -20,15 +20,15 @@ from atproto_client.models import base
 class Params(base.ParamsModelBase):
     """Parameters model for :obj:`app.bsky.unspecced.getAtmosphereApps`."""
 
-    category: te.Annotated[t.Optional[str], Field(max_length=100)] = (
-        None  #: Only return apps with this category (exact match). Omit to return all apps.
+    category: te.Annotated[t.Optional[t.Union[t.Literal['featured'], str]], Field(max_length=100)] = (
+        None  #: Use 'featured' to return up to 10 featured apps in curated order. Other values match the app card's category exactly. Omit to return all apps.
     )
 
 
 class ParamsDict(t.TypedDict):
     category: te.NotRequired[
-        t.Optional[str]
-    ]  #: Only return apps with this category (exact match). Omit to return all apps.
+        t.Optional[t.Union[t.Literal['featured'], str]]
+    ]  #: Use 'featured' to return up to 10 featured apps in curated order. Other values match the app card's category exactly. Omit to return all apps.
 
 
 class Response(base.ResponseModelBase):
@@ -40,20 +40,17 @@ class Response(base.ResponseModelBase):
 class AppCard(base.ModelBase):
     """Definition model for :obj:`app.bsky.unspecced.getAtmosphereApps`."""
 
-    app_store_url: te.Annotated[t.Optional[string_formats.Uri], Field(max_length=4096)] = (
-        None  #: Optional link to the app on the Apple App Store.
-    )
     banner: te.Annotated[t.Optional[string_formats.Uri], Field(max_length=4096)] = (
         None  #: The app's banner, using its account banner when available.
     )
     category: te.Annotated[t.Optional[str], Field(max_length=100)] = None  #: Category.
     description: te.Annotated[t.Optional[str], Field(max_length=4096)] = None  #: Description.
-    google_play_url: te.Annotated[t.Optional[string_formats.Uri], Field(max_length=4096)] = (
-        None  #: Optional link to the app on Google Play.
-    )
     id: te.Annotated[t.Optional[str], Field(max_length=4096)] = None  #: Id.
     logo: te.Annotated[t.Optional[string_formats.Uri], Field(max_length=4096)] = (
         None  #: The app's logo, using its account avatar when available.
+    )
+    overlay_color: te.Annotated[t.Optional[str], Field(max_length=4096)] = (
+        None  #: Hex color (#rrggbb) to show behind the app's avatar.
     )
     profile: t.Optional['models.AppBskyActorDefs.ProfileViewDetailed'] = (
         None  #: The app's optional Bluesky account profile. Omitted when no profile is configured or the profile is unavailable.

@@ -14,13 +14,14 @@ import triton
 import triton.language as tl
 
 from attn_gym._backends.triton.tune import TritonTuner, tuning_key
-from attn_gym._backends.triton.utils import ptr_offset
+from attn_gym._backends.triton.utils import launch_addressed, offset_strides, ptr_offset
 from attn_gym.linear._delta_rule.triton.chunk_scheduler import (
     RaggedChunkMetadata,
     load_ragged_chunk_count,
     load_ragged_chunk_work,
     load_ragged_sequence_work,
 )
+from attn_gym.utils import cdiv, next_power_of_2
 
 
 @triton.jit(do_not_specialize=["num_sequences"])
@@ -138,16 +139,22 @@ def chunk_gdn_bwd_delta_h_kernel(
     IS_VARLEN: tl.constexpr,
     STORE_INITIAL_STATE_GRADIENT: tl.constexpr,
     USE_FINAL_STATE_GRADIENT: tl.constexpr,
+    USE_INT64_OFFSETS: tl.constexpr,
 ):
     """Traverse one sequence/head/value tile while keeping its state gradient resident."""
+    q_strides = offset_strides((q_stride_t, K), USE_INT64_OFFSETS)
+    k_strides = offset_strides((k_stride_t, K), USE_INT64_OFFSETS)
+    w_strides = offset_strides((H * K, K), USE_INT64_OFFSETS)
+    gate_strides = offset_strides((H, 1), USE_INT64_OFFSETS)
+    value_strides = offset_strides((H * V, V, 1), USE_INT64_OFFSETS)
+    state_strides = offset_strides((H * V * K, V * K), USE_INT64_OFFSETS)
+    dh_strides = offset_strides((H * K * V, K * V), USE_INT64_OFFSETS)
     sequence_head = tl.program_id(0).to(tl.int64)
     value_tile = tl.program_id(1).to(tl.int64)
     sequence = sequence_head // H
     head = sequence_head % H
     if IS_VARLEN:
-        sequence_begin, sequence_end, chunk_begin = load_ragged_sequence_work(
-            cu_seqlens, chunk_offsets, sequence
-        )
+        sequence_begin, sequence_end, chunk_begin = load_ragged_sequence_work(cu_seqlens, chunk_offsets, sequence)
         sequence_begin = sequence_begin.to(tl.int64)
         sequence_end = sequence_end.to(tl.int64)
         chunk_begin = chunk_begin.to(tl.int64)
@@ -164,7 +171,7 @@ def chunk_gdn_bwd_delta_h_kernel(
     key_lane = tl.arange(0, BK)
     value_mask = value < V
     key_head = head // GROUPS
-    state_base = ptr_offset((sequence, head), (H * V * K, V * K))
+    state_base = ptr_offset((sequence, head), state_strides)
     d_states = ()
     for ki in tl.static_range(NK):
         key = ki * BK + key_lane
@@ -179,13 +186,15 @@ def chunk_gdn_bwd_delta_h_kernel(
         d_states = d_states + (state,)
 
     for local_chunk in range(chunk_count - 1, -1, -1):
+        if USE_INT64_OFFSETS:
+            local_chunk = local_chunk.to(tl.int64)
         global_chunk = chunk_begin + local_chunk
         token_start = sequence_begin + local_chunk * BT
         valid_tokens = tl.minimum(BT, sequence_end - token_start)
         token = token_start + row
         token_mask = row < valid_tokens
 
-        dh_base = ptr_offset((global_chunk, head), (H * K * V, K * V))
+        dh_base = ptr_offset((global_chunk, head), dh_strides)
         for ki in tl.static_range(NK):
             key = ki * BK + key_lane
             dh_offset = dh_base + ptr_offset((key[:, None], value[None, :]), (V, 1))
@@ -195,7 +204,7 @@ def chunk_gdn_bwd_delta_h_kernel(
                 mask=(key[:, None] < K) & value_mask[None, :],
             )
 
-        gate_offset = ptr_offset((token, head), (H, 1))
+        gate_offset = ptr_offset((token, head), gate_strides)
         gate = tl.load(
             cumulative_gate + gate_offset,
             mask=token_mask,
@@ -208,8 +217,8 @@ def chunk_gdn_bwd_delta_h_kernel(
             0.0,
         )
 
-        q_base = ptr_offset((token[:, None], key_head), (q_stride_t, K))
-        k_base = ptr_offset((token[:, None], key_head), (k_stride_t, K))
+        q_base = ptr_offset((token[:, None], key_head), q_strides)
+        k_base = ptr_offset((token[:, None], key_head), k_strides)
         value_gradient = tl.zeros((BT, BV), dtype=tl.float32)
         for ki in tl.static_range(NK):
             key = ki * BK + key_lane
@@ -221,7 +230,7 @@ def chunk_gdn_bwd_delta_h_kernel(
             value_gradient += tl.dot(k_tile, d_states[ki].to(k_tile.dtype))
         value_gradient *= restored_decay[:, None]
 
-        value_offset = ptr_offset((token[:, None], head, value[None, :]), (H * V, V, 1))
+        value_offset = ptr_offset((token[:, None], head, value[None, :]), value_strides)
         value_gradient += tl.load(
             dv_local + value_offset,
             mask=token_mask[:, None] & value_mask[None, :],
@@ -240,7 +249,7 @@ def chunk_gdn_bwd_delta_h_kernel(
             other=0.0,
         )
         query_decay = tl.where(token_mask, tl.exp2(gate), 0.0)
-        w_base = ptr_offset((token[:, None], head), (H * K, K))
+        w_base = ptr_offset((token[:, None], head), w_strides)
         next_states = ()
         for ki in tl.static_range(NK):
             key = ki * BK + key_lane
@@ -284,9 +293,7 @@ _dv_local = TritonTuner(
     ],
     key=tuning_key("q", "H", "HK", "K", "V", "IS_VARLEN"),
     prune=lambda configs, a: [
-        config
-        for config in configs
-        if config.kwargs["BK"] <= a["K"] and config.kwargs["BV"] <= a["V"]
+        config for config in configs if config.kwargs["BK"] <= a["K"] and config.kwargs["BV"] <= a["V"]
     ],
 )
 
@@ -301,7 +308,7 @@ _delta_h = TritonTuner(
     # sequence count is bucketed. ``dh`` may be bfloat16 for float16 inputs, but only when
     # packed, which the key already holds.
     key=lambda a: (
-        triton.next_power_of_2(a["num_sequences"]),
+        next_power_of_2(a["num_sequences"]),
         a["H"],
         a["HK"],
         a["K"],
@@ -314,8 +321,7 @@ _delta_h = TritonTuner(
     prune=lambda configs, a: [
         config
         for config in configs
-        if config.kwargs["BK"] <= a["K"] <= 2 * config.kwargs["BK"]
-        and config.kwargs["BV"] <= a["V"]
+        if config.kwargs["BK"] <= a["K"] <= 2 * config.kwargs["BK"] and config.kwargs["BV"] <= a["V"]
     ],
 )
 
@@ -335,8 +341,9 @@ def chunk_gdn_bwd_delta_h(
 ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor]:
     """Compute delta-state, initial-state, and corrected-value gradients.
 
-    Dense inputs use one complete B=1 token stream. Packed inputs use fixed-capacity
-    ragged metadata; inactive chunk slots and unowned physical tokens remain zero.
+    Dense inputs use one complete B=1 token stream. Packed inputs use the validated
+    metadata from ``resolve_backward_metadata``; inactive chunk slots and unowned physical
+    tokens are unspecified.
     Public state tensors use ``[N, H, V, K]``, while ``dh`` uses ``[chunk, H, K, V]``.
     """
     bt = 64
@@ -371,25 +378,10 @@ def chunk_gdn_bwd_delta_h(
         cu_seqlens = chunk_offsets = None
     else:
         metadata.validate_chunk_size(bt)
-        if (
-            metadata.cu_seqlens.ndim != 1
-            or metadata.cu_seqlens.shape[0] < 2
-            or metadata.chunk_offsets.shape != metadata.cu_seqlens.shape
-        ):
-            raise ValueError("packed metadata tensors must have matching [N+1] shapes")
-        if metadata.capacity < 0:
+        cu_seqlens, chunk_offsets, chunk_slots, _ = metadata
+        if chunk_slots < 0:
             raise ValueError("packed metadata capacity must be nonnegative")
-        if (
-            metadata.cu_seqlens.dtype != torch.int32
-            or metadata.chunk_offsets.dtype != torch.int32
-            or not metadata.cu_seqlens.is_contiguous()
-            or not metadata.chunk_offsets.is_contiguous()
-        ):
-            raise ValueError("packed metadata tensors must be contiguous int32")
-        num_sequences = metadata.cu_seqlens.shape[0] - 1
-        chunk_slots = metadata.capacity
-        cu_seqlens = metadata.cu_seqlens
-        chunk_offsets = metadata.chunk_offsets
+        num_sequences = cu_seqlens.shape[0] - 1
 
     state_shape = (num_sequences, value_heads, value_dim, key_dim)
     if initial_state is not None and initial_state.shape != state_shape:
@@ -401,26 +393,22 @@ def chunk_gdn_bwd_delta_h(
     optional_tensors = (() if d_final_state is None else (d_final_state,)) + (
         () if initial_state is None else (initial_state,)
     )
-    metadata_tensors = () if metadata is None else (cu_seqlens, chunk_offsets)
-    if any(tensor.device != q.device for tensor in tensors + optional_tensors + metadata_tensors):
+    if any(tensor.device != q.device for tensor in tensors + optional_tensors):
         raise ValueError("all tensors must be on the same device")
     if any(not tensor.is_contiguous() for tensor in tensors + optional_tensors):
         raise ValueError("chunk_gdn_bwd_delta_h requires contiguous tensors")
 
-    output_factory = torch.zeros if metadata is not None else torch.empty
-    dv_local = output_factory(d_output.shape, dtype=d_output.dtype, device=d_output.device)
-    dv = output_factory(d_output.shape, dtype=d_output.dtype, device=d_output.device)
+    dv_local = torch.empty(d_output.shape, dtype=d_output.dtype, device=d_output.device)
+    dv = torch.empty_like(dv_local)
     # Packed execution can contain short tails whose FP32 state cotangents are subnormal in FP16.
     dh_dtype = torch.bfloat16 if metadata is not None and q.dtype is torch.float16 else q.dtype
-    dh = output_factory(
+    dh = torch.empty(
         (chunk_slots, value_heads, key_dim, value_dim),
         dtype=dh_dtype,
         device=q.device,
     )
     d_initial_state = (
-        torch.empty(state_shape, dtype=torch.float32, device=q.device)
-        if initial_state is not None
-        else None
+        torch.empty(state_shape, dtype=torch.float32, device=q.device) if initial_state is not None else None
     )
 
     groups = value_heads // key_heads
@@ -448,9 +436,10 @@ def chunk_gdn_bwd_delta_h(
         )
 
     def grid(meta):
-        return (num_sequences * value_heads, triton.cdiv(value_dim, meta["BV"]))
+        return (num_sequences * value_heads, cdiv(value_dim, meta["BV"]))
 
-    _delta_h[grid](
+    launch_addressed(
+        _delta_h[grid],
         q,
         k,
         q.stride(1),

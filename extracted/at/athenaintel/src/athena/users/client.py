@@ -4,6 +4,8 @@ import typing
 
 from ..core.client_wrapper import AsyncClientWrapper, SyncClientWrapper
 from ..core.request_options import RequestOptions
+from ..types.app_preference_in import AppPreferenceIn
+from ..types.app_preferences_response_out import AppPreferencesResponseOut
 from ..types.delete_ssh_key_response_out import DeleteSshKeyResponseOut
 from ..types.me_email_preferences_response_out import MeEmailPreferencesResponseOut
 from ..types.me_sources_response_out import MeSourcesResponseOut
@@ -56,6 +58,87 @@ class UsersClient:
         client.users.me()
         """
         _response = self._raw_client.me(request_options=request_options)
+        return _response.data
+
+    def me_app_preferences(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AppPreferencesResponseOut:
+        """
+        The small settings the caller has kept in one app built on Athena (an application, an app on a computer, a user interface): every key they set there, with its value and when they set it. An app they have set nothing in answers an empty object. The settings are those of the user the credential signs in, never one the request names: no request can name another person. The app is whichever the path names among the apps that person may open; the credential does not say which app is calling. Not a place for secrets: never store a password, a token or a key here. A value is not sealed at rest and is returned as stored to any client signed in as the person.
+
+        Parameters
+        ----------
+        asset_id : str
+            The app's asset id: an application, a computer or a user interface.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AppPreferencesResponseOut
+            The caller's preferences in the app.
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.users.me_app_preferences(
+            asset_id="asset_3f2b6c1e-8a4d-4e0b-9c57-5d1f0a7e2b94",
+        )
+        """
+        _response = self._raw_client.me_app_preferences(asset_id, request_options=request_options)
+        return _response.data
+
+    def set_me_app_preferences(
+        self,
+        asset_id: str,
+        *,
+        remove: typing.Optional[typing.Sequence[str]] = OMIT,
+        set_: typing.Optional[typing.Dict[str, AppPreferenceIn]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AppPreferencesResponseOut:
+        """
+        Set and remove the caller's small settings in one app built on Athena, and answer what they hold there after the write. The request is applied whole or not at all. The last writer wins per key by changed_at (never later than the server's clock): a key whose stored change is the same or newer is left as it is, which is not an error. A removed key is gone, so setting it again later stores it whatever its changed_at. Limits: A key is 1 to 64 characters: a lowercase letter or digit first, then lowercase letters, digits, dots, underscores or hyphens. A value is JSON of at most 4096 bytes serialized; at most 32 keys in one request and 64 per person in one app after it. The settings are those of the user the credential signs in, never one the request names: no request can name another person. The app is whichever the path names among the apps that person may open; the credential does not say which app is calling. Not a place for secrets: never store a password, a token or a key here. A value is not sealed at rest and is returned as stored to any client signed in as the person.
+
+        Parameters
+        ----------
+        asset_id : str
+            The app's asset id: an application, a computer or a user interface.
+
+        remove : typing.Optional[typing.Sequence[str]]
+            The keys to remove. A key the person never set is not an error. A key cannot be both set and removed in one request.
+
+        set_ : typing.Optional[typing.Dict[str, AppPreferenceIn]]
+            The keys to set, each with its value and, optionally, when the person made the change. A key is 1 to 64 characters: a lowercase letter or digit first, then lowercase letters, digits, dots, underscores or hyphens. At most 32 keys in one request, set and removed together, and 64 per person in one app after it.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AppPreferencesResponseOut
+            The caller's preferences in the app, as written.
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.users.set_me_app_preferences(
+            asset_id="asset_3f2b6c1e-8a4d-4e0b-9c57-5d1f0a7e2b94",
+        )
+        """
+        _response = self._raw_client.set_me_app_preferences(
+            asset_id, remove=remove, set_=set_, request_options=request_options
+        )
         return _response.data
 
     def me_email_preferences(
@@ -265,6 +348,103 @@ class AsyncUsersClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.me(request_options=request_options)
+        return _response.data
+
+    async def me_app_preferences(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AppPreferencesResponseOut:
+        """
+        The small settings the caller has kept in one app built on Athena (an application, an app on a computer, a user interface): every key they set there, with its value and when they set it. An app they have set nothing in answers an empty object. The settings are those of the user the credential signs in, never one the request names: no request can name another person. The app is whichever the path names among the apps that person may open; the credential does not say which app is calling. Not a place for secrets: never store a password, a token or a key here. A value is not sealed at rest and is returned as stored to any client signed in as the person.
+
+        Parameters
+        ----------
+        asset_id : str
+            The app's asset id: an application, a computer or a user interface.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AppPreferencesResponseOut
+            The caller's preferences in the app.
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.users.me_app_preferences(
+                asset_id="asset_3f2b6c1e-8a4d-4e0b-9c57-5d1f0a7e2b94",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.me_app_preferences(asset_id, request_options=request_options)
+        return _response.data
+
+    async def set_me_app_preferences(
+        self,
+        asset_id: str,
+        *,
+        remove: typing.Optional[typing.Sequence[str]] = OMIT,
+        set_: typing.Optional[typing.Dict[str, AppPreferenceIn]] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AppPreferencesResponseOut:
+        """
+        Set and remove the caller's small settings in one app built on Athena, and answer what they hold there after the write. The request is applied whole or not at all. The last writer wins per key by changed_at (never later than the server's clock): a key whose stored change is the same or newer is left as it is, which is not an error. A removed key is gone, so setting it again later stores it whatever its changed_at. Limits: A key is 1 to 64 characters: a lowercase letter or digit first, then lowercase letters, digits, dots, underscores or hyphens. A value is JSON of at most 4096 bytes serialized; at most 32 keys in one request and 64 per person in one app after it. The settings are those of the user the credential signs in, never one the request names: no request can name another person. The app is whichever the path names among the apps that person may open; the credential does not say which app is calling. Not a place for secrets: never store a password, a token or a key here. A value is not sealed at rest and is returned as stored to any client signed in as the person.
+
+        Parameters
+        ----------
+        asset_id : str
+            The app's asset id: an application, a computer or a user interface.
+
+        remove : typing.Optional[typing.Sequence[str]]
+            The keys to remove. A key the person never set is not an error. A key cannot be both set and removed in one request.
+
+        set_ : typing.Optional[typing.Dict[str, AppPreferenceIn]]
+            The keys to set, each with its value and, optionally, when the person made the change. A key is 1 to 64 characters: a lowercase letter or digit first, then lowercase letters, digits, dots, underscores or hyphens. At most 32 keys in one request, set and removed together, and 64 per person in one app after it.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AppPreferencesResponseOut
+            The caller's preferences in the app, as written.
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.users.set_me_app_preferences(
+                asset_id="asset_3f2b6c1e-8a4d-4e0b-9c57-5d1f0a7e2b94",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.set_me_app_preferences(
+            asset_id, remove=remove, set_=set_, request_options=request_options
+        )
         return _response.data
 
     async def me_email_preferences(

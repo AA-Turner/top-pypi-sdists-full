@@ -14,6 +14,7 @@ from ....foundation.safe_warn import safe_warn as _diagnostics
 from ....foundation.process_rank import read_process_rank, read_world_size
 from ... import secret_gate
 from ...delivery.ops.ops import AFTER_FINISH_TAG
+from ...keep_secrets import KEEP_SECRETS_ENV, get_keep_reason
 from ...own_credentials import redact_own_credentials
 from ..logs import early as _early
 from ..logs.logs import live_dir
@@ -346,7 +347,10 @@ class LogTeeMixin:
         # uploaded copy is valid UTF-8 first, because the gate can only redact
         # text: a credential printed beside one stray binary byte would
         # otherwise ship byte-for-byte.
-        data, result = redact_log_text(raw.decode("utf-8", errors="replace"))
+        text = raw.decode("utf-8", errors="replace")
+        if get_keep_reason(self.run_id) is not None:
+            return self._queue_generated(self.log_name, text.encode("utf-8"), meta=meta, tag=tag)
+        data, result = redact_log_text(text)
         if data is None:
             _diagnostics.warn(
                 f"probe: {self.log_name} was not uploaded: it holds a credential Probe "
@@ -355,8 +359,8 @@ class LogTeeMixin:
             return None
         if result.rewritten:
             _diagnostics.warn(
-                f"probe: replaced credentials in {self.log_name} before upload; "
-                f"the local copy is unchanged."
+                f"probe: replaced credentials in {self.log_name} before upload ({', '.join(sorted(set(result.rewritten)))}); "
+                f'the local copy is unchanged. To keep them: {KEEP_SECRETS_ENV}="<why>" on the job.'
             )
         return self._queue_generated(self.log_name, data, meta=meta, tag=tag)
 

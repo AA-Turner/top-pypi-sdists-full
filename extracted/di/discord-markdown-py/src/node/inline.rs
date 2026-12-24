@@ -8,11 +8,11 @@ use tracing::Level;
 
 use crate::{
 	Input,
-	context::Context,
+	context::{Context, MATCHED_PAIR_SCOPES},
 	error::{Fail, PResult},
 	lossless::TokenKind,
 	range::delim,
-	span::{Span, Syntax as _, Trace},
+	span::{InputExt, Span, Spanned, Trace},
 	syntax::Syntax,
 };
 
@@ -20,7 +20,8 @@ use self::{
 	code_block::CodeBlock, emoji::Emoji, link::Link, mention::Mention, timestamp::Timestamp,
 };
 use super::{
-	Element, Elements, Id, Inlines, Iter, SpannedInline, merge_text,
+	Element, Elements, Id, Inlines, SpannedElement, SpannedInline,
+	event::Pieces,
 	modifier::{ModifierKind, ModifierKinds, spoiler::Spoiler},
 };
 
@@ -57,7 +58,8 @@ pub enum Inline<'data, S: Span> {
 	Emoji(Emoji<'data>),
 	Timestamp(Timestamp),
 	Mention(Mention),
-	Link(Link<S, Inline<'data, S>>),
+	/// Boxed, as a link is several times the size of any other node.
+	Link(Box<Link<S, Inline<'data, S>>>),
 	Code(Cow<'data, str>),
 	CodeBlock(CodeBlock<'data>),
 	Text(Cow<'data, str>),
@@ -126,19 +128,6 @@ impl<'data, S: Span> Inline<'data, S> {
 			.flat_map(|content| content.iter().map(|inline| &inline.value))
 	}
 
-	/// Returns an iterator over this node and all child nodes, at every depth.
-	///
-	/// Depth matters to [`Self::content`]: a modifier's own [`Self::text`] is
-	/// [`None`], so stopping at the direct children made `**_text_**` look textless.
-	#[must_use]
-	pub fn iter<'node>(&'node self) -> Iter<'data, 'node, S> {
-		Iter {
-			node: Some(self),
-			// TODO: it's a bit awkward to re-box after this technically returns a pre-boxed iterator
-			children: Some(Box::new(self.children().flat_map(Inline::iter))),
-		}
-	}
-
 	/// Text content of this node (does not include children). Returns [`None`] if this node has no
 	/// text content.
 	#[must_use]
@@ -147,9 +136,7 @@ impl<'data, S: Span> Inline<'data, S> {
 			Self::Code(code) => code.clone().into_owned(),
 			Self::CodeBlock(CodeBlock { content, .. }) => content.clone(),
 			Self::Emoji(Emoji::Unicode(code_point)) => code_point.to_string(),
-			Self::Link(Link {
-				text: None, url, ..
-			}) => url.to_string(),
+			Self::Link(link) if link.text.is_none() => link.url.to_string(),
 			Self::Mention(mention) => mention.to_string(),
 			Self::Text(text) => text.clone().into_owned(),
 			Self::Bold(_)
@@ -159,7 +146,7 @@ impl<'data, S: Span> Inline<'data, S> {
 			| Self::Spoiler(_)
 			| Self::Timestamp(_)
 			| Self::Emoji(Emoji::Custom(_))
-			| Self::Link(Link { text: Some(_), .. }) => return None,
+			| Self::Link(_) => return None,
 		})
 	}
 
@@ -167,15 +154,6 @@ impl<'data, S: Span> Inline<'data, S> {
 	#[must_use]
 	pub fn content(&self) -> String {
 		self.iter().filter_map(Inline::text).collect()
-	}
-}
-
-impl<'data, 'node, S: Span> IntoIterator for &'node Inline<'data, S> {
-	type Item = &'node Inline<'data, S>;
-	type IntoIter = Iter<'data, 'node, S>;
-
-	fn into_iter(self) -> Self::IntoIter {
-		self.iter()
 	}
 }
 
@@ -356,15 +334,18 @@ where
 }
 
 /// Parse one piece of inline content, with the syntax it was written with outside its children.
+/// `pairs` is whether `context` is inside any of [`MATCHED_PAIR_SCOPES`], which the loop asks once.
 fn piece<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
+	pairs: bool,
 ) -> PResult<(Element<'data, S>, S::Syntax)> {
 	// TODO: this should respect the inner content by outputting a Node (or list of Nodes) rather
 	// than text
-	if let Some((pair, syntax)) = input.attempt(|input| {
-		input.with_token::<S, _>(TokenKind::Text, |input| context.matched_pairs(input))
-	})? {
+	if pairs
+		&& let Some((pair, syntax)) = input.attempt(|input| {
+			input.with_token::<S, _>(TokenKind::Text, |input| context.matched_pairs(input))
+		})? {
 		return Ok((Element::Text(pair.into()), syntax));
 	}
 
@@ -379,15 +360,6 @@ fn piece<'data, S: Span>(
 	if let Some(delim) = input.attempt(|input| delim::delim(input, context.syntaxes))? {
 		return Ok((Element::Delim(delim), S::Syntax::default()));
 	}
-	if let Some(block) = input.attempt(|input| {
-		let line_ending = input.token::<S, _>(TokenKind::LineEnding, Input::line_ending)?;
-		let prefix =
-			input.token::<S, _>(TokenKind::QuotePrefix, |input| context.line_prefix(input))?;
-		let (block, syntax) = context.allowed_block_syntax(input)?;
-		Ok((block, line_ending.join(prefix).join(syntax)))
-	})? {
-		return Ok(block);
-	}
 	if let Some((text, syntax)) = input.attempt(|input| text::text::<S>(input, context))? {
 		return Ok((Element::Text(text), syntax));
 	}
@@ -395,41 +367,104 @@ fn piece<'data, S: Span>(
 	// If we failed to capture the current character after stepping through all rules then we are
 	// likely dealing with an unpaired control character, so consume it and allow the rules to
 	// continue.
-	let (ch, syntax) = input.with_token::<S, _>(TokenKind::Text, Input::any_char)?;
-	Ok((Element::Text(ch.to_string().into()), syntax))
+	let (ch, syntax) =
+		input.with_token::<S, _>(TokenKind::Text, |input| input.recognize(Input::any_char))?;
+	Ok((Element::Text(ch.into()), syntax))
+}
+
+/// `before` and `after` as one string, if they sit side by side in `source`.
+///
+/// Text that an inline loop reads in pieces is nearly always borrowed from the input, each piece
+/// from where the last ended, so the pieces together are a longer borrow rather than a copy of
+/// them both. Whatever is inside `source`'s memory is `source`'s text, so this needs to know
+/// nothing of where the two came from.
+fn adjoining<'data>(source: &'data str, before: &str, after: &str) -> Option<&'data str> {
+	let start = before.as_ptr().addr().checked_sub(source.as_ptr().addr())?;
+	let middle = start.checked_add(before.len())?;
+	if before.as_ptr().addr().checked_add(before.len())? != after.as_ptr().addr() {
+		return None;
+	}
+	source.get(start..middle.checked_add(after.len())?)
+}
+
+/// Add `piece` to `pieces`, which hold the pieces of `source` so far from `first` on. Text joins
+/// the text before it: the loop reads a run of it in pieces wherever something might have begun
+/// and did not.
+fn push<'data, S: Span>(
+	pieces: &mut impl Pieces<'data, S>,
+	first: usize,
+	piece: SpannedElement<'data, S>,
+	source: &'data str,
+) {
+	if let Element::Text(text) = &piece.value
+		&& pieces.len() > first
+		&& let Some((current, span)) = pieces.last_text()
+	{
+		let joined = match (&*current, text) {
+			(Cow::Borrowed(before), Cow::Borrowed(after)) => adjoining(source, before, after),
+			_ => None,
+		};
+		match joined {
+			Some(joined) => *current = Cow::Borrowed(joined),
+			None => current.to_mut().push_str(text),
+		}
+		span.merge(&piece.span);
+		return;
+	}
+	pieces.push_piece(piece);
 }
 
 /// Parse inline content: at least one piece of it.
 ///
 /// # Errors
 /// If no inline content begins the input, or the parse runs out of fuel.
-#[tracing::instrument(name = "inline_parser", level = Level::TRACE, skip_all, fields(ok, output))]
 pub fn inline<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
 ) -> PResult<Elements<'data, S>> {
+	let mut pieces = Vec::new();
+	let span = inline_into(input, context, &mut pieces)?;
+	Ok(Spanned {
+		value: pieces,
+		span,
+	})
+}
+
+/// As [`inline`], adding the pieces to `pieces` and returning what they span: the events of the
+/// message, for a block's content.
+///
+/// A parser that gives up on what this added has to drop it again, as [`Events::attempt`] does;
+/// so does one this fails for, which may have added pieces before it did.
+///
+/// [`Events::attempt`]: super::Events::attempt
+///
+/// # Errors
+/// As [`inline`].
+#[tracing::instrument(name = "inline_parser", level = Level::TRACE, skip_all, fields(ok, output))]
+pub fn inline_into<'data, S: Span, P: Pieces<'data, S>>(
+	input: &mut Input<'data>,
+	context: &Context,
+	pieces: &mut P,
+) -> PResult<S> {
 	context.remaining_fuel().spend()?;
-	let mut context = context.with_hints(input).with_bracket_pairs();
-	if context.syntaxes.contains(Syntax::MaskedLink) && !context.hints.rules_out(Syntax::MaskedLink)
-	{
+	let mut context = context.with_hints(input);
+	if context.syntaxes.contains(Syntax::MaskedLink) && !context.rules_out(Syntax::MaskedLink) {
 		context.masked_destinations = Some(Rc::default());
 	}
+	let pairs = !context.scopes().is_disjoint(MATCHED_PAIR_SCOPES);
 
-	input
-		.spanned(|input| {
-			let mut pieces = Vec::new();
-			while let Some(piece) =
-				input.attempt(|input| input.spanned_with_syntax(|input| piece(input, &context)))?
-			{
-				pieces.push(piece);
-			}
-			if pieces.is_empty() {
-				return Err(Fail::NoMatch);
-			}
-			merge_text(&mut pieces);
-			Ok(pieces)
-		})
-		.trace()
+	let start = input.start;
+	let source = input.content;
+	let first = pieces.len();
+	while let Some(piece) =
+		input.attempt(|input| input.spanned_with_syntax(|input| piece(input, &context, pairs)))?
+	{
+		push(pieces, first, piece, source);
+	}
+	if pieces.len() == first {
+		return Err(Fail::NoMatch);
+	}
+	Ok(input.span(start)).trace()
 }
 
 #[cfg(test)]

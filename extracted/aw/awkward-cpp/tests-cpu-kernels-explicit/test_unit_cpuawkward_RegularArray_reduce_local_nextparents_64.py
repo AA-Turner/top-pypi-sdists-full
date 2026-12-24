@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -66,6 +66,39 @@ def test_unit_cpuawkward_RegularArray_reduce_local_nextparents_64_5():
     funcC = getattr(lib, 'awkward_RegularArray_reduce_local_nextparents_64')
     ret_pass = funcC(nextparents, size, length)
     pytest_nextparents = [0]
+    assert nextparents[:len(pytest_nextparents)] == pytest.approx(pytest_nextparents)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_RegularArray_reduce_local_nextparents_64_6():
+    nextparents = []
+    nextparents = (ctypes.c_int64*len(nextparents))(*nextparents)
+    size = 0
+    length = 4
+    funcC = getattr(lib, 'awkward_RegularArray_reduce_local_nextparents_64')
+    ret_pass = funcC(nextparents, size, length)
+    pytest_nextparents = []
+    assert nextparents[:len(pytest_nextparents)] == pytest.approx(pytest_nextparents)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_RegularArray_reduce_local_nextparents_64_7():
+    nextparents = []
+    nextparents = (ctypes.c_int64*len(nextparents))(*nextparents)
+    size = 3
+    length = 0
+    funcC = getattr(lib, 'awkward_RegularArray_reduce_local_nextparents_64')
+    ret_pass = funcC(nextparents, size, length)
+    pytest_nextparents = []
+    assert nextparents[:len(pytest_nextparents)] == pytest.approx(pytest_nextparents)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_RegularArray_reduce_local_nextparents_64_8():
+    nextparents = [123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123, 123]
+    nextparents = (ctypes.c_int64*len(nextparents))(*nextparents)
+    size = 5
+    length = 3
+    funcC = getattr(lib, 'awkward_RegularArray_reduce_local_nextparents_64')
+    ret_pass = funcC(nextparents, size, length)
+    pytest_nextparents = [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2]
     assert nextparents[:len(pytest_nextparents)] == pytest.approx(pytest_nextparents)
     assert not ret_pass.str
 

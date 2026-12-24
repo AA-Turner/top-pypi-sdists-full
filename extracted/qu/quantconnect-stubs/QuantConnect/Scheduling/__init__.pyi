@@ -151,7 +151,7 @@ class TimeConsumer(System.Object):
 
     @property
     def finished(self) -> bool:
-        """True if the consumer already finished it's work and no longer consumes time"""
+        """True if the consumer already finished its work and no longer consumes time"""
         ...
 
     @finished.setter
@@ -179,8 +179,8 @@ class TimeConsumer(System.Object):
     @property
     def next_time_request(self) -> typing.Optional[datetime.datetime]:
         """
-        The next time, base on the time_provider, that time should be requested
-        to be isolator_limit_provider
+        The next time, based on the time_provider, that time should be requested
+        from isolator_limit_provider
         """
         ...
 
@@ -379,7 +379,7 @@ class ScheduledEvent(System.Object, System.IDisposable):
         ...
 
     def to_string(self) -> str:
-        """Will return the ScheduledEvents name"""
+        """Will return the ScheduledEvent's name"""
         ...
 
 
@@ -1194,7 +1194,7 @@ class IFluentSchedulingTimeSpecifier(metaclass=abc.ABCMeta):
         ...
 
     def every(self, interval: datetime.timedelta) -> QuantConnect.Scheduling.IFluentSchedulingRunnable:
-        """Creates events that fire on a period define by the specified interval"""
+        """Creates events that fire on a period defined by the specified interval"""
         ...
 
     def where(self, predicate: typing.Callable[[datetime.datetime], bool]) -> QuantConnect.Scheduling.IFluentSchedulingTimeSpecifier:
@@ -1206,7 +1206,7 @@ class IFluentSchedulingDateSpecifier(metaclass=abc.ABCMeta):
     """Specifies the date rule component of a scheduled event"""
 
     def every(self, *days: typing.Union[System.DayOfWeek, typing.Iterable[System.DayOfWeek]]) -> QuantConnect.Scheduling.IFluentSchedulingTimeSpecifier:
-        """Creates events on each of the specified day of week"""
+        """Creates events on each of the specified days of week"""
         ...
 
     @overload

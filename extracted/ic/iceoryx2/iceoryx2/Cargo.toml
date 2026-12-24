@@ -12,6 +12,7 @@ rust-version = { workspace = true }
 version = { workspace = true }
 
 [lints]
+workspace = true
 
 [features]
 default = ["std", "console"]
@@ -42,18 +43,19 @@ dev_permissions = ["iceoryx2-cal/dev_permissions"]
 [dependencies]
 iceoryx2-log = { workspace = true }
 iceoryx2-cal = { workspace = true }
-iceoryx2-bb-print = { workspace = true }
-iceoryx2-bb-loggers = { workspace = true }
 iceoryx2-bb-concurrency = { workspace = true }
 iceoryx2-bb-container = { workspace = true }
 iceoryx2-bb-derive-macros = { workspace = true }
-iceoryx2-bb-flatbuffers = { workspace = true }
-iceoryx2-bb-system-types = { workspace = true }
-iceoryx2-bb-lock-free = { workspace = true }
-iceoryx2-bb-memory = { workspace = true }
-iceoryx2-bb-posix = { workspace = true }
 iceoryx2-bb-elementary = { workspace = true }
 iceoryx2-bb-elementary-traits = { workspace = true }
+iceoryx2-bb-flatbuffers = { workspace = true }
+iceoryx2-bb-lock-free = { workspace = true }
+iceoryx2-bb-loggers = { workspace = true }
+iceoryx2-bb-memory = { workspace = true }
+iceoryx2-bb-posix = { workspace = true }
+iceoryx2-bb-print = { workspace = true }
+iceoryx2-bb-si-units = { workspace = true }
+iceoryx2-bb-system-types = { workspace = true }
 iceoryx2-pal-configuration = { workspace = true }
 
 flatbuffers = { workspace = true }
@@ -65,8 +67,20 @@ tiny-fn = { workspace = true }
 iceoryx2-tests-common = { workspace = true, features = ["std"] }
 iceoryx2-bb-loggers = { workspace = true, features = ["std"] }
 iceoryx2-bb-testing = { workspace = true, features = ["std"] }
+iceoryx2-bb-testing-macros = { workspace = true }
+libc = { workspace = true }
 
 [[test]]
 name = "iceoryx2-tests"
 path = "tests/tests.rs"
+harness = false
+
+[[test]]
+name = "iceoryx2-loan-allocation-tests"
+path = "tests/loan_allocation_tests.rs"
+harness = false
+
+[[test]]
+name = "iceoryx2-service-drop-kill-tests"
+path = "tests/service_drop_kill_tests.rs"
 harness = false

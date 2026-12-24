@@ -922,6 +922,7 @@ namespace sogen
         uint64_t handle_NtUserSetKeyboardState();
         uint64_t handle_NtUserAttachThreadInput();
         BOOL handle_NtUserRegisterTouchHitTestingWindow();
+        BOOL handle_NtUserRegisterPointerDeviceNotifications(const syscall_context& c, hwnd window, BOOL notify_range);
         BOOL handle_NtUserGetGUIThreadInfo(const syscall_context& c, uint32_t thread_id, emulator_pointer info);
         BOOL handle_NtUserSetWinEventHook();
         BOOL handle_NtUserUnhookWinEvent();
@@ -1107,6 +1108,8 @@ namespace sogen
                                                               emulator_object<EMU_D3DKMT_CREATESYNCHRONIZATIONOBJECT2> sync_object_desc);
         NTSTATUS handle_NtGdiDdDDIDestroySynchronizationObject(const syscall_context& c,
                                                                emulator_object<EMU_D3DKMT_DESTROYSYNCHRONIZATIONOBJECT> sync_object_desc);
+        NTSTATUS handle_NtGdiDdDDIOpenSyncObjectFromNtHandle2(const syscall_context& c,
+                                                              emulator_object<EMU_D3DKMT_OPENSYNCOBJECTFROMNTHANDLE2> sync_object_desc);
         NTSTATUS handle_NtGdiDdDDIEscape(const syscall_context& c, emulator_object<EMU_D3DKMT_ESCAPE> escape_desc);
         NTSTATUS handle_NtGdiDdDDICreateContext(const syscall_context& c, emulator_object<EMU_D3DKMT_CREATECONTEXT> context_desc);
         NTSTATUS handle_NtGdiDdDDICreateContextVirtual(const syscall_context& c,
@@ -1116,6 +1119,10 @@ namespace sogen
         NTSTATUS handle_NtGdiDdDDIPresent(const syscall_context& c, emulator_object<EMU_D3DKMT_PRESENT> present_desc);
         NTSTATUS handle_NtGdiDdDDICreateAllocation(const syscall_context& c, emulator_object<EMU_D3DKMT_CREATEALLOCATION> allocation_desc);
         NTSTATUS handle_NtGdiDdDDIQueryResourceInfo(const syscall_context& c, emulator_object<EMU_D3DKMT_QUERYRESOURCEINFO> resource_info);
+        NTSTATUS handle_NtGdiDdDDIQueryResourceInfoFromNtHandle(const syscall_context& c,
+                                                                emulator_object<EMU_D3DKMT_QUERYRESOURCEINFOFROMNTHANDLE> resource_info);
+        NTSTATUS handle_NtGdiDdDDIOpenResourceFromNtHandle(const syscall_context& c,
+                                                           emulator_object<EMU_D3DKMT_OPENRESOURCEFROMNTHANDLE> open_resource);
         NTSTATUS handle_NtGdiDdDDIOpenResource(const syscall_context& c, emulator_object<EMU_D3DKMT_OPENRESOURCE> open_resource);
         NTSTATUS handle_NtGdiDdDDILock(const syscall_context& c, emulator_object<EMU_D3DKMT_LOCK> lock_desc);
         NTSTATUS handle_NtGdiDdDDIUnlock();
@@ -1127,6 +1134,8 @@ namespace sogen
                                                           emulator_object<EMU_D3DKMT_CONFIGURE_SHARED_RESOURCE> request);
         NTSTATUS handle_NtGdiDdDDIGetDeviceState(const syscall_context& c, emulator_object<EMU_D3DKMT_GETDEVICESTATE> device_state);
         NTSTATUS handle_NtGdiDdDDIMarkDeviceAsError(const syscall_context& c, emulator_object<EMU_D3DKMT_MARKDEVICEASERROR> mark_error);
+        NTSTATUS handle_NtGdiDdDDIQueryVideoMemoryInfo(const syscall_context& c,
+                                                       emulator_object<EMU_D3DKMT_QUERYVIDEOMEMORYINFO> video_memory_info);
         NTSTATUS handle_NtGdiDdDDIGetCachedHybridQueryValue(const syscall_context& c, emulator_object<uint32_t> value);
         NTSTATUS handle_NtGdiDdDDICacheHybridQueryValue();
         NTSTATUS handle_NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport(
@@ -1691,10 +1700,20 @@ namespace sogen
         NTSTATUS handle_NtAddAtomEx(const syscall_context& c, const uint64_t atom_name, const ULONG length,
                                     const emulator_object<RTL_ATOM> atom, const ULONG /*flags*/)
         {
-            std::u16string name{};
-            name.resize(length / 2);
+            constexpr ULONG max_atom_name_length = 255;
+            if (length > max_atom_name_length * sizeof(char16_t))
+            {
+                return STATUS_INVALID_PARAMETER;
+            }
 
-            c.emu.read_memory(atom_name, name.data(), length);
+            std::u16string name{};
+            name.resize((length + 1) / sizeof(char16_t));
+
+            if (!c.emu.try_read_memory(atom_name, name.data(), length))
+            {
+                return STATUS_ACCESS_VIOLATION;
+            }
+            name.resize(length / sizeof(char16_t));
 
             uint16_t index = c.proc.add_or_find_atom(name);
             atom.write(index);
@@ -2419,6 +2438,7 @@ namespace sogen
         add_handler(NtGdiDdDDICreateContextVirtual);
         add_handler(NtGdiDdDDICreateSynchronizationObject);
         add_handler(NtGdiDdDDIDestroySynchronizationObject);
+        add_handler(NtGdiDdDDIOpenSyncObjectFromNtHandle2);
         add_handler(NtGdiDdDDIEscape);
         add_handler(NtGdiDdDDICreateContext);
         add_handler(NtGdiDdDDIRender);
@@ -2426,6 +2446,8 @@ namespace sogen
         add_handler(NtGdiDdDDIPresent);
         add_handler(NtGdiDdDDICreateAllocation);
         add_handler(NtGdiDdDDIQueryResourceInfo);
+        add_handler(NtGdiDdDDIQueryResourceInfoFromNtHandle);
+        add_handler(NtGdiDdDDIOpenResourceFromNtHandle);
         add_handler(NtGdiDdDDIOpenResource);
         add_handler(NtGdiDdDDILock);
         add_handler(NtGdiDdDDIGetDisplayModeList);
@@ -2433,6 +2455,7 @@ namespace sogen
         add_handler(NtGdiDdDDIConfigureSharedResource);
         add_handler(NtGdiDdDDIGetDeviceState);
         add_handler(NtGdiDdDDIMarkDeviceAsError);
+        add_handler(NtGdiDdDDIQueryVideoMemoryInfo);
         add_handler(NtGdiDdDDIGetCachedHybridQueryValue);
         add_handler(NtGdiDdDDICacheHybridQueryValue);
         add_handler(NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport);
@@ -2561,6 +2584,7 @@ namespace sogen
         add_handler(NtUserGetProcessDpiAwarenessContext);
         add_handler(NtUserAttachThreadInput);
         add_handler(NtUserRegisterTouchHitTestingWindow);
+        add_handler(NtUserRegisterPointerDeviceNotifications);
         add_handler(NtUserActivateKeyboardLayout);
         add_handler(NtUserLoadKeyboardLayoutEx);
         add_handler(NtUserGetGUIThreadInfo);

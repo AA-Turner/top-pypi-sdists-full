@@ -92,6 +92,7 @@ _INBOX_REFUSALS = frozenset(
         (409, "grants_not_served"),
         (409, "identity_refused"),
         (409, "not_settleable"),
+        (409, "notice_decisions_off"),
         (409, "preauthorization_refused"),
         (409, "preauthorizations_not_served"),
         (409, "profile_changed"),
@@ -257,6 +258,7 @@ _REPORTED_API_REFUSALS = frozenset(
         (409, "case_review_source_unsupported"),
         (422, "case_review_refused"),
         (502, "case_review_outcome_unknown"),
+        (504, "case_review_outcome_unknown"),
         (503, "case_review_incompatible"),
         (503, "case_review_unavailable"),
         (503, "case_review_unconfigured"),
@@ -501,6 +503,8 @@ _REPORTED_API_REFUSALS = frozenset(
         (409, "sandbox_limit_below_mission"),
         (409, "sealed_cohort_spent"),
         (409, "confirmed_cases_unavailable"),
+        (409, "portable_allowance_required"),
+        (503, "portable_allowance_unavailable"),
         (409, "too_many_open_missions"),
         (503, "compound_gateway_required"),
         (503, "compound_grants_required"),
@@ -889,8 +893,10 @@ class CloudApiClient:
         payload: dict[str, object] | None = None,
         idempotency_key: str | None = None,
         query: Mapping[str, str | Sequence[str]] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
-        """Send the request and answer Cloud's JSON object, or raise `CloudApiError`.
+        """Send the request, with ``headers`` beside its own, and answer Cloud's JSON object, or
+        raise `CloudApiError`.
 
         While Cloud answers that the Compass or Compound the request needs is starting, the
         request is sent again after the wait Cloud names (`_starting_wait`), saying so once on
@@ -917,6 +923,7 @@ class CloudApiClient:
                     payload=payload,
                     idempotency_key=idempotency_key,
                     query=query,
+                    headers=headers,
                     timeout=timeout,
                     held=waking is not None,
                 )
@@ -980,6 +987,7 @@ class CloudApiClient:
         query: Mapping[str, str | Sequence[str]] | None,
         timeout: float,
         held: bool,
+        headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
         api_key = self._current_api_key()
         response = self._send(
@@ -989,6 +997,7 @@ class CloudApiClient:
             payload=payload,
             idempotency_key=idempotency_key,
             query=query,
+            headers=headers,
             timeout=timeout,
             held=held,
         )
@@ -1004,6 +1013,7 @@ class CloudApiClient:
                     payload=payload,
                     idempotency_key=idempotency_key,
                     query=query,
+                    headers=headers,
                     timeout=timeout,
                     held=held,
                 )
@@ -1173,12 +1183,14 @@ class CloudApiClient:
         query: Mapping[str, str | Sequence[str]] | None,
         timeout: float,
         held: bool,
+        headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
         """Cloud's whole answer. For a ``held`` read (`_WAKING_ROUTES`), a failure before the
         answer began raises `_NoAnswerError`, and one while its body arrived the plain
         `_unavailable`, which every other request raises for both."""
 
         headers = {
+            **(headers or {}),
             "Accept": "application/json",
             "Authorization": f"Bearer {api_key}",
         }

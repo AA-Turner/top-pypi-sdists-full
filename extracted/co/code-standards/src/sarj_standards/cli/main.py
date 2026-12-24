@@ -1181,6 +1181,17 @@ def cmd_check(args: _Args) -> int:
     catalog_status = 0 if args.selected_rules else _check_conventional_slack_catalog(args, root)
     if catalog_status:
         return catalog_status
+    if not args.staged or args.jobs == 1 or args.selected_rules:
+        return _run_check(args, root, scope)
+    from sarj_standards.libs.linting import (  # ruff: ignore[import-outside-top-level] -- only parallel staged checks start the repository checks early.
+        repository_process,
+    )
+
+    with repository_process.started(root):
+        return _run_check(args, root, scope)
+
+
+def _run_check(args: _Args, root: Path, scope: _CheckScope) -> int:
     selection_status = _select_check_scope(args, root, scope)
     if selection_status is not None:
         return selection_status
@@ -1519,6 +1530,13 @@ def _run_canonical_check(
 ) -> int:
     from sarj_standards.api import AnalysisMode, Standards, TrustMode  # ruff: ignore[import-outside-top-level] -- load sarj_standards.api only when this selected operation executes.
     from sarj_standards.libs.diagnostics import to_text  # ruff: ignore[import-outside-top-level] -- load sarj_standards.libs.diagnostics only when this selected operation executes.
+    from sarj_standards.libs.diagnostics.staged import (  # ruff: ignore[import-outside-top-level] -- keep CLI startup cheap
+        passing_staged_text,
+    )
+    from sarj_standards.libs.diagnostics.unfinished import (  # ruff: ignore[import-outside-top-level] -- keep CLI startup cheap
+        has_findings_to_fix,
+        unfinished_steps_text,
+    )
 
     report = Standards(root).analyze(
         paths,
@@ -1531,16 +1549,50 @@ def _run_canonical_check(
         python_type_check=python_type_check,
         typescript=typescript,
     )
-    rendered = to_text(report, max_diagnostics=_TEXT_DIAGNOSTIC_LIMIT)
+    rendered = (
+        passing_staged_text(
+            report,
+            staged_names=frozenset(_repository_relative_names(root, staged_file_names(root))),
+            max_diagnostics=_TEXT_DIAGNOSTIC_LIMIT,
+        )
+        if staged and report.ok
+        else to_text(report, max_diagnostics=_TEXT_DIAGNOSTIC_LIMIT)
+    )
     if rendered:
         print(rendered, end="" if rendered.endswith("\n") else "\n")
     exit_code = report.exit_code
-    if staged and exit_code != 0 and any(tool.diagnostics for tool in report.tools):
+    if staged and exit_code != 0 and has_findings_to_fix(report):
         print(
             "Agent: address the findings above. Run `code-standards fix --staged` for safe mechanical fixes, "
             "review the changes, stage the intended edits, and retry the commit."
         )
+    print(unfinished_steps_text(report), end="")
     return exit_code
+
+
+def cmd_analyze_sources(args: _Args) -> int:
+    if not args.staged:
+        return cmd_analyze(args)
+    from sarj_standards.libs.linting import runner  # ruff: ignore[import-outside-top-level] -- source routing is needed only for staged files.
+    from sarj_standards.libs.staged_git import (  # ruff: ignore[import-outside-top-level] -- defer staged_git off CLI startup
+        staged_environment,
+    )
+
+    root = _resolve_dest(args.dest)
+    if _validate_analysis_output(args, root):
+        return 2
+    if args.external or args.prepared_only or args.prepared_devops or args.prepared_targets:
+        return _staged_input_error(
+            args, root, "--staged runs the built-in rules only; use `check --staged` for the rest"
+        )
+    try:
+        scope = _CheckScope(repository_wide=False, git_environment=staged_environment(root))
+    except (OSError, ValueError) as exc:
+        return _staged_input_error(args, root, str(exc))
+    if (selection_status := _select_staged_check(args, root, scope)) is not None:
+        return selection_status
+    args.files = [path for path in args.files if runner.accepts_hook_path(Path(path), root=root)]
+    return cmd_analyze(args)
 
 
 def cmd_analyze(args: _Args) -> int:
@@ -1553,7 +1605,7 @@ def cmd_analyze(args: _Args) -> int:
     if _validate_analysis_output(args, root):
         return 2
     report = Standards(root).analyze(
-        args.files or None,
+        args.files if args.staged else args.files or None,
         jobs=args.jobs,
         external=args.external,
         trust=args.trust,
@@ -2348,7 +2400,7 @@ def _changed_file_names(root: Path, base: str) -> list[str]:
         msg = "git is required for pull-request change scoping"
         raise OSError(msg)
     completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] -- fixed argv, no shell.
-        [git, "diff", "--name-only", "--diff-filter=ACDMR", "-z", f"{base}...HEAD", "--"],
+        [git, "diff", "--name-only", "--diff-filter=ACDMRT", "-z", f"{base}...HEAD", "--"],
         cwd=root,
         check=True,
         capture_output=True,
@@ -3020,10 +3072,11 @@ def _print_baseline_group(label: str, values: Iterable[tuple[str, int]]) -> None
 
 
 def _write_diagnostic_baseline(root: Path, output: Path, rendered: str, recorded: int) -> int:
+    from sarj_standards.libs.adoption import transaction  # ruff: ignore[import-outside-top-level] -- defer transaction off CLI startup
+
     try:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(rendered, encoding="utf-8")
-    except OSError as exc:
+        transaction.atomic_write_text(output.parent, output, rendered)
+    except (OSError, ValueError) as exc:
         print(f"error: cannot write diagnostic baseline {output}: {exc}", file=sys.stderr)
         return 2
     print(f"baseline written: {output} ({recorded} diagnostic(s) recorded)")
@@ -3453,7 +3506,7 @@ def _dispatch(args: _Args) -> int:
         case "check":
             return cmd_check(args)
         case "analyze":
-            return cmd_analyze(args)
+            return cmd_analyze_sources(args)
         case "commit-message":
             return cmd_commit_message(args)
         case "validate-slack-automations":
@@ -3759,6 +3812,13 @@ def build_app(handler: Callable[[_Args], int] = _dispatch) -> typer.Typer:
         ctx: typer.Context,
         *,
         external: Annotated[bool, typer.Option("--external", help="run pinned upstream analyzers")] = False,
+        staged: Annotated[
+            bool,
+            typer.Option(
+                "--staged",
+                help="run the built-in rules on staged files, with the baseline scope of `check --staged`",
+            ),
+        ] = False,
         prepared_only: Annotated[
             bool,
             typer.Option(
@@ -3784,6 +3844,7 @@ def build_app(handler: Callable[[_Args], int] = _dispatch) -> typer.Typer:
                 dest=_command_root(ctx),
                 cmd="analyze",
                 external=external,
+                staged=staged,
                 prepared_only=prepared_only,
                 trust="trusted" if trust_repository_code else "safe",
                 prepared_devops=prepared_devops or [],

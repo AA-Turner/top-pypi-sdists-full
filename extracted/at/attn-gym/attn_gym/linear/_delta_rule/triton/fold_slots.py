@@ -29,7 +29,11 @@ import torch
 import triton
 import triton.language as tl
 
-from attn_gym._backends.triton.utils import ptr_offset
+from attn_gym._backends.triton.utils import launch_addressed, ptr_offset
+from attn_gym.utils import cdiv, next_power_of_2
+
+# GB200, H=64: 32-row blocks with 8 warps beat 16 (fewer transition reloads) and 64 (occupancy).
+_BLOCK_ROWS = 32
 
 
 @triton.jit
@@ -37,19 +41,25 @@ def fold_slots_kernel(
     maps,
     sources,
     states,
-    neutral: tl.int32,
+    neutral,
     H: tl.constexpr,
     V: tl.constexpr,
     K: tl.constexpr,
     L: tl.constexpr,
     L_POW2: tl.constexpr,
     BM: tl.constexpr,
+    USE_INT64_OFFSETS: tl.constexpr,
 ):
     """Fold one chain row's slots onto ``BM`` rows of one head's zero state."""
     row = tl.program_id(0)
     head = tl.program_id(1).to(tl.int64)
-    rows = tl.program_id(2) * BM + tl.arange(0, BM)
+    row_tile = tl.program_id(2)
+    if USE_INT64_OFFSETS:
+        row = row.to(tl.int64)
+        row_tile = row_tile.to(tl.int64)
+    rows = row_tile * BM + tl.arange(0, BM)
     cols = tl.arange(0, K)
+    row_mask = rows[:, None] < V if V % BM != 0 else None
     chain = tl.arange(0, L_POW2)
     slots = tl.load(sources + row * L + chain, mask=chain < L, other=neutral)
     count = tl.sum((slots != neutral).to(tl.int32))  # padding trails the real slots
@@ -59,9 +69,9 @@ def fold_slots_kernel(
         slot = tl.load(sources + row * L + step).to(tl.int64)
         base = maps + (slot * H + head) * (V + K) * K
         transition = tl.load(base + (V + cols[:, None]) * K + cols[None, :])  # [K, K]
-        bias = tl.load(base + rows[:, None] * K + cols[None, :])
+        bias = tl.load(base + rows[:, None] * K + cols[None, :], mask=row_mask)
         acc = tl.dot(acc, transition, input_precision="ieee") + bias
-    tl.store(states + (row * H + head) * V * K + rows[:, None] * K + cols[None, :], acc)
+    tl.store(states + (row * H + head) * V * K + rows[:, None] * K + cols[None, :], acc, mask=row_mask)
 
 
 def fold_slots_fused(maps: torch.Tensor, sources: torch.Tensor) -> torch.Tensor:
@@ -78,9 +88,8 @@ def fold_slots_fused(maps: torch.Tensor, sources: torch.Tensor) -> torch.Tensor:
     states = maps.new_empty((rows, heads, value_dim, key_dim))
     if rows == 0 or chain == 0:
         return states.zero_()
-    # GB200, H=64: 32-row blocks with 8 warps beat 16 (fewer transition reloads) and 64 (occupancy).
-    block_rows = 32
-    fold_slots_kernel[(rows, heads, value_dim // block_rows)](
+    launch_addressed(
+        fold_slots_kernel[(rows, heads, cdiv(value_dim, _BLOCK_ROWS))],
         maps.contiguous(),
         sources.contiguous(),
         states,
@@ -89,8 +98,8 @@ def fold_slots_fused(maps: torch.Tensor, sources: torch.Tensor) -> torch.Tensor:
         V=value_dim,
         K=key_dim,
         L=chain,
-        L_POW2=triton.next_power_of_2(chain),
-        BM=block_rows,
+        L_POW2=next_power_of_2(chain),
+        BM=_BLOCK_ROWS,
         num_warps=8,
     )
     return states
@@ -113,6 +122,7 @@ def fold_slots_linked_kernel(
     head = tl.program_id(1).to(tl.int64)
     rows = tl.program_id(2) * BM + tl.arange(0, BM)
     cols = tl.arange(0, K)
+    row_mask = rows[:, None] < V if V % BM != 0 else None
     is_root = tl.load(links + ptr_offset((row, 2), (3, 1)))
     if is_root == 0:
         return
@@ -124,19 +134,15 @@ def fold_slots_linked_kernel(
             slot = tl.load(sources + ptr_offset((row, step), (chain_stride, 1))).to(tl.int64)
             base = maps + ptr_offset((slot, head), (H * (V + K) * K, (V + K) * K))
             transition = tl.load(base + ptr_offset((V + cols[:, None], cols[None, :]), (K, 1)))
-            bias = tl.load(base + ptr_offset((rows[:, None], cols[None, :]), (K, 1)))
+            bias = tl.load(base + ptr_offset((rows[:, None], cols[None, :]), (K, 1)), mask=row_mask)
             acc = tl.dot(acc, transition, input_precision="ieee") + bias
-        output_offset = ptr_offset(
-            (row, head, rows[:, None], cols[None, :]), (H * V * K, V * K, K, 1)
-        )
-        tl.store(states + output_offset, acc)
+        output_offset = ptr_offset((row, head, rows[:, None], cols[None, :]), (H * V * K, V * K, K, 1))
+        tl.store(states + output_offset, acc, mask=row_mask)
         row = tl.load(links + ptr_offset((row, 1), (3, 1))).to(tl.int64)
         start = end
 
 
-def fold_slots_linked(
-    maps: torch.Tensor, sources: torch.Tensor, links: torch.Tensor
-) -> torch.Tensor:
+def fold_slots_linked(maps: torch.Tensor, sources: torch.Tensor, links: torch.Tensor) -> torch.Tensor:
     """Fold nested source chains once, storing the state at each linked row.
 
     Each int32 link row is (length, next row, is_root). Roots own disjoint, acyclic
@@ -157,7 +163,7 @@ def fold_slots_linked(
     states = maps.new_empty((rows, heads, value, key))
     if rows == 0 or chain == 0:
         return states.zero_()
-    fold_slots_linked_kernel[(rows, heads, value // 32)](
+    fold_slots_linked_kernel[(rows, heads, cdiv(value, _BLOCK_ROWS))](
         maps.contiguous(),
         sources.contiguous(),
         links.contiguous(),
@@ -166,7 +172,7 @@ def fold_slots_linked(
         heads,
         value,
         key,
-        32,
+        _BLOCK_ROWS,
         num_warps=8,
     )
     return states

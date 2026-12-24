@@ -26,6 +26,7 @@ from attn_gym.warpdrive import (
     Producer,
     ProtocolError,
     Ring,
+    SmemPlan,
     StaticPersistent,
     Threads,
     WarpSpecialized,
@@ -90,9 +91,7 @@ def test_disabled_emits_no_iket_ops(monkeypatch, traced_compiles):
 
 
 def test_gemm_range_names_match_plan(iket_recorder):
-    op = _compile_gemm(
-        PersistentGemm(schedule=StaticPersistent()).with_settings(trace_backend="iket")
-    )
+    op = _compile_gemm(PersistentGemm(schedule=StaticPersistent()).with_settings(trace_backend="iket"))
     plan = plan_from_warpdrive(op)
     names = set(iket_recorder.pushed)
     assert set(plan.roles) == set(plan.regions) == {"epilogue", "load", "mma"}
@@ -152,13 +151,11 @@ def test_pair_plan_per_cta_and_roles_only(tmp_path, iket_recorder):
         )
     )
     names = set(iket_recorder.pushed)
-    assert names == {"epilogue", "load", "mma", "work.scheduler"}  # waits=False: no waits
+    assert names == {"epilogue", "load", "mma", "work.scheduler", "work.relay"}  # waits=False: no waits
     leader, peer = plan_from_warpdrive(op, cta=0), plan_from_warpdrive(op, cta=1)
-    assert set(leader.regions) == names
-    assert set(peer.regions) == {"epilogue", "load"}  # leader-only roles are not in the peer
-    assert (
-        leader.roles["mma"].label == "mma (leader)" and peer.roles["load"].label == "load (peer)"
-    )
+    assert set(leader.regions) == {"epilogue", "load", "mma", "work.scheduler"}
+    assert set(peer.regions) == {"epilogue", "load", "work.relay"}  # leader-only roles are not in the peer
+    assert leader.roles["mma"].label == "mma (leader)" and peer.roles["load"].label == "load (peer)"
     assert op.get_name().endswith("_iketroles")
     timeline = leader.schedule(iterations=3)
     trace = tmp_path / "capture.trace.json"
@@ -168,15 +165,153 @@ def test_pair_plan_per_cta_and_roles_only(tmp_path, iket_recorder):
     write_pipeline_perfetto(tmp_path / "pipeline.pftrace", timeline, measured, analysis=analysis)
     assert {r.role for r in measured.regions} == set(leader.roles)
     assert (tmp_path / "pipeline.pftrace").stat().st_size > 0
+    # Peer plan also joins cleanly, and trace_session disambiguates shared scheduler/relay warp by CTA rank.
+    peer_timeline = peer.schedule(iterations=3)
+    peer_trace = tmp_path / "peer_capture.trace.json"
+    _synthetic_capture(peer_trace, peer, 3, warps_per_role=2)
+    peer_measured = join(parse_iket(peer_trace), peer_timeline)
+    assert {r.role for r in peer_measured.regions} == set(peer.roles)
+    from attn_gym.warpdrive.profiler import Range
+    from attn_gym.warpdrive.trace_session import _channel_metadata, _role_metadata, _wait_args, role_tracks
+
+    sched_warp = next(r.first_warp for r in op._ws_roles if r.name == "work.scheduler")
+    load_warp = next(r.first_warp for r in op._ws_roles if r.name == "load")
+    sample = [
+        Range(name="work.scheduler", start_ns=10, end_ns=20, cta=(0, 0, 0), warp=sched_warp, payload=0),
+        Range(name="work.relay", start_ns=10, end_ns=20, cta=(1, 0, 0), warp=sched_warp, payload=0),
+    ]
+    track_roles, _, _ = _role_metadata(op, sample)
+    assert track_roles[(0, 0, 0), sched_warp] == "work.scheduler"
+    assert track_roles[(1, 0, 0), sched_warp] == "work.relay"
+    tracks = role_tracks(sample, op, origin_ns=0)
+    assert {(row[0], row[1].split()[0]) for row in tracks} == {(0, "work.scheduler"), (1, "work.relay")}
+    from attn_gym.warpdrive.trace_session import _blocking_flows, _TraceSlice
+
+    channels = _channel_metadata(op)
+    assert channels["work_ring"].uniform_epochs is True
+    w0 = Range(name="work_ring.wait", start_ns=20, end_ns=40, cta=(0, 0, 0), warp=load_warp)
+    w1 = Range(name="work_ring.wait", start_ns=20, end_ns=40, cta=(1, 0, 0), warp=load_warp)
+    assert _wait_args(w0, "load", channels)["waiting_on"] == "work.scheduler"
+    assert _wait_args(w1, "load", channels)["waiting_on"] == "work.relay"
+    # Per-CTA flow arrows connect work.scheduler -> load on CTA 0 and work.relay -> load on CTA 1.
+    acq0 = Range(name="work_ring.acquire", start_ns=0, end_ns=5, cta=(0, 0, 0), warp=sched_warp)
+    acq1 = Range(name="work_ring.acquire", start_ns=0, end_ns=5, cta=(1, 0, 0), warp=sched_warp)
+    flow_ranges = [
+        acq0,
+        Range(name="work.scheduler", start_ns=5, end_ns=15, cta=(0, 0, 0), warp=sched_warp),
+        w0,
+        Range(name="load", start_ns=40, end_ns=60, cta=(0, 0, 0), warp=load_warp),
+        acq1,
+        Range(name="work.relay", start_ns=5, end_ns=15, cta=(1, 0, 0), warp=sched_warp),
+        w1,
+        Range(name="load", start_ns=40, end_ns=60, cta=(1, 0, 0), warp=load_warp),
+    ]
+    tr, rfw, _ = _role_metadata(op, flow_ranges)
+    slices = [_TraceSlice(r, r.name, {}) for r in flow_ranges]
+    slices_by_track = {
+        ((0, 0, 0), sched_warp): [0, 1],
+        ((0, 0, 0), load_warp): [2, 3],
+        ((1, 0, 0), sched_warp): [4, 5],
+        ((1, 0, 0), load_warp): [6, 7],
+    }
+    op_events = {
+        ((0, 0, 0), "work.scheduler", "work_ring", "acquire"): [acq0],
+        ((0, 0, 0), "load", "work_ring", "wait"): [w0],
+        ((1, 0, 0), "work.relay", "work_ring", "acquire"): [acq1],
+        ((1, 0, 0), "load", "work_ring", "wait"): [w1],
+    }
+    role_num_warps = {r.name: r.num_warps for r in op._ws_roles}
+    flows_out, flows_in = _blocking_flows(slices, slices_by_track, op_events, tr, rfw, role_num_warps, channels)
+    assert flows_out[1] and flows_out[1] == flows_in[2]  # CTA 0: work.scheduler -> load's work_ring.wait
+    assert flows_out[5] and flows_out[5] == flows_in[6]  # CTA 1: work.relay -> load's work_ring.wait
+
+
+@pytest.mark.parametrize("skip_odd", [False, True], ids=["publishes_first_false", "publishes_first_true"])
+def test_globaltimer_cluster_relay_joins_leader_and_peer(requires_blackwell, skip_odd):
+    """Real multi-item globaltimer capture on a clustered broadcast kernel for both
+    ``publishes_first=False`` (Raster) and ``publishes_first=True`` (skipping WorkMap): rank 0
+    records work.scheduler and rank 1 records work.relay with exact per-item ranges that join
+    their respective per-CTA pipeline plans."""
+    from dataclasses import dataclass
+
+    from cutlass import Int32
+
+    from attn_gym.warpdrive import AtomicPersistent, Raster, WarpSpecialized, WorkCursor, WorkMap, WorkStream, role
+
+    @dataclass(frozen=True)
+    class EvenOnly(WorkMap):
+        skips = True
+
+        def count64(self, space):
+            return space
+
+        def decode(self, index, space, state):
+            return (index & 1) == 0, (index,), state
+
+        def unpack(self, words):
+            return words[0]
+
+    class PairAtomic(WarpSpecialized):
+        def __init__(self, skip_odd: bool):
+            self.cluster = CtaPair()
+            self.skip_odd = skip_odd
+            self.work = WorkStream(mapping=EvenOnly() if skip_odd else Raster(), schedule=AtomicPersistent(stages=1))
+
+        @role(warps=0)
+        @cute.jit
+        def worker(self, work: WorkCursor, ctx):
+            r = self.cluster.rank()
+            while work.valid:
+                idx = work.index
+                with cute.arch.elect_one():
+                    ctx.out[r, idx] = Int32(1)
+                work.advance()
+            return work
+
+        @cute.jit
+        def __call__(self, out, prof, workspace, stream: cuda.CUstream):
+            space = out.shape[1] if cutlass.const_expr(self.skip_odd) else (out.shape[1], 1, 1)
+            bound = self.work.bind(space, workspace=workspace, max_ctas=2)
+            self._kernel(out, bound, prof).launch(**self.launch_config(bound), stream=stream)
+
+        @cute.kernel
+        def _kernel(self, out, bound, prof):
+            self.begin_roles(work=bound)
+            self.run_roles(SimpleNamespace(out=out), trace_buffer=prof)
+
+    n_items = 5
+    expected = [i for i in range(n_items) if not (skip_odd and i % 2)]
+    op = PairAtomic(skip_odd).with_settings(trace_backend="globaltimer")
+    fn = compile_tvm_ffi(
+        op,
+        make_fake_compact_tensor(Int32, (2, cute.sym_int()), assumed_align=4),
+        make_fake_compact_tensor(cutlass.Int64, (cute.sym_int(),)),
+        make_fake_compact_tensor(Int32, (cute.sym_int(),)),
+        name=f"warpdrive_pair_relay_trace_{int(skip_odd)}",
+    )
+    out = torch.zeros((2, n_items), dtype=torch.int32, device="cuda")
+    ws, _ = op.work.launch_args("cuda")
+    with trace_session(op, 2) as session:
+        fn(out, session.prof.tensor, ws)
+    want_out = torch.zeros((2, n_items), dtype=torch.int32, device="cuda")
+    want_out[:, expected] = 1
+    assert torch.equal(out, want_out)
+    cta0_sched = sorted(e.payload for e in session.ranges if e.cta == (0,) and e.name == "work.scheduler")
+    cta1_relay = sorted(e.payload for e in session.ranges if e.cta == (1,) and e.name == "work.relay")
+    assert cta0_sched == expected
+    assert cta1_relay == expected
+    # Both leader and peer captures join their per-CTA plans with exact iteration counts.
+    leader_plan = plan_from_warpdrive(op, cta=0).schedule(iterations=len(expected))
+    peer_plan = plan_from_warpdrive(op, cta=1).schedule(iterations=len(expected))
+    assert {r.role for r in join(session.ranges, leader_plan, cta=(0,)).regions} == {"worker", "work.scheduler"}
+    assert {r.role for r in join(session.ranges, peer_plan, cta=(1,)).regions} == {"worker", "work.relay"}
 
 
 def test_fa4_pair_names_and_feedback_edges():
     pytest.importorskip("flash_attn.cute")
     from attn_gym.warpdrive.examples.fa4_fwd import FlashAttentionForward
 
-    plan = plan_from_warpdrive(
-        FlashAttentionForward(schedule=ClusterLaunchControl(), cluster=CtaPair())
-    )
+    plan = plan_from_warpdrive(FlashAttentionForward(schedule=ClusterLaunchControl(), cluster=CtaPair()))
     assert list(plan.roles) == [
         "softmax[0]",
         "softmax[1]",
@@ -188,18 +323,12 @@ def test_fa4_pair_names_and_feedback_edges():
     ]
     feedback = {(d.source, d.target) for d in plan.dependencies if d.kind == "state"}
     assert ("softmax[0]", "mma") in feedback and ("softmax[1]", "mma") in feedback  # p_last
-    reuse = {
-        (d.source, d.target, d.resource): d.distance
-        for d in plan.dependencies
-        if d.kind == "reuse"
-    }
+    reuse = {(d.source, d.target, d.resource): d.distance for d in plan.dependencies if d.kind == "reuse"}
     # stats: softmax[j] is bound to slot j, so it reuses one slot (distance 1, not 2).
     assert reuse[("correction", "softmax[0]", "stats")] == 1
     # The work ring's join completes with its last consumer in data order (epilogue); slots
     # are released on receipt, one item before the holding region ends (2 stages + 1).
-    assert [k for k in reuse if k[2] == "work_ring"] == [
-        ("epilogue", "work.scheduler", "work_ring")
-    ]
+    assert [k for k in reuse if k[2] == "work_ring"] == [("epilogue", "work.scheduler", "work_ring")]
     assert reuse[("epilogue", "work.scheduler", "work_ring")] == 3
     plan.schedule(iterations=4)  # no same-iteration cycle
 
@@ -214,7 +343,9 @@ class RingRoles(WarpSpecialized):
     region with a payload."""
 
     def __init__(self):
-        self.ring = Ring(2, Threads, Threads, payload=(Int32, (32,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", Int32)
+        self.ring = Ring(2, Threads, Threads, buffer=words_buf)
         self.work = WorkStream(schedule=StaticPersistent())
 
     @role(warps=2)
@@ -240,13 +371,11 @@ class RingRoles(WarpSpecialized):
 
     @cute.kernel
     def kernel(self, out: cute.Tensor, trace: cute.Tensor, bound):
-        self.begin_roles(work=bound)
+        self.begin_roles(work=bound, layouts={"words": cute.make_layout((32, self.ring.n))})
         self.run_roles(SimpleNamespace(out=out), trace_buffer=trace)
 
     @cute.jit
-    def __call__(
-        self, out: cute.Tensor, trace: cute.Tensor, workspace: cute.Tensor, stream: cuda.CUstream
-    ):
+    def __call__(self, out: cute.Tensor, trace: cute.Tensor, workspace: cute.Tensor, stream: cuda.CUstream):
         bound = self.work.bind((out.shape[0], 1, 1), workspace, CTAS)
         self.kernel.set_name_prefix("warpdrive_traced_ring")
         self.kernel(out, trace, bound).launch(**self.launch_config(bound), stream=stream)
@@ -327,9 +456,7 @@ def test_globaltimer_ranges_decode_and_join_the_plan(requires_blackwell, tmp_pat
     assert all(r.wait_ns is not None and r.sample_count == 1 for r in measured.regions)
     analysis = analyze_pipeline(timeline, measured)
     assert {b.wait_source for b in analysis.blockers} == {"measured"}
-    path = write_pipeline_perfetto(
-        tmp_path / "pipeline.pftrace", timeline, measured, analysis=analysis
-    )
+    path = write_pipeline_perfetto(tmp_path / "pipeline.pftrace", timeline, measured, analysis=analysis)
     assert {s.track.split(" ·")[0] for s in read_slices(path)} == {"prod", "cons"}
 
 
@@ -338,9 +465,7 @@ def test_globaltimer_short_buffer_and_capacity(requires_blackwell):
 
     Raw roles without cursors record one range over their whole body.
     """
-    session = _run_traced(
-        TracedRing().with_settings(trace_backend="globaltimer", trace_waits=False), CTAS - 1
-    )
+    session = _run_traced(TracedRing().with_settings(trace_backend="globaltimer", trace_waits=False), CTAS - 1)
     assert {e.cta for e in session.ranges} == {(cta,) for cta in range(CTAS - 1)}
     assert not {e.name for e in session.ranges} & {"ring.acquire", "ring.wait"}
     idle = [(e.cta, e.warp, e.payload) for e in session.ranges if e.name == "idle"]
@@ -364,7 +489,7 @@ class AdvanceInRegion(TracedRing):
 class RegionOutsideRoles(TracedRing):
     @cute.kernel
     def kernel(self, out: cute.Tensor, trace: cute.Tensor, bound):
-        self.begin_roles(work=bound)
+        self.begin_roles(work=bound, layouts={"words": cute.make_layout((32, self.ring.n))})
         with self.trace_region("setup"):
             pass
         self.run_roles(SimpleNamespace(out=out), trace_buffer=trace)
@@ -382,28 +507,21 @@ def test_globaltimer_needs_a_buffer_and_a_role():
     class NoBuffer(TracedRing):
         @cute.kernel
         def kernel(self, out: cute.Tensor, trace: cute.Tensor, bound):
-            self.begin_roles(work=bound)
+            self.begin_roles(work=bound, layouts={"words": cute.make_layout((32, self.ring.n))})
             self.run_roles(SimpleNamespace(out=out))
 
     with pytest.raises(ProtocolError, match="trace_buffer"):
         compile_traced_ring.__wrapped__(NoBuffer().with_settings(trace_backend="globaltimer"))
     with pytest.raises(ProtocolError, match="outside a role"):
-        compile_traced_ring.__wrapped__(
-            RegionOutsideRoles().with_settings(trace_backend="globaltimer")
-        )
-    compile_traced_ring.__wrapped__(
-        RegionOutsideRoles().with_settings(trace_backend="iket")
-    )  # IKET may: no error
+        compile_traced_ring.__wrapped__(RegionOutsideRoles().with_settings(trace_backend="globaltimer"))
+    compile_traced_ring.__wrapped__(RegionOutsideRoles().with_settings(trace_backend="iket"))  # IKET may: no error
     op = TracedRing().with_settings(trace_backend="globaltimer")
     with pytest.raises(ProtocolError, match="compiled kernel"):
         trace_session(op, CTAS)
     with pytest.raises(ValueError, match="trace_backend must be"):
         op.with_settings(trace_backend="nvtx")
     assert op.trace_key() == "_gtimer"
-    assert (
-        op.with_settings(trace_backend="globaltimer", trace_waits=False).trace_key()
-        == "_gtimerroles"
-    )
+    assert op.with_settings(trace_backend="globaltimer", trace_waits=False).trace_key() == "_gtimerroles"
 
 
 def test_iket_region_payload(iket_recorder):

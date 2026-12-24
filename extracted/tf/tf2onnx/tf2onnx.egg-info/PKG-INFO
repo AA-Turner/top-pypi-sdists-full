@@ -1,10 +1,11 @@
 Metadata-Version: 2.4
 Name: tf2onnx
-Version: 1.17.0
+Version: 1.18.0
 Summary: Tensorflow to ONNX converter
 Author-email: ONNX <onnx-technical-discuss@lists.lfaidata.foundation>
 License-Expression: Apache-2.0
 Project-URL: Homepage, https://github.com/onnx/tensorflow-onnx
+Project-URL: Repository, https://github.com/onnx/tensorflow-onnx
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Education
@@ -22,11 +23,12 @@ Classifier: Programming Language :: Python :: 3.12
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
+Requires-Dist: backports.tarfile; python_full_version < "3.10.12" or (python_version == "3.11" and python_full_version < "3.11.4")
 Requires-Dist: numpy>=1.23.5
-Requires-Dist: onnx>=1.14.0
+Requires-Dist: onnx!=1.19.0,>=1.14.0
+Requires-Dist: packaging
 Requires-Dist: requests
 Requires-Dist: flatbuffers>=1.12
-Requires-Dist: protobuf>=3.20
 Provides-Extra: test
 Requires-Dist: graphviz; extra == "test"
 Requires-Dist: parameterized; extra == "test"
@@ -43,19 +45,24 @@ SPDX-License-Identifier: Apache-2.0
 
 # tf2onnx - Convert TensorFlow, Keras, Tensorflow.js and Tflite models to ONNX.
 
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/onnx/tensorflow-onnx/badge)](https://api.securityscorecards.dev/projects/github.com/onnx/tensorflow-onnx)
+
 tf2onnx converts TensorFlow (tf-2.x), keras, tensorflow.js and tflite models to ONNX via command
 line or python api.
 
 ---
 
-## 🛠 Maintainer Wanted
+## 🛠 Join Our Maintainer Team
 
-We are currently **looking for a new maintainer** to help support and evolve the `tf2onnx` project.
+We are looking to **expand our maintainer team** to help support and evolve the `tf2onnx` project.
 
 If you're passionate about the ONNX standard or contributing to the open source machine learning ecosystem, we'd love to hear from you! This is a great opportunity to contribute to a widely used project and collaborate with the ONNX community.
 
+**How to get started:**
+You don't need any special rights to help. Anyone can work on open topics, triage and answer issues, review pull requests, and submit changes for approval. Under the [ONNX governance rules](https://github.com/onnx/onnx/blob/main/community/readme.md#approvers), approver rights come later: approvers need to have been active Contributors for at least 3 months and be sponsored by a SIG chair. Contributing regularly is the way onto the maintainer team.
+
 **To express interest:**
-Please open an issue or comment on [this thread](https://github.com/onnx/tensorflow-onnx/issues) and let us know about your interest and background.
+Please [open an issue](https://github.com/onnx/tensorflow-onnx/issues/new) and let us know about your interest and background.
 
 ---
 
@@ -63,7 +70,8 @@ __Note: tensorflow.js support is experimental. While we tested it with many tfjs
 
 TensorFlow has many more ops than ONNX and occasionally mapping a model to ONNX creates issues.
 
-You find a list of supported TensorFlow ops and their mapping to ONNX [here](support_status.md).
+The generated [operator handler coverage](support_status.md) lists TensorFlow operators with registered ONNX
+conversion handlers. It is an implementation inventory rather than a guarantee that every model will convert.
 
 The common issues we run into we try to document here [Troubleshooting Guide](Troubleshooting.md).
 
@@ -71,8 +79,8 @@ The common issues we run into we try to document here [Troubleshooting Guide](Tr
 
 | Build Type | OS | Python | TensorFlow | ONNX opset |
 | ---        | -  | ---    | ---        | ---        |
-| Unit Test - Basic | Linux, Windows | 3.10-3.12 | 2.13-2.15 | 14-18 |
-| Unit Test - Full | Linux, Windows | 3.10-3.12 | 2.13-2.15 | 14-18 | 
+| Unit Test - Basic | Linux, Windows | 3.10-3.12 | 2.13-2.15 | 15, 18-21 (19-21: Linux) |
+| Unit Test - Full | Linux, Windows | 3.10-3.12 | 2.13-2.15 | 15, 18-21 (19-21: Linux) | 
 <br/>
 
 ## Supported Versions
@@ -81,7 +89,7 @@ The common issues we run into we try to document here [Troubleshooting Guide](Tr
 
 tf2onnx will use the ONNX version installed on your system and installs the latest ONNX version if none is found.
 
-We support and test ONNX opset-14 to opset-18. opset-6 to opset-13 should work but we don't test them.
+CI tests ONNX opset-15 and opset-18 on Linux and Windows and opset-19 to opset-21 on Linux on every pull request, and opset-22 on Linux as an advisory job (onnxruntime has no opset-22 kernel yet for a few ops). opset-6 to opset-14, opset-16 and opset-17 should work but we don't test them.
 By default we use ```opset-15``` for the resulting ONNX graph.
 
 If you want the graph to be generated with a specific opset, use ```--opset``` in the command line, for example ```--opset 15```.
@@ -102,6 +110,9 @@ If you don't have TensorFlow installed already, install the desired TensorFlow b
 
 ```pip install tensorflow```
 
+If you install tf2onnx into an environment that already has TensorFlow, read
+[TensorFlow version compatibility](#tensorflow-version-compatibility) first.
+
 ### (Optional) Install runtime
 
 If you want to run tests, install a runtime that can run ONNX models. For example:
@@ -116,6 +127,38 @@ ONNX Runtime (available for Linux, Windows, and Mac):
 
 ```pip install -U tf2onnx```
 
+If TensorFlow is already installed, see [TensorFlow version compatibility](#tensorflow-version-compatibility).
+
+### TensorFlow version compatibility
+
+Name the TensorFlow version you use in the same install command. Installing TensorFlow first and
+`tf2onnx` later can pull an onnx release whose dependencies break your TensorFlow:
+
+```pip install "tensorflow==2.15.*" tf2onnx```
+
+With tf2onnx 1.17.0 or earlier, on TF 2.14-2.17 also pin onnx below 1.19: onnx 1.19.0 declares its
+`ml_dtypes` dependency without a version bound, and `import onnx` then fails. From tf2onnx 1.18.0 on,
+onnx 1.19.0 is skipped and no pin is needed.
+
+| TensorFlow | Install command (tf2onnx 1.17.0) | onnx installed (2026-12-14) |
+|---|---|---|
+| 2.13.x | `pip install "tensorflow==2.13.*" tf2onnx` | 1.17.0 |
+| 2.14.x | `pip install "tensorflow==2.14.*" tf2onnx "onnx<1.19"` | 1.18.0 |
+| 2.15.x | `pip install "tensorflow==2.15.*" tf2onnx "onnx<1.19"` | 1.18.0 |
+| 2.16.x | `pip install "tensorflow==2.16.*" tf2onnx "onnx<1.19"` | 1.18.0 |
+| 2.17.x | `pip install "tensorflow==2.17.*" tf2onnx "onnx<1.19"` | 1.18.0 |
+| 2.18.x | `pip install "tensorflow==2.18.*" tf2onnx` | 1.22.0 |
+| 2.19.x | `pip install "tensorflow==2.19.*" tf2onnx` | 1.22.0 |
+| 2.20.x | `pip install "tensorflow==2.20.*" tf2onnx` | 1.23.2 |
+| 2.21.x | `pip install "tensorflow==2.21.*" tf2onnx` | 1.23.2 |
+| 2.22.x | `pip install "tensorflow==2.22.*" tf2onnx` | 1.23.2 |
+
+Verified on Linux with tf2onnx 1.17.0: Python 3.11 on 2026-10-07 and Python 3.10 on 2026-12-14
+(see issue #2504). The Install Path workflow (`.github/workflows/install_path_ci.yml`) re-checks the
+one-command install for TF 2.13, 2.15, 2.17 and 2.20 every week. The same commands also repair an
+environment broken by installing TensorFlow first, e.g.
+`pip install "tensorflow==2.15.*" "onnx<1.19"`.
+
 ### Install latest from github
 
 ```pip install git+https://github.com/onnx/tensorflow-onnx```
@@ -126,17 +169,18 @@ ONNX Runtime (available for Linux, Windows, and Mac):
 
 Once dependencies are installed, from the tensorflow-onnx folder call:
 
-```python setup.py install```
+```
+python -m pip install -e .
+```
 
-or
+tensorflow-onnx requires onnx-1.14 or better and will install/upgrade onnx if needed.
 
-```python setup.py develop```
+To create a wheel and source distribution:
 
-tensorflow-onnx requires onnx-1.9 or better and will install/upgrade onnx if needed.
-
-To create a wheel for distribution:
-
-```python setup.py bdist_wheel```
+```
+python -m pip install build
+python -m build
+```
 
 ## Getting started
 
@@ -146,6 +190,10 @@ To get started with `tensorflow-onnx`, run the `tf2onnx.convert` command, provid
 * a name for the ONNX output file:
 
 ```python -m tf2onnx.convert --saved-model tensorflow-model-path --output model.onnx```
+
+The installed `tf2onnx` command is an equivalent shorthand:
+
+```tf2onnx --saved-model tensorflow-model-path --output model.onnx```
 
 The above command uses a default of `15` for the ONNX opset. If you need a newer opset, or want to limit your model to use an older opset then you can provide the `--opset` argument to the command. If you are unsure about which opset to use, refer to the [ONNX operator documentation](https://github.com/onnx/onnx/releases).
 
@@ -313,7 +361,7 @@ There are 2 types of tests.
 
 ### Unit test
 ```
-python setup.py test
+python -m pytest
 ```
 
 ### Validate pre-trained TensorFlow models
@@ -363,7 +411,8 @@ model_proto, external_tensor_storage = tf2onnx.convert.from_keras(model,
 
     Args:
         model: the tf.keras model we want to convert
-        input_signature: a tf.TensorSpec or a numpy array defining the shape/dtype of the input
+        input_signature: a list or tuple of tf.TensorSpec objects defining the shape/dtype
+            of each input, or None to infer it from model.inputs
         opset: the opset to be used for the ONNX model, default is the latest
         custom_ops: if a model contains ops not recognized by onnx runtime,
             you can tag these ops with a custom op domain so that the
@@ -396,7 +445,8 @@ model_proto, external_tensor_storage = tf2onnx.convert.from_function(function,
 
     Args:
         function: the tf.function we want to convert
-        input_signature: a tf.TensorSpec or a numpy array defining the shape/dtype of the input
+        input_signature: a list or tuple of tf.TensorSpec objects defining the shape/dtype
+            of each input
         opset: the opset to be used for the ONNX model, default is the latest
         custom_ops: if a model contains ops not recognized by onnx runtime,
             you can tag these ops with a custom op domain so that the

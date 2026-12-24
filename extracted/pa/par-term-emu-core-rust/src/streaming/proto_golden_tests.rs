@@ -186,6 +186,7 @@ fn server_fixtures() -> Vec<AppServerMessage> {
             cwd_is_local: Some(false),
             pane_resize_reflow: None,
             cell_borders: Some(bordered_update(true)),
+            drop_cell_supported: Some(true),
         },
         S::Connected {
             cols: 1,
@@ -206,6 +207,7 @@ fn server_fixtures() -> Vec<AppServerMessage> {
             cwd_is_local: None,
             pane_resize_reflow: None,
             cell_borders: None,
+            drop_cell_supported: None,
         },
         S::Refresh {
             cols: 7,
@@ -682,7 +684,14 @@ fn client_fixtures() -> Vec<AppClientMessage> {
         C::UploadChunk {
             data: b"chunk".to_vec(),
         },
-        C::UploadCommit,
+        C::UploadCommit {
+            drop_col: None,
+            drop_row: None,
+        },
+        C::UploadCommit {
+            drop_col: Some(3),
+            drop_row: Some(4),
+        },
         C::UploadAbort,
         C::ClipboardRequest {
             operation: "get".into(),
@@ -881,6 +890,7 @@ fn lossy_server_inputs() -> Vec<(&'static str, pb::ServerMessage)> {
                 cwd_is_local: None,
                 pane_resize_reflow: None,
                 cell_borders: None,
+                drop_cell_supported: None,
                 graphics: vec![pb::InlineImage {
                     image_id: 1,
                     pane_id: None,

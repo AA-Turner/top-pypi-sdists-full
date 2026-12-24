@@ -24,6 +24,7 @@ from attn_gym.warpdrive import (
     Ring,
     Sharing,
     Slots,
+    SmemPlan,
     Threads,
     Tma,
     Tmem,
@@ -53,7 +54,7 @@ class Toy(WarpSpecialized):
 
     @cute.kernel
     def kernel(self, out: cute.Tensor, n: cutlass.Int32, delay: cutlass.Int64):
-        self.begin_roles()
+        self.begin_roles(layouts={"words": cute.make_layout((N, self.ch.n))} if self.smem_plan is not None else {})
         self.run_roles(SimpleNamespace(out=out, n=n, delay=delay))
 
     @cute.jit
@@ -409,7 +410,9 @@ class SpanToy(Toy):
     def __init__(self, stages: int, close: str, consumer: str, late: str):
         self.close, self.consumer, self.late = close, consumer, late
         self.label = f"toy_{stages}_{close}_{consumer}_{late}"
-        self.ch = Ring(stages, Threads, Threads, payload=(cutlass.Int32, (N,)))
+        self.smem_plan = SmemPlan()
+        words_buf = self.smem_plan.buffer("words", cutlass.Int32)
+        self.ch = Ring(stages, Threads, Threads, buffer=words_buf)
 
     @role(warps=0)
     @cute.jit
@@ -460,9 +463,7 @@ class SpanToy(Toy):
     [(1, "loop", "handle"), (2, "loop", "span"), (2, "after", "handle"), (1, "after", "span")],
 )
 @pytest.mark.parametrize("late", ["producer", "consumer"])
-def test_span_waits_in_the_first_iteration_and_signals_in_the_last(
-    requires_blackwell, stages, close, consumer, late
-):
+def test_span_waits_in_the_first_iteration_and_signals_in_the_last(requires_blackwell, stages, close, consumer, late):
     n = 7  # an odd count: every stage is reused on both parities
     op = SpanToy(stages, close, consumer, late)
     fn = compile_toy(op, op.label)

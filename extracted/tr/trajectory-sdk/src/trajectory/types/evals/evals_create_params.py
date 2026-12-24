@@ -16,13 +16,25 @@ class EvalsCreateParams(TypedDict, total=False):
   """
   Benchmark ID; use instead of agent_name and benchmark_name.
   """
+  spec_id: str | None
+  """
+  Spec ID; use instead of project_name and spec_name.
+  """
   agent_name: str | None
   """
   Use with benchmark_name to select its latest benchmark version.
   """
+  project_name: str | None
+  """
+  Use with spec_name to select its latest spec version.
+  """
   benchmark_name: str | None
   """
   Use with agent_name to select the latest benchmark version.
+  """
+  spec_name: str | None
+  """
+  Use with project_name to select the latest spec version.
   """
   bypass_ownership: bool
   """
@@ -33,16 +45,31 @@ class EvalsCreateParams(TypedDict, total=False):
   """
   Optional agent for ownership checks; not a benchmark selector.
   """
+  project_id: str | None
+  """
+  Optional project for ownership checks; not a spec selector.
+  """
   base_model_slug: (
     Literal[
+      "meta-models/Muse-Glimmer-30B",
+      "meta-models/Muse-Spark-1.2-816B-A42B-NVFP4-open",
       "typesafe/jev-1.14",
+      "google/gemini-decision-1",
+      "google/gemini-decision-2",
+      "baseten/joey-1",
+      "baseten/elephant-1",
+      "baseten/mammoth-1",
+      "baseten/groundhog-1",
+      "baseten/bison-1",
       "thinkingmachines/Inkling-2-Small",
       "thinkingmachines/Inkling-2-Mini",
       "deepseek-ai/DeepSeek-V4.1-Flash",
       "thinkingmachines/Inkling-Small",
       "Qwen/Qwen3.5-4B",
+      "Qwen/Qwen3.5-9B",
       "Qwen/Qwen3.5-397B-A17B",
       "Qwen/Qwen3.6-35B-A3B",
+      "Qwen/Qwen4-35B-A3B",
       "Qwen/Qwen3.8-27B",
       "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
       "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",

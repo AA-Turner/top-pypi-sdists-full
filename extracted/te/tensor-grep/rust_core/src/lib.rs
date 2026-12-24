@@ -21,6 +21,19 @@ pub fn clean_windows_extended_path(path: &std::path::Path) -> String {
     }
     text.into_owned()
 }
+
+/// Write a path losslessly on Unix (`OsStrExt::as_bytes`) and lossy UTF-8 elsewhere.
+pub fn write_path_bytes(out: &mut Vec<u8>, path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        out.extend_from_slice(path.as_os_str().as_bytes());
+    }
+    #[cfg(not(unix))]
+    {
+        out.extend_from_slice(path.to_string_lossy().as_bytes());
+    }
+}
 pub mod backend_ast;
 pub mod backend_ast_workflow;
 pub mod backend_cpu;
@@ -74,6 +87,7 @@ pub mod native_search;
 pub mod python_sidecar;
 pub mod regex_hint;
 pub mod rg_passthrough;
+pub mod root_ignore;
 pub mod routing;
 pub mod runtime_paths;
 pub mod safe_write;
@@ -558,6 +572,11 @@ impl RustBackend {
             no_stats: false,
             max_filesize,
         };
+        if crate::root_ignore::needs_per_root_gitignore_scoping_for_rg(&args) {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "per-root .gitignore outside a git repository cannot be combined with ripgrep passthrough in a single invocation",
+            ));
+        }
         execute_ripgrep_search(&args).map_err(|e| {
             pyo3::exceptions::PyRuntimeError::new_err(format!("Ripgrep passthrough failed: {}", e))
         })

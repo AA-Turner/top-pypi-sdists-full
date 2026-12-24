@@ -25,6 +25,7 @@ For context managers you have:
 from typing import Union, Any, TypeVar
 from collections.abc import Mapping, Iterable, Callable
 from inspect import Signature, signature
+from contextlib import ExitStack
 
 
 # Note: For a more powerful, and customizable implementation,
@@ -541,34 +542,45 @@ class Pipe(MultiFunc):
         for i, func in enumerate(self.other_funcs, 1):
             try:
                 out = func(out)
-            except Exception as original_error:
-                new_error = self._mk_pipe_call_error(
-                    original_error, i, out, args, kwargs
-                )
-                raise new_error from original_error
+            except Exception as error:
+                self._add_pipe_call_context(error, i, out, args, kwargs)
+                raise
         return out
 
-    def _mk_pipe_call_error(self, error_obj, i, out, args, kwargs):
-        msg = f"Error calling function {self._func_info_str(i)}\n"
-        out_str = f"{out}"
-        msg += f"on input {truncate_string_with_marker(out_str)}\n"
-        msg += "which was the output of previous function "
-        msg += f"\t{self._func_info_str(i - 1)}\n"
-        args_str = ", ".join(map(str, args))
-        kwargs_str = ", ".join(f"{k}={v}" for k, v in kwargs.items())
-        msg += f"The error was cause by calling {self} on ({args_str}, {kwargs_str})\n"
-        msg += f"Error was: {error_obj}"
-        new_error_obj = type(error_obj)(msg)
-        new_error_obj.error_context = {
-            "Pipe": self,
-            "args": args,
-            "kwargs": kwargs,
-            "func_index": i,
-            "func_key": list(self.funcs.keys())[i],
-            "func": list(self.funcs.values())[i],
-            "func_input": out,
-        }
-        return new_error_obj
+    def _add_pipe_call_context(self, error_obj, i, out, args, kwargs):
+        """Add where the pipe failed to the step's own error, which is re-raised as is.
+
+        The error keeps its type and attributes (so ``except json.JSONDecodeError``
+        still matches); the context goes in ``error_obj.error_context`` and, on
+        Python 3.11 and later, in a note shown with the traceback (Python 3.10 has no
+        notes: there the context is only in ``error_context``). In nested pipes
+        ``error_context`` is the innermost one, where the step failed; every pipe
+        adds its note. An error that refuses new attributes is re-raised unchanged.
+        """
+        try:  # nothing here may replace the real error (a broken repr, a frozen error)
+            context = {
+                "Pipe": self,
+                "args": args,
+                "kwargs": kwargs,
+                "func_index": i,
+                "func_key": list(self.funcs.keys())[i],
+                "func": list(self.funcs.values())[i],
+                "func_input": out,
+            }
+            if "error_context" not in vars(error_obj):  # keep the innermost pipe's
+                error_obj.error_context = context
+            if hasattr(error_obj, "add_note"):  # Python 3.11+
+                msg = f"Error calling function {self._func_info_str(i)}\n"
+                msg += f"on input {truncate_string_with_marker(f'{out}')}\n"
+                msg += "which was the output of previous function "
+                msg += f"\t{self._func_info_str(i - 1)}\n"
+                args_str = ", ".join(map(str, args))
+                kwargs_str = ", ".join(f"{k}={v}" for k, v in kwargs.items())
+                msg += f"The error was cause by calling {self} on ({args_str}, {kwargs_str})\n"
+                msg += f"Error was: {error_obj!r}"
+                error_obj.add_note(msg)
+        except Exception:  # e.g. a frozen exception: never replace the real error
+            pass
 
     def _func_info_str(self, i):
         key = list(self.funcs.keys())[i]
@@ -580,7 +592,13 @@ class Pipe(MultiFunc):
         return len(self.funcs)
 
     def __eq__(self, other):
+        if not isinstance(other, Pipe):
+            return NotImplemented
         return pipes_are_equal(self, other)
+
+    def __hash__(self):
+        # consistent with __eq__, which compares the flattened functions
+        return hash(tuple(_flatten_pipe(self)))
 
 
 from operator import eq
@@ -921,6 +939,10 @@ class ParallelFuncs(MultiFunc):
 #         return m.mgc.find(filter=m.filter, projection=m._getitem_projection)
 
 
+#: ``ContextFanout``'s key in its ``__dict__`` for the exit stacks of open ``with``s
+_EXIT_STACKS = "_ContextFanout__exit_stacks"
+
+
 class ContextFanout(MultiObj):
     """Encapsulates multiple objects into a single context manager that will enter and
     exit all objects that are context managers themselves.
@@ -1053,12 +1075,29 @@ class ContextFanout(MultiObj):
     # close
 
     def __enter__(self):
-        for name, obj in self.items():
-            if hasattr(obj, "__enter__"):
-                obj.__enter__()
+        # An ExitStack closes what was opened if a later context fails to open, exits
+        # in reverse order, runs every exit even when one fails, and honours a context
+        # that suppresses the error. One stack per (possibly nested) ``with``; the
+        # stacks make a fanout stateful, so one fanout is not for concurrent threads.
+        stack = ExitStack()
+        try:
+            for obj in self.values():
+                if hasattr(obj, "__enter__"):
+                    obj.__enter__()
+                    if hasattr(obj, "__exit__"):
+                        stack.push(obj.__exit__)
+        except BaseException as error:
+            # close what was opened, and fail the ``with`` even if a context suppresses
+            stack.__exit__(type(error), error, error.__traceback__)
+            raise
+        self.__dict__.setdefault(_EXIT_STACKS, []).append(stack)
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
-        for name, obj in self.items():
-            if hasattr(obj, "__exit__"):
-                obj.__exit__(exc_type, exc_val, exc_tb)
+    def __exit__(self, exc_type, exc_val, exc_tb) -> bool:
+        stacks = self.__dict__.get(_EXIT_STACKS)
+        if not stacks:
+            return False
+        stack = stacks.pop()
+        if not stacks:
+            del self.__dict__[_EXIT_STACKS]
+        return stack.__exit__(exc_type, exc_val, exc_tb)

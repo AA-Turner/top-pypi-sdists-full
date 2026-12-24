@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: coloraide
-Version: 8.17.4
+Version: 8.18
 Summary: A color library for Python.
 Project-URL: Homepage, https://github.com/facelessuser/coloraide
 Author-email: Isaac Muse <Isaac.Muse@gmail.com>
@@ -22,7 +22,7 @@ Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Topic :: Text Processing :: Filters
 Classifier: Topic :: Text Processing :: Markup :: HTML
-Requires-Python: >=3.11
+Requires-Python: >=3.11.5
 Description-Content-Type: text/markdown
 
 [![Donate via PayPal][donate-image]][donate-link]

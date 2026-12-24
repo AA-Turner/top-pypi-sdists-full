@@ -74,6 +74,7 @@
 
 use crate::active_request::RequestId;
 use crate::port::details::chunk::ChunkMut;
+use crate::port::details::chunk_mut_shared_state::ChunkMutInnerSharedState;
 use crate::port::details::data_segment_shared_state::DataSegmentSharedState;
 use crate::port::port_lifetime_tag::PortLifetimeTag;
 use crate::service::header::request_response::RequestHeader;
@@ -127,7 +128,6 @@ use super::{
     details::{
         data_segment::DataSegmentType,
         receiver::{Receiver, SenderDetails},
-        segment_state::SegmentState,
         sender::{ReceiverDetails, Sender},
     },
     update_connections::ConnectionFailure,
@@ -212,6 +212,10 @@ impl<Service: service::Service> DataSegmentSharedState for ClientSharedState<Ser
 
     fn return_loan(&self, offset: PointerOffset) {
         self.request_sender.return_loaned_chunk(offset);
+    }
+
+    fn loaned_chunks(&self) -> &mut SlotMap<ChunkMutInnerSharedState> {
+        self.request_sender.loaned_chunks()
     }
 }
 
@@ -468,7 +472,7 @@ impl<
         let origin = "Client::new()";
         let service = &client_factory.factory.service;
         let client_id = fail!(from origin,
-            when UniqueClientId::new::<Service>(client_factory.config.port_name, service.shared_node().config()),
+            when UniqueClientId::new::<Service>(client_factory.config.port_name, service.shared_node().id_generator()),
             with ClientCreateError::UnableToGenerateUniqueClientId, "{msg} since the UniqueClientId could not be generated.");
 
         // !MUST! be the first thing that is created when a new port is instantiated otherwise the
@@ -563,14 +567,6 @@ impl<
         let sender_max_borrowed_chunks = static_config.required_max_borrowed_chunks_per_client();
         let request_sender = Sender {
             data_segment,
-            segment_states: {
-                let mut v =
-                    alloc::vec::Vec::<SegmentState>::with_capacity(max_number_of_segments as usize);
-                for _ in 0..max_number_of_segments {
-                    v.push(SegmentState::new(number_of_requests))
-                }
-                v
-            },
             sender_port_id: client_id.value(),
             shared_node: service.shared_node().clone(),
             connections: (0..server_list.capacity())
@@ -586,6 +582,7 @@ impl<
             service_state: service.clone(),
             tagger: CyclicTagger::new(),
             loan_counter: AtomicUsize::new(0),
+            loaned_chunks: UnsafeCell::new(SlotMap::new(sender_max_borrowed_chunks)),
             sender_max_borrowed_chunks,
             backpressure_strategy: client_factory.config.backpressure_strategy,
             message_type_details: static_config.request_message_type_details,
@@ -709,6 +706,8 @@ impl<
 
     fn next_request_id(&self) -> RequestId {
         RequestId::new(
+            // TODO iox2-#809: Replace with `try_update` once MSRV is set to 1.95.0
+            #[allow(deprecated)]
             self.request_id_counter
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
                     Some((v + 1) % RequestId::max_value())

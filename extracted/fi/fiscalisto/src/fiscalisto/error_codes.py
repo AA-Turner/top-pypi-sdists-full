@@ -74,6 +74,9 @@ class ErrorCode:
     ATTENDANCE_INVALID: Final = "attendance_invalid"
     """Asistencia no lo permite: el mensaje dice por qué (una hora en el futuro o de hace más de 400 días, un empleado con fecha de baja, un periodo de más de 366 días, una marca ya quitada)."""
 
+    BANK_ACCOUNT_REQUIRES_APP: Final = "bank_account_requires_app"
+    """El emisor es un RFC de la propia empresa: agregar una CLABE o cambiar su banco o beneficiario pide que una persona confirme su identidad, en Ajustes › Cuentas bancarias. Los emisores que agregó a su cuenta sí la cambian con la API."""
+
     BANK_MOVEMENT_NOT_BOOKABLE: Final = "bank_movement_not_bookable"
     """Ese movimiento no va a la contabilidad así: un depósito tiene que estar clasificado en la conciliación como préstamo, traspaso, devolución o intereses (los demás los explica su factura), y un retiro marcado como pago de facturas o sin registrar vuelve primero a pending."""
 
@@ -371,6 +374,12 @@ class ErrorCode:
     ONLINE_PAYMENT_INVALID: Final = "online_payment_invalid"
     """Las reglas o el cobro en línea no se pudieron guardar (un monto mínimo mayor que el máximo, una factura cancelada…). El mensaje dice qué."""
 
+    OPPORTUNITY_CHANGED: Final = "opportunity_changed"
+    """Alguien cambió la oportunidad después de que usted la leyó, o la tarea ya está terminada (409). No se guardó nada: léala de nuevo y repita con su revision actual si el cambio aún hace falta."""
+
+    OPPORTUNITY_INVALID: Final = "opportunity_invalid"
+    """La oportunidad no se pudo guardar así: su etapa ya no existe, falta el motivo de una venta perdida, quien la atiende no puede hacerlo en ese RFC y sucursal, o está descartada. El mensaje dice por qué."""
+
     ORG_CHART_INVALID: Final = "org_chart_invalid"
     """El organigrama no lo permite: el mensaje dice por qué (un jefe que le reporta a esa persona, un área dentro de sí misma, un nombre repetido)."""
 
@@ -631,6 +640,7 @@ ErrorCodeValue = Literal[
     "asset_from_cfdi",
     "asset_not_disposed",
     "attendance_invalid",
+    "bank_account_requires_app",
     "bank_movement_not_bookable",
     "bank_movement_not_posted",
     "bank_movement_posted",
@@ -730,6 +740,8 @@ ErrorCodeValue = Literal[
     "movement_late",
     "numbering_invalid",
     "online_payment_invalid",
+    "opportunity_changed",
+    "opportunity_invalid",
     "org_chart_invalid",
     "parameter_invalid",
     "parameter_missing",

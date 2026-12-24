@@ -1,5 +1,5 @@
 # comtypes version numbers follow semver (http://semver.org/) and PEP 440
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 
 try:
     from _ctypes import COMError  # noqa
@@ -43,11 +43,8 @@ from comtypes.GUID import GUID as GUID
 _all_slice = slice(None, None, None)
 
 
-class NullHandler(logging.Handler):
-    """A Handler that does nothing."""
-
-    def emit(self, record):
-        pass
+# Kept as an alias for backward compatibility.
+NullHandler = logging.NullHandler
 
 
 logger = logging.getLogger(__name__)

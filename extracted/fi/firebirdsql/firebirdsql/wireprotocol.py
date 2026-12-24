@@ -165,6 +165,7 @@ class WireProtocol(object):
     op_transaction = 29
     op_commit = 30
     op_rollback = 31
+    op_reconnect = 33
     op_open_blob = 35
     op_get_segment = 36
     op_put_segment = 37
@@ -175,6 +176,7 @@ class WireProtocol(object):
     op_que_events = 48
     op_cancel_events = 49
     op_commit_retaining = 50
+    op_prepare2 = 51
     op_event = 52
     op_connect_request = 53
     op_open_blob2 = 56
@@ -277,8 +279,11 @@ class WireProtocol(object):
                 null_indicator >>= 8
             values = bytes(null_indicator_bytes)
         for i, p in enumerate(params):
+            is_binary = isinstance(p, (bytes, bytearray, memoryview))
             if isinstance(p, str):
                 p = self.str_to_bytes(p)
+            elif is_binary and not isinstance(p, bytes):
+                p = bytes(p)
             t = type(p)
             if self._is_array_param_null(p):
                 v = bytes([])
@@ -306,14 +311,28 @@ class WireProtocol(object):
                     nbytes = len(v)
                     pad_length = ((4-nbytes) & 3)
                     v += bytes([0]) * pad_length
-                    blr += bytes([14, nbytes & 255, nbytes >> 8])
+                    if is_binary:
+                        # blr_text2 with character set OCTETS: binary data is not text in the
+                        # connection character set, and Firebird 6 rejects it as "Malformed string"
+                        blr += bytes([15, 1, 0, nbytes & 255, nbytes >> 8])
+                    else:
+                        blr += bytes([14, nbytes & 255, nbytes >> 8])
             elif t == int:
                 if p <= 0x7FFFFFFF and p >= -0x80000000:
                     v = bint_to_bytes(p, 4)
                     blr += bytes([8, 0])    # blr_long
-                else:
+                elif -0x8000000000000000 <= p <= 0x7FFFFFFFFFFFFFFF:
                     v = bint_to_bytes(p, 8)
                     blr += bytes([16, 0])    # blr_int64
+                elif self.accept_version >= PROTOCOL_VERSION16 and -(1 << 127) <= p < (1 << 127):
+                    v = p.to_bytes(16, 'big', signed=True)
+                    blr += bytes([26, 0])    # blr_int128
+                else:
+                    # does not fit: send it as text and let the server convert or refuse it
+                    v = str(p).encode('ascii')
+                    nbytes = len(v)
+                    v += bytes([0]) * ((4-nbytes) & 3)
+                    blr += bytes([14, nbytes & 255, nbytes >> 8])
             elif t == float and p == float("inf"):
                 v = b'\x7f\x80\x00\x00'
                 blr += bytes([10])
@@ -327,10 +346,19 @@ class WireProtocol(object):
                     v += digits[i] * (10 ** (ln - i - 1))
                 if sign:
                     v *= -1
-                v = bint_to_bytes(v, 8)
-                if exponent < 0:
-                    exponent += 256
-                blr += bytes([16, exponent])
+                if not isinstance(exponent, int) or not -128 <= exponent <= 127 or not -(1 << 127) <= v < (1 << 127) or (
+                        not -0x8000000000000000 <= v <= 0x7FFFFFFFFFFFFFFF and self.accept_version < PROTOCOL_VERSION16):
+                    # NaN, Infinity, or too large for a scaled integer: send it as text and let the server convert it
+                    v = str(p).encode('ascii')
+                    nbytes = len(v)
+                    v += bytes([0]) * ((4-nbytes) & 3)
+                    blr += bytes([14, nbytes & 255, nbytes >> 8])
+                elif -0x8000000000000000 <= v <= 0x7FFFFFFFFFFFFFFF:
+                    v = bint_to_bytes(v, 8)
+                    blr += bytes([16, exponent & 255])      # blr_int64, scale
+                else:
+                    v = v.to_bytes(16, 'big', signed=True)
+                    blr += bytes([26, exponent & 255])      # blr_int128, scale
             elif t == datetime.date:
                 v = convert_date(p)
                 blr += bytes([12])
@@ -655,6 +683,28 @@ class WireProtocol(object):
         p = Packer()
         p.pack_int(self.op_rollback_retaining)
         p.pack_int(trans_handle)
+        self.sock.send(p.get_buffer())
+
+    @wire_operation
+    def _op_prepare2(self, trans_handle, description):
+        "First phase of a two-phase commit"
+        p = Packer()
+        p.pack_int(self.op_prepare2)
+        p.pack_int(trans_handle)
+        p.pack_bytes(description)
+        self.sock.send(p.get_buffer())
+
+    @wire_operation
+    def _op_reconnect(self, transaction_id):
+        "Get a handle for a prepared (limbo) transaction"
+        if self.db_handle is None:
+            raise OperationalError('_op_reconnect() Invalid db handle')
+        # 8 bytes only when needed: Firebird 2.5 knows only 4
+        n = 4 if transaction_id < 2**31 else 8
+        p = Packer()
+        p.pack_int(self.op_reconnect)
+        p.pack_int(self.db_handle)
+        p.pack_bytes(transaction_id.to_bytes(n, 'little'))
         self.sock.send(p.get_buffer())
 
     @wire_operation

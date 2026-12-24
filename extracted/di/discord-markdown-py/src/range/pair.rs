@@ -1,6 +1,6 @@
 //! Pairing delimiter runs into ranges.
 
-use super::delim::{Delim, DelimCharStruct, Flanking, Neighbor, Offset, SpoilerState};
+use super::delim::{Delim, DelimChar, DelimCharStruct, Flanking, Neighbor, Offset, SpoilerState};
 use crate::{node::modifier::ModifierKind, syntax::SyntaxSet};
 use tracing::Level;
 
@@ -34,33 +34,9 @@ impl RangeTree {
 		self.0.is_empty()
 	}
 
-	/// How many ranges `range` is inside, itself included; zero for none.
-	#[must_use]
-	pub fn depth(&self, range: Option<RangeId>) -> usize {
-		range.map_or(0, |range| self[range].depth)
-	}
-
-	#[must_use]
-	pub fn parent(&self, range: Option<RangeId>) -> Option<RangeId> {
-		range.and_then(|range| self[range].parent)
-	}
-
 	/// `range` and the ranges around it, innermost first.
 	pub fn ancestors(&self, range: Option<RangeId>) -> impl Iterator<Item = RangeId> {
 		std::iter::successors(range, |&range| self[range].parent)
-	}
-
-	/// The innermost range around both `a` and `b`.
-	#[must_use]
-	pub fn common(&self, mut a: Option<RangeId>, mut b: Option<RangeId>) -> Option<RangeId> {
-		while a != b {
-			if self.depth(a) >= self.depth(b) {
-				a = self.parent(a);
-			} else {
-				b = self.parent(b);
-			}
-		}
-		a
 	}
 }
 
@@ -72,66 +48,159 @@ impl std::ops::Index<RangeId> for RangeTree {
 	}
 }
 
-/// What became of one [`Delim`] once matched: the ranges it closes and opens, in document order,
-/// and the characters left over, which sit between the two and are text.
-#[derive(Debug, Default)]
-pub struct Matched {
-	pub closes: Vec<RangeId>,
-	pub opens: Vec<RangeId>,
+/// What became of one [`Delim`] once matched: the ranges it closes, innermost first, and opens,
+/// outermost first -- each in document order -- and the characters left over, which sit between
+/// the two and are text.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Matched<'a> {
+	pub closes: &'a [RangeId],
+	pub opens: &'a [RangeId],
 	pub leftover: usize,
 }
 
-/// What became of each delimiter of a scope.
-#[derive(Debug)]
-pub struct Matches {
-	/// Where each delimiter starts, in document order.
-	starts: Vec<Offset>,
-	matched: Vec<Matched>,
+/// Where one delimiter's [`Matched`] is kept in a [`Matches`].
+#[derive(Debug, Clone, Copy, Default)]
+struct Entry {
+	/// Where it starts.
+	start: Offset,
+	/// Where its ranges begin in [`Matches::closes`] and in [`Matches::opens`]. Each list runs to
+	/// where the next delimiter's begins.
+	closes: usize,
+	opens: usize,
+	leftover: usize,
 }
 
-/// Sequential access for a pass that visits every delimiter of a scope in document order.
-pub(super) struct MatchCursor<'a> {
+/// What became of each delimiter of a scope.
+///
+/// The ranges every delimiter closes are kept in one list and the ranges every delimiter opens in
+/// another, each delimiter's side by side, rather than in a pair of lists per delimiter.
+#[derive(Debug, Default)]
+pub struct Matches {
+	/// One for each delimiter, in document order, and one more that ends the last.
+	entries: Vec<Entry>,
+	closes: Vec<RangeId>,
+	opens: Vec<RangeId>,
+}
+
+/// Sequential access for a pass that visits every delimiter of a scope in document order; see
+/// [`Matches::cursor`].
+#[derive(Debug)]
+pub struct MatchCursor<'a> {
 	matches: &'a Matches,
 	next: usize,
 }
 
 impl<'a> MatchCursor<'a> {
-	pub(super) fn take(&mut self, delim: &Delim) -> &'a Matched {
+	/// What became of `delim`, which must be the next delimiter in document order: the first on
+	/// the first call, and the one after the last taken from then on.
+	///
+	/// # Panics
+	/// If every delimiter has been taken already, or, in a debug build, if `delim` is not the
+	/// next one.
+	pub fn take(&mut self, delim: &Delim) -> Matched<'a> {
 		let index = self.next;
-		debug_assert_eq!(self.matches.starts[index], delim.start);
+		debug_assert_eq!(self.matches.entries[index].start, delim.start);
 		self.next += 1;
-		&self.matches.matched[index]
+		self.matches.get(index)
 	}
 
-	pub(super) fn assert_finished(&self) {
-		debug_assert_eq!(self.next, self.matches.matched.len());
+	/// Check that the pass took every delimiter.
+	///
+	/// # Panics
+	/// In a debug build, if any is left.
+	pub fn assert_finished(&self) {
+		debug_assert_eq!(self.next, self.matches.len());
 	}
 }
 
 impl Matches {
-	pub(super) fn cursor(&self) -> MatchCursor<'_> {
+	/// How many delimiters were paired.
+	#[must_use]
+	pub fn len(&self) -> usize {
+		self.entries.len().saturating_sub(1)
+	}
+
+	#[must_use]
+	pub fn is_empty(&self) -> bool {
+		self.len() == 0
+	}
+
+	/// How many characters of the `index`th delimiter are left over.
+	///
+	/// # Panics
+	/// If there are not that many delimiters.
+	#[must_use]
+	pub fn leftover(&self, index: usize) -> usize {
+		self.entries[index].leftover
+	}
+
+	/// What became of the `index`th delimiter.
+	fn get(&self, index: usize) -> Matched<'_> {
+		let (entry, next) = (self.entries[index], self.entries[index + 1]);
+		Matched {
+			closes: &self.closes[entry.closes..next.closes],
+			opens: &self.opens[entry.opens..next.opens],
+			leftover: entry.leftover,
+		}
+	}
+
+	/// Record what each of `tokens` has left over: its run, less what every one of `ranges` that
+	/// it still opens or closes spends there.
+	fn spend(&mut self, tokens: &[Token], ranges: &[RangeInfo]) {
+		for (token, entry) in tokens.iter().zip(&mut self.entries) {
+			entry.leftover = token.delim.len;
+		}
+		for range in ranges.iter().filter(|range| range.depth <= MAX_RANGE_DEPTH) {
+			self.entries[range.tokens.0].leftover -= range.chars;
+			self.entries[range.tokens.1].leftover -= range.chars;
+		}
+	}
+
+	/// Drop every range but those `kept` accepts from what each delimiter closes and opens.
+	fn retain(&mut self, kept: impl Fn(RangeId) -> bool) {
+		// Each list is compacted in place: what is kept moves down to where the last delimiter's
+		// ended, which is never past where it was read from.
+		let (mut closes, mut opens) = (0, 0);
+		let (mut close_at, mut open_at) = (0, 0);
+		for index in 0..self.len() {
+			let next = self.entries[index + 1];
+			self.entries[index].closes = closes;
+			self.entries[index].opens = opens;
+			for at in close_at..next.closes {
+				let id = self.closes[at];
+				if kept(id) {
+					self.closes[closes] = id;
+					closes += 1;
+				}
+			}
+			for at in open_at..next.opens {
+				let id = self.opens[at];
+				if kept(id) {
+					self.opens[opens] = id;
+					opens += 1;
+				}
+			}
+			(close_at, open_at) = (next.closes, next.opens);
+		}
+		let last = self.len();
+		self.entries[last].closes = closes;
+		self.entries[last].opens = opens;
+		self.closes.truncate(closes);
+		self.opens.truncate(opens);
+	}
+
+	/// A cursor at the first delimiter, for a pass that visits each of them in document order.
+	#[must_use]
+	pub fn cursor(&self) -> MatchCursor<'_> {
 		MatchCursor {
 			matches: self,
 			next: 0,
 		}
 	}
 
-	/// What became of `delim`.
-	///
-	/// # Panics
-	/// If `delim` is not one of those paired.
-	#[must_use]
-	pub fn of(&self, delim: &Delim) -> &Matched {
-		let index = self
-			.starts
-			.binary_search(&delim.start)
-			.expect("a delimiter of this scope");
-		&self.matched[index]
-	}
-
 	/// What became of each delimiter, in document order.
-	pub fn iter(&self) -> impl Iterator<Item = &Matched> {
-		self.matched.iter()
+	pub fn iter(&self) -> impl Iterator<Item = Matched<'_>> {
+		(0..self.len()).map(|index| self.get(index))
 	}
 }
 
@@ -176,40 +245,46 @@ pub fn pair(tokens: &[Token], allowed: SyntaxSet) -> (Matches, RangeTree) {
 	struct Opener {
 		token: usize,
 		remaining: usize,
+		ch: DelimChar,
+		/// Where the opener of the same character before this one is in the stack.
+		before: Option<usize>,
 	}
 
-	let mut matched: Vec<Matched> = tokens.iter().map(|_| Matched::default()).collect();
+	// most scopes hold no delimiter, and so nothing to pair
+	if tokens.is_empty() {
+		return (Matches::default(), RangeTree::default());
+	}
+
+	let mut entries = vec![Entry::default(); tokens.len() + 1];
+	// A delimiter closes its ranges while it is the one being read, so they land side by side.
+	let mut closes: Vec<RangeId> = Vec::new();
 	let mut ranges: Vec<RangeInfo> = Vec::new();
-	// each character's openers, latest last, so a closer finds its opener without a search. A
-	// search that refused a pair and left the openers alone would repeat for every closer.
-	let mut openers = DelimCharStruct::<Vec<Opener>>::default();
+	// Every opener, in document order, and where each character's latest is among them, so a
+	// closer finds its opener without a search. A search that refused a pair and left the openers
+	// alone would repeat for every closer.
+	let mut openers: Vec<Opener> = Vec::new();
+	let mut latest = DelimCharStruct::<Option<usize>>::default();
 
-	// the longest run of the same character after each token that could close, for the rules below
-	let mut closer_after = vec![0; tokens.len()];
-	let mut longest = DelimCharStruct::<usize>::default();
-	for (index, token) in tokens.iter().enumerate().rev() {
-		let ch = token.delim.ch;
-		closer_after[index] = *longest.get(&ch);
-		if token.flanking(SpoilerState::Closed).closes {
-			let longest = longest.get_mut(&ch);
-			*longest = (*longest).max(token.delim.len);
-		}
-	}
+	let closer_after = closers_after(tokens);
 
 	for (index, token) in tokens.iter().enumerate() {
 		let Delim { ch, len, .. } = token.delim;
-		let spoiler = if openers.pipe.is_empty() {
+		let spoiler = if latest.pipe.is_none() {
 			SpoilerState::Closed
 		} else {
 			SpoilerState::Open
 		};
 		let flanking = token.flanking(spoiler);
 		let mut remaining = len;
+		let first_close = closes.len();
+		entries[index].start = token.delim.start;
+		entries[index].closes = first_close;
 
 		while flanking.closes && remaining > 0 {
-			let Some(&opener) = openers.get(&ch).last() else {
+			let Some(at) = *latest.get(&ch) else {
 				break;
 			};
+			let opener = openers[at];
 			// A range must hold something -- some text, or a delimiter that will be -- or its
 			// delimiters would vanish.
 			if index == opener.token + 1 && tokens[opener.token].leaves == token.leaves {
@@ -228,15 +303,13 @@ pub fn pair(tokens: &[Token], allowed: SyntaxSet) -> (Matches, RangeTree) {
 			};
 			let used = kind.delimiter_len();
 			// whatever opened since can no longer close here, and stays text
-			for (_, stack) in openers.iter_variants_mut() {
-				while stack.last().is_some_and(|other| other.token > opener.token) {
-					stack.pop();
-				}
+			for other in openers.drain(at + 1..).rev() {
+				*latest.get_mut(&other.ch) = other.before;
 			}
 
 			// Another pair between the same two runs, like the outer bold of `****x****`, would
 			// only nest a node inside one of its own kind. Leave the rest of the runs as text.
-			let previous = matched[index].closes.last().copied();
+			let previous = closes[first_close..].last().copied();
 			if previous.is_some_and(|id| {
 				ranges[id].tokens == (opener.token, index) && ranges[id].kind == kind
 			}) {
@@ -250,65 +323,99 @@ pub fn pair(tokens: &[Token], allowed: SyntaxSet) -> (Matches, RangeTree) {
 				parent: None,
 				depth: 0,
 			});
-			// an opener's innermost range is matched first and sits nearest its content
-			matched[opener.token].opens.push(id);
-			matched[index].closes.push(id);
+			closes.push(id);
 
-			let stack = openers.get_mut(&ch);
-			stack.pop();
+			// the opener is now the last of them all
 			if opener.remaining > used {
-				stack.push(Opener {
-					remaining: opener.remaining - used,
-					..opener
-				});
+				openers[at].remaining -= used;
+			} else {
+				openers.pop();
+				*latest.get_mut(&ch) = opener.before;
 			}
 			remaining -= used;
 		}
 
 		if flanking.opens && remaining > 0 {
-			openers.get_mut(&ch).push(Opener {
+			let latest = latest.get_mut(&ch);
+			let before = latest.replace(openers.len());
+			openers.push(Opener {
 				token: index,
 				remaining,
+				ch,
+				before,
 			});
 		}
 	}
+	entries[tokens.len()].closes = closes.len();
 
-	// Nesting and reconstruction read each opener from outermost to innermost.
-	for token in &mut matched {
-		token.opens.reverse();
-	}
-	nest(&mut matched, &mut ranges);
-
-	for (token, matched) in tokens.iter().zip(&mut matched) {
-		let used: usize = matched
-			.closes
-			.iter()
-			.chain(&matched.opens)
-			.map(|&id| ranges[id].chars)
-			.sum();
-		matched.leftover = token.delim.len - used;
-	}
-
-	tracing::Span::current().record("ranges", ranges.len());
-	let starts: Vec<Offset> = tokens.iter().map(|token| token.delim.start).collect();
+	let opens = opened(&mut entries, &ranges);
 	debug_assert!(
-		starts.is_sorted_by(|a, b| a < b),
+		tokens.is_sorted_by(|a, b| a.delim.start < b.delim.start),
 		"tokens are in document order"
 	);
-	(Matches { starts, matched }, RangeTree(ranges))
+	let mut matches = Matches {
+		entries,
+		closes,
+		opens,
+	};
+	nest(&mut matches, &mut ranges);
+	matches.spend(tokens, &ranges);
+
+	tracing::Span::current().record("ranges", ranges.len());
+	(matches, RangeTree(ranges))
+}
+
+/// The longest run of the same character after each token that could close.
+fn closers_after(tokens: &[Token]) -> Vec<usize> {
+	let mut closer_after = vec![0; tokens.len()];
+	let mut longest = DelimCharStruct::<usize>::default();
+	for (index, token) in tokens.iter().enumerate().rev() {
+		let ch = token.delim.ch;
+		closer_after[index] = *longest.get(&ch);
+		if token.flanking(SpoilerState::Closed).closes {
+			let longest = longest.get_mut(&ch);
+			*longest = (*longest).max(token.delim.len);
+		}
+	}
+	closer_after
+}
+
+/// The ranges every delimiter opens, each delimiter's side by side and outermost first, with
+/// where each one's begin recorded in `entries`.
+///
+/// An opener's ranges are paired one closer at a time, so they are gathered here: count each
+/// opener's, which gives where its list ends, then fill each list from its end. An opener's
+/// innermost range is paired first, and nesting and reconstruction read each opener from
+/// outermost to innermost, so filling backwards is the order they want.
+fn opened(entries: &mut [Entry], ranges: &[RangeInfo]) -> Vec<RangeId> {
+	for range in ranges {
+		entries[range.tokens.0].opens += 1;
+	}
+	let mut end = 0;
+	for entry in entries.iter_mut() {
+		end += entry.opens;
+		entry.opens = end;
+	}
+	let mut opens = vec![0; ranges.len()];
+	for (id, range) in ranges.iter().enumerate() {
+		let entry = &mut entries[range.tokens.0];
+		entry.opens -= 1;
+		opens[entry.opens] = id;
+	}
+	opens
 }
 
 /// Record how the ranges nest, and leave every range nested deeper than [`MAX_RANGE_DEPTH`] as
 /// text. Ranges are well nested, so whatever such a range encloses is deeper still, and goes with
 /// it.
-fn nest(matched: &mut [Matched], ranges: &mut [RangeInfo]) {
+fn nest(matches: &mut Matches, ranges: &mut [RangeInfo]) {
 	let mut open: Option<RangeId> = None;
-	for matched in matched.iter() {
-		for &id in &matched.closes {
+	for matched in matches.iter() {
+		for &id in matched.closes {
 			debug_assert_eq!(open, Some(id), "ranges are well nested");
 			open = ranges[id].parent;
 		}
-		for &id in &matched.opens {
+		for &id in matched.opens {
 			ranges[id].parent = open;
 			ranges[id].depth = open.map_or(0, |parent| ranges[parent].depth) + 1;
 			open = Some(id);
@@ -316,10 +423,6 @@ fn nest(matched: &mut [Matched], ranges: &mut [RangeInfo]) {
 	}
 
 	if ranges.iter().any(|range| range.depth > MAX_RANGE_DEPTH) {
-		let kept = |id: &RangeId| ranges[*id].depth <= MAX_RANGE_DEPTH;
-		for matched in matched {
-			matched.closes.retain(kept);
-			matched.opens.retain(kept);
-		}
+		matches.retain(|id| ranges[id].depth <= MAX_RANGE_DEPTH);
 	}
 }

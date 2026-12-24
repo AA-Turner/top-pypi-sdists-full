@@ -51,9 +51,7 @@ def _indices(batch, tokens, slots, dtype, layout="contiguous", device="cuda"):
         "packed-single-doc-sparse-only",
     ],
 )
-def test_fa4_indices_match_local_index_contract(
-    dtype, batch, slots, candidates, q_offsets, k_offsets, layout, window
-):
+def test_fa4_indices_match_local_index_contract(dtype, batch, slots, candidates, q_offsets, k_offsets, layout, window):
     tokens = 19
     indices = _indices(batch, tokens, slots, dtype, layout, _cuda())
     cu_q = None if q_offsets is None else torch.tensor(q_offsets, device="cuda", dtype=torch.int32)
@@ -84,9 +82,7 @@ def test_candidate_bounds_match_document_intervals(causal, ratio):
         expected = torch.full((tokens, 2), k_offsets[-1], dtype=torch.int32)
         for qs, qe, ks, ke in zip(q_offsets, q_offsets[1:], k_offsets, k_offsets[1:]):
             for query in range(qs, qe):
-                expected[query] = torch.tensor(
-                    [ks, min(ke, ks + (query - qs + 1) // ratio) if causal else ke]
-                )
+                expected[query] = torch.tensor([ks, min(ke, ks + (query - qs + 1) // ratio) if causal else ke])
         actual = prepare_candidate_bounds(cu_q, cu_k, tokens, causal, ratio)
         assert actual.is_contiguous()
         torch.testing.assert_close(actual.cpu(), expected)
@@ -169,21 +165,17 @@ def test_preparation_cuda_graph_replays_changed_offsets_and_indices():
 
 def test_preparation_forced_int64_offsets(monkeypatch):
     device = _cuda()
+    from attn_gym._backends.triton import utils
     from attn_gym.sparse.gather_attn.impl import indices as gather_indices
     from attn_gym.sparse.indexer.impl import triton as indexer_triton
 
-    singleton = torch.empty_strided((1, 19, 7), (2**40, 7, 1), device="meta")
-    wide = torch.empty_strided((1, 2, 7), (0, 2**31, 1), device="meta")
-    assert not indexer_triton.requires_int64_offsets(singleton)
-    assert indexer_triton.requires_int64_offsets(wide)
     indices = _indices(1, 19, 257, torch.int64, "strided", device)
     cu_q = torch.tensor([0, 3, 12, 17], device="cuda", dtype=torch.int32)
     cu_k = torch.tensor([0, 0, 2, 3], device="cuda", dtype=torch.int32)
-    assert not indexer_triton.requires_int64_offsets(indices, cu_q, cu_k)
+    monkeypatch.setattr(utils, "force_int64_offsets", False)
     expected_bounds = indexer_triton.prepare_candidate_bounds(cu_q, cu_k, 19, True, 4)
     expected_fa4 = gather_indices.build_gather_indices(indices, cu_q, cu_k, 31, 9)
-    monkeypatch.setattr(indexer_triton, "requires_int64_offsets", lambda *tensors: True)
-    monkeypatch.setattr(gather_indices, "requires_int64_offsets", lambda *tensors: True)
+    monkeypatch.setattr(utils, "force_int64_offsets", True)
     actual_bounds = indexer_triton.prepare_candidate_bounds(cu_q, cu_k, 19, True, 4)
     torch.testing.assert_close(actual_bounds, expected_bounds)
     actual_fa4 = gather_indices.build_gather_indices(indices, cu_q, cu_k, 31, 9)

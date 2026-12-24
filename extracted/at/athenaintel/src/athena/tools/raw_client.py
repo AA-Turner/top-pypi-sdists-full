@@ -12,10 +12,12 @@ from ..core.pydantic_utilities import parse_obj_as
 from ..core.request_options import RequestOptions
 from ..core.serialization import convert_and_respect_annotation_metadata
 from ..errors.bad_request_error import BadRequestError
+from ..errors.conflict_error import ConflictError
 from ..errors.content_too_large_error import ContentTooLargeError
 from ..errors.forbidden_error import ForbiddenError
 from ..errors.internal_server_error import InternalServerError
 from ..errors.not_found_error import NotFoundError
+from ..errors.service_unavailable_error import ServiceUnavailableError
 from ..errors.unauthorized_error import UnauthorizedError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
 from ..errors.unsupported_media_type_error import UnsupportedMediaTypeError
@@ -516,11 +518,14 @@ class RawToolsClient:
         Returns `columns`, an optional `index`, and `data` rows (pandas "split"
         orientation) for an asset the caller can read: an Athena spreadsheet, a
         file-backed live spreadsheet (SharePoint, OneDrive, Drive, iManage), or an
-        uploaded CSV, Excel or Parquet file. `row_limit` caps the rows returned,
-        `columns` selects columns by name or position, `sheet_name` picks the sheet
-        of an Excel file (the first by default), and `separator` sets the delimiter
-        of a CSV file. Any other asset type is a 415; a file the parser cannot read
-        is a 500 carrying the parser's message.
+        uploaded CSV, TSV, Excel or Parquet file. `row_limit` caps the rows
+        returned, `columns` selects columns by name or position, `sheet_name` picks
+        the sheet of an Excel file (the first by default), and `separator` sets the
+        delimiter of a CSV file (a TSV file is always read tab-separated). A CSV or
+        TSV whose rows have different numbers of fields, such as a multi-section
+        export, is read whole: every row is padded with empty cells to the widest
+        row, and the first row is the header. Any other asset type is a 415; a file
+        the parser cannot read is a 500 carrying the parser's message.
 
         Parameters
         ----------
@@ -629,6 +634,17 @@ class RawToolsClient:
                         ),
                     ),
                 )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
@@ -692,6 +708,17 @@ class RawToolsClient:
                                 ),
                             ),
                         )
+                    if _response.status_code == 409:
+                        raise ConflictError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
                     if _response.status_code == 422:
                         raise UnprocessableEntityError(
                             headers=dict(_response.headers),
@@ -705,6 +732,17 @@ class RawToolsClient:
                         )
                     if _response.status_code == 500:
                         raise InternalServerError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 503:
+                        raise ServiceUnavailableError(
                             headers=dict(_response.headers),
                             body=typing.cast(
                                 typing.Optional[typing.Any],
@@ -729,10 +767,12 @@ class RawToolsClient:
         file: core.File,
         parent_folder_id: typing.Optional[str] = None,
         workspace_id: typing.Optional[str] = None,
+        asset_id: typing.Optional[str] = None,
+        based_on_sha256: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[SaveAssetRequestOut]:
         """
-        Save a file as an asset in the target workspace.
+        Save a file as an asset in the target workspace. Send the file as the multipart form field `file`. `parent_folder_id` and `workspace_id` are optional and may be sent either as query parameters or as multipart form fields next to `file`; sent both ways, the two values must match (a 400 otherwise). The asset is saved into `workspace_id` (default: the caller's current workspace) and filed into `parent_folder_id` (default: the caller's default folder), which must be a folder in that workspace the caller can edit. A graphic's file (.vectorcraft) makes no graphic yet: sent by a caller who may create graphics it is refused (422) and not stored, and sent by anyone else it is saved as the file it is. To save over an existing graphic that has a saved file instead of creating an asset, send `asset_id` (and `based_on_sha256`, the save the file was changed from), as query parameters or form fields.
 
         Parameters
         ----------
@@ -744,6 +784,12 @@ class RawToolsClient:
 
         workspace_id : typing.Optional[str]
             Identifier of the workspace to save the asset into. Defaults to the caller's current workspace. The caller must be a member of the specified workspace.
+
+        asset_id : typing.Optional[str]
+            Save over an existing graphic instead of creating an asset: the identifier of a graphic the caller can edit. The file must be a graphic's file (.vectorcraft) and becomes the graphic's current save. Only an agent's run acting for a person saves over one; any other caller is refused (403). Only a graphic that already has a saved file takes one; any other is refused (409). Cannot be combined with `parent_folder_id`. Sent with `workspace_id`, the graphic must be in that workspace (a 400 otherwise). Any other asset type is refused (404).
+
+        based_on_sha256 : typing.Optional[str]
+            Only with `asset_id`: the lowercase hex SHA-256 of the graphic's save the file was changed from (the file its download answered). When it is not the graphic's current save, or is left out, nothing is written and the request is refused (409).
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -759,6 +805,8 @@ class RawToolsClient:
             params={
                 "parent_folder_id": parent_folder_id,
                 "workspace_id": workspace_id,
+                "asset_id": asset_id,
+                "based_on_sha256": based_on_sha256,
             },
             data={},
             files={
@@ -800,6 +848,28 @@ class RawToolsClient:
                         ),
                     ),
                 )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 413:
                 raise ContentTooLargeError(
                     headers=dict(_response.headers),
@@ -813,6 +883,17 @@ class RawToolsClient:
                 )
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],
@@ -1311,11 +1392,14 @@ class AsyncRawToolsClient:
         Returns `columns`, an optional `index`, and `data` rows (pandas "split"
         orientation) for an asset the caller can read: an Athena spreadsheet, a
         file-backed live spreadsheet (SharePoint, OneDrive, Drive, iManage), or an
-        uploaded CSV, Excel or Parquet file. `row_limit` caps the rows returned,
-        `columns` selects columns by name or position, `sheet_name` picks the sheet
-        of an Excel file (the first by default), and `separator` sets the delimiter
-        of a CSV file. Any other asset type is a 415; a file the parser cannot read
-        is a 500 carrying the parser's message.
+        uploaded CSV, TSV, Excel or Parquet file. `row_limit` caps the rows
+        returned, `columns` selects columns by name or position, `sheet_name` picks
+        the sheet of an Excel file (the first by default), and `separator` sets the
+        delimiter of a CSV file (a TSV file is always read tab-separated). A CSV or
+        TSV whose rows have different numbers of fields, such as a multi-section
+        export, is read whole: every row is padded with empty cells to the widest
+        row, and the first row is the header. Any other asset type is a 415; a file
+        the parser cannot read is a 500 carrying the parser's message.
 
         Parameters
         ----------
@@ -1424,6 +1508,17 @@ class AsyncRawToolsClient:
                         ),
                     ),
                 )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             _response_json = _response.json()
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
@@ -1488,6 +1583,17 @@ class AsyncRawToolsClient:
                                 ),
                             ),
                         )
+                    if _response.status_code == 409:
+                        raise ConflictError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
                     if _response.status_code == 422:
                         raise UnprocessableEntityError(
                             headers=dict(_response.headers),
@@ -1501,6 +1607,17 @@ class AsyncRawToolsClient:
                         )
                     if _response.status_code == 500:
                         raise InternalServerError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 503:
+                        raise ServiceUnavailableError(
                             headers=dict(_response.headers),
                             body=typing.cast(
                                 typing.Optional[typing.Any],
@@ -1525,10 +1642,12 @@ class AsyncRawToolsClient:
         file: core.File,
         parent_folder_id: typing.Optional[str] = None,
         workspace_id: typing.Optional[str] = None,
+        asset_id: typing.Optional[str] = None,
+        based_on_sha256: typing.Optional[str] = None,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[SaveAssetRequestOut]:
         """
-        Save a file as an asset in the target workspace.
+        Save a file as an asset in the target workspace. Send the file as the multipart form field `file`. `parent_folder_id` and `workspace_id` are optional and may be sent either as query parameters or as multipart form fields next to `file`; sent both ways, the two values must match (a 400 otherwise). The asset is saved into `workspace_id` (default: the caller's current workspace) and filed into `parent_folder_id` (default: the caller's default folder), which must be a folder in that workspace the caller can edit. A graphic's file (.vectorcraft) makes no graphic yet: sent by a caller who may create graphics it is refused (422) and not stored, and sent by anyone else it is saved as the file it is. To save over an existing graphic that has a saved file instead of creating an asset, send `asset_id` (and `based_on_sha256`, the save the file was changed from), as query parameters or form fields.
 
         Parameters
         ----------
@@ -1540,6 +1659,12 @@ class AsyncRawToolsClient:
 
         workspace_id : typing.Optional[str]
             Identifier of the workspace to save the asset into. Defaults to the caller's current workspace. The caller must be a member of the specified workspace.
+
+        asset_id : typing.Optional[str]
+            Save over an existing graphic instead of creating an asset: the identifier of a graphic the caller can edit. The file must be a graphic's file (.vectorcraft) and becomes the graphic's current save. Only an agent's run acting for a person saves over one; any other caller is refused (403). Only a graphic that already has a saved file takes one; any other is refused (409). Cannot be combined with `parent_folder_id`. Sent with `workspace_id`, the graphic must be in that workspace (a 400 otherwise). Any other asset type is refused (404).
+
+        based_on_sha256 : typing.Optional[str]
+            Only with `asset_id`: the lowercase hex SHA-256 of the graphic's save the file was changed from (the file its download answered). When it is not the graphic's current save, or is left out, nothing is written and the request is refused (409).
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -1555,6 +1680,8 @@ class AsyncRawToolsClient:
             params={
                 "parent_folder_id": parent_folder_id,
                 "workspace_id": workspace_id,
+                "asset_id": asset_id,
+                "based_on_sha256": based_on_sha256,
             },
             data={},
             files={
@@ -1596,6 +1723,28 @@ class AsyncRawToolsClient:
                         ),
                     ),
                 )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 413:
                 raise ContentTooLargeError(
                     headers=dict(_response.headers),
@@ -1609,6 +1758,17 @@ class AsyncRawToolsClient:
                 )
             if _response.status_code == 422:
                 raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],

@@ -1,6 +1,6 @@
 [project]
 name = "nab"
-version = "0.0.34"
+version = "0.0.35"
 description = "PubGrub-based dependency resolver for Python packages"
 readme = "README.md"
 license = "MIT"
@@ -22,18 +22,18 @@ classifiers = [
 ]
 dependencies = [
     "packaging>=26.4",
-    "nab-resolver==0.0.34",
-    "nab-markersets==0.0.34",
-    "nab-candidates==0.0.34",
-    "nab-provider==0.0.34",
-    "nab-project==0.0.34",
-    "nab-index[urllib3]==0.0.34",
+    "nab-resolver==0.0.35",
+    "nab-markersets==0.0.35",
+    "nab-candidates==0.0.35",
+    "nab-provider==0.0.35",
+    "nab-project==0.0.35",
+    "nab-index[urllib3]==0.0.35",
     "tomli>=2.2",
 ]
 
 [project.optional-dependencies]
-httpx = ["nab-index[httpx]==0.0.34"]
-httpx2 = ["nab-index[httpx2]==0.0.34"]
+httpx = ["nab-index[httpx]==0.0.35"]
+httpx2 = ["nab-index[httpx2]==0.0.35"]
 
 [project.urls]
 Homepage = "https://github.com/notatallshaw/nab"
@@ -625,6 +625,7 @@ include = [
     "tests/entry_import_failure.py",
     "tests/_hidden_backend.py",
     "tests/lazy_import_checks.py",
+    "tasks/ci/check_target.py",
     "tasks/ci/check_test_results.py",
     "tasks/ci/select_tests.py",
     "tasks/engine_markersets_fixtures/deferred.py",

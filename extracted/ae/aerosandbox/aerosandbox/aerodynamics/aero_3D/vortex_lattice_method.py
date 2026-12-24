@@ -1,6 +1,6 @@
 import aerosandbox.numpy as np
 from aerosandbox import ExplicitAnalysis
-from aerosandbox.geometry import Airplane
+from aerosandbox.geometry import Airplane, Wing
 from aerosandbox.performance import OperatingPoint
 from aerosandbox.aerodynamics.aero_3D.singularities.uniform_strength_horseshoe_singularities import (
     calculate_induced_velocity_horseshoe,
@@ -29,6 +29,9 @@ def wide(array):
 class VortexLatticeMethod(ExplicitAnalysis):
     """
     An explicit (linear) vortex-lattice-method aerodynamics analysis.
+
+    Control surface deflections tilt the normal vectors of the affected panels about the hinge
+    line, as in AVL; the vortex lattice itself stays undeflected.
 
     Examples
     --------
@@ -187,6 +190,7 @@ class VortexLatticeMethod(ExplicitAnalysis):
         back_right_vertices = []
         front_right_vertices = []
         is_trailing_edge = []
+        control_surface_deflections = []
 
         for wing in self.airplane.wings:
             if self.spanwise_resolution > 1:
@@ -208,12 +212,16 @@ class VortexLatticeMethod(ExplicitAnalysis):
             is_trailing_edge.append(
                 (np.arange(len(faces)) + 1) % self.chordwise_resolution == 0
             )
+            control_surface_deflections.append(
+                self._compute_control_surface_deflections(wing)
+            )
 
         front_left_vertices = np.concatenate(front_left_vertices)
         back_left_vertices = np.concatenate(back_left_vertices)
         back_right_vertices = np.concatenate(back_right_vertices)
         front_right_vertices = np.concatenate(front_right_vertices)
         is_trailing_edge = np.concatenate(is_trailing_edge)
+        control_surface_deflections = np.concatenate(control_surface_deflections)
 
         ### Compute panel statistics
         diag1 = front_right_vertices - back_left_vertices
@@ -222,6 +230,19 @@ class VortexLatticeMethod(ExplicitAnalysis):
         cross_norm = np.linalg.norm(cross, axis=1)
         normal_directions = cross / tall(cross_norm)
         areas = cross_norm / 2
+
+        ### Apply control surface deflections
+        # As in AVL, a deflection rotates the normal vectors of the affected panels about the hinge
+        # line (positive moves the trailing edge down), and the vortex lattice itself stays in place.
+        # This is the standard linearization for a thin-surface VLM.
+        spanwise_directions = (front_right_vertices + back_right_vertices) - (
+            front_left_vertices + back_left_vertices
+        )
+        aft_directions = np.cross(spanwise_directions, normal_directions)
+        aft_directions = aft_directions / tall(np.linalg.norm(aft_directions, axis=1))
+        normal_directions = normal_directions * tall(
+            np.cos(control_surface_deflections)
+        ) + aft_directions * tall(np.sin(control_surface_deflections))
 
         # Compute the location of points of interest on each panel
         left_vortex_vertices = 0.75 * front_left_vertices + 0.25 * back_left_vertices
@@ -238,6 +259,7 @@ class VortexLatticeMethod(ExplicitAnalysis):
         self.back_right_vertices = back_right_vertices
         self.front_right_vertices = front_right_vertices
         self.is_trailing_edge = is_trailing_edge
+        self.control_surface_deflections = control_surface_deflections
         self.normal_directions = normal_directions
         self.areas = areas
         self.left_vortex_vertices = left_vortex_vertices
@@ -418,6 +440,46 @@ class VortexLatticeMethod(ExplicitAnalysis):
             "Cm": Cm,
             "Cn": Cn,
         }
+
+    def _compute_control_surface_deflections(self, wing: Wing) -> np.ndarray:
+        """
+        Compute the control surface deflection of each panel of a wing.
+
+        A panel that the hinge line crosses gets the deflection times the fraction of its chord
+        that lies on the control surface (as in AVL), so results vary continuously with
+        `ControlSurface.hinge_point`.
+
+        Parameters
+        ----------
+        wing : Wing
+            The wing, after any spanwise subdivision. As in the other analyses, a control surface
+            extends from its cross-section to the next one outboard.
+
+        Returns
+        -------
+        np.ndarray
+            The deflection of each panel [radians], in the face order of
+            `Wing.mesh_thin_surface()`.
+        """
+        x = self.chordwise_spacing_function(0, 1, self.chordwise_resolution + 1)
+
+        deflections = []
+        for side in [1, -1] if wing.symmetric else [1]:  # Right side, then left side
+            for xsec in wing.xsecs[:-1]:
+                strip_deflections = np.zeros(self.chordwise_resolution)
+                for surf in xsec.control_surfaces:
+                    fraction_on_surface = np.clip(
+                        (surf.hinge_point - x[:-1]) / np.diff(x), 0, 1
+                    )  # The fraction of each panel that is forward of the hinge line
+                    if surf.trailing_edge:
+                        fraction_on_surface = 1 - fraction_on_surface
+                    sign = 1 if surf.symmetric else side
+                    strip_deflections = strip_deflections + (
+                        sign * np.radians(surf.deflection) * fraction_on_surface
+                    )
+                deflections.append(strip_deflections)
+
+        return np.concatenate(deflections)
 
     def run_with_stability_derivatives(
         self,

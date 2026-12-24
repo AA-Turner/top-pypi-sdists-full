@@ -41,7 +41,7 @@ class MaximumSharpeRatioPortfolioOptimizer(System.Object, QuantConnect.Algorithm
     """
     Provides an implementation of a portfolio optimizer that maximizes the portfolio Sharpe Ratio.
     The interval of weights in optimization method can be changed based on the long-short algorithm.
-    The default model uses flat risk free rate and weight for an individual security range from -1 to 1.
+    The default model uses flat risk free rate and weight for an individual security ranging from -1 to 1.
     """
 
     def __init__(self, lower: float = -1, upper: float = 1, risk_free_rate: float = 0.0) -> None:
@@ -174,7 +174,7 @@ class PortfolioConstructionModel(System.Object, QuantConnect.Algorithm.Framework
     @property
     def python_wrapper(self) -> QuantConnect.Algorithm.Framework.Portfolio.PortfolioConstructionModelPythonWrapper:
         """
-        This is required due to a limitation in PythonNet to resolved overridden methods.
+        This is required due to a limitation in PythonNet to resolve overridden methods.
         When Python calls a C# method that calls a method that's overridden in python it won't
         run the python implementation unless the call is performed through python too.
         
@@ -258,8 +258,8 @@ class PortfolioConstructionModel(System.Object, QuantConnect.Algorithm.Framework
 
     def is_rebalance_due(self, insights: typing.List[QuantConnect.Algorithm.Framework.Alphas.Insight], algorithm_utc: typing.Union[datetime.datetime, datetime.date]) -> bool:
         """
-        Determines if the portfolio should be rebalanced base on the provided rebalancing func,
-        if any security change have been taken place or if an insight has expired or a new insight arrived
+        Determines if the portfolio should be rebalanced based on the provided rebalancing func,
+        if any security change has taken place or if an insight has expired or a new insight arrived
         If the rebalancing function has not been provided will return true.
         
         
@@ -273,7 +273,7 @@ class PortfolioConstructionModel(System.Object, QuantConnect.Algorithm.Framework
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -282,7 +282,7 @@ class PortfolioConstructionModel(System.Object, QuantConnect.Algorithm.Framework
 
     def refresh_rebalance(self, algorithm_utc: typing.Union[datetime.datetime, datetime.date]) -> None:
         """
-        Refresh the next rebalance time and clears the security changes flag
+        Refreshes the next rebalance time and clears the security changes flag
         
         
         This Class is protected.
@@ -347,8 +347,8 @@ class MeanVarianceOptimizationPortfolioConstructionModel(QuantConnect.Algorithm.
     """
     Provides an implementation of Mean-Variance portfolio optimization based on modern portfolio theory.
     The interval of weights in optimization method can be changed based on the long-short algorithm.
-    The default model uses the last three months daily price to calculate the optimal weight
-    with the weight range from -1 to 1 and minimize the portfolio variance with a target return of 2%
+    The default model uses the last three months' daily price to calculate the optimal weight
+    with the weight range from -1 to 1 and minimizes the portfolio variance with a target return of 2%
     """
 
     @overload
@@ -462,7 +462,7 @@ class MeanVarianceOptimizationPortfolioConstructionModel(QuantConnect.Algorithm.
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -485,8 +485,8 @@ class MeanVarianceOptimizationPortfolioConstructionModel(QuantConnect.Algorithm.
 
 class MinimumVariancePortfolioOptimizer(System.Object, QuantConnect.Algorithm.Framework.Portfolio.IPortfolioOptimizer):
     """
-    Provides an implementation of a minimum variance portfolio optimizer that calculate the optimal weights
-    with the weight range from -1 to 1 and minimize the portfolio variance with a target return of 2%
+    Provides an implementation of a minimum variance portfolio optimizer that calculates the optimal weights
+    with the weight range from -1 to 1 and minimizes the portfolio variance with a target return of 2%
     """
 
     def __init__(self, lower: float = -1, upper: float = 1, target_return: float = 0.02) -> None:
@@ -507,19 +507,19 @@ class MinimumVariancePortfolioOptimizer(System.Object, QuantConnect.Algorithm.Fr
         This Class is protected.
         
         :param size: number of variables
-        :returns: enumeration of linear constaraint objects.
+        :returns: enumeration of linear constraint objects.
         """
         ...
 
     def get_budget_constraint(self, size: int) -> typing.Any:
         """
-        Sum of all weight is one: 1^T w = 1 / Σw = 1
+        Sum of all weights is one: 1^T w = 1 / Σw = 1
         
         
         This Class is protected.
         
         :param size: number of variables
-        :returns: linear constaraint object.
+        :returns: linear constraint object.
         """
         ...
 
@@ -538,7 +538,7 @@ class MinimumVariancePortfolioOptimizer(System.Object, QuantConnect.Algorithm.Fr
 class EqualWeightingPortfolioConstructionModel(QuantConnect.Algorithm.Framework.Portfolio.PortfolioConstructionModel):
     """
     Provides an implementation of IPortfolioConstructionModel that gives equal weighting to all
-    securities. The target percent holdings of each security is 1/N where N is the number of securities. For
+    securities. The target percent holdings of each security are 1/N where N is the number of securities. For
     insights of direction InsightDirection.UP, long targets are returned and for insights of direction
     InsightDirection.DOWN, short targets are returned.
     """
@@ -638,7 +638,7 @@ class EqualWeightingPortfolioConstructionModel(QuantConnect.Algorithm.Framework.
 class InsightWeightingPortfolioConstructionModel(QuantConnect.Algorithm.Framework.Portfolio.EqualWeightingPortfolioConstructionModel):
     """
     Provides an implementation of IPortfolioConstructionModel that generates percent targets based on the
-    Insight.weight. The target percent holdings of each Symbol is given by the Insight.weight
+    Insight.weight. The target percent holdings of each Symbol are given by the Insight.weight
     from the last active Insight for that symbol.
     For insights of direction InsightDirection.UP, long targets are returned and for insights of direction
     InsightDirection.DOWN, short targets are returned.
@@ -755,7 +755,7 @@ class InsightWeightingPortfolioConstructionModel(QuantConnect.Algorithm.Framewor
 class ConfidenceWeightedPortfolioConstructionModel(QuantConnect.Algorithm.Framework.Portfolio.InsightWeightingPortfolioConstructionModel):
     """
     Provides an implementation of IPortfolioConstructionModel that generates percent targets based on the
-    Insight.confidence. The target percent holdings of each Symbol is given by the Insight.confidence
+    Insight.confidence. The target percent holdings of each Symbol are given by the Insight.confidence
     from the last active Insight for that symbol.
     For insights of direction InsightDirection.UP, long targets are returned and for insights of direction
     InsightDirection.DOWN, short targets are returned.
@@ -1013,7 +1013,7 @@ class ReturnsSymbolData(System.Object):
         ...
 
     def reset(self) -> None:
-        """Resets all indicators of this object to its initial state"""
+        """Resets all indicators of this object to their initial state"""
         ...
 
     def update(self, time: typing.Union[datetime.datetime, datetime.date], value: float) -> bool:
@@ -1179,7 +1179,7 @@ class MeanReversionPortfolioConstructionModel(QuantConnect.Algorithm.Framework.P
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -1216,13 +1216,13 @@ class AlphaStreamsPortfolioConstructionModel(System.Object, QuantConnect.Algorit
         Gets the weight for an alpha
         
         :param alpha_id: The algorithm instance that experienced the change in securities
-        :returns: The alphas weight.
+        :returns: The alpha's weight.
         """
         ...
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -1232,8 +1232,8 @@ class AlphaStreamsPortfolioConstructionModel(System.Object, QuantConnect.Algorit
 
 class RiskParityPortfolioOptimizer(System.Object, QuantConnect.Algorithm.Framework.Portfolio.IPortfolioOptimizer):
     """
-    Provides an implementation of a risk parity portfolio optimizer that calculate the optimal weights
-    with the weight range from 0 to 1 and equalize the risk carried by each asset
+    Provides an implementation of a risk parity portfolio optimizer that calculates the optimal weights
+    with the weight range from 0 to 1 and equalizes the risk carried by each asset
     """
 
     def __init__(self, lower: typing.Optional[float] = None, upper: typing.Optional[float] = None) -> None:
@@ -1380,7 +1380,7 @@ class RiskParityPortfolioConstructionModel(QuantConnect.Algorithm.Framework.Port
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -1391,11 +1391,11 @@ class RiskParityPortfolioConstructionModel(QuantConnect.Algorithm.Framework.Port
 class BlackLittermanOptimizationPortfolioConstructionModel(QuantConnect.Algorithm.Framework.Portfolio.PortfolioConstructionModel):
     """
     Provides an implementation of Black-Litterman portfolio optimization. The model adjusts equilibrium market
-    returns by incorporating views from multiple alpha models and therefore to get the optimal risky portfolio
+    returns by incorporating views from multiple alpha models and therefore gets the optimal risky portfolio
     reflecting those views. If insights of all alpha models have None magnitude or there are linearly dependent
     vectors in link matrix of views, the expected return would be the implied excess equilibrium return.
     The interval of weights in optimization method can be changed based on the long-short algorithm.
-    The default model uses the 0.0025 as weight-on-views scalar parameter tau. The optimization method
+    The default model uses 0.0025 as weight-on-views scalar parameter tau. The optimization method
     maximizes the Sharpe ratio with the weight range from -1 to 1.
     """
 
@@ -1543,7 +1543,7 @@ class BlackLittermanOptimizationPortfolioConstructionModel(QuantConnect.Algorith
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -1570,7 +1570,7 @@ class BlackLittermanOptimizationPortfolioConstructionModel(QuantConnect.Algorith
         
         This Class is protected.
         
-        :param insights: Array of insight that represent the investors' views
+        :param insights: Array of insights that represent the investors' views
         :param p: A matrix that identifies the assets involved in the views (size: K x N)
         :param q: A view vector (size: K x 1)
         """
@@ -1581,8 +1581,8 @@ class SectorWeightingPortfolioConstructionModel(QuantConnect.Algorithm.Framework
     """
     Provides an implementation of IPortfolioConstructionModel that generates percent targets based on the
     CompanyReference.IndustryTemplateCode.
-    The target percent holdings of each sector is 1/S where S is the number of sectors and
-    the target percent holdings of each security is 1/N where N is the number of securities of each sector.
+    The target percent holdings of each sector are 1/S where S is the number of sectors and
+    the target percent holdings of each security are 1/N where N is the number of securities of each sector.
     For insights of direction InsightDirection.UP, long targets are returned and for insights of direction
     InsightDirection.DOWN, short targets are returned.
     It will ignore Insight for symbols that have no CompanyReference.IndustryTemplateCode value.
@@ -1675,7 +1675,7 @@ class SectorWeightingPortfolioConstructionModel(QuantConnect.Algorithm.Framework
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -1760,8 +1760,8 @@ class PortfolioConstructionModelPythonWrapper(QuantConnect.Algorithm.Framework.P
 
     def is_rebalance_due(self, insights: typing.List[QuantConnect.Algorithm.Framework.Alphas.Insight], algorithm_utc: typing.Union[datetime.datetime, datetime.date]) -> bool:
         """
-        Determines if the portfolio should be rebalanced base on the provided rebalancing func,
-        if any security change have been taken place or if an insight has expired or a new insight arrived
+        Determines if the portfolio should be rebalanced based on the provided rebalancing func,
+        if any security change has taken place or if an insight has expired or a new insight arrived
         If the rebalancing function has not been provided will return true.
         
         
@@ -1775,7 +1775,7 @@ class PortfolioConstructionModelPythonWrapper(QuantConnect.Algorithm.Framework.P
 
     def on_securities_changed(self, algorithm: QuantConnect.Algorithm.QCAlgorithm, changes: QuantConnect.Data.UniverseSelection.SecurityChanges) -> None:
         """
-        Event fired each time the we add/remove securities from the data feed
+        Event fired each time we add/remove securities from the data feed
         
         :param algorithm: The algorithm instance that experienced the change in securities
         :param changes: The security additions and removals from the algorithm
@@ -1976,7 +1976,7 @@ class PortfolioTargetCollection(System.Object, System.Collections.Generic.IDicti
 
     def get_enumerator(self) -> System.Collections.Generic.IEnumerator[QuantConnect.Algorithm.Framework.Portfolio.IPortfolioTarget]:
         """
-        Gets an enumerator to iterator over all portfolio targets in this collection.
+        Gets an enumerator to iterate over all portfolio targets in this collection.
         This is the default enumerator for this collection.
         
         :returns: Portfolio targets enumerator.
@@ -1985,7 +1985,7 @@ class PortfolioTargetCollection(System.Object, System.Collections.Generic.IDicti
 
     def order_by_margin_impact(self, algorithm: QuantConnect.Interfaces.IAlgorithm) -> typing.Sequence[QuantConnect.Algorithm.Framework.Portfolio.IPortfolioTarget]:
         """
-        Returned an ordered enumerable where position reducing orders are executed first
+        Returns an ordered enumerable where position reducing orders are executed first
         and the remaining orders are executed in decreasing order value.
         Will NOT return targets for securities that have no data yet.
         Will NOT return targets for which current holdings + open orders quantity, sum up to the target quantity
@@ -2043,7 +2043,7 @@ class PortfolioTarget(System.Object, QuantConnect.Algorithm.Framework.Portfolio.
 
     minimum_order_margin_percentage_warning_sent: typing.Optional[bool]
     """
-    Flag to determine if the minimum order margin portfolio percentage warning should or has already been sent to the user algorithm
+    Flag to determine if the minimum order margin portfolio percentage warning should be or has already been sent to the user algorithm
     IAlgorithmSettings.minimum_order_margin_portfolio_percentage
     """
 

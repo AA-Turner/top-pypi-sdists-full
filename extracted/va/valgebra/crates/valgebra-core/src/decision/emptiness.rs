@@ -116,17 +116,27 @@ impl Schema {
 
     /// Whether a set every asking left undecided is empty, asked once more
     /// ([`asked_distributed`]) where it is a meet holding a union; `false` for any
-    /// other set. Out of line and cold, as the relation's own further asking is,
-    /// so `is_empty` holds one test for it.
+    /// other set. A union a complement hides is one the meet holds:
+    /// `R ∧ ¬(¬(A ∪ B) ∪ C)` is read as `R ∧ (A ∪ B) ∧ ¬C`
+    /// ([`Schema::complements_pushed_to_ask`]). Out of line and cold, as the relation's
+    /// own further asking is, so `is_empty` holds one test for it.
     #[cold]
     #[inline(never)]
     pub(super) fn empty_asked_further(&self, oracle: &dyn LeafRelations, defs: &[Schema]) -> bool {
-        if !a_meet_holding_a_union(self) {
+        let pushed = if a_meet_holding_a_union(self) {
+            None
+        } else {
+            self.complements_pushed_to_ask()
+        };
+        let read = pushed.as_ref().unwrap_or(self);
+        if !a_meet_holding_a_union(read) {
             return false;
         }
-        asked_distributed(|budget| self.emptiness_on(&mut Cx::asked_further(oracle, defs, budget)))
+        asked_distributed(|budget| read.emptiness_on(&mut Cx::asked_further(oracle, defs, budget)))
             == Verdict::Empty
-            || self.empty_a_branch_at_a_time(oracle, defs)
+            || asked_distributed(|budget| {
+                read.empty_a_branch_at_a_time(UNIONS_BRANCHED, oracle, defs, budget)
+            })
     }
 
     /// Whether this meet is empty with each branch of one of its unions, the one of the
@@ -139,7 +149,20 @@ impl Schema {
     /// empty so: `(x & ~y | ~x & ~z) & (x & y | ~x & z)` for the 504 ways to choose three
     /// of nine schemas, where 55 are open without it. The clauses share one budget, and
     /// the first not read empty ends the reading.
-    fn empty_a_branch_at_a_time(&self, oracle: &dyn LeafRelations, defs: &[Schema]) -> bool {
+    ///
+    /// A clause left open is read by the branches of a union of its own, the normal form
+    /// being distributed over every one [FCB08, Lem. 6.2], for `unions` of them and while
+    /// steps are left.
+    pub(super) fn empty_a_branch_at_a_time(
+        &self,
+        unions: usize,
+        oracle: &dyn LeafRelations,
+        defs: &[Schema],
+        budget: &Budget,
+    ) -> bool {
+        if unions == 0 || budget.left() == 0 {
+            return false;
+        }
         let Schema::Intersection(members) = self else {
             return false;
         };
@@ -154,16 +177,14 @@ impl Schema {
         else {
             return false;
         };
-        asked_distributed(|budget| {
-            branches.iter().all(|branch| {
-                let clause = members
-                    .iter()
-                    .enumerate()
-                    .map(|(other, member)| if other == at { branch } else { member }.clone());
-                Schema::meet_within(clause, defs)
-                    .emptiness_on(&mut Cx::asked_further(oracle, defs, budget))
-                    == Verdict::Empty
-            })
+        branches.iter().all(|branch| {
+            let clause = members
+                .iter()
+                .enumerate()
+                .map(|(other, member)| if other == at { branch } else { member }.clone());
+            let clause = Schema::meet_within(clause, defs);
+            clause.emptiness_on(&mut Cx::asked_further(oracle, defs, budget)) == Verdict::Empty
+                || clause.empty_a_branch_at_a_time(unions - 1, oracle, defs, budget)
         })
     }
 
@@ -278,7 +299,12 @@ impl Schema {
     /// none of them wrote. `I` must denote a set: a callback, or a class whose
     /// `isinstance` is code, may answer its two occurrences apart, so `P ∩ ¬P`
     /// holds a value the relation `P ⊆ P` says nothing about. A complement of
-    /// such a set stays in `R` as written, a member like any other.
+    /// such a set stays in `R` as written, a member like any other, and is read
+    /// last at the least it holds, each callback in it taking nothing
+    /// ([`Cx::at_the_least`]): `R ⊆ I⁻` proves the meet empty whatever the
+    /// callback answers, `I⁻` being inside `I` under every answer [CD24, §2.2].
+    /// So `list[nothing] ∩ ¬list[C]` holds no list, whatever `C` is, and `P ∩ ¬P`
+    /// is left open.
     ///
     /// Asked under an allowance of its own, charged to nothing, so it starves no
     /// reading after it, and shared by the complements a meet holds
@@ -316,17 +342,20 @@ impl Schema {
         let Schema::Intersection(members) = self else {
             return Relation::Unknown;
         };
-        let taken: Vec<(usize, &Schema)> = members
-            .iter()
-            .enumerate()
-            .filter_map(|(at, member)| match member {
-                Schema::Complement(inner) if cx.denotes_a_set(inner) => Some((at, &**inner)),
-                _ => None,
-            })
-            .collect();
+        let (mut taken, mut at_the_least) = (Vec::new(), Vec::new());
+        for (at, member) in members.iter().enumerate() {
+            let Schema::Complement(inner) = member else {
+                continue;
+            };
+            if cx.denotes_a_set(inner) {
+                taken.push((at, &**inner));
+            } else if let Some(least) = cx.at_the_least(inner) {
+                at_the_least.push((at, least));
+            }
+        }
         let allowance = Budget::new(complements_allowance(
             cx.budget.left(),
-            taken.len(),
+            taken.len() + at_the_least.len(),
             super::respelling(),
         ));
         for (at, inner) in taken {
@@ -335,7 +364,15 @@ impl Schema {
                 return answer;
             }
         }
-        Relation::Unknown
+        // A value of the rest outside the least of a set may lie in the set.
+        let below = at_the_least.iter().any(|(at, least)| {
+            Self::below_one_complement(members, *at, least, cx, &allowance).holds()
+        });
+        if below {
+            Relation::Holds
+        } else {
+            Relation::Unknown
+        }
     }
 
     /// The members of a meet but the complement at `at`, asked below its inner
@@ -411,10 +448,10 @@ impl Schema {
     /// record exactly where a required field is [Cas23, (11)], so a component
     /// read here composes through the rules' product arm. The set reading of the
     /// whole product is refused where one component is past the build's bounds,
-    /// and read a component at a time the others are not: `("", 0)` is a value of
-    /// `tuple[Annotated[str, MaxLen(584)], M]`, for `M` the meet a translation
-    /// writes for `{"type": "integer", "minimum": 0}`, whose string is a table
-    /// past the state bound and whose meet only the sets read.
+    /// and read a component at a time the others are not: `("", "n")` is a value of
+    /// `tuple[Annotated[str, MaxLen(584)], M]`, for `M` the strings one pattern
+    /// matches and another does not, whose first string is a table past the state
+    /// bound and whose meet only the sets read.
     #[inline]
     fn a_value_the_leaves_read(&self, cx: &Cx<'_>) -> Verdict {
         if cx.reads_leaves {
@@ -1028,14 +1065,15 @@ fn density_of<'a>(bases: impl IntoIterator<Item = &'a Schema>) -> Density {
 ///
 /// Proving a meet inhabited means finding a value in *every* member, which none
 /// of the seven does. The region settles it exactly over the whole scalar
-/// fragment, and past that four shapes do: a direct instance of one class
+/// fragment, and past that five shapes do: a direct instance of one class
 /// carrying the attribute record it is met with ([`class_with_attributes`]),
 /// closed maps whose required keys meet in a value
-/// ([`keyed_map_meet_verdict`]), a table of constants whose constants are
-/// walked through the other members ([`a_meet_read_by_its_constants`]), and a
-/// reference among the members unfolded into the meet
-/// ([`meet_through_a_reference`]); the last two decide it either way. Any other
-/// meet is opaque however inhabited its members are.
+/// ([`keyed_map_meet_verdict`]), members that keep one plain value of one
+/// scalar kind between them ([`Schema::a_plain_value_of_one_kind`]), a table of
+/// constants whose constants are walked through the other members
+/// ([`a_meet_read_by_its_constants`]), and a reference among the members
+/// unfolded into the meet ([`meet_through_a_reference`]); the last two decide it
+/// either way. Any other meet is opaque however inhabited its members are.
 ///
 /// A meet holding a complement that those leave open is read for the kinds it
 /// may hold, as the relation reads it below any set (`meet_below`), before a
@@ -1089,6 +1127,8 @@ fn intersection_verdict(meet: &Schema, members: &[Schema], cx: &mut Cx<'_>) -> (
             settled => settled,
         }
     };
+    // The kinds the meet may hold a value of, a bit each: every one until they are read.
+    let mut kinds = u16::MAX;
     let verdict = match verdict {
         // The complement law again, with the definitions: a reference is a set
         // where its definition is one, which a walk of the definition says, and
@@ -1107,7 +1147,10 @@ fn intersection_verdict(meet: &Schema, members: &[Schema], cx: &mut Cx<'_>) -> (
             if members
                 .iter()
                 .any(|member| matches!(member, Schema::Complement(_)))
-                && meet.kinds_possibly_held(cx.oracle, cx.defs) == 0 =>
+                && {
+                    kinds = meet.kinds_possibly_held(cx.oracle, cx.defs);
+                    kinds == 0
+                } =>
         {
             Verdict::Empty
         }
@@ -1129,6 +1172,7 @@ fn intersection_verdict(meet: &Schema, members: &[Schema], cx: &mut Cx<'_>) -> (
             .or_else(|| the_empty_container_in_every_member(members))
             .or_else(|| sequences_meeting_in_nothing(members, cx))
             .or_else(|| a_meet_read_by_its_constants(members, cx.oracle, cx.defs))
+            .or_else(|| meet.a_plain_value_of_one_kind(kinds, cx))
             .or_else(|| {
                 if members
                     .iter()
@@ -1958,6 +2002,15 @@ pub(super) fn complements_allowance(left: u32, taken: usize, each: u32) -> u32 {
     left.min(each.saturating_mul(u32::try_from(taken).unwrap_or(u32::MAX)))
 }
 
+/// The unions of a meet read a branch at a time, one inside a clause of the other
+/// ([`Schema::empty_a_branch_at_a_time`]).
+///
+/// **This bound is cost.** A clause left open rebuilds the meet for each union it is
+/// read by, which no step pays for. Of 7,500 drawn `a ∧ (b ∪ c) ∧ ¬d` a second union
+/// finds 6 more empty and a third one more, and an open meet of 150 unions of two
+/// records takes 63 ms with one, 96 with two and 127 with three.
+pub(super) const UNIONS_BRANCHED: usize = 2;
+
 /// The clauses a meet with no reference may be read as before it is distributed.
 ///
 /// Four, the bound ty's intersection builder caps its normal form at where it
@@ -2186,7 +2239,11 @@ pub(super) fn class_with_attributes(members: &[Schema]) -> Option<(ClassIx, &[At
 /// holds a value where a branch under the constraints does, and none where
 /// none does. A branch that is a refinement itself is one refinement with what
 /// narrows it, `⟦b⟧ ∩ ⟦c1⟧ ∩ ⟦c2⟧`, as [`Schema::refine`] folds one written so.
-fn refinement_verdict(base: &Schema, constraints: &Constraints, cx: &mut Cx<'_>) -> Verdict {
+pub(super) fn refinement_verdict(
+    base: &Schema,
+    constraints: &[Constraint],
+    cx: &mut Cx<'_>,
+) -> Verdict {
     if matches!(base, Schema::Refine { .. }) {
         return Schema::refine(base.clone(), constraints.to_vec()).verdict_rec(cx);
     }
@@ -2310,7 +2367,7 @@ fn a_union_reads_no_further(verdict: Verdict, region: Regions, last_asking: bool
 /// the looser one would name a value the tighter excludes -- sound for proving
 /// the refinement *empty*, which is what the fold above does with the same
 /// pair, and unsound for proving it has a value.
-fn bounded_integer_verdict(constraints: &Constraints, oracle: &dyn LeafRelations) -> Verdict {
+fn bounded_integer_verdict(constraints: &[Constraint], oracle: &dyn LeafRelations) -> Verdict {
     // One integer step beside integer bounds is read exactly: the set is the
     // multiples of the step between the bounds, and a range of them is empty
     // or holds a value.
@@ -2744,7 +2801,7 @@ pub(super) fn value_count_bounds(schema: &Schema, oracle: &dyn LeafRelations) ->
 /// for a reading that spends no step.
 pub(super) fn lengths_miss_the_shape(
     base: &Schema,
-    constraints: &Constraints,
+    constraints: &[Constraint],
     cx: &mut Cx<'_>,
     tail_holds_none: impl FnOnce(&Schema, &mut Cx<'_>) -> bool,
 ) -> bool {

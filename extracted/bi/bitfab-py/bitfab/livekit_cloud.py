@@ -9,9 +9,11 @@ from typing import Any, TextIO
 import requests
 
 from bitfab.livekit_import import cloud_session_report
+from bitfab.livekit_usage import CLOUD_TOKEN_METRIC
 
 TRANSCRIPT_LIMIT = "10000"
 METRICS_LIMIT = "20"
+TOKEN_METRICS_LIMIT = "10000"
 LIVEKIT_INTEGRATION_ATTRIBUTE = "_bitfab_livekit_integration"
 OUTCOME_VERBS = {"created": "Imported", "updated": "Updated", "unchanged": "Kept"}
 
@@ -36,7 +38,9 @@ def _scope(project: str | None) -> list[str]:
     return ["--project", project] if project else []
 
 
-def _metrics(session_id: str, project: str | None) -> Mapping[str, Any] | None:
+def _metrics(
+    session_id: str, project: str | None, limit: str, *options: str
+) -> Mapping[str, Any] | None:
     try:
         metrics = run_lk(
             [
@@ -47,7 +51,8 @@ def _metrics(session_id: str, project: str | None) -> Mapping[str, Any] | None:
                 session_id,
                 "--json",
                 "--limit",
-                METRICS_LIMIT,
+                limit,
+                *options,
                 *_scope(project),
             ]
         )
@@ -108,7 +113,14 @@ def read_cloud_session(
     session = run_lk(
         ["lk", "analytics", "session", "get", session_id, "--json", *_scope(project)]
     )
-    return cloud_session_report(transcript, session, _metrics(session_id, project))
+    return cloud_session_report(
+        transcript,
+        session,
+        _metrics(session_id, project, METRICS_LIMIT),
+        _metrics(
+            session_id, project, TOKEN_METRICS_LIMIT, "--name", CLOUD_TOKEN_METRIC
+        ),
+    )
 
 
 def list_cloud_sessions(

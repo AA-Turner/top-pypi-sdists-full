@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 import uuid
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import FrameType
 from typing import IO, Any
@@ -1214,6 +1214,32 @@ def raise_interrupt(signum: int, frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
+@contextlib.contextmanager
+def held_interrupts() -> Iterator[Callable[[], None]]:
+    held: list[int] = []
+    previous: dict[signal.Signals, Any] = {}
+    released = False
+
+    def release() -> None:
+        nonlocal released
+        released = True
+        for number, handler in previous.items():
+            signal.signal(number, handler or signal.SIG_DFL)
+        for number in held:
+            signal.raise_signal(number)
+
+    if threading.current_thread() is threading.main_thread():
+        for number in (signal.SIGINT, signal.SIGTERM):
+            previous[number] = signal.signal(
+                number, lambda signum, _frame: held.append(signum)
+            )
+    try:
+        yield release
+    finally:
+        if not released:
+            release()
+
+
 def is_exiting(state: str) -> bool:
     return state.startswith("Z") or "E" in state
 
@@ -1260,7 +1286,7 @@ def run_command(
     environment: dict[str, str],
 ) -> tuple[int, str, int, str | None]:
     stopped = None
-    with tempfile.TemporaryFile() as output:
+    with held_interrupts() as release_interrupts, tempfile.TemporaryFile() as output:
         with subprocess.Popen(
             args,
             cwd=directory,
@@ -1281,6 +1307,7 @@ def run_command(
             )
             reader.start()
             try:
+                release_interrupts()
                 minutes = None if timeout is None else js_number(timeout)
                 deadline = None if minutes is None else time.monotonic() + minutes * 60
                 parent = os.getppid()

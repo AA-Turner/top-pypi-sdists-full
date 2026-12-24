@@ -833,7 +833,10 @@ _PACKED_EXPERT_KEY = re.compile(
     r"^(?P<prefix>.+)\.experts\.(?P<idx>\d+)\.(?P<proj>[A-Za-z0-9_]+)\."
     r"(?P<suffix>weight_packed|weight_scale_2|weight_scale|weight_global_scale|weight)$"
 )
-_SAFETENSORS_BYTES = {"U8": 1, "I8": 1, "F8_E4M3": 1, "F8_E5M2": 1, "F16": 2, "BF16": 2, "F32": 4, "I32": 4, "I64": 8}
+_SAFETENSORS_BYTES = {
+    "U8": 1, "I8": 1, "BOOL": 1, "F8_E4M3": 1, "F8_E5M2": 1, "F8_E8M0": 1, "F16": 2, "BF16": 2, "I16": 2, "U16": 2,
+    "F32": 4, "I32": 4, "U32": 4, "F64": 8, "I64": 8, "U64": 8,
+}
 
 
 def _packed_stack_bytes(model: nn.Module) -> dict[str, tuple[int, int]]:
@@ -2555,8 +2558,9 @@ def build_meta_model(
     ``rewritten_quantization_config`` replaces the serialized block (ModelOpt FP8 ->
     ``fp8``), sized as pre-quantized.
     """
-    from accelerate import init_empty_weights
     from transformers import AutoConfig
+
+    from .meta_init import init_empty_weights_no_alloc
 
     rewritten_qcfg = from_pretrained_kwargs.pop("rewritten_quantization_config", None)
     runtime_qcfg = _runtime_quantization_config(from_pretrained_kwargs)
@@ -2591,7 +2595,7 @@ def build_meta_model(
             merge = getattr(AutoHfQuantizer, "merge_quantization_configs", None)
             qcfg = merge(serialized_qcfg, runtime_qcfg) if callable(merge) else serialized_qcfg
             hf_quantizer = AutoHfQuantizer.from_config(qcfg)
-    with init_empty_weights():
+    with init_empty_weights_no_alloc():
         # `trust_remote_code` has to travel to `from_config` too. AutoConfig can
         # resolve a dynamic config on its own, but the model class then lives in
         # the same Hub repo and `from_config` only fetches it when it is allowed
@@ -2921,6 +2925,22 @@ class BlockSwapPlan:
         return "\n".join(lines)
 
 
+def _uncounted_embedding_bytes(model: nn.Module, hf_quantizer: Any, sizes: Mapping[str, int]) -> int:
+    """What ``sizes`` misses of the input embedding: transformers 4 charges it as quantised, bitsandbytes keeps it 16-bit."""
+    if not type(hf_quantizer).__name__.startswith("Bnb"):
+        return 0
+    try:
+        module = model.get_input_embeddings()
+        weight = module.weight
+        return max(0, weight.numel() * weight.element_size() - sizes[_name_of_module(model, module)])
+    except (AttributeError, KeyError, NotImplementedError):
+        return 0
+
+
+# training_step_bytes came out up to 14% above a measured step; unsloth refuses a trainer's batch at the same share.
+_STEP_SURELY_TAKES = 0.85
+
+
 def plan_block_swap(
     model_name_or_path: str | None = None,
     *,
@@ -2952,7 +2972,8 @@ def plan_block_swap(
     ``reserve_bytes`` free on every card (the swapped tail fetches onto one card,
     so its slot pool is charged to each). ``reserve_bytes`` defaults to
     :func:`unsloth_zoo.block_swap.estimate_training_reserve_bytes` for
-    ``seq_len * batch_size`` tokens and rank ``lora_rank`` LoRA on every linear.
+    ``seq_len * batch_size`` tokens and rank ``lora_rank`` LoRA on every linear;
+    where no count keeps that, the logits the fused loss really builds are charged.
 
     ``offload_embedding`` (one GPU, untied embeddings): the input embedding may
     move to host RAM after the load, tried before any layer since only the looked
@@ -2969,7 +2990,7 @@ def plan_block_swap(
     """
     from .block_swap import (
         find_decoder_layers, estimate_training_reserve_bytes, lora_param_count, _pool_bytes, _layer_signature,
-        extra_input_embeddings, swap_indices,
+        extra_input_embeddings, swap_indices, tables_load_straight_to_host, remember_small_logits, training_step_bytes,
     )
 
     config = None
@@ -3025,17 +3046,21 @@ def plan_block_swap(
     L = len(layers)
 
     reserve_basis = ""
-    dense_reserve = None
+    dense_reserve = small_reserve = None
+    small_logits = False
     expert_reserves = []
-    if reserve_bytes is None:
+    estimated = reserve_bytes is None
+    if estimated:
         lora_params = lora_param_count(layers, lora_rank)
-        reserve_bytes = estimate_training_reserve_bytes(
-            config, seq_len, batch_size, extra_bytes = _lora_training_bytes(lora_params), device = devices[0]
-        )
+        reserve_bytes, small_reserve = (estimate_training_reserve_bytes(
+            config, seq_len, batch_size, extra_bytes = _lora_training_bytes(lora_params), device = devices[0],
+            small_logits = small,
+        ) for small in (False, True))
         reserve_basis = f"LoRA rank {lora_rank} with adamw_8bit"
         # MoE fallback when LoRA on every expert stack fits no count: dense-linear adapters (low-VRAM MoE recipe).
         dense_params = lora_param_count(layers, lora_rank, expert_stacks = False)
         if dense_params < lora_params:
+            small_reserve = None   # the full logits charge is also the room expert stacks are decoded in
             dense_reserve = estimate_training_reserve_bytes(
                 config, seq_len, batch_size, extra_bytes = _lora_training_bytes(dense_params), device = devices[0]
             )
@@ -3075,6 +3100,8 @@ def plan_block_swap(
             embedding = sizes.get(name, 0)
         tables = [sizes.get(n, 0) for n, _ in extra_input_embeddings(model)]
         streamed, largest_table = sum(tables), max(tables, default = 0)
+        if tables_load_straight_to_host():
+            largest_table = 0
     use_embedding = False
 
     def fits(n):
@@ -3083,7 +3110,7 @@ def plan_block_swap(
         if len(devices) == 1:
             resident = total - sum(out) - (streamed if use_embedding else 0)
             off = embedding if use_embedding else 0
-            # Peaks: training (reserve), attach (pool beside the embedding), load (a whole streamed table in flight).
+            # Load peak: on transformers 4 a whole streamed table passes through the card.
             in_flight = largest_table if use_embedding else 0
             ok = (
                 resident - off + pool + reserve_bytes <= budgets[devices[0]]
@@ -3188,11 +3215,53 @@ def plan_block_swap(
             use_embedding = True
         return n, plan
 
-    try:
-        n, plan = capped_search()
-        full_error = None
-    except DeviceMapInfeasible as error:
-        n, plan, full_error = 0, None, error
+    def attempt():
+        try:
+            return (*capped_search(), None)
+        except DeviceMapInfeasible as error:
+            return 0, None, error
+
+    def tight(error):
+        # The reserve estimate runs high: refuse only a step that surely does not fit.
+        nonlocal use_embedding, reserve_bytes
+        # A dense model was already planned with the smaller logits charge.
+        if (not estimated or dense_reserve is None or len(devices) != 1 or L < 2
+                or os.environ.get("UNSLOTH_OFFLOAD_AUTO_TIGHT", "1").strip().lower() in ("0", "false", "no", "off")):
+            raise error
+        use_embedding = bool(embedding or streamed)
+        out = swapped(L - 1)
+        pool = _pool_bytes(out, prefetch_depth, [layer_sigs[i] for i in swap_indices(L, L - 1, placement)])
+        resident = total - sum(out) - (streamed if use_embedding else 0)
+        off = embedding if use_embedding else 0
+        left = budgets[devices[0]] - (resident - off + pool)
+        try:
+            step = training_step_bytes(
+                config, seq_len, batch_size, device = devices[0],
+                extra_bytes = _lora_training_bytes(dense_params),
+                logit_rows = 2048,   # also the room expert stacks are decoded in
+            )
+        except Exception:
+            raise error
+        if (left < _STEP_SURELY_TAKES * step or over_host(L - 1)
+                or resident + max(pool, largest_table if use_embedding else 0) > budgets[devices[0]]):
+            raise error
+        notes.append(
+            f"a training step of {seq_len * batch_size} tokens may take up to {reserve_bytes / _GiB:.2f} GiB, and "
+            f"{left / _GiB:.2f} GiB stays free with {L - 1} of {L} decoder layers in host RAM: lower max_seq_length "
+            "or the batch size if training runs out of memory"
+        )
+        reserve_bytes = left
+        return L - 1, None
+
+    n, plan, full_error = attempt()
+    if (full_error is not None or over_host(n)) and small_reserve is not None and small_reserve < reserve_bytes:
+        # Any other load keeps the full charge: larger batches rely on that room.
+        reserve_bytes, small_logits = small_reserve, True
+        uncounted = _uncounted_embedding_bytes(model, hf_quantizer, sizes)
+        total += uncounted
+        embedding += uncounted if embedding else 0
+        reserve_basis += f", batches of {max(2, batch_size)} x {seq_len} tokens"
+        n, plan, full_error = attempt()
     expert_lora_rank = fitting_rank = None
     if full_error is not None or over_host(n):
         # Each search may move the embedding decision: the fallbacks below read the full plan's.
@@ -3245,9 +3314,12 @@ def plan_block_swap(
                 else ""
             )
         )
-        n, plan = capped_search()
+        try:
+            n, plan = capped_search()
+        except DeviceMapInfeasible as error:
+            n, plan = tight(error)
     elif full_error is not None:
-        raise full_error
+        n, plan = tight(full_error)
     if over_host(n):
         moved = f"{n} of {L} decoder layers" + (" and the input embedding" if use_embedding else "")
         raise DeviceMapInfeasible(
@@ -3259,6 +3331,8 @@ def plan_block_swap(
         )
     if plan is not None and dropped:
         plan.device_map = unmap_dropped_modules(plan.device_map, model, dropped)
+    if small_reserve is not None:
+        remember_small_logits(config, small_logits)
     return BlockSwapPlan(
         layers = n,
         total_layers = L,

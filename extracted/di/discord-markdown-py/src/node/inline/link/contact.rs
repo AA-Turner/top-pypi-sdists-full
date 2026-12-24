@@ -1,19 +1,18 @@
-use url::Url;
-
 use crate::{
 	Input,
 	context::Context,
 	error::{Fail, PResult},
+	href::Href,
 	lossless::TokenKind,
 	node::Element,
-	span::{Span, Spanned, Syntax, Trace},
+	span::{InputExt, Span, Spanned, Syntax, Trace},
 };
 
 use super::{Link, LinkKind, ParsedLink, parse_and_validate_url};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedContact<'data> {
-	pub url: Url,
+	pub url: Href,
 	pub text: &'data str,
 }
 
@@ -132,14 +131,14 @@ mod test {
 
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_inline(Element::Link(res)),
-			Inline::Link(Link {
+			resolved_inline(Element::Link(Box::new(res))),
+			Inline::Link(Box::new(Link {
 				kind: LinkKind::Contact,
 				bracketed: true,
-				url: Url::parse("tel:+1-(800)-588-2300").unwrap(),
+				url: Url::parse("tel:+1-(800)-588-2300").unwrap().into(),
 				text: Some(spanned_vec![text!("+1 (800) 588-2300")]),
 				title: None,
-			})
+			}))
 		);
 	}
 
@@ -159,14 +158,14 @@ mod test {
 
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_inline(Element::Link(res)),
-			Inline::Link(Link {
+			resolved_inline(Element::Link(Box::new(res))),
+			Inline::Link(Box::new(Link {
 				kind: LinkKind::Contact,
 				bracketed: true,
-				url: Url::parse("mailto:tim@apple.com").unwrap(),
+				url: Url::parse("mailto:tim@apple.com").unwrap().into(),
 				text: Some(spanned_vec![text!("tim@apple.com")]),
 				title: None,
-			})
+			}))
 		);
 	}
 }

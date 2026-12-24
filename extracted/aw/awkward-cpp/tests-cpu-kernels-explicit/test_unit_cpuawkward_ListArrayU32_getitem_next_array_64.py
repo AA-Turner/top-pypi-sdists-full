@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -195,5 +195,127 @@ def test_unit_cpuawkward_ListArrayU32_getitem_next_array_64_9():
     assert toadvanced[:len(pytest_toadvanced)] == pytest.approx(pytest_toadvanced)
     pytest_tocarry = [8, 7, 7, 6]
     assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArrayU32_getitem_next_array_64_10():
+    tocarry = [123, 123, 123, 123, 123, 123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    toadvanced = [123, 123, 123, 123, 123, 123]
+    toadvanced = (ctypes.c_int64*len(toadvanced))(*toadvanced)
+    fromstarts = [0, 3]
+    fromstarts = (ctypes.c_uint32*len(fromstarts))(*fromstarts)
+    fromstops = [2, 5]
+    fromstops = (ctypes.c_uint32*len(fromstops))(*fromstops)
+    fromarray = [0, 2, -1]
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenstarts = 2
+    lenarray = 3
+    lencontent = 5
+    funcC = getattr(lib, 'awkward_ListArrayU32_getitem_next_array_64')
+    assert funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, lenstarts, lenarray, lencontent).str.decode('utf-8') == "index out of range"
+
+def test_unit_cpuawkward_ListArrayU32_getitem_next_array_64_11():
+    tocarry = []
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    toadvanced = []
+    toadvanced = (ctypes.c_int64*len(toadvanced))(*toadvanced)
+    fromstarts = [2]
+    fromstarts = (ctypes.c_uint32*len(fromstarts))(*fromstarts)
+    fromstops = [1]
+    fromstops = (ctypes.c_uint32*len(fromstops))(*fromstops)
+    fromarray = []
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenstarts = 1
+    lenarray = 0
+    lencontent = 5
+    funcC = getattr(lib, 'awkward_ListArrayU32_getitem_next_array_64')
+    assert funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, lenstarts, lenarray, lencontent).str.decode('utf-8') == "stops[i] < starts[i]"
+
+def test_unit_cpuawkward_ListArrayU32_getitem_next_array_64_12():
+    tocarry = [123, 123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    toadvanced = [123, 123]
+    toadvanced = (ctypes.c_int64*len(toadvanced))(*toadvanced)
+    fromstarts = [0, 1]
+    fromstarts = (ctypes.c_uint32*len(fromstarts))(*fromstarts)
+    fromstops = [1, 5]
+    fromstops = (ctypes.c_uint32*len(fromstops))(*fromstops)
+    fromarray = [0]
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenstarts = 2
+    lenarray = 1
+    lencontent = 5
+    funcC = getattr(lib, 'awkward_ListArrayU32_getitem_next_array_64')
+    ret_pass = funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, lenstarts, lenarray, lencontent)
+    pytest_tocarry = [0, 1]
+    assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
+    pytest_toadvanced = [0, 0]
+    assert toadvanced[:len(pytest_toadvanced)] == pytest.approx(pytest_toadvanced)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArrayU32_getitem_next_array_64_13():
+    tocarry = []
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    toadvanced = []
+    toadvanced = (ctypes.c_int64*len(toadvanced))(*toadvanced)
+    fromstarts = [0, 2]
+    fromstarts = (ctypes.c_uint32*len(fromstarts))(*fromstarts)
+    fromstops = [2, 2]
+    fromstops = (ctypes.c_uint32*len(fromstops))(*fromstops)
+    fromarray = []
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenstarts = 2
+    lenarray = 0
+    lencontent = 5
+    funcC = getattr(lib, 'awkward_ListArrayU32_getitem_next_array_64')
+    ret_pass = funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, lenstarts, lenarray, lencontent)
+    pytest_tocarry = []
+    assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
+    pytest_toadvanced = []
+    assert toadvanced[:len(pytest_toadvanced)] == pytest.approx(pytest_toadvanced)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArrayU32_getitem_next_array_64_14():
+    tocarry = []
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    toadvanced = []
+    toadvanced = (ctypes.c_int64*len(toadvanced))(*toadvanced)
+    fromstarts = []
+    fromstarts = (ctypes.c_uint32*len(fromstarts))(*fromstarts)
+    fromstops = []
+    fromstops = (ctypes.c_uint32*len(fromstops))(*fromstops)
+    fromarray = []
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenstarts = 0
+    lenarray = 0
+    lencontent = 0
+    funcC = getattr(lib, 'awkward_ListArrayU32_getitem_next_array_64')
+    ret_pass = funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, lenstarts, lenarray, lencontent)
+    pytest_tocarry = []
+    assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
+    pytest_toadvanced = []
+    assert toadvanced[:len(pytest_toadvanced)] == pytest.approx(pytest_toadvanced)
+    assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArrayU32_getitem_next_array_64_15():
+    tocarry = [123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    toadvanced = [123]
+    toadvanced = (ctypes.c_int64*len(toadvanced))(*toadvanced)
+    fromstarts = [0]
+    fromstarts = (ctypes.c_uint32*len(fromstarts))(*fromstarts)
+    fromstops = [3]
+    fromstops = (ctypes.c_uint32*len(fromstops))(*fromstops)
+    fromarray = [-1]
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    lenstarts = 1
+    lenarray = 1
+    lencontent = 3
+    funcC = getattr(lib, 'awkward_ListArrayU32_getitem_next_array_64')
+    ret_pass = funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, lenstarts, lenarray, lencontent)
+    pytest_tocarry = [2]
+    assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
+    pytest_toadvanced = [0]
+    assert toadvanced[:len(pytest_toadvanced)] == pytest.approx(pytest_toadvanced)
     assert not ret_pass.str
 

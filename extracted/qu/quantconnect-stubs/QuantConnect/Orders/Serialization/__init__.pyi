@@ -63,7 +63,7 @@ class SerializedOrderEvent(System.Object):
 
     @property
     def symbol_permtick(self) -> str:
-        """The symbols permanent ticker. For equities, by convention this is the first ticker symbol for which the security traded"""
+        """The symbol's permanent ticker. For equities, by convention this is the first ticker symbol for which the security traded"""
         ...
 
     @symbol_permtick.setter
@@ -126,7 +126,7 @@ class SerializedOrderEvent(System.Object):
 
     @property
     def fill_quantity(self) -> float:
-        """Number of shares of the order that was filled in this event."""
+        """Number of shares of the order that were filled in this event."""
         ...
 
     @fill_quantity.setter
@@ -221,7 +221,7 @@ class SerializedOrderEvent(System.Object):
 
     @overload
     def __init__(self, order_event: QuantConnect.Orders.OrderEvent, algorithm_id: str) -> None:
-        """Creates a new instances based on the provided order event and algorithm Id"""
+        """Creates a new instance based on the provided order event and algorithm Id"""
         ...
 
 

@@ -50,7 +50,7 @@ class ReportElement(System.Object, QuantConnect.Report.ReportElements.IReportEle
 
 
 class SharpeRatioReportElement(QuantConnect.Report.ReportElements.ReportElement):
-    """Class for render the Sharpe Ratio statistic for a report"""
+    """Class for rendering the Sharpe Ratio statistic for a report"""
 
     @property
     def live_result(self) -> QuantConnect.Packets.LiveResult:
@@ -140,9 +140,9 @@ class ParametersReportElement(QuantConnect.Report.ReportElements.ReportElement):
 
     def render(self) -> str:
         """
-        Generates a HTML two column table for the Algorithm's Parameters
+        Generates an HTML two column table for the Algorithm's Parameters
         
-        :returns: Returns a string representing a HTML two column table.
+        :returns: Returns a string representing an HTML two column table.
         """
         ...
 

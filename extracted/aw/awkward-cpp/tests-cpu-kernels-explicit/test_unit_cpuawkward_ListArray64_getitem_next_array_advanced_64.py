@@ -1,4 +1,4 @@
-# AUTO GENERATED ON 2026-11-18 AT 19:13:59
+# AUTO GENERATED ON 2026-12-23 AT 23:00:27
 # DO NOT EDIT BY HAND!
 #
 # To regenerate file, run
@@ -1125,4 +1125,22 @@ def test_unit_cpuawkward_ListArray64_getitem_next_array_advanced_64_49():
     pytest_tocarry = [9, 4, 4, 9]
     assert tocarry[:len(pytest_tocarry)] == pytest.approx(pytest_tocarry)
     assert not ret_pass.str
+
+def test_unit_cpuawkward_ListArray64_getitem_next_array_advanced_64_50():
+    tocarry = [123, 123]
+    tocarry = (ctypes.c_int64*len(tocarry))(*tocarry)
+    toadvanced = [123, 123]
+    toadvanced = (ctypes.c_int64*len(toadvanced))(*toadvanced)
+    fromstarts = [0, 2]
+    fromstarts = (ctypes.c_int64*len(fromstarts))(*fromstarts)
+    fromstops = [2, 2]
+    fromstops = (ctypes.c_int64*len(fromstops))(*fromstops)
+    fromarray = [-1, 0]
+    fromarray = (ctypes.c_int64*len(fromarray))(*fromarray)
+    fromadvanced = [1, 0]
+    fromadvanced = (ctypes.c_int64*len(fromadvanced))(*fromadvanced)
+    lenstarts = 2
+    lencontent = 2
+    funcC = getattr(lib, 'awkward_ListArray64_getitem_next_array_advanced_64')
+    assert funcC(tocarry, toadvanced, fromstarts, fromstops, fromarray, fromadvanced, lenstarts, lencontent).str.decode('utf-8') == "index out of range"
 

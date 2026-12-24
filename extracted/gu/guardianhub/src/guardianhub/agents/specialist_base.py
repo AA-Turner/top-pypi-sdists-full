@@ -395,6 +395,14 @@ class SovereignSpecialistBase:
             from .workflows.temporal_interceptors import X_TENANT_ID
             X_TENANT_ID.set(header_tenant_id)
 
+            # A stop can arrive while the mission, or one of its gates, is on its way here: nothing starts after it
+            from guardianhub.agents.mission_stop import why_stopped
+            for mission in dict.fromkeys([payload.session_id, getattr(payload, "mission_request_id", None)]):
+                reason = await why_stopped(header_tenant_id, mission, fresh=True)
+                if reason:
+                    logger.info(f"🛑 [ SDK PROPOSE ] {payload.session_id} not started, {mission}: {reason}")
+                    raise HTTPException(status_code=409, detail=f"This mission does not go on. {reason}")
+
             ctx = await self.get_sovereign_context(header_tenant_id)
             client = ctx.temporal_client
 
@@ -421,6 +429,37 @@ class SovereignSpecialistBase:
             except Exception as e:
                 logger.error(f"❌ [IGNITION] Failed: {str(e)}")
                 raise HTTPException(status_code=500, detail=str(e))
+
+        class MissionStopRequest(BaseModel):
+            session_id: str
+
+        @self.router.post("/stop", summary="Abort what a stopped mission left working in OpenClaw")
+        async def stop_mission(payload: MissionStopRequest, request: Request) -> dict:
+            """
+            For a mission the ledger already says is stopped (409 otherwise: this route never decides a stop). Aborts
+            the OpenClaw sessions it opened and has not ended. `confirmed`: OpenClaw says that nothing runs in any of
+            them. Can be asked again as often as needed; 503 when the ledger or OpenClaw cannot be reached.
+            """
+            from guardianhub.agents import mission_stop, openclaw_sessions
+            from guardianhub.tenancy import current_tenant
+            tenant_id = current_tenant(request.headers.get("X-Tenant-ID"))
+            if not tenant_id:
+                raise HTTPException(status_code=400, detail="X-Tenant-ID header required")
+            try:
+                reason = mission_stop.stopped_reason(
+                    await mission_stop.read_mission(tenant_id, payload.session_id, fresh=True))
+                if not reason:
+                    raise HTTPException(status_code=409, detail=f"Mission '{payload.session_id}' is not stopped")
+                sessions = await openclaw_sessions.stop_sessions(tenant_id, payload.session_id, reason)
+            except HTTPException:
+                raise
+            except Exception as e:
+                logger.warning(f"⚠️ [ SDK STOP ] {payload.session_id}: {type(e).__name__}: {str(e)[:300]}")
+                raise HTTPException(status_code=503, detail=f"Not known what still runs: {type(e).__name__}")
+            confirmed = all(s["state"] in openclaw_sessions.DONE for s in sessions)
+            logger.info(f"🛑 [ SDK STOP ] {payload.session_id}: {len(sessions)} OpenClaw session(s), "
+                        f"{'all ended' if confirmed else 'not all confirmed'}")
+            return {"session_id": payload.session_id, "confirmed": confirmed, "openclaw": sessions}
 
         @self.router.post("/execute", response_model=None)
         async def execute_mission(

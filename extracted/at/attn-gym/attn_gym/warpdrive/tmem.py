@@ -50,9 +50,7 @@ class TmemPlan:
             raise ValueError(f"TMEM alias {name}: offset must be a nonnegative int")
         parent = self.regions[of]
         if offset < 0 or offset + cols > parent.cols:
-            raise ValueError(
-                f"TMEM alias {name} [{offset}, {offset + cols}) exceeds {of} ({parent.cols} cols)"
-            )
+            raise ValueError(f"TMEM alias {name} [{offset}, {offset + cols}) exceeds {of} ({parent.cols} cols)")
         self.regions[name] = _Region(name, cols, parent.slots, alias_of=of, alias_offset=offset)
         return self
 
@@ -80,15 +78,23 @@ class TmemPlan:
     def describe(self) -> str:
         lines = []
         for r in self.regions.values():
-            spans = ", ".join(
-                f"[{self.col(r.name, j)}, {self.col(r.name, j) + r.cols})" for j in range(r.slots)
-            )
+            spans = ", ".join(f"[{self.col(r.name, j)}, {self.col(r.name, j) + r.cols})" for j in range(r.slots))
             alias = f" (inside {r.alias_of})" if r.alias_of else ""
             lines.append(f"  tmem {r.name:<3} {spans}{alias}")
         return "\n".join(lines)
 
 
 TMEM_AGENTS = ("threads", "umma")
+
+
+def footprint_span(indices: range) -> range:
+    """Conservative interval covering the visited lanes or columns, independent of step."""
+    if not isinstance(indices, range):
+        raise TypeError(f"TMEM lanes/cols footprint must be a range, got {indices!r}")
+    if not indices:
+        return range(0)
+    first, last = indices[0], indices[-1]
+    return range(min(first, last), max(first, last) + 1)
 
 
 class TmemView:
@@ -99,7 +105,8 @@ class TmemView:
     ``by="threads"`` means ``tcgen05.ld/st``; ``by="umma"`` means an MMA A read or D write.
 
     ``warps`` defaults to the role's warps. ``lanes`` and ``cols`` accept ranges or
-    functions of the warp index; columns are relative to the region. By default, threads
+    functions of the warp index; columns are relative to the region. The diagnostic covers
+    the interval from the first to the last visited index, including gaps. By default, threads
     cover their warp's 32-lane subpartition starting at ``32 * (warp % 4)``, MMA covers
     all 128 lanes, and both cover the region's full column range.
     """
@@ -147,8 +154,7 @@ class TmemView:
             raise ProtocolError("skip_teardown_drain() runs in a traced role body")
         if self._trace.teardown_skip is not None:
             raise ProtocolError(
-                f"{self._role}: skip_teardown_drain() twice; the first is at "
-                f"{self._trace.teardown_skip.site}"
+                f"{self._role}: skip_teardown_drain() twice; the first is at {self._trace.teardown_skip.site}"
             )
         self._trace.teardown_skip = teardown_skip(waits, reason)
 
@@ -188,8 +194,10 @@ class TmemView:
         self._col(name, slot)  # validates the region and slot
         width = self._plan.regions[name].cols
         for what, value, limit in (("lanes", lanes, 128), ("cols", cols, width)):
-            if isinstance(value, range) and (value.start < 0 or value.stop > limit):
-                raise ValueError(f"TMEM access {what} {value} leaves {name} ([0, {limit}))")
+            if isinstance(value, range):
+                span = footprint_span(value)
+                if span.start < 0 or span.stop > limit:
+                    raise ValueError(f"TMEM access {what} {value} leaves {name} ([0, {limit}))")
         if self._trace is not None:
             self._trace.event(
                 "access",

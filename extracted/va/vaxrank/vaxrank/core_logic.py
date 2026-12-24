@@ -29,7 +29,12 @@ from .cis_phasing import (
     warn_if_focal_patient_background_with_cis_somatic,
 )
 from .epitope_config import EpitopeConfig
-from .vaccine_config import VaccineConfig
+from .vaccine_config import (
+    DEFAULT_COMBINED_SCORE_EXPR,
+    MIXED_EXPRESSION_COMBINED_SCORE_EXPR,
+    PROXY_EXPRESSION_COMBINED_SCORE_EXPR,
+    VaccineConfig,
+)
 from .manufacturability_config import ManufacturabilityConfig
 from .progress import progress, redirect_logging_for_progress
 from .epitope_logic import (
@@ -53,21 +58,130 @@ from .vaxrank_results import VaxrankResults
 logger = logging.getLogger(__name__)
 
 REFERENCE_FALLBACK_MODES = ("never", "rna_alt", "always")
+_MULTIPLICATIVE_PROXY_EXPRS = frozenset({
+    DEFAULT_COMBINED_SCORE_EXPR,
+    PROXY_EXPRESSION_COMBINED_SCORE_EXPR,
+    MIXED_EXPRESSION_COMBINED_SCORE_EXPR,
+})
+
+
+def resolve_proxy_expression_filter(
+    proxy_expression_lookup,
+    vaccine_config: Optional[VaccineConfig] = None,
+) -> tuple[bool, float, bool]:
+    """Return ``(enabled, min_tpm, strict_gt)`` for skipping unexpressed DNA-only loci.
+
+    Only applies to 0-RNA-alt-read DNA-only fallback loci; RNA-backed variants
+    are never filtered here.
+
+    - Explicit ``vaccine_config.min_proxy_expression_tpm == 0.0`` disables
+      filtering (retaining 0.0-TPM DNA-only loci).
+    - Explicit ``vaccine_config.min_proxy_expression_tpm > 0.0`` requires
+      ``tpm >= min_tpm`` for any ``proxy_expression_lookup`` (bulk RNA or cohort).
+    - Default (``None``) skips ``tpm <= 0.0`` DNA-only loci when a measured
+      :class:`~vaxrank.proxy_expression.PatientBulkExpressionLookup` is active
+      under multiplicative expression scoring (where 0.0 TPM yields 0.0 score).
+    """
+    if proxy_expression_lookup is None:
+        return False, 0.0, False
+    configured = (
+        vaccine_config.min_proxy_expression_tpm
+        if vaccine_config is not None
+        else None
+    )
+    if configured is not None:
+        if configured <= 0.0:
+            return False, 0.0, False
+        return True, float(configured), False
+
+    from .proxy_expression import PatientBulkExpressionLookup
+
+    if not isinstance(proxy_expression_lookup, PatientBulkExpressionLookup):
+        return False, 0.0, False
+    expr = (
+        vaccine_config.combined_score_expr
+        if vaccine_config is not None
+        else PROXY_EXPRESSION_COMBINED_SCORE_EXPR
+    )
+    if expr in _MULTIPLICATIVE_PROXY_EXPRS:
+        return True, 0.0, True
+    return False, 0.0, False
+
+
+def _proxy_tpm_passes(tpm: float, *, min_tpm: float, strict_gt: bool) -> bool:
+    return (tpm > min_tpm) if strict_gt else (tpm >= min_tpm)
+
+
+def variant_is_unexpressed_in_bulk_rna(
+    variant,
+    proxy_expression_lookup,
+    *,
+    min_tpm: float = 0.0,
+    strict_gt: bool = True,
+) -> bool:
+    """Return True when every annotated gene overlapping a non-SV variant is below ``min_tpm``.
+
+    Structural variants are never pre-skipped here because fusion expression
+    depends on the 5' upstream partner resolved during effect annotation.
+    """
+    from varcode import StructuralVariant
+
+    if isinstance(variant, StructuralVariant):
+        return False
+    try:
+        genes = getattr(variant, "genes", None)
+    except Exception:
+        return False
+    if not genes:
+        return False
+    for gene in genes:
+        gid = getattr(gene, "id", None) or getattr(gene, "gene_id", None)
+        gname = getattr(gene, "name", None) or getattr(gene, "gene_name", None)
+        if not gid and not gname:
+            return False
+        entry = proxy_expression_lookup.lookup(
+            gene_id=str(gid) if gid else None,
+            gene_name=str(gname) if gname else None,
+        )
+        tpm = float(entry.tpm) if entry is not None else 0.0
+        if _proxy_tpm_passes(tpm, min_tpm=min_tpm, strict_gt=strict_gt):
+            return False
+    return True
 
 
 def resolve_reference_fallback(
     reference_fallback: Optional[str] = None,
-    allow_dna_only_fallback: bool = False,
+    allow_dna_only_fallback: Optional[bool] = None,
 ) -> str:
-    """Resolve effective DNA reference-fallback policy (``never``, ``rna_alt``, or ``always``)."""
+    """Resolve effective DNA reference-fallback policy (``never``, ``rna_alt``, or ``always``).
+
+    When ``reference_fallback`` is omitted (``None``), translates the legacy
+    ``allow_dna_only_fallback`` boolean (``True`` -> ``'always'``,
+    ``False``/``None`` -> ``'never'``). Explicit contradictory pairs (such as
+    ``reference_fallback='never'`` with ``allow_dna_only_fallback=True``, or
+    ``reference_fallback='always'`` with ``allow_dna_only_fallback=False``)
+    raise ``ValueError`` rather than silently reversing the explicit choice (#1176).
+    """
+    if allow_dna_only_fallback is not None and not isinstance(allow_dna_only_fallback, bool):
+        raise ValueError(
+            f"allow_dna_only_fallback must be a bool or None; got {allow_dna_only_fallback!r}."
+        )
     if reference_fallback is None:
         return "always" if allow_dna_only_fallback else "never"
     if not isinstance(reference_fallback, str) or reference_fallback not in REFERENCE_FALLBACK_MODES:
         raise ValueError(
             f"reference_fallback must be one of {REFERENCE_FALLBACK_MODES}; got {reference_fallback!r}."
         )
-    if allow_dna_only_fallback and reference_fallback == "never":
-        return "always"
+    if allow_dna_only_fallback is True and reference_fallback == "never":
+        raise ValueError(
+            "Contradictory fallback settings: reference_fallback='never' cannot be combined "
+            "with allow_dna_only_fallback=True. Pass only reference_fallback."
+        )
+    if allow_dna_only_fallback is False and reference_fallback != "never":
+        raise ValueError(
+            f"Contradictory fallback settings: reference_fallback={reference_fallback!r} cannot be "
+            "combined with allow_dna_only_fallback=False. Pass only reference_fallback."
+        )
     return reference_fallback
 
 
@@ -80,7 +194,7 @@ def run_vaxrank(
     epitope_config: Optional[EpitopeConfig] = None,
     vaccine_config: Optional[VaccineConfig] = None,
     manufacturability_config: Optional[ManufacturabilityConfig] = None,
-    allow_dna_only_fallback: bool = False,
+    allow_dna_only_fallback: Optional[bool] = None,
     reference_fallback: Optional[str] = None,
     min_rna_alt_reads: int = 1,
     min_flank_aa: Optional[int] = None,
@@ -161,6 +275,9 @@ def run_vaxrank(
         comparison_contexts = patient_background.contexts_for_results(isovar_results)
         if epitope_dataset is not None:
             epitope_dataset.selection.setdefault('source_evidence', {}).update(patient_background.source_evidence)
+    effective_fallback = resolve_reference_fallback(
+        reference_fallback, allow_dna_only_fallback
+    )
     variant_to_vaccine_peptides_dict = create_vaccine_peptides_dict(
         isovar_results=isovar_results,
         mhc_predictor=mhc_predictor,
@@ -170,8 +287,7 @@ def run_vaxrank(
         epitope_config=epitope_config,
         vaccine_config=vaccine_config,
         manufacturability_config=manufacturability_config,
-        allow_dna_only_fallback=allow_dna_only_fallback,
-        reference_fallback=reference_fallback,
+        reference_fallback=effective_fallback,
         min_rna_alt_reads=min_rna_alt_reads,
         min_flank_aa=min_flank_aa,
         proxy_expression_lookup=proxy_expression_lookup,
@@ -204,7 +320,7 @@ def create_vaccine_peptides_dict(
     epitope_config: Optional[EpitopeConfig] = None,
     vaccine_config: Optional[VaccineConfig] = None,
     manufacturability_config: Optional[ManufacturabilityConfig] = None,
-    allow_dna_only_fallback: bool = False,
+    allow_dna_only_fallback: Optional[bool] = None,
     reference_fallback: Optional[str] = None,
     min_rna_alt_reads: int = 1,
     min_flank_aa: Optional[int] = None,
@@ -293,8 +409,7 @@ def create_vaccine_peptides_dict(
                     epitope_config=epitope_config,
                     vaccine_config=vaccine_config,
                     manufacturability_config=manufacturability_config,
-                    allow_dna_only_fallback=allow_dna_only_fallback,
-                    reference_fallback=reference_fallback,
+                    reference_fallback=effective_fallback,
                     min_rna_alt_reads=min_rna_alt_reads,
                     min_flank_aa=min_flank_aa,
                     proxy_expression_lookup=proxy_expression_lookup,
@@ -331,8 +446,7 @@ def create_vaccine_peptides_dict(
                     isovar_result=isovar_result,
                     vaccine_peptide_length=vaccine_peptide_length,
                     vaccine_config=vaccine_config,
-                    allow_dna_only_fallback=allow_dna_only_fallback,
-                    reference_fallback=reference_fallback,
+                    reference_fallback=effective_fallback,
                     min_rna_alt_reads=min_rna_alt_reads,
                     min_flank_aa=min_flank_aa,
                     proxy_expression_lookup=proxy_expression_lookup,
@@ -519,7 +633,7 @@ def build_protein_fragments_for_variant(
     isovar_result: IsovarResult,
     vaccine_peptide_length: int = 25,
     vaccine_config: Optional[VaccineConfig] = None,
-    allow_dna_only_fallback: bool = False,
+    allow_dna_only_fallback: Optional[bool] = None,
     reference_fallback: Optional[str] = None,
     min_rna_alt_reads: int = 1,
     min_flank_aa: Optional[int] = None,
@@ -664,6 +778,35 @@ def build_protein_fragments_for_variant(
             or observed_alt < int(min_rna_alt_reads)
         ):
             return []
+        has_measured_alt = (
+            has_alignment_reads
+            and isinstance(observed_alt, int)
+            and observed_alt > 0
+        )
+        filter_unexpressed, min_proxy_tpm, strict_proxy_gt = (
+            resolve_proxy_expression_filter(proxy_expression_lookup, vaccine_config)
+        )
+        if (
+            filter_unexpressed
+            and proxy_expression_lookup is not None
+            and not has_measured_alt
+            and predicted_effect_override is None
+            and not co_somatic_variants
+            and variant_is_unexpressed_in_bulk_rna(
+                variant,
+                proxy_expression_lookup,
+                min_tpm=min_proxy_tpm,
+                strict_gt=strict_proxy_gt,
+            )
+        ):
+            logger.debug(
+                "Skipping unexpressed DNA-only fallback variant %s (0 RNA alt reads; "
+                "all overlapping genes <= %.4g TPM in %s)",
+                variant.short_description,
+                min_proxy_tpm,
+                proxy_expression_lookup.source_label,
+            )
+            return []
         vc = vaccine_config or VaccineConfig(
             preferred_peptide_length=vaccine_peptide_length
         )
@@ -743,23 +886,13 @@ def build_protein_fragments_for_variant(
                         ]
                     else:
                         dna_effects = [supplied_effect]
-        if getattr(MutantProteinFragment.from_variant_dna, "__func__", None) is not _DEFAULT_FROM_VARIANT_DNA:
-            single_dna = MutantProteinFragment.from_variant_dna(
-                variant,
-                protein_sequence_length,
-                effects=dna_effects,
-                germline=germline_context,
-                **({"co_somatic_variants": co_somatic_variants} if co_somatic_variants else {}),
-            )
-            raw_dna_fragments = [single_dna] if single_dna is not None else []
-        else:
-            raw_dna_fragments = MutantProteinFragment.from_variant_dna_all(
-                variant,
-                protein_sequence_length,
-                effects=dna_effects,
-                germline=germline_context,
-                **({"co_somatic_variants": co_somatic_variants} if co_somatic_variants else {}),
-            )
+        raw_dna_fragments = MutantProteinFragment.from_variant_dna_all(
+            variant,
+            protein_sequence_length,
+            effects=dna_effects,
+            germline=germline_context,
+            **({"co_somatic_variants": co_somatic_variants} if co_somatic_variants else {}),
+        )
         if not raw_dna_fragments:
             logger.info(
                 "DNA-only fallback produced no protein fragment for %s",
@@ -798,6 +931,19 @@ def build_protein_fragments_for_variant(
                     gene_id=gene_id,
                     gene_name=proxy_gene_name,
                 )
+                proxy_tpm = float(proxy.tpm) if proxy is not None else 0.0
+                if filter_unexpressed and not _proxy_tpm_passes(
+                    proxy_tpm, min_tpm=min_proxy_tpm, strict_gt=strict_proxy_gt
+                ):
+                    logger.debug(
+                        "Skipping unexpressed DNA-only fallback fragment for %s "
+                        "(gene=%s, 0 RNA alt reads, %.4g TPM in %s)",
+                        variant.short_description,
+                        proxy_gene_name or gene_id or "",
+                        proxy_tpm,
+                        proxy_expression_lookup.source_label,
+                    )
+                    continue
                 role_note = (
                     f" (5' upstream gene {proxy_gene_name})"
                     if is_upstream_complex and proxy_gene_name
@@ -856,7 +1002,7 @@ def build_protein_fragment_for_variant(
     isovar_result: IsovarResult,
     vaccine_peptide_length: int = 25,
     vaccine_config: Optional[VaccineConfig] = None,
-    allow_dna_only_fallback: bool = False,
+    allow_dna_only_fallback: Optional[bool] = None,
     reference_fallback: Optional[str] = None,
     min_rna_alt_reads: int = 1,
     min_flank_aa: Optional[int] = None,
@@ -891,7 +1037,7 @@ def vaccine_peptides_for_variant(
     epitope_config: Optional[EpitopeConfig] = None,
     vaccine_config: Optional[VaccineConfig] = None,
     manufacturability_config: Optional[ManufacturabilityConfig] = None,
-    allow_dna_only_fallback: bool = False,
+    allow_dna_only_fallback: Optional[bool] = None,
     reference_fallback: Optional[str] = None,
     min_rna_alt_reads: int = 1,
     min_flank_aa: Optional[int] = None,
@@ -1330,4 +1476,3 @@ def ranked_vaccine_peptides(variant_to_vaccine_peptides_dict):
 
 _DEFAULT_VACCINE_PEPTIDES_FOR_VARIANT = vaccine_peptides_for_variant
 _DEFAULT_PREDICT_EPITOPES = predict_epitopes
-_DEFAULT_FROM_VARIANT_DNA = MutantProteinFragment.from_variant_dna.__func__

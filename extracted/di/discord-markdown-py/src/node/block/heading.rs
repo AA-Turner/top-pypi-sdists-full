@@ -5,10 +5,13 @@ use crate::{
 	context::Context,
 	error::{Fail, PResult},
 	lossless::TokenKind,
-	node::{Element, Sequence, block::inline_block},
+	node::{Container, Events, Sequence, block::inline_block},
 	scope::Scope,
-	span::{Span, Syntax},
+	span::{InputExt, Span, Syntax},
 };
+
+/// What a heading begins with, once for each of its levels.
+pub const MARKER: &str = "#";
 
 /// The maximum level a heading is allowed to be.
 pub const MAX_HEADING_LEVEL: usize = 3;
@@ -51,17 +54,19 @@ fn blank_line<S: Span>(input: &mut Input, context: &Context) -> PResult<S::Synta
 	Ok(prefix.join(space))
 }
 
-/// Parse a heading.
+/// Parse a heading, writing it to `events`.
 ///
 /// # Errors
 /// If the data does not begin with heading content.
 pub fn heading<'data, S: Span>(
 	input: &mut Input<'data>,
 	context: &Context,
-) -> PResult<Heading<S, Element<'data, S>>> {
+	events: &mut Events<'data, S>,
+) -> PResult<()> {
+	let start = input.start;
 	let (level, marker) = input.with_token::<S, _>(TokenKind::HeadingMarker, |input| {
 		let mut level = 0u8;
-		while usize::from(level) < MAX_HEADING_LEVEL && input.eat("#") {
+		while usize::from(level) < MAX_HEADING_LEVEL && input.eat(MARKER) {
 			level += 1;
 		}
 		if level == 0 {
@@ -72,44 +77,46 @@ pub fn heading<'data, S: Span>(
 	})?;
 	// TODO: should this be exactly 1 space?
 	let space = input.token::<S, _>(TokenKind::Whitespace, Input::space1)?;
-	let mut text = inline_block::<S>(input, &context.clone().with_scope(Scope::Block))?;
+	let heading = events.open(Container::Heading { level });
+	let mut text = inline_block::<S>(input, &context.clone().with_scope(Scope::Block), events)?;
 
 	let mut blank_lines = S::Syntax::default();
 	while let Some(blank_line) = input.attempt(|input| blank_line::<S>(input, context))? {
 		blank_lines.append(blank_line);
 	}
 
-	text.span.attach(marker.join(space).join(blank_lines));
-	Ok(Heading {
-		level,
-		content: text,
-	})
+	text.attach(marker.join(space).join(blank_lines));
+	events.close(heading, input.span(start), text);
+	Ok(())
 }
 
 #[cfg(test)]
 mod test {
 	use crate::{
 		bold, italic, link, spanned_vec,
-		test_utils::{resolved_block, run},
+		test_utils::{resolved_block, run_events},
 		text,
 		{
 			context::Context,
-			node::{Block, Element, Inline, inline::timestamp::Timestamp},
+			node::{Block, Events, Inline, inline::timestamp::Timestamp},
 		},
 	};
 
 	use super::{Heading, heading};
 
-	/// Resolve the delimiters in a heading, as a whole parse would.
-	fn resolved_heading(heading: Heading<(), Element<'_, ()>>) -> Heading<(), Inline<'_, ()>> {
-		match resolved_block(Element::Heading(heading)) {
+	/// Build the heading that is all a parse wrote, resolving its delimiters as a whole parse
+	/// would.
+	fn resolved_heading(events: Events<'_, ()>) -> Heading<(), Inline<'_, ()>> {
+		match resolved_block(events) {
 			Block::Heading(heading) => heading,
 			other => panic!("expected a heading, got {other:?}"),
 		}
 	}
 
-	fn parse(s: &str) -> crate::error::PResult<(crate::Input<'_>, Heading<(), Element<'_, ()>>)> {
-		run(s, |input| heading::<()>(input, &Context::default()))
+	fn parse(s: &str) -> crate::error::PResult<(crate::Input<'_>, Events<'_, ()>)> {
+		run_events(s, |input, events| {
+			heading::<()>(input, &Context::default(), events)
+		})
 	}
 
 	#[test]
